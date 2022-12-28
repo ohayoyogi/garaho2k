@@ -1,0 +1,89 @@
+
+build-bullseye:
+  variables:
+    GIT_SUBMODULE_STRATEGY: recursive
+  image: "debian:bullseye"
+  stage: build
+  before_script:
+    - apt update && apt install devscripts -y
+  script:
+    - mkdir result
+    - apt build-dep -y .
+    - debuild --no-lintian -d -us -uc
+    - |
+      for file in ../*.{dsc,tar.*,gz,xz,bz2,7z,zip,lzma,img,iso,bin,deb,udeb,rpm,appimage,Appimage,bin,exe,exec,run}; do
+        if [ -e "$file" ]; then
+          echo "=>>=  $file"
+          mv "$file" result
+        fi
+      done
+  artifacts:
+    paths:
+      - result
+  interruptible: true
+
+build-bookworm:
+  variables:
+    GIT_SUBMODULE_STRATEGY: recursive
+  image: "debian:bookworm"
+  stage: build
+  before_script:
+    - apt update && apt install devscripts -y
+  script:
+    - mkdir result
+    - apt build-dep -y .
+    - debuild --no-lintian -d -us -uc
+    - |
+      for file in ../*.{dsc,tar.*,gz,xz,bz2,7z,zip,lzma,img,iso,bin,deb,udeb,rpm,appimage,Appimage,bin,exe,exec,run}; do
+        if [ -e "$file" ]; then
+          echo "=>>=  $file"
+          mv "$file" result
+        fi
+      done
+  artifacts:
+    paths:
+      - result
+  interruptible: true
+
+build-bookworm-armhf:
+  variables:
+    GIT_SUBMODULE_STRATEGY: recursive
+  image: "debian:bookworm"
+  stage: build
+  before_script:
+    - dpkg --add-architecture armhf
+    - apt update
+    - apt install devscripts crossbuild-essential-armhf -y
+  script:
+    - mkdir bananui/
+    - apt build-dep -aarmhf -y .
+    - debuild --no-lintian -d -us -uc -aarmhf
+    - |
+      for file in ../*.{dsc,tar.*,gz,xz,bz2,7z,zip,lzma,img,iso,bin,deb,udeb,rpm,appimage,Appimage,bin,exe,exec,run}; do
+        if [ -e "$file" ]; then
+          echo "=>>=  $file"
+          mv "$file" bananui/
+        fi
+      done
+  artifacts:
+    paths:
+      - bananui
+  interruptible: true
+
+publish-bookworm-armhf:
+  image: "curlimages/curl:latest"
+  stage: deploy
+  script:
+    - |
+      suite=$(head -n 1 debian/changelog | sed 's/^.*([^)]*) \([^;]*\).*$/\1/')
+      echo "Publishing to $suite"
+    - tar -czf package.tar bananui/
+    - |
+      curl --data-binary @package.tar -H "Authorization: $BANANIAN_PUBLISH_TOKEN" -X PUT "$BANANIAN_PUBLISH_URL/bananui?$suite"
+  dependencies:
+    - build-bookworm-armhf
+  only:
+    variables:
+      - $BANANIAN_PUBLISH_TOKEN != null
+  except:
+    - branches

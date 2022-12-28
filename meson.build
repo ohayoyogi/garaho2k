@@ -1,0 +1,72 @@
+project('bananui2', 'c',
+        version: '2.0.0',
+        license: 'GPLv3+',
+        meson_version: '>= 0.48.0',
+        default_options: [
+          'warning_level=2',
+          'werror=true',
+          'buildtype=debugoptimized',
+          'c_std=gnu11',
+        ])
+
+c_arguments = [
+  '-Wno-unused-parameter',
+  '-Wno-error=unused-variable',
+  '-Wno-error=unused-function',
+]
+
+add_project_arguments(c_arguments, language: 'c')
+
+bananui_inc = include_directories('include')
+
+cc = meson.get_compiler('c')
+
+pangocairo = dependency('pangocairo')
+rsvg = dependency('librsvg-2.0')
+wl_client = dependency('wayland-client')
+wl_protocols = dependency('wayland-protocols')
+xkbcommon = dependency('xkbcommon')
+librt = cc.find_library('rt')
+
+wl_scanner = find_program('wayland-scanner')
+wl_protocol_dir = wl_protocols.get_pkgconfig_variable('pkgdatadir')
+
+protocol_sources = [
+  custom_target('text input protocol client header',
+                input: join_paths(wl_protocol_dir,
+                                  'unstable/text-input/text-input-unstable-v3.xml'),
+                output: 'text-input-client-protocol.h',
+                command: [wl_scanner,
+                          'client-header',
+                          '@INPUT@',
+                          '@OUTPUT@']),
+  custom_target('text input protocol marshalling code',
+                input: join_paths(wl_protocol_dir,
+                                  'unstable/text-input/text-input-unstable-v3.xml'),
+                output: 'text-input-client-protocol.c',
+                command: [wl_scanner,
+                          'private-code',
+                          '@INPUT@',
+                          '@OUTPUT@']),
+  custom_target('XDG shell protocol client header',
+                input: join_paths(wl_protocol_dir,
+                                  'stable/xdg-shell/xdg-shell.xml'),
+                output: 'xdg-shell-client-protocol.h',
+                command: [wl_scanner,
+                          'client-header',
+                          '@INPUT@',
+                          '@OUTPUT@']),
+  custom_target('XDG shell protocol marshalling code',
+                input: join_paths(wl_protocol_dir,
+                                  'stable/xdg-shell/xdg-shell.xml'),
+                output: 'xdg-shell-client-protocol.c',
+                command: [wl_scanner,
+                          'private-code',
+                          '@INPUT@',
+                          '@OUTPUT@']),
+]
+
+subdir('include')
+subdir('src')
+subdir('examples')
+subdir('themes')
