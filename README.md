@@ -31,5 +31,8 @@ phoc -E _build/examples/bananui-menutest
  - [uitest](./examples/uitest.c): General demo app
  - [menu](./examples/menu.c): Typical menu-based settings-like app (uses the bMenu API and GApplication)
 
+## Contributing
+Contributions are welcome. For a list of contributors, see <https://git.abscue.de/obp/bananui/bananui/-/graphs/main>.
+
 ## Documentation
 coming soon
