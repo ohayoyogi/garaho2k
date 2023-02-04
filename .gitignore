@@ -1,0 +1,8 @@
+debian/.debhelper/
+debian/debhelper-build-stamp
+debian/files
+debian/bananui*.substvars
+debian/bananui*/
+debian/tmp/
+_build/
+obj-*

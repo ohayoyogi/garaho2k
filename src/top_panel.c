@@ -1,0 +1,103 @@
+/*
+ * This file is part of bananui-shell.
+ * Copyright (C) 2023 The OpenBananaProject contributors
+ *
+ * bananui is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * bananui is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with bananui.  If not, see <https://www.gnu.org/licenses/>.
+ */
+#define G_LOG_DOMAIN "top-panel"
+
+#define GNOME_DESKTOP_USE_UNSTABLE_API
+#include <libgnome-desktop/gnome-wall-clock.h>
+#include <bananui/bananui.h>
+#include "top_panel.h"
+#include "layerwindow.h"
+
+struct bsh_top_panel {
+	struct bsh_shell *shell;
+	bWindow *wnd;
+	bCard *card;
+	GnomeWallClock *wall_clock;
+	bContent *clock;
+};
+
+static int top_panel_render(void *param, void *data)
+{
+	struct bsh_top_panel *p = data;
+	bRenderCard(p->wnd, p->card);
+	return 1;
+}
+
+void set_top_panel_color(struct bsh_top_panel *p,
+		double r, double g, double b, double a,
+		double cr, double cg, double cb, double ca)
+{
+	p->card->style.override_background_color = 1;
+	p->card->style.items.background_color[0] = r;
+	p->card->style.items.background_color[1] = g;
+	p->card->style.items.background_color[2] = b;
+	p->card->style.items.background_color[3] = a;
+	p->card->style.override_content_color = 1;
+	p->card->style.items.content_color[0] = cr;
+	p->card->style.items.content_color[1] = cg;
+	p->card->style.items.content_color[2] = cb;
+	p->card->style.items.content_color[3] = ca;
+}
+
+void unset_top_panel_color(struct bsh_top_panel *p)
+{
+	p->card->style.override_background_color = 0;
+	p->card->style.override_content_color = 0;
+}
+
+static void handle_clock_update(GnomeWallClock *clock,
+		GParamSpec *pspec, struct bsh_top_panel *p)
+{
+	bSetText(p->clock, gnome_wall_clock_get_clock(clock));
+	bRequestFrame(p->wnd);
+}
+
+struct bsh_top_panel *create_top_panel(struct bsh_shell *shell,
+		struct wl_output *output, int height)
+{
+	bBox *clockbox;
+	struct bsh_top_panel *p = calloc(1, sizeof(struct bsh_top_panel));
+	p->shell = shell;
+	p->wnd = bCreateLayerWindow("bananui-shell top panel",
+			output, 0, height, ZWLR_LAYER_SHELL_V1_LAYER_TOP,
+			0, 0, 0, 0,
+			ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
+			ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+			ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT,
+			height, 0);
+	if(!p->wnd){
+		free(p);
+		return NULL;
+	}
+
+	p->wall_clock = gnome_wall_clock_new();
+	g_object_set(p->wall_clock, "time-only", TRUE, NULL);
+	g_signal_connect(p->wall_clock, "notify::clock",
+			G_CALLBACK(handle_clock_update), p);
+
+	p->card = bCreateCard("shell:top_panel");
+	bAddBox(p->card->box, bCreateBox("fill"));
+	bAddBox(p->card->box,
+		clockbox = bCreateBox("shell:top_panel:clock"));
+	bAddContent(clockbox, p->clock = bCreateText(
+				gnome_wall_clock_get_clock(p->wall_clock)));
+
+	bRegisterEventHandler(&p->wnd->redraw, top_panel_render, p);
+	bRequestFrame(p->wnd);
+	return p;
+}

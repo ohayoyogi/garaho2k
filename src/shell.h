@@ -1,0 +1,43 @@
+/*
+ * This file is part of bananui-shell.
+ * Copyright (C) 2023 The OpenBananaProject contributors
+ *
+ * bananui is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * bananui is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with bananui.  If not, see <https://www.gnu.org/licenses/>.
+ */
+#ifndef _SHELL_H_
+#define _SHELL_H_
+
+#include <gio/gio.h>
+
+struct bsh_shell {
+	int activated;
+	GApplication *app;
+
+	struct {
+		GHashTable *outputs;
+		struct wl_seat *seat;
+		struct phosh_private *phosh_private;
+		struct zwlr_foreign_toplevel_manager_v1 *foreign_toplevel_manager;
+	} wl_interfaces;
+
+	struct bsh_homescreen *homescreen;
+	struct bsh_keybinding_manager *keybinding_manager;
+	struct bsh_registry *registry;
+	struct bsh_startup_tracker *startup_tracker;
+	struct bsh_top_panel *top_panel;
+	struct bsh_window_manager *window_manager;
+	GAppLaunchContext *launch_context;
+};
+
+#endif
