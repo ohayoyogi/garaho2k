@@ -359,8 +359,8 @@ static int homescreen_open(struct bsh_homescreen *hs)
 {
 	if(hs->wnd) return 0;
 	hs->wnd = bCreateLayerWindow("bananui-shell homescreen",
-			hs->output, 0, 0, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY,
-			0, 0, 0, 0,
+			hs->output, 0, 0, ZWLR_LAYER_SHELL_V1_LAYER_TOP,
+			-30, 0, 0, 0,
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT |

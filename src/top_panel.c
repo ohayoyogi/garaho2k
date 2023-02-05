@@ -74,7 +74,7 @@ struct bsh_top_panel *create_top_panel(struct bsh_shell *shell,
 	struct bsh_top_panel *p = calloc(1, sizeof(struct bsh_top_panel));
 	p->shell = shell;
 	p->wnd = bCreateLayerWindow("bananui-shell top panel",
-			output, 0, height, ZWLR_LAYER_SHELL_V1_LAYER_TOP,
+			output, 0, height, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY,
 			0, 0, 0, 0,
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
