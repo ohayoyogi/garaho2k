@@ -108,6 +108,7 @@ struct bsh_keybinding_manager *create_keybinding_manager(struct bsh_shell *shell
 	struct bsh_keybinding_manager *kbm =
 		calloc(1, sizeof(struct bsh_keybinding_manager));
 	kbm->shell = shell;
+	if(!shell->wl_interfaces.phosh_private) return kbm;
 	kbm->ppke = phosh_private_get_keyboard_event(
 			shell->wl_interfaces.phosh_private);
 	phosh_private_keyboard_event_add_listener(kbm->ppke,

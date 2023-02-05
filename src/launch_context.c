@@ -73,6 +73,7 @@ startup_tracker_listener = {
 
 static void init_startup_tracker(BshLaunchContext *self)
 {
+	if(!self->shell->wl_interfaces.phosh_private) return;
 	self->startup_tracker = phosh_private_get_startup_tracker(
 			self->shell->wl_interfaces.phosh_private);
 	phosh_private_startup_tracker_add_listener(self->startup_tracker,
