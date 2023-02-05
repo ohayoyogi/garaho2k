@@ -26,7 +26,6 @@
 #include <unistd.h>
 #include <errno.h>
 #include <sys/mman.h>
-#include <sys/poll.h>
 #include <sys/timerfd.h>
 #include <glib.h>
 #include <xkbcommon/xkbcommon.h>
