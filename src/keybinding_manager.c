@@ -107,6 +107,10 @@ struct bsh_keybinding_manager *create_keybinding_manager(struct bsh_shell *shell
 {
 	struct bsh_keybinding_manager *kbm =
 		calloc(1, sizeof(struct bsh_keybinding_manager));
+	/*
+	 * TODO: phosh_private keyboard event listeners do not support arbitrary
+	 * key combinations. This should be re-implemented using keyboard grabs.
+	 */
 	kbm->shell = shell;
 	if(!shell->wl_interfaces.phosh_private) return kbm;
 	kbm->ppke = phosh_private_get_keyboard_event(
@@ -114,7 +118,7 @@ struct bsh_keybinding_manager *create_keybinding_manager(struct bsh_shell *shell
 	phosh_private_keyboard_event_add_listener(kbm->ppke,
 			&keyboard_event_listener, kbm);
 	kbm->homescreen_key = "<Alt>Down";
-	kbm->overview_key = "Menu";
+	kbm->overview_key = "MenuKB";
 	phosh_private_keyboard_event_grab_accelerator_request(kbm->ppke,
 			kbm->homescreen_key);
 	phosh_private_keyboard_event_grab_accelerator_request(kbm->ppke,
