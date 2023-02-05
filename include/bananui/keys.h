@@ -28,14 +28,22 @@
 #define XKB_KEY_XF86HangupPhone 0x100811be
 #endif
 
-#define BANANUI_KEY_SoftLeft XKB_KEY_Page_Up
-#define BANANUI_KEY_SoftRight XKB_KEY_Page_Down
+#ifndef XKB_KEY_XF86KbdLcdMenu1
+#define XKB_KEY_XF86KbdLcdMenu1 0x100812b8
+#endif
+
+#ifndef XKB_KEY_XF86KbdLcdMenu2
+#define XKB_KEY_XF86KbdLcdMenu2 0x100812b9
+#endif
+
+#define BANANUI_KEY_SoftLeft XKB_KEY_XF86KbdLcdMenu1
+#define BANANUI_KEY_SoftRight XKB_KEY_XF86KbdLcdMenu2
 #define BANANUI_KEY_Star XKB_KEY_XF86NumericStar
 #define BANANUI_KEY_Pound XKB_KEY_XF86NumericPound
 #define BANANUI_KEY_Back XKB_KEY_BackSpace
 #define BANANUI_KEY_EndCall XKB_KEY_XF86HangupPhone
 #define BANANUI_KEY_Call XKB_KEY_XF86PickupPhone
 #define BANANUI_KEY_Assistant XKB_KEY_XF86Assistant
-#define BANANUI_KEY_Shortcut XKB_KEY_Menu
+#define BANANUI_KEY_Shortcut XKB_KEY_XF86MenuKB
 
 #endif
