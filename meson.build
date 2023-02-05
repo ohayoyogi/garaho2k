@@ -66,3 +66,8 @@ endforeach
 
 subdir('src')
 subdir('themes')
+
+install_data(
+  'bananui.desktop',
+  install_dir: 'share/wayland-sessions'
+)
