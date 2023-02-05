@@ -17,10 +17,9 @@ static const char *app_class[] = {
 static const char about_text[] =
 "\n"
 "Bananui is a user interface for smart feature phones.\n"
-"wbananui is a complete re-write of the old UI, and uses Wayland for "
-"displaying/compositing windows and Cairo for rendering.\n\n"
-"wbananui is Copyright (C) 2021 Affe Null <affenull2345@gmail.com>.\n"
-"wbananui is free software: you can redistribute it and/or modify it under "
+"Copyright (C) 2023 The OpenBananaProject contributors.\n"
+"See https://git.abscue.de/obp/bananui\n\n"
+"Bananui is free software: you can redistribute it and/or modify it under "
 "the terms of the GNU Lesser General Public License as published by the "
 "Free Software Foundation, either version 3 of the License, or any later "
 "version.\n\n"
