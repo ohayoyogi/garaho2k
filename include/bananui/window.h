@@ -53,6 +53,7 @@ typedef struct bsWindow {
 	xkb_keycode_t keycode;
 	int timerfd;
 	unsigned int closing : 1;
+	unsigned int focused : 1;
 
 	unsigned int watch;
 } bWindow;
