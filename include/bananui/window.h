@@ -31,7 +31,7 @@ typedef struct bsWindow {
 	void *private;
 
 	bEventHandler *keydown, *keyup, *fullscreenchange,
-		*focusin, *focusout, *redraw;
+		*focusin, *focusout, *redraw, *destroy_guard;
 
 	struct xkb_state *xkbstate;
 	cairo_t *renderer;

@@ -16,6 +16,7 @@
  * along with bananui.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include <glib.h>
+#include <setjmp.h>
 #include <bananui/utils.h>
 
 void bClearEvent(bEventHandler **list)
@@ -63,3 +64,39 @@ int bTriggerEvent(bEventHandler *list, void *param)
 	return 1;
 }
 
+static int destroy_guard(void *param, void *data)
+{
+	jmp_buf *jb = data;
+	/* only expecting one handler to attach to the guard event */
+	g_free(param);
+	longjmp(*jb, 1);
+	/* never returns */
+}
+
+/* used to stop processing after the object triggering the event disappears */
+int bTriggerEventSafe(bEventHandler *list_, bEventHandler **destroy,
+		void *param)
+{
+	bEventHandler *list;
+	int ret;
+	jmp_buf jb;
+
+	if(setjmp(jb) != 0) return -1; /* executed when destroyed */
+
+	/*
+	 * make sure not to clobber variables even if setjmp returns 0 again
+	 * for some reason (silences compiler warning)
+	 */
+	ret = 1;
+	list = list_;
+
+	bRegisterEventHandler(destroy, destroy_guard, &jb);
+	for(; list; list = list->next){
+		if(!list->cb(param, list->userdata)){
+			ret = 0;
+			break;
+		}
+	}
+	bUnregisterEventHandler(destroy, destroy_guard, &jb);
+	return ret;
+}

@@ -39,6 +39,8 @@ void bRegisterEventHandler(bEventHandler **list,
 void bUnregisterEventHandler(bEventHandler **list,
 		bEventCallback cb, void *userdata);
 int bTriggerEvent(bEventHandler *list, void *param);
+int bTriggerEventSafe(bEventHandler *list, bEventHandler **destroy,
+		void *param);
 
 
 #endif

@@ -40,7 +40,7 @@ static void text_input_handle_enter(void *data, struct zwp_text_input_v3 *ti,
 	bInputMethod *im = data;
 	bWaylandInputMethod *wim = im->private;
 	g_assert(ti == wim->text_input);
-	bTriggerEvent(im->enter, im);
+	bTriggerEventSafe(im->enter, &im->destroy_guard, im);
 }
 
 static void text_input_handle_leave(void *data, struct zwp_text_input_v3 *ti,
@@ -49,7 +49,7 @@ static void text_input_handle_leave(void *data, struct zwp_text_input_v3 *ti,
 	bInputMethod *im = data;
 	bWaylandInputMethod *wim = im->private;
 	g_assert(ti == wim->text_input);
-	bTriggerEvent(im->leave, im);
+	bTriggerEventSafe(im->leave, &im->destroy_guard, im);
 }
 
 static void text_input_handle_preedit_string(void *data,
@@ -98,7 +98,7 @@ static void text_input_handle_done(void *data,
 		.im = im
 	};
 	g_assert(ti == wim->text_input);
-	bTriggerEvent(im->update, &ev);
+	bTriggerEventSafe(im->update, &im->destroy_guard, &ev);
 	g_clear_pointer(&wim->commit_string, g_free);
 	g_clear_pointer(&wim->preedit, g_free);
 	wim->delete_before = wim->delete_after = 0;
@@ -267,9 +267,11 @@ void bDisableInputMethod(bInputMethod *im)
 
 void bDestroyInputMethod(bInputMethod *im)
 {
+	bEventHandler *destroy = im->destroy_guard;
 	im->ops->destroy(im);
 	bClearEvent(&im->update);
 	bClearEvent(&im->leave);
 	bClearEvent(&im->enter);
 	g_free(im);
+	bTriggerEvent(destroy, destroy);
 }

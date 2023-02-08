@@ -45,7 +45,7 @@ typedef struct bsInputMethod {
 	const struct bsInputMethodOps *ops;
 	void *private;
 
-	bEventHandler *update, *leave, *enter;
+	bEventHandler *update, *leave, *enter, *destroy_guard;
 	unsigned int enabled : 1;
 } bInputMethod;
 

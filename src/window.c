@@ -103,7 +103,7 @@ static void keyboard_handle_enter(void *data, struct wl_keyboard *kb,
 	if(ww->wlsurf != surface) return;
 	g_debug("Keyboard entered %p", wnd);
 	wnd->focused = 1;
-	bTriggerEvent(wnd->focusin, wnd);
+	bTriggerEventSafe(wnd->focusin, &wnd->destroy_guard, wnd);
 }
 static void keyboard_handle_leave(void *data, struct wl_keyboard *kb,
 		uint32_t serial, struct wl_surface *surface)
@@ -114,7 +114,7 @@ static void keyboard_handle_leave(void *data, struct wl_keyboard *kb,
 	g_debug("Keyboard left %p", wnd);
 	wnd->focused = 0;
 	bStopKeyRepeat(wnd);
-	bTriggerEvent(wnd->focusout, wnd);
+	bTriggerEventSafe(wnd->focusout, &wnd->destroy_guard, wnd);
 }
 static void keyboard_handle_key(void *data, struct wl_keyboard *kb,
 		uint32_t serial, uint32_t time, uint32_t key, uint32_t state)
@@ -496,17 +496,21 @@ static void dispatch_key(bWindow *wnd, enum xkb_key_direction dir,
 		.is_repeat = is_repeat,
 	};
 	const xkb_keysym_t *keysyms;
-	int i, numsyms;
+	int i, ret, numsyms;
 	numsyms = xkb_state_key_get_syms(wnd->xkbstate, wnd->keycode,
 			&keysyms);
 	for(i = 0; i < numsyms; i++){
 		ev.sym = keysyms[i];
 		if(dir == XKB_KEY_UP){
-			if(!bTriggerEvent(wnd->keyup, &ev)) return;
+			ret = bTriggerEventSafe(wnd->keyup,
+					&wnd->destroy_guard, &ev);
 		}
 		else if(dir == XKB_KEY_DOWN){
-			if(!bTriggerEvent(wnd->keydown, &ev)) return;
+			ret = bTriggerEventSafe(wnd->keydown,
+					&wnd->destroy_guard, &ev);
 		}
+		/* if window is destroyed */
+		if(ret < 0) return;
 	}
 	if(dir == XKB_KEY_UP || !xkb_keymap_key_repeats(
 				xkb_state_get_keymap(wnd->xkbstate),
@@ -590,6 +594,7 @@ bWindow *bCreateSizedWindow(const char *title, const char *app_id,
 
 void bDestroyWindow(bWindow *wnd)
 {
+	bEventHandler *destroy = wnd->destroy_guard;
 	g_debug("Destroy window %p", wnd);
 	if(wnd->private) wnd->ops->destroy(wnd);
 	g_source_remove(wnd->watch);
@@ -601,6 +606,7 @@ void bDestroyWindow(bWindow *wnd)
 	bClearEvent(&wnd->focusout);
 	bClearEvent(&wnd->redraw);
 	g_free(wnd);
+	bTriggerEvent(destroy, destroy);
 }
 
 void bRequestFrame(bWindow *wnd)
