@@ -129,7 +129,7 @@ int main(int argc, char * const *argv)
 	bButtonWidget *v1btn1, *v1btn2, *v1btn3, *v1btn4, *v1btn5, *v1btn6;
 	bButtonWidget *v3btn1, *v3btn2, *v3btn3;
 	bButtonWidget *pbtn, *pbtn2;
-	bInputWidget *inp;
+	bInputWidget *inp1, *inp2, *inp3;
 	struct application_state as = {};
 
 	bGlobalAppClass = app_class;
@@ -185,9 +185,21 @@ int main(int argc, char * const *argv)
 	pbtn2 = bCreateButtonWidget("Push me too",
 			"pushbutton", "pushbutton:focus",
 			B_BUTTON_FUNC_PUSHBUTTON);
-	inp = bCreateInputWidget("input", "input:focus",
-			B_INPUT_MODE_ALPHA);
-	bSetInputText(inp, "Enter something");
+	inp1 = bCreateInputWidget("input", "input:focus",
+			B_INPUT_MODE_ALPHA, B_INPUT_FLAG_NONE);
+	bSetInputText(inp1, "Enter something please... test...");
+	inp2 = bCreateInputWidget("input", "input:focus",
+			B_INPUT_MODE_ALPHA, B_INPUT_FLAG_MULTILINE);
+	bSetInputText(inp2, "This text has multiple long lines and does not wrap\n"
+			"This is the second line of the text");
+	inp3 = bCreateInputWidget("input", "input:focus",
+			B_INPUT_MODE_ALPHA, B_INPUT_FLAG_MULTILINE_WRAP);
+	bSetInputText(inp3, "This text has multiple long lines that wrap\n"
+			"This is the second line of the text\n"
+			"The text is long enough to make this text input\n"
+			"(insert words here...)\n"
+			"(3... 2... 1...)\n"
+			"scroll vertically");
 
 	longtext = bCreateText(the_long_text);
 	bodytext2 = bCreateText("small text");
@@ -209,7 +221,9 @@ int main(int argc, char * const *argv)
 	bAddContent(fixed, fixedtext);
 	bAddBox(as.views[0]->box, v0btn1->box);
 	bAddBox(as.views[0]->box, pbtn->box);
-	bAddBox(as.views[0]->box, inp->box);
+	bAddBox(as.views[0]->box, inp1->box);
+	bAddBox(as.views[0]->box, inp2->box);
+	bAddBox(as.views[0]->box, inp3->box);
 	bAddBox(as.views[0]->box, longtextbox);
 	bAddContent(longtextbox, longtext);
 	bAddBox(as.views[0]->box, pbtn2->box);
@@ -247,7 +261,7 @@ int main(int argc, char * const *argv)
 	bRegisterEventHandler(&v0btn1->box->click, handle_click_2, &as);
 	bRegisterEventHandler(&v0btn1->box->click, handle_click_1, &as);
 	bRegisterEventHandler(&v0btn1->box->click, handle_click_0, &as);
-	bRegisterEventHandler(&inp->change, handle_change, &as);
+	bRegisterEventHandler(&inp1->change, handle_change, &as);
 
 	bRegisterEventHandler(&wnd->keydown, handle_keydown, &as);
 	bRegisterEventHandler(&wnd->redraw, handle_render, &as);

@@ -18,7 +18,7 @@
 #define G_LOG_DOMAIN "bananui-input"
 
 #include <assert.h>
-#include <wchar.h>
+#include <string.h>
 #include <stdlib.h>
 #include <glib.h>
 #include <bananui/widget.h>
@@ -28,75 +28,77 @@
 
 static int inp_handle_update(void *param, void *data);
 
-static void inp_render(bInputWidget *inp, int changed)
+static void inp_report_state(bInputWidget *inp)
 {
-	size_t tmp_mbs_size, text_size, preedit_size = 0;
-	char *tmp_mbs;
-	wchar_t *tmp_wcs;
-	/* Insert preedit string into DISPLAYED input */
+	if(!inp->im) return;
+	bReportInputMethodState(inp->im, inp->mode, inp->flags,
+			inp->text, inp->cursor, inp->cursor);
+}
 
-	text_size = wcslen(inp->text);
-	if(inp->wnd && inp->wnd->tis.preedit){
-		preedit_size = mbstowcs(NULL, inp->wnd->tis.preedit, 0);
-		if(preedit_size == (size_t)-1) preedit_size = 0;
+static void inp_update(bInputWidget *inp)
+{
+	int text_size = strlen(inp->text), preedit_size = 0;
+	char *displayed_text;
+
+	if(inp->preedit){
+		preedit_size = strlen(inp->preedit);
 	}
-	tmp_wcs = malloc((preedit_size + text_size + 1) * sizeof(wchar_t));
-	if(tmp_wcs){
-		wchar_t at_cursor;
-		size_t i, cursor_bytes;
-		if(preedit_size > 0){
-			mbstowcs(tmp_wcs+inp->cursor, inp->wnd->tis.preedit, 
-				preedit_size);
-		}
-		for(i = text_size + 1; i > 0;){
+	displayed_text = g_malloc((preedit_size + text_size + 1) * sizeof(char));
+	if(displayed_text){
+		int i = text_size + 1;
+		/* Insert preedit string into displayed text at cursor position */
+		while(i > 0){
 			i--;
 			if(i >= inp->cursor){
-				tmp_wcs[i + preedit_size] = inp->text[i];
+				displayed_text[i + preedit_size] = inp->text[i];
 			}
 			else {
-				tmp_wcs[i] = inp->text[i];
+				displayed_text[i] = inp->text[i];
 			}
 		}
-		at_cursor = tmp_wcs[inp->cursor + preedit_size];
-		tmp_wcs[inp->cursor + preedit_size] = L'\0';
-		cursor_bytes = wcstombs(NULL, tmp_wcs, 0);
-		tmp_wcs[inp->cursor + preedit_size] = at_cursor;
-		tmp_mbs_size = wcstombs(NULL, tmp_wcs, 0);
-		tmp_mbs = malloc(tmp_mbs_size+1);
-		if(tmp_mbs){
-			wcstombs(tmp_mbs, tmp_wcs, tmp_mbs_size);
-			tmp_mbs[tmp_mbs_size] = '\0';
-			bSetText(inp->cont, tmp_mbs);
-			inp->cont->cursor = cursor_bytes;
-			inp->cont->cursor_visible = inp->active;
-			/*
-			 * If nothing changed, just re-render.
-			 * If something did change, the application
-			 * may prevent the redraw to save resources.
-			 */
-			if(!changed || bTriggerEvent(inp->change, tmp_mbs)){
-				if(inp->wnd) bRequestFrame(inp->wnd);
-			}
-			g_free(tmp_mbs);
+		if(inp->preedit){
+			memcpy(displayed_text + inp->cursor,
+				inp->preedit, preedit_size);
 		}
-		g_free(tmp_wcs);
+		bSetText(inp->cont, displayed_text);
+		inp->cont->cursor = inp->cursor + preedit_size;
+		/* The application may prevent the redraw to save resources. */
+		if(bTriggerEvent(inp->change, displayed_text)){
+			if(inp->wnd) bRequestFrame(inp->wnd);
+		}
+		g_free(displayed_text);
+	}
+}
+
+static void inp_update_cursor(bInputWidget *inp)
+{
+	inp_report_state(inp);
+	if(inp->preedit){
+		inp_update(inp);
+	}
+	else {
+		inp->cont->cursor = inp->cursor;
+		bRequestFrame(inp->wnd);
 	}
 }
 
 static void inp_ime_enable(bInputWidget *inp)
 {
+	if(inp->active) return;
 	g_debug("Enable IME");
-	bTextInputEnable(inp->wnd, inp->mode);
-	inp->active = 1;
-	inp_render(inp, 0);
+	inp->active = inp->cont->cursor_visible = 1;
+	bRequestFrame(inp->wnd);
+	bEnableInputMethod(inp->im);
 }
 
 static void inp_ime_disable(bInputWidget *inp)
 {
+	if(!inp->active) return;
 	g_debug("Disable IME");
-	bTextInputDisable(inp->wnd);
-	inp->active = 0;
-	inp_render(inp, 0);
+	bDisableInputMethod(inp->im);
+	g_clear_pointer(&inp->preedit, g_free);
+	inp->active = inp->cont->cursor_visible = 0;
+	bRequestFrame(inp->wnd);
 }
 
 static int inp_handle_leave(void *param, void *data)
@@ -106,6 +108,7 @@ static int inp_handle_leave(void *param, void *data)
 	inp_ime_disable(inp);
 	return 1;
 }
+
 static int inp_handle_enter(void *param, void *data)
 {
 	bInputWidget *inp = data;
@@ -114,74 +117,151 @@ static int inp_handle_enter(void *param, void *data)
 	return 1;
 }
 
+static int inp_navigate_prev(char *text, int cursor)
+{
+	char *prev = g_utf8_find_prev_char(text, text + cursor);
+	return prev ? (prev - text) : -1;
+}
+
+static int inp_navigate_next(char *text, int cursor)
+{
+	return text[cursor] ? g_utf8_find_next_char(text + cursor, NULL) - text : -1;
+}
+
+
+/*
+ * XXX: navigation behaves incorrectly when a preedit string is set.
+ * does this need to be fixed or will the preedit string always be unset
+ * when navigating?
+ */
+static int inp_navigate_up(bInputWidget *inp)
+{
+	int line, x;
+	if(inp->cursor == 0) return -1;
+	if(bGetLineXAtOffset(inp->cont, inp->cursor, &line, &x) < 0) return -1;
+	if(line == 0) return 0;
+	if(inp->curx < 0) inp->curx = x;
+	return bGetOffsetAtLineX(inp->cont, line-1, inp->curx);
+}
+
+static int inp_navigate_down(bInputWidget *inp)
+{
+	int line, x;
+	if((unsigned int)inp->cursor >= strlen(inp->text)) return -1;
+	if(bGetLineXAtOffset(inp->cont, inp->cursor, &line, &x) < 0) return -1;
+	if(line == bGetLastLine(inp->cont)) return strlen(inp->text);
+	if(inp->curx < 0) inp->curx = x;
+	return bGetOffsetAtLineX(inp->cont, line+1, inp->curx);
+}
+
 static int inp_handle_keydown(void *param, void *data)
 {
 	bInputWidget *inp = data;
 	bKeyEvent *ev = param;
-	if(ev->sym == XKB_KEY_BackSpace && inp->cursor > 0){
-		int i, textlen = wcslen(inp->text);
-		inp->cursor--;
-		g_debug("Delete");
-		for(i = inp->cursor; i < textlen; i++){
-			inp->text[i] = inp->text[i+1];
+	int multiline = inp->flags &
+		(B_INPUT_FLAG_MULTILINE | B_INPUT_FLAG_MULTILINE_WRAP);
+	/* inp_navigate_* returns -1 when there is nowhere to navigate */
+	if(ev->sym == XKB_KEY_BackSpace){
+		int i, textlen = strlen(inp->text);
+		int new_cursor = inp_navigate_prev(inp->text, inp->cursor);
+		g_debug("Delete -> %d", new_cursor);
+		if(new_cursor < 0){
+			return 1;
 		}
-		inp_render(inp, 1);
+		for(i = new_cursor; i < textlen; i++){
+			inp->text[i] = inp->text[i + inp->cursor - new_cursor];
+		}
+		inp->cursor = new_cursor;
+		inp->curx = -1; /* invalidate horizontal offset */
+		inp_report_state(inp);
+		inp_update(inp);
 		return 0;
 	}
-	else if(ev->sym == XKB_KEY_Left && inp->cursor > 0){
-		inp->cursor--;
-		g_debug("Cursor left");
-		inp_render(inp, 0);
+	else if(ev->sym == XKB_KEY_Left){
+		int new_cursor = inp_navigate_prev(inp->text, inp->cursor);
+		g_debug("Cursor left -> %d", new_cursor);
+		if(new_cursor < 0){
+			return 1;
+		}
+		inp->cursor = new_cursor;
+		inp->curx = -1; /* invalidate horizontal offset */
+		inp_update_cursor(inp);
 		return 0;
 	}
-	else if(ev->sym == XKB_KEY_Right && inp->text[inp->cursor]){
-		inp->cursor++;
-		g_debug("Cursor right");
-		inp_render(inp, 0);
+	else if(ev->sym == XKB_KEY_Right){
+		int new_cursor = inp_navigate_next(inp->text, inp->cursor);
+		g_debug("Cursor right -> %d", new_cursor);
+		if(new_cursor < 0){
+			return 1;
+		}
+		inp->cursor = new_cursor;
+		inp->curx = -1; /* invalidate horizontal offset */
+		inp_update_cursor(inp);
+		return 0;
+	}
+	else if(multiline && ev->sym == XKB_KEY_Up){
+		int new_cursor = inp_navigate_up(inp);
+		g_debug("Cursor up -> %d", new_cursor);
+		if(new_cursor < 0){
+			return 1;
+		}
+		inp->cursor = new_cursor;
+		inp_update_cursor(inp);
+		return 0;
+	}
+	else if(multiline && ev->sym == XKB_KEY_Down){
+		int new_cursor = inp_navigate_down(inp);
+		g_debug("Cursor down -> %d", new_cursor);
+		if(new_cursor < 0){
+			return 1;
+		}
+		inp->cursor = new_cursor;
+		inp_update_cursor(inp);
 		return 0;
 	}
 	return 1;
 }
+
 static int inp_handle_keyup(void *param, void *data)
 {
 	return 1;
 }
 
-
 static int inp_handle_update(void *param, void *data)
 {
 	bInputWidget *inp = data;
+	bInputMethodEvent *ev = param;
 	assert(inp->wnd);
 
-	/* Insert commit string into text input */
-
 	g_debug("IME update");
-	if(inp->wnd->tis.commit_string){
-		size_t wchars;
-		g_debug("- commit: %s\n", inp->wnd->tis.commit_string);
-		wchars = mbstowcs(NULL, inp->wnd->tis.commit_string, 0);
-		if(wchars != 0 || wchars != (size_t)-1){
-			size_t i, textlen = wcslen(inp->text);
-			if(textlen + wchars >= inp->bufsize){
-				while(textlen + wchars >= inp->bufsize){
-					inp->bufsize = inp->bufsize*2;
-				}
-				inp->text = realloc(inp->text,
-					inp->bufsize * sizeof(wchar_t));
+	if(ev->commit_string){
+		int textlen = strlen(inp->text), i = textlen + 1;
+		int commitlen = strlen(ev->commit_string);
+		g_debug("- commit: %s\n", ev->commit_string);
+		if(textlen + commitlen >= inp->bufsize){
+			while(textlen + commitlen >= inp->bufsize){
+				inp->bufsize = inp->bufsize*2;
 			}
-			for(i = textlen + 1; i > inp->cursor;){
-				i--;
-				inp->text[i + wchars] = inp->text[i];
-			}
-			mbstowcs(inp->text+inp->cursor,
-				inp->wnd->tis.commit_string,
-				wchars);
-			inp->cursor += wchars;
+			inp->text = g_realloc(inp->text,
+					inp->bufsize * sizeof(char));
 		}
+		/* Insert commit string into text */
+		while(i > inp->cursor){
+			i--;
+			inp->text[i + commitlen] = inp->text[i];
+		}
+		memcpy(inp->text + inp->cursor,
+			ev->commit_string,
+			commitlen);
+		inp->cursor += commitlen;
+		inp->curx = -1; /* invalidate horizontal offset */
+		inp_report_state(inp);
+		inp_update(inp);
 	}
-	if(inp->wnd->tis.commit_string || inp->wnd->tis.preedit)
-	{
-		inp_render(inp, 1);
+	else if(ev->preedit){
+		inp->preedit = g_strdup(ev->preedit);
+		/* No need to issue a state report */
+		inp_update(inp);
 	}
 	return 1;
 }
@@ -193,17 +273,14 @@ static int inp_focus_handler(void *param, void *data)
 	if(inp->wnd) return 1;
 	bBindStyle(inp->box, inp->focused_style_name);
 	inp->wnd = ev->wnd;
+	inp->im = bGetInputMethod(inp->wnd);
+	inp_report_state(inp);
 	inp_ime_enable(inp);
-	bRegisterEventHandler(&inp->wnd->text_input_update,
-		inp_handle_update, inp);
-	bRegisterEventHandler(&inp->wnd->text_input_leave,
-		inp_handle_leave, inp);
-	bRegisterEventHandler(&inp->wnd->text_input_enter,
-		inp_handle_enter, inp);
-	bRegisterEventHandler(&inp->wnd->keydown,
-		inp_handle_keydown, inp);
-	bRegisterEventHandler(&inp->wnd->keyup,
-		inp_handle_keyup, inp);
+	bRegisterEventHandler(&inp->im->update, inp_handle_update, inp);
+	bRegisterEventHandler(&inp->im->leave, inp_handle_leave, inp);
+	bRegisterEventHandler(&inp->im->enter, inp_handle_enter, inp);
+	bRegisterEventHandler(&inp->wnd->keydown, inp_handle_keydown, inp);
+	bRegisterEventHandler(&inp->wnd->keyup, inp_handle_keyup, inp);
 	return 1;
 }
 
@@ -212,17 +289,13 @@ static int inp_unfocus_handler(void *param, void *data)
 	bInputWidget *inp = data;
 	if(!inp->wnd) return 1;
 	bBindStyle(inp->box, inp->style_name);
-	bUnregisterEventHandler(&inp->wnd->text_input_update,
-		inp_handle_update, inp);
-	bUnregisterEventHandler(&inp->wnd->text_input_leave,
-		inp_handle_leave, inp);
-	bUnregisterEventHandler(&inp->wnd->text_input_enter,
-		inp_handle_enter, inp);
-	bUnregisterEventHandler(&inp->wnd->keydown,
-		inp_handle_keydown, inp);
-	bUnregisterEventHandler(&inp->wnd->keyup,
-		inp_handle_keyup, inp);
+	bUnregisterEventHandler(&inp->im->update, inp_handle_update, inp);
+	bUnregisterEventHandler(&inp->im->leave, inp_handle_leave, inp);
+	bUnregisterEventHandler(&inp->im->enter, inp_handle_enter, inp);
+	bUnregisterEventHandler(&inp->wnd->keydown, inp_handle_keydown, inp);
+	bUnregisterEventHandler(&inp->wnd->keyup, inp_handle_keyup, inp);
 	inp_ime_disable(inp);
+	g_clear_pointer(&inp->im, bDestroyInputMethod);
 	inp->wnd = NULL;
 	return 1;
 }
@@ -238,7 +311,7 @@ static int inp_destroy_handler(void *param, void *data)
 
 bInputWidget *bCreateInputWidget(const char *style_name,
 		const char *focused_style_name,
-		bInputMode mode)
+		bInputMode mode, bInputFlags flags)
 {
 	bInputWidget *inp;
 	assert(mode != B_INPUT_MODE_PASSWORD || ("Not implemented" && 0));
@@ -248,27 +321,37 @@ bInputWidget *bCreateInputWidget(const char *style_name,
 
 	inp->style_name = style_name;
 	inp->focused_style_name = focused_style_name;
+	inp->flags = flags;
 	inp->mode = mode;
+	inp->curx = -1;
 	inp->bufsize = 512;
 	inp->box = bCreateBox(style_name);
 	inp->box->focusable = 1;
 
+#define INPUT_STYLE(str) (flags & B_INPUT_FLAG_MULTILINE_WRAP) ? \
+		("multiline_wrap_input:" str) : \
+		(flags & B_INPUT_FLAG_MULTILINE) ? \
+		("multiline_input:" str) : \
+		("input:" str)
+
 	bAddBox(inp->box,
-		inp->outerbox = bCreateBox("input:outer"));
+		inp->outerbox = bCreateBox(INPUT_STYLE("outer")));
 	bAddBox(inp->outerbox,
-		inp->innerbox = bCreateBox("input:inner"));
+		inp->innerbox = bCreateBox(INPUT_STYLE("inner")));
 	bAddBox(inp->innerbox,
-		inp->textbox = bCreateBox("input:text"));
+		inp->textbox = bCreateBox(INPUT_STYLE("text")));
 	bAddContent(inp->textbox,
 		inp->cont = bCreateText(""));
 
-	inp->cont->cursor_enabled = 1;
+#undef INPUT_STYLE
+
+	inp->cont->cursor_hscroll = (flags & B_INPUT_FLAG_MULTILINE_WRAP) ? 0 : 1;
 
 	bRegisterEventHandler(&inp->box->focusin, inp_focus_handler, inp);
 	bRegisterEventHandler(&inp->box->focusout, inp_unfocus_handler, inp);
 	bRegisterEventHandler(&inp->box->destroy, inp_destroy_handler, inp);
 
-	inp->text = malloc(inp->bufsize * sizeof(wchar_t));
+	inp->text = g_malloc(inp->bufsize * sizeof(char));
 	if(!inp->text){
 		bDestroyBoxRecursive(inp->box);
 		g_free(inp);
@@ -286,27 +369,28 @@ char *bGetInputText(bInputWidget *inp)
 
 int bSetInputText(bInputWidget *inp, const char *text)
 {
-	size_t maxcurs, newsize;
-	maxcurs = strlen(text);
-	newsize = mbstowcs(NULL, text, 0);
-	if(newsize == (size_t)-1){
+	int newsize = strlen(text);
+	if(!g_utf8_validate(text, -1, NULL)){
+		g_warning("Invalid UTF-8 string passed to text input");
 		return -1;
 	}
 	if(newsize >= inp->bufsize){
-		wchar_t *newtext;
+		char *newtext;
 		while(newsize >= inp->bufsize){
 			inp->bufsize *= 2;
 		}
-		newtext = realloc(inp->text, inp->bufsize * sizeof(wchar_t));
+		newtext = realloc(inp->text, inp->bufsize * sizeof(char));
 		if(!newtext){
 			return -1;
 		}
 		inp->text = newtext;
 	}
-	mbstowcs(inp->text, text, newsize+1);
-	if(inp->cursor > maxcurs){
-		inp->cursor = maxcurs;
+	strcpy(inp->text, text);
+	if(inp->cursor > newsize){
+		inp->cursor = newsize;
+		inp->curx = -1; /* invalidate horizontal offset */
 	}
-	inp_render(inp, 1);
+	inp_report_state(inp);
+	inp_update(inp);
 	return 0;
 }

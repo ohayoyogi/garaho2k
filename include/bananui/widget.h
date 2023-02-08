@@ -180,9 +180,9 @@ bFontStyle bGetFontStyle(bBox *box);
 double bGetFontWeight(bBox *box);
 
 typedef struct bsContent {
-	double imgscale, svgwidth, svgheight, offset;
+	double imgscale, svgwidth, svgheight, xoffset, yoffset;
 	size_t cursor;
-	unsigned int cursor_enabled : 1;
+	unsigned int cursor_hscroll : 1;
 	unsigned int cursor_visible : 1;
 	int svgrecolor;
 	PangoFontDescription *font;
@@ -219,6 +219,9 @@ bContent *bCreateText(const char *txt);
 bContent *bCreateImage(const char *filename);
 bContent *bCreateIcon(const char *name, int size);
 void bClearContent(bContent *cont);
+int bGetLineXAtOffset(bContent *cont, int cursor, int *line, int *x);
+int bGetOffsetAtLineX(bContent *cont, int line, int x);
+int bGetLastLine(bContent *cont);
 int bSetText(bContent *cont, const char *txt);
 int bSetImagePath(bContent *cont, const char *filename);
 int bSetIcon(bContent *cont, const char *name, int size);

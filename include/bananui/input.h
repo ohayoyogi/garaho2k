@@ -24,18 +24,19 @@
 /*== INPUT BOXES ==*/
 typedef struct bsInputWidget {
 	bBox *box;
-	wchar_t *text;
+	char *text, *preedit;
+	int bufsize;
 	bEventHandler *change;
 
 	bInputMode mode;
+	bInputFlags flags;
 	unsigned int focused : 1;
 	unsigned int active : 1;
-	size_t cursor;
-	struct bsWindow *wnd;
+	int cursor, curx;
+	bWindow *wnd;
+	bInputMethod *im;
 
 	const char *style_name, *focused_style_name;
-
-	size_t bufsize;
 
 	bBox *outerbox, *innerbox, *textbox;
 	bContent *cont;
@@ -43,7 +44,7 @@ typedef struct bsInputWidget {
 
 bInputWidget *bCreateInputWidget(const char *style_name,
 		const char *focused_style_name,
-		bInputMode mode);
+		bInputMode mode, bInputFlags flags);
 
 char *bGetInputText(bInputWidget *inp);
 int bSetInputText(bInputWidget *inp, const char *text);

@@ -31,8 +31,8 @@
 #include <xkbcommon/xkbcommon.h>
 #include <bananui/window.h>
 #include <wayland-client.h>
-#include "xdg-shell-client-protocol.h"
 #include "text-input-client-protocol.h"
+#include "xdg-shell-client-protocol.h"
 
 struct registry_interfaces {
 	struct zwp_text_input_manager_v3 *text_input;
@@ -50,7 +50,6 @@ typedef struct bsWaylandWindow {
 	cairo_surface_t *surf;
 	unsigned char *pixels;
 	int shmfd;
-	struct zwp_text_input_v3 *text_input;
 	struct xdg_toplevel *toplevel;
 	struct xdg_surface *xdgsurf;
 	struct wl_keyboard *keyboard;
@@ -239,84 +238,6 @@ static const struct xdg_toplevel_listener xdg_toplevel_listener = {
 	.close = xdg_toplevel_handle_close,
 };
 
-static void text_input_handle_enter(void *data, struct zwp_text_input_v3 *ti,
-	struct wl_surface *surface)
-{
-	bWindow *wnd = data;
-	bWaylandWindow *ww = wnd->private;
-	assert(ti == ww->text_input);
-	bTriggerEvent(wnd->text_input_enter, NULL);
-}
-
-static void text_input_handle_leave(void *data, struct zwp_text_input_v3 *ti,
-	struct wl_surface *surface)
-{
-	bWindow *wnd = data;
-	bWaylandWindow *ww = wnd->private;
-	assert(ti == ww->text_input);
-	bTriggerEvent(wnd->text_input_leave, NULL);
-}
-
-static void text_input_handle_preedit_string(void *data,
-	struct zwp_text_input_v3 *ti,
-	const char *text, int32_t cursor_begin, int32_t cursor_end)
-{
-	bWindow *wnd = data;
-	bWaylandWindow *ww = wnd->private;
-	assert(ti == ww->text_input);
-	if(wnd->tis.preedit) g_free(wnd->tis.preedit);
-	wnd->tis.preedit = g_strdup(text);
-}
-
-static void text_input_handle_commit_string(void *data,
-	struct zwp_text_input_v3 *ti,
-	const char *text)
-{
-	bWindow *wnd = data;
-	bWaylandWindow *ww = wnd->private;
-	assert(ti == ww->text_input);
-	if(wnd->tis.commit_string) g_free(wnd->tis.commit_string);
-	wnd->tis.commit_string = g_strdup(text);
-}
-
-static void text_input_handle_delete_surrounding_text(void *data,
-	struct zwp_text_input_v3 *ti,
-	uint32_t before, uint32_t after)
-{
-	bWindow *wnd = data;
-	bWaylandWindow *ww = wnd->private;
-	assert(ti == ww->text_input);
-	wnd->tis.delete_before = before;
-	wnd->tis.delete_after = after;
-}
-
-static void text_input_handle_done(void *data,
-	struct zwp_text_input_v3 *ti, uint32_t serial)
-{
-	bWindow *wnd = data;
-	bWaylandWindow *ww = wnd->private;
-	assert(ti == ww->text_input);
-	bTriggerEvent(wnd->text_input_update, NULL);
-	if(wnd->tis.commit_string){
-		g_free(wnd->tis.commit_string);
-		wnd->tis.commit_string = NULL;
-	}
-	if(wnd->tis.preedit){
-		g_free(wnd->tis.preedit);
-		wnd->tis.preedit = NULL;
-	}
-	wnd->tis.delete_before = wnd->tis.delete_after = 0;
-}
-
-static const struct zwp_text_input_v3_listener text_input_listener = {
-	.enter = text_input_handle_enter,
-	.leave = text_input_handle_leave,
-	.preedit_string = text_input_handle_preedit_string,
-	.commit_string = text_input_handle_commit_string,
-	.delete_surrounding_text = text_input_handle_delete_surrounding_text,
-	.done = text_input_handle_done,
-};
-
 static void registry_handle_global(void *data, struct wl_registry *reg,
 	uint32_t name, const char *interface, uint32_t version)
 {
@@ -391,7 +312,6 @@ static void wayland_wnd_destroy(bWindow *wnd)
 	bWaylandWindow *ww = wnd->private;
 	int stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32,
 				wnd->width);
-	if(ww->text_input) zwp_text_input_v3_destroy(ww->text_input);
 	if(ww->keyboard) wl_keyboard_destroy(ww->keyboard);
 	if(wnd->renderer) cairo_destroy(wnd->renderer);
 	if(ww->surf) cairo_surface_destroy(ww->surf);
@@ -517,19 +437,6 @@ static int wayland_wnd_init(bWindow *wnd, const char *title,
 	wl_surface_attach(ww->wlsurf, ww->buffer, 0, 0);
 	wl_surface_damage(ww->wlsurf, 0, 0, wnd->width, wnd->height);
 	wl_surface_commit(ww->wlsurf);
-
-	if(!ww->reg.text_input){
-		ww->text_input = NULL;
-	}
-	else {
-		ww->text_input = zwp_text_input_manager_v3_get_text_input(
-			ww->reg.text_input, ww->reg.seat);
-		if(!ww->text_input){
-			g_warning("Failed to create text input interface");
-		}
-		zwp_text_input_v3_add_listener(ww->text_input,
-			&text_input_listener, wnd);
-	}
 	return 0;
 }
 
@@ -545,35 +452,22 @@ static void wayland_wnd_request_frame(bWindow *wnd)
 	}
 }
 
-static void wayland_wnd_text_input_enable(bWindow *wnd, bInputMode mode)
+static bInputMethod *wayland_wnd_get_input_method(bWindow *wnd)
 {
+	struct zwp_text_input_v3 *text_input;
 	bWaylandWindow *ww = wnd->private;
-	zwp_text_input_v3_enable(ww->text_input);
-	zwp_text_input_v3_set_content_type(
-		ww->text_input,
-		ZWP_TEXT_INPUT_V3_CONTENT_HINT_NONE,
-		mode == B_INPUT_MODE_NUMBER ?
-		ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_NUMBER :
-		mode == B_INPUT_MODE_PHONE ?
-		ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_PHONE :
-		ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_ALPHA);
-
-	zwp_text_input_v3_commit(ww->text_input);
-}
-
-static void wayland_wnd_text_input_disable(bWindow *wnd)
-{
-	bWaylandWindow *ww = wnd->private;
-	zwp_text_input_v3_disable(ww->text_input);
-	zwp_text_input_v3_commit(ww->text_input);
+	if(!ww->reg.text_input) return NULL;
+	text_input = zwp_text_input_manager_v3_get_text_input(
+				ww->reg.text_input,
+				ww->reg.seat);
+	return bCreateWaylandInputMethod(text_input);
 }
 
 static const bWindowOps wayland_wnd_ops = {
 	.init = wayland_wnd_init,
 	.destroy = wayland_wnd_destroy,
 	.request_frame = wayland_wnd_request_frame,
-	.text_input_enable = wayland_wnd_text_input_enable,
-	.text_input_disable = wayland_wnd_text_input_disable,
+	.get_input_method = wayland_wnd_get_input_method
 };
 
 static void arm_key_repeat(bWindow *wnd, int milliseconds)
@@ -706,9 +600,6 @@ void bDestroyWindow(bWindow *wnd)
 	bClearEvent(&wnd->focusin);
 	bClearEvent(&wnd->focusout);
 	bClearEvent(&wnd->redraw);
-	bClearEvent(&wnd->text_input_update);
-	bClearEvent(&wnd->text_input_leave);
-	bClearEvent(&wnd->text_input_enter);
 	g_free(wnd);
 }
 
@@ -717,12 +608,7 @@ void bRequestFrame(bWindow *wnd)
 	wnd->ops->request_frame(wnd);
 }
 
-void bTextInputEnable(bWindow *wnd, bInputMode mode)
+bInputMethod *bGetInputMethod(bWindow *wnd)
 {
-	wnd->ops->text_input_enable(wnd, mode);
-}
-
-void bTextInputDisable(bWindow *wnd)
-{
-	wnd->ops->text_input_disable(wnd);
+	return wnd->ops->get_input_method(wnd);
 }

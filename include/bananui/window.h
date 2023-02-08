@@ -19,22 +19,11 @@
 #define _BANANUI_WINDOW_H_
 
 #include <cairo.h>
+#include <bananui/input_method.h>
 #include <bananui/display.h>
 #include <bananui/utils.h>
 #include <bananui/keys.h>
 #include <gio/gio.h>
-
-typedef enum beInputMode {
-	B_INPUT_MODE_ALPHA,
-	B_INPUT_MODE_NUMBER,
-	B_INPUT_MODE_PHONE,
-	B_INPUT_MODE_PASSWORD
-} bInputMode;
-
-typedef struct bsTextInputState {
-	char *preedit, *commit_string;
-	uint32_t delete_before, delete_after;
-} bTextInputState;
 
 typedef struct bsWindow {
 	const struct bsWindowOps *ops;
@@ -42,11 +31,9 @@ typedef struct bsWindow {
 	void *private;
 
 	bEventHandler *keydown, *keyup, *fullscreenchange,
-		*focusin, *focusout, *redraw,
-		*text_input_update, *text_input_leave, *text_input_enter;
+		*focusin, *focusout, *redraw;
 
 	struct xkb_state *xkbstate;
-	bTextInputState tis;
 	cairo_t *renderer;
 
 	int width, height, key_repeat_rate, key_repeat_delay;
@@ -63,8 +50,7 @@ typedef struct bsWindowOps {
 			int fullscreen, int width, int height);
 	void (*destroy)(bWindow *wnd);
 	void (*request_frame)(bWindow *wnd);
-	void (*text_input_enable)(bWindow *wnd, bInputMode mode);
-	void (*text_input_disable)(bWindow *wnd);
+	bInputMethod* (*get_input_method)(bWindow *wnd);
 } bWindowOps;
 
 typedef struct bsKeyEvent {
@@ -85,7 +71,6 @@ void bWindowKey(bWindow *wnd, xkb_keycode_t kc, enum xkb_key_direction dir);
 void bStopKeyRepeat(bWindow *wnd);
 void bRequestFrame(bWindow *wnd);
 void bDestroyWindow(bWindow *wnd);
-void bTextInputEnable(bWindow *wnd, bInputMode mode);
-void bTextInputDisable(bWindow *wnd);
+bInputMethod *bGetInputMethod(bWindow *wnd);
 
 #endif

@@ -510,9 +510,10 @@ bContent *bCreateEmpty(void)
 	widget->imgscale = 1;
 	widget->svgwidth = 0;
 	widget->svgheight = 0;
-	widget->offset = 0;
+	widget->xoffset = 0;
+	widget->yoffset = 0;
 	widget->cursor = 0;
-	widget->cursor_enabled = 0;
+	widget->cursor_hscroll = 0;
 	widget->cursor_visible = 0;
 	widget->font = NULL;
 	widget->data = NULL;
@@ -609,7 +610,7 @@ static void showText(cairo_t *cr, bContent *widget, bBox *box,
 			(top - box->computed.top) -
 			box->computed.style.pad_b;
 	}
-	if(!widget->cursor_enabled){
+	if(!widget->cursor_hscroll){
 		pango_layout_set_width(widget->lt, width*PANGO_SCALE);
 	}
 	if(box->computed.style.clip){
@@ -620,43 +621,48 @@ static void showText(cairo_t *cr, bContent *widget, bBox *box,
 		box->computed.style.content_color[1],
 		box->computed.style.content_color[2],
 		box->computed.style.content_color[3]);
-	if(widget->cursor_enabled && widget->cursor <= strlen(widget->text)){
+	if(widget->cursor_visible && widget->cursor <= strlen(widget->text)){
 		PangoRectangle strong, weak;
-		double strong_x, strong_y, weak_x, weak_y;
+		double strong_x, strong_y, strong_h, weak_x, weak_y;
 		pango_layout_get_cursor_pos(widget->lt, widget->cursor,
 			&strong, &weak);
 		strong_x = strong.x / PANGO_SCALE;
 		strong_y = strong.y / PANGO_SCALE;
+		strong_h = strong.height / PANGO_SCALE;
 		weak_x = weak.x / PANGO_SCALE;
 		weak_y = weak.y / PANGO_SCALE;
-		if(strong_x > (width - widget->offset)){
-			widget->offset = width - strong_x;
+		if(widget->cursor_hscroll){
+			if(strong_x > (width - widget->xoffset)){
+				widget->xoffset = width - strong_x;
+			}
+			if(strong_x < (-widget->xoffset)){
+				widget->xoffset = -strong_x;
+			}
 		}
-		if(strong_x < (-widget->offset)){
-			widget->offset = -strong_x;
+		if((strong_y + strong_h) > (height - widget->yoffset)){
+			widget->yoffset = height - (strong_y + strong_h);
+		}
+		if(strong_y < (-widget->yoffset)){
+			widget->yoffset = -strong_y;
 		}
 #if BANANUI_VERBOSE
-		g_debug("Render cursor at %f,%f %f",
-			strong_x, strong_y, widget->offset);
+		g_debug("Render cursor at %f%+f,%f%+f",
+			strong_x, widget->xoffset, strong_y, widget->yoffset);
 #endif
-		if(widget->cursor_visible){
-			cairo_rectangle(cr,
-				left + widget->offset + strong_x,
-				top + strong_y,
-				1,
-				strong.height / PANGO_SCALE);
-			cairo_rectangle(cr,
-				left + widget->offset + weak_x,
-				top + weak_y,
-				1,
-				weak.height / PANGO_SCALE);
-			cairo_fill(cr);
-		}
+		cairo_rectangle(cr,
+			left + widget->xoffset + strong_x,
+			top + widget->yoffset + strong_y,
+			1,
+			strong_h);
+		cairo_rectangle(cr,
+			left + widget->xoffset + weak_x,
+			top + widget->yoffset + weak_y,
+			1,
+			weak.height / PANGO_SCALE);
+		cairo_fill(cr);
 	}
-	cairo_move_to(cr, left + widget->offset, top);
+	cairo_move_to(cr, left + widget->xoffset, top + widget->yoffset);
 	pango_cairo_show_layout(cr, widget->lt);
-	g_object_unref(widget->lt);
-	widget->lt = NULL;
 }
 
 static void recolorSVG(bBox *box, char **css)
@@ -800,7 +806,7 @@ static void computeTextLayouts(bContent *text, cairo_t *cr)
 				PANGO_ALIGN_RIGHT);
 			break;
 	}
-	if(text->self->owner->computed.width >= 0 && !text->cursor_enabled)
+	if(text->self->owner->computed.width >= 0 && !text->cursor_hscroll)
 	{
 		pango_layout_set_width(text->lt, PANGO_SCALE *
 			(text->self->owner->computed.width -
@@ -1504,6 +1510,10 @@ static void freeCont(bContent *cont)
 {
 	switch(cont->type){
 		case B_CONTENT_TYPE_TEXT:
+			if(cont->lt){
+				g_object_unref(cont->lt);
+				cont->lt = NULL;
+			}
 			if(cont->font){
 				pango_font_description_free(cont->font);
 				cont->font = NULL;
@@ -1524,6 +1534,36 @@ static void freeCont(bContent *cont)
 		case B_CONTENT_TYPE_EMPTY:
 			break;
 	}
+}
+
+int bGetLineXAtOffset(bContent *cont, int cursor, int *line, int *x)
+{
+	if(cont->type != B_CONTENT_TYPE_TEXT || !cont->lt) return -1;
+	pango_layout_index_to_line_x(cont->lt, cursor, 0, line, x);
+	return 0;
+}
+
+int bGetOffsetAtLineX(bContent *cont, int line, int x)
+{
+	int offset, trailing;
+	if(cont->type != B_CONTENT_TYPE_TEXT || !cont->lt) return -1;
+
+	pango_layout_line_x_to_index(
+			pango_layout_get_line(cont->lt, line),
+			x, &offset, &trailing);
+
+	while(trailing > 0){
+		offset = g_utf8_find_next_char(cont->text + offset, NULL) - cont->text;
+		trailing--;
+	}
+
+	return offset;
+}
+
+int bGetLastLine(bContent *cont)
+{
+	if(cont->type != B_CONTENT_TYPE_TEXT || !cont->lt) return -1;
+	return pango_layout_get_line_count(cont->lt) - 1;
 }
 
 int bSetText(bContent *cont, const char *txt)
