@@ -28,7 +28,7 @@ struct bsh_top_panel {
 	bWindow *wnd;
 	bCard *card;
 	GnomeWallClock *wall_clock;
-	bContent *clock;
+	bContent *clock, *im_icon, *im_status;
 };
 
 static int top_panel_render(void *param, void *data)
@@ -60,6 +60,19 @@ void unset_top_panel_color(struct bsh_top_panel *p)
 	p->card->style.override_content_color = 0;
 }
 
+void set_top_panel_input_method_status(struct bsh_top_panel *p, const char *status)
+{
+	if(status){
+		bSetIcon(p->im_icon, "document-edit-symbolic", 16);
+		bSetText(p->im_status, status);
+	}
+	else {
+		bClearContent(p->im_icon);
+		bClearContent(p->im_status);
+	}
+	bRequestFrame(p->wnd);
+}
+
 static void handle_clock_update(GnomeWallClock *clock,
 		GParamSpec *pspec, struct bsh_top_panel *p)
 {
@@ -70,7 +83,7 @@ static void handle_clock_update(GnomeWallClock *clock,
 struct bsh_top_panel *create_top_panel(struct bsh_shell *shell,
 		struct wl_output *output, int height)
 {
-	bBox *clockbox;
+	bBox *imiconbox, *imstatusbox, *clockbox;
 	struct bsh_top_panel *p = calloc(1, sizeof(struct bsh_top_panel));
 	p->shell = shell;
 	p->wnd = bCreateLayerWindow("bananui-shell top panel",
@@ -91,6 +104,12 @@ struct bsh_top_panel *create_top_panel(struct bsh_shell *shell,
 			G_CALLBACK(handle_clock_update), p);
 
 	p->card = bCreateCard("shell:top_panel");
+	bAddBox(p->card->box,
+		imiconbox = bCreateBox("shell:top_panel:icon"));
+	bAddContent(imiconbox, p->im_icon = bCreateEmpty());
+	bAddBox(p->card->box,
+		imstatusbox = bCreateBox("shell:top_panel:icon"));
+	bAddContent(imstatusbox, p->im_status = bCreateEmpty());
 	bAddBox(p->card->box, bCreateBox("fill"));
 	bAddBox(p->card->box,
 		clockbox = bCreateBox("shell:top_panel:clock"));

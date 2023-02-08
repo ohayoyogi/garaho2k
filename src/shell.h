@@ -29,10 +29,11 @@ struct bsh_shell {
 		struct wl_seat *seat;
 		struct phosh_private *phosh_private;
 		struct zwlr_foreign_toplevel_manager_v1 *foreign_toplevel_manager;
+		struct zwp_input_method_manager_v2 *input_method_manager;
 	} wl_interfaces;
 
 	struct bsh_homescreen *homescreen;
-	struct bsh_keybinding_manager *keybinding_manager;
+	struct bsh_input_method *input_method;
 	struct bsh_registry *registry;
 	struct bsh_startup_tracker *startup_tracker;
 	struct bsh_top_panel *top_panel;

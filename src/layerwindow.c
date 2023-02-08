@@ -41,7 +41,6 @@ typedef struct bsLayerWindow {
 	cairo_surface_t *surf;
 	unsigned char *pixels;
 	int shmfd;
-	struct zwp_text_input_v3 *text_input;
 	struct zwlr_layer_surface_v1 *layersurf;
 	struct wl_keyboard *keyboard;
 	struct xkb_keymap *keymap;
@@ -203,84 +202,6 @@ static const struct zwlr_layer_surface_v1_listener layer_surface_listener = {
 	.closed = layer_surface_handle_closed,
 };
 
-static void text_input_handle_enter(void *data, struct zwp_text_input_v3 *ti,
-	struct wl_surface *surface)
-{
-	bWindow *wnd = data;
-	bLayerWindow *ww = wnd->private;
-	g_assert(ti == ww->text_input);
-	bTriggerEvent(wnd->text_input_enter, NULL);
-}
-
-static void text_input_handle_leave(void *data, struct zwp_text_input_v3 *ti,
-	struct wl_surface *surface)
-{
-	bWindow *wnd = data;
-	bLayerWindow *ww = wnd->private;
-	g_assert(ti == ww->text_input);
-	bTriggerEvent(wnd->text_input_leave, NULL);
-}
-
-static void text_input_handle_preedit_string(void *data,
-	struct zwp_text_input_v3 *ti,
-	const char *text, int32_t cursor_begin, int32_t cursor_end)
-{
-	bWindow *wnd = data;
-	bLayerWindow *ww = wnd->private;
-	g_assert(ti == ww->text_input);
-	if(wnd->tis.preedit) free(wnd->tis.preedit);
-	wnd->tis.preedit = strdup(text);
-}
-
-static void text_input_handle_commit_string(void *data,
-	struct zwp_text_input_v3 *ti,
-	const char *text)
-{
-	bWindow *wnd = data;
-	bLayerWindow *ww = wnd->private;
-	g_assert(ti == ww->text_input);
-	if(wnd->tis.commit_string) free(wnd->tis.commit_string);
-	wnd->tis.commit_string = strdup(text);
-}
-
-static void text_input_handle_delete_surrounding_text(void *data,
-	struct zwp_text_input_v3 *ti,
-	uint32_t before, uint32_t after)
-{
-	bWindow *wnd = data;
-	bLayerWindow *ww = wnd->private;
-	g_assert(ti == ww->text_input);
-	wnd->tis.delete_before = before;
-	wnd->tis.delete_after = after;
-}
-
-static void text_input_handle_done(void *data,
-	struct zwp_text_input_v3 *ti, uint32_t serial)
-{
-	bWindow *wnd = data;
-	bLayerWindow *ww = wnd->private;
-	g_assert(ti == ww->text_input);
-	bTriggerEvent(wnd->text_input_update, NULL);
-	if(wnd->tis.commit_string){
-		free(wnd->tis.commit_string);
-		wnd->tis.commit_string = NULL;
-	}
-	if(wnd->tis.preedit){
-		free(wnd->tis.preedit);
-		wnd->tis.preedit = NULL;
-	}
-	wnd->tis.delete_before = wnd->tis.delete_after = 0;
-}
-
-static const struct zwp_text_input_v3_listener text_input_listener = {
-	.enter = text_input_handle_enter,
-	.leave = text_input_handle_leave,
-	.preedit_string = text_input_handle_preedit_string,
-	.commit_string = text_input_handle_commit_string,
-	.delete_surrounding_text = text_input_handle_delete_surrounding_text,
-	.done = text_input_handle_done,
-};
-
 static void registry_handle_global(void *data, struct wl_registry *reg,
 	uint32_t name, const char *interface, uint32_t version)
 {
@@ -353,7 +274,6 @@ static void layer_wnd_destroy(bWindow *wnd)
 	bLayerWindow *ww = wnd->private;
 	int stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32,
 				wnd->width);
-	if(ww->text_input) zwp_text_input_v3_destroy(ww->text_input);
 	if(ww->keyboard) wl_keyboard_destroy(ww->keyboard);
 	if(wnd->renderer) cairo_destroy(wnd->renderer);
 	if(ww->surf) cairo_surface_destroy(ww->surf);
@@ -393,35 +313,22 @@ static void layer_wnd_request_frame(bWindow *wnd)
 	}
 }
 
-static void layer_wnd_text_input_enable(bWindow *wnd, bInputMode mode)
+static bInputMethod *layer_wnd_get_input_method(bWindow *wnd)
 {
+	struct zwp_text_input_v3 *text_input;
 	bLayerWindow *ww = wnd->private;
-	zwp_text_input_v3_enable(ww->text_input);
-	zwp_text_input_v3_set_content_type(
-		ww->text_input,
-		ZWP_TEXT_INPUT_V3_CONTENT_HINT_NONE,
-		mode == B_INPUT_MODE_NUMBER ?
-		ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_NUMBER :
-		mode == B_INPUT_MODE_PHONE ?
-		ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_PHONE :
-		ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_ALPHA);
-
-	zwp_text_input_v3_commit(ww->text_input);
-}
-
-static void layer_wnd_text_input_disable(bWindow *wnd)
-{
-	bLayerWindow *ww = wnd->private;
-	zwp_text_input_v3_disable(ww->text_input);
-	zwp_text_input_v3_commit(ww->text_input);
+	if(!ww->reg.text_input) return NULL;
+	text_input = zwp_text_input_manager_v3_get_text_input(
+				ww->reg.text_input,
+				ww->reg.seat);
+	return bCreateWaylandInputMethod(text_input);
 }
 
 static const bWindowOps layer_wnd_ops = {
 	.init = layer_wnd_init,
 	.destroy = layer_wnd_destroy,
 	.request_frame = layer_wnd_request_frame,
-	.text_input_enable = layer_wnd_text_input_enable,
-	.text_input_disable = layer_wnd_text_input_disable,
+	.get_input_method = layer_wnd_get_input_method
 };
 
 bWindow *bCreateLayerWindow(const char *namespace,
@@ -540,19 +447,6 @@ bWindow *bCreateLayerWindow(const char *namespace,
 	wl_surface_attach(ww->wlsurf, ww->buffer, 0, 0);
 	wl_surface_damage(ww->wlsurf, 0, 0, wnd->width, wnd->height);
 	wl_surface_commit(ww->wlsurf);
-
-	if(!ww->reg.text_input){
-		ww->text_input = NULL;
-	}
-	else {
-		ww->text_input = zwp_text_input_manager_v3_get_text_input(
-			ww->reg.text_input, ww->reg.seat);
-		if(!ww->text_input){
-			g_warning("Failed to create text input interface");
-		}
-		zwp_text_input_v3_add_listener(ww->text_input,
-			&text_input_listener, wnd);
-	}
 	return wnd;
 destroy:
 	bDestroyWindow(wnd);

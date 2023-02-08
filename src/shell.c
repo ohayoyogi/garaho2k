@@ -27,7 +27,7 @@
 #include "homescreen.h"
 #include "launch_context.h"
 #include "window_manager.h"
-#include "keybinding_manager.h"
+#include "input_method.h"
 #include "registry.h"
 
 static const char *app_class[] = {
@@ -83,9 +83,9 @@ static void app_activate(GApplication *app, struct bsh_shell *shell)
 	shell->window_manager = create_window_manager(shell);
 	if(!shell->window_manager)
 		g_error("Failed to initialize window manager");
-	shell->keybinding_manager = create_keybinding_manager(shell);
-	if(!shell->keybinding_manager)
-		g_error("Failed to initialize keybinding manager");
+	shell->input_method = create_input_method(shell);
+	if(!shell->input_method)
+		g_error("Failed to initialize input method");
 
 	homescreen_show(shell->homescreen);
 }

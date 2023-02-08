@@ -15,12 +15,12 @@
  * You should have received a copy of the GNU General Public License
  * along with bananui.  If not, see <https://www.gnu.org/licenses/>.
  */
-#ifndef _KEYBINDING_MANAGER_H_
-#define _KEYBINDING_MANAGER_H_
+#ifndef _INPUT_METHOD_H_
+#define _INPUT_METHOD_H_
 
 struct bsh_shell;
-struct bsh_keybinding_manager;
+struct bsh_input_method;
 
-struct bsh_keybinding_manager *create_keybinding_manager(struct bsh_shell *shell);
+struct bsh_input_method *create_input_method(struct bsh_shell *shell);
 
 #endif

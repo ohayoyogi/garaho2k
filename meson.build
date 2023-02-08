@@ -36,8 +36,7 @@ wl_protocol_dir = wl_protocols.get_pkgconfig_variable('pkgdatadir')
 protocols = [
   ['foreign-toplevel-management',
     ['protocols/wlr-foreign-toplevel-management-unstable-v1.xml']],
-  ['input-method', [wl_protocol_dir,
-    'unstable/input-method/input-method-unstable-v1.xml']],
+  ['input-method', ['protocols/input-method-unstable-v2.xml']],
   ['layer-shell', ['protocols/wlr-layer-shell-unstable-v1.xml']],
   ['phosh-private', ['protocols/phosh-private.xml']],
   ['screencopy', ['protocols/wlr-screencopy-unstable-v1.xml']],

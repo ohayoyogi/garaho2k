@@ -21,6 +21,7 @@
 #include "screencopy-client-protocol.h"
 #include "phosh-private-client-protocol.h"
 #include "foreign-toplevel-management-client-protocol.h"
+#include "input-method-client-protocol.h"
 #include "shell.h"
 #include "registry.h"
 
@@ -57,6 +58,14 @@ static void registry_handle_global(void *data,
 				wl_reg, name,
 				&zwlr_foreign_toplevel_manager_v1_interface,
 				2);
+	}
+	else if(0 == strcmp(interface, zwp_input_method_manager_v2_interface.name))
+	{
+		reg->shell->wl_interfaces.input_method_manager =
+			wl_registry_bind(
+				wl_reg, name,
+				&zwp_input_method_manager_v2_interface,
+				1);
 	}
 }
 

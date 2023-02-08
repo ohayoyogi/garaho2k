@@ -2,7 +2,7 @@ shell_sources = [
   'homescreen.c',
   'launch_context.c',
   'layerwindow.c',
-  'keybinding_manager.c',
+  'input_method.c',
   'registry.c',
   'shell.c',
   'top_panel.c',

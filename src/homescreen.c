@@ -246,7 +246,6 @@ found:
 static void handle_launch(struct bsh_homescreen *hs)
 {
 	struct app_list_app *app = hs->selected;
-	homescreen_hide(hs);
 	if(!window_manager_open_app(hs->shell->window_manager, app->app_info)){
 		GError *error = NULL;
 		g_desktop_app_info_launch_uris_as_manager(
@@ -261,6 +260,7 @@ static void handle_launch(struct bsh_homescreen *hs)
 					error->message);
 		}
 	}
+	homescreen_hide(hs);
 }
 
 static int homescreen_handle_key(void *param, void *data)
@@ -348,11 +348,12 @@ static int homescreen_handle_key(void *param, void *data)
 
 void homescreen_hide(struct bsh_homescreen *hs)
 {
+	bWindow *wnd = hs->wnd;
 	hs->active = false;
-	if(!hs->wnd) return;
+	if(!wnd) return;
 	g_debug("Closing homescreen");
-	bDestroyWindow(hs->wnd);
 	hs->wnd = NULL;
+	bDestroyWindow(wnd); /* does not return if inside event handler */
 }
 
 static int homescreen_open(struct bsh_homescreen *hs)
