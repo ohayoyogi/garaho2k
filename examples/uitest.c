@@ -80,10 +80,12 @@ static int handle_keydown(void *param, void *data)
 	struct application_state *as = data;
 	bKeyEvent *ev = param;
 	if(ev->sym >= 0x20 && ev->sym < 0x7f){
-		fprintf(stderr, "Key down: %c\n", (char)ev->sym);
+		fprintf(stderr, "Key down: %c (code %d)\n",
+				(char)ev->sym, ev->keycode);
 	}
 	else {
-		fprintf(stderr, "Key down: 0x%x\n", ev->sym);
+		fprintf(stderr, "Key down: 0x%x (code %d)\n",
+				ev->sym, ev->keycode);
 	}
 	switch(ev->sym){
 		case XKB_KEY_Left:

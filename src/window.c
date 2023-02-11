@@ -493,6 +493,7 @@ static void dispatch_key(bWindow *wnd, enum xkb_key_direction dir,
 {
 	bKeyEvent ev = {
 		.wnd = wnd,
+		.keycode = wnd->keycode,
 		.is_repeat = is_repeat,
 	};
 	const xkb_keysym_t *keysyms;
@@ -500,6 +501,7 @@ static void dispatch_key(bWindow *wnd, enum xkb_key_direction dir,
 	numsyms = xkb_state_key_get_syms(wnd->xkbstate, wnd->keycode,
 			&keysyms);
 	for(i = 0; i < numsyms; i++){
+		ev.seqnum = i;
 		ev.sym = keysyms[i];
 		if(dir == XKB_KEY_UP){
 			ret = bTriggerEventSafe(wnd->keyup,

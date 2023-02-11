@@ -55,8 +55,9 @@ typedef struct bsWindowOps {
 
 typedef struct bsKeyEvent {
 	bWindow *wnd;
+	xkb_keycode_t keycode;
 	xkb_keysym_t sym;
-	int is_repeat;
+	int is_repeat, seqnum;
 } bKeyEvent;
 
 bWindow *bCreateWindow2(const char *title, const char *app_id,
