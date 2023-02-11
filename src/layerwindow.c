@@ -88,14 +88,20 @@ static void keyboard_handle_enter(void *data, struct wl_keyboard *kb,
 		struct wl_array *keys)
 {
 	bWindow *wnd = data;
+	bLayerWindow *ww = wnd->private;
+	if(ww->wlsurf != surface) return;
 	g_debug("Keyboard entered %p", wnd);
+	wnd->focused = 1;
 	bTriggerEvent(wnd->focusin, wnd);
 }
 static void keyboard_handle_leave(void *data, struct wl_keyboard *kb,
 		uint32_t serial, struct wl_surface *surface)
 {
 	bWindow *wnd = data;
+	bLayerWindow *ww = wnd->private;
+	if(ww->wlsurf != surface) return;
 	g_debug("Keyboard left %p", wnd);
+	wnd->focused = 0;
 	bStopKeyRepeat(wnd);
 	bTriggerEvent(wnd->focusout, wnd);
 }
@@ -103,6 +109,7 @@ static void keyboard_handle_key(void *data, struct wl_keyboard *kb,
 		uint32_t serial, uint32_t time, uint32_t key, uint32_t state)
 {
 	bWindow *wnd = data;
+	if(!wnd->focused) return;
 	g_debug("Key %s on %p", state == WL_KEYBOARD_KEY_STATE_PRESSED
 			? "down" : "up", wnd);
 	bWindowKey(wnd, key + 8, state == WL_KEYBOARD_KEY_STATE_PRESSED
