@@ -20,6 +20,7 @@
 
 #include <bananui/utils.h>
 
+struct wl_display;
 struct zwp_text_input_v3;
 
 typedef enum beInputFlags {
@@ -63,7 +64,8 @@ typedef struct bsInputMethodEvent {
 	unsigned int delete_before, delete_after;
 } bInputMethodEvent;
 
-bInputMethod *bCreateWaylandInputMethod(struct zwp_text_input_v3 *text_input);
+bInputMethod *bCreateWaylandInputMethod(struct wl_display *disp,
+		struct zwp_text_input_v3 *text_input);
 void bReportInputMethodState(bInputMethod *im, bInputMode mode, bInputFlags flags,
 		const char *text, int cursor, int anchor);
 void bEnableInputMethod(bInputMethod *im);

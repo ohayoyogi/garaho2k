@@ -15,13 +15,14 @@
  * You should have received a copy of the GNU Lesser General Public License
  * along with bananui.  If not, see <https://www.gnu.org/licenses/>.
  */
-#define G_LOG_DOMAIN "bananui-input-method"
+#define G_LOG_DOMAIN "bananui-im"
 
 #include <glib.h>
 #include <bananui/input_method.h>
 #include "text-input-client-protocol.h"
 
 typedef struct bsWaylandInputMethod {
+	struct wl_display *disp;
 	struct zwp_text_input_v3 *text_input;
 
 	/* set by compositor */
@@ -162,33 +163,11 @@ static void wayland_im_report_saved(bInputMethod *im)
 
 	zwp_text_input_v3_set_content_type(wim->text_input, hint, purpose);
 	if(wim->text){
-		/*
-		 * Send up to 4000 bytes with the selection in the middle
-		 *
-		 * .......*********|*******************^*********.......
-		 *        |        `---selection-------'        |
-		 *        `-----sent bytes----------------------'
-		 */
-		char *copy;
-		int cursor = wim->cursor, anchor = wim->anchor;
-		int sel_begin = cursor < anchor ? cursor : anchor;
-		int sel_end = cursor > anchor ? cursor : anchor;
-		int sel_length = sel_end - sel_begin;
-		int begin = sel_begin + (sel_length / 2) - 2000;
-		if(sel_length >= 4000){
-			g_warning("selection too long, only sending cursor");
-			begin = cursor - 2000;
-			anchor = cursor;
-		}
-		if(begin < 0) begin = 0;
-		copy = g_strndup(wim->text + begin, 3999);
-		g_debug("sending surrounding text: sel=%d..%d begin=%d len=%zu",
-				cursor, anchor, begin, strlen(copy));
-		zwp_text_input_v3_set_surrounding_text(wim->text_input, copy,
-				cursor - begin, anchor - begin);
-		g_free(copy);
+		zwp_text_input_v3_set_surrounding_text(wim->text_input,
+				wim->text, wim->cursor, wim->anchor);
 	}
 	zwp_text_input_v3_commit(wim->text_input);
+	wl_display_flush(wim->disp);
 }
 
 static void wayland_im_report(bInputMethod *im, bInputMode mode,
@@ -199,12 +178,67 @@ static void wayland_im_report(bInputMethod *im, bInputMode mode,
 	g_free(wim->text);
 	wim->mode = mode;
 	wim->flags = flags;
-	wim->text = g_strdup(text);
-	wim->cursor = cursor;
-	wim->anchor = anchor;
+	if(text && !g_utf8_validate(text, 0, NULL)){
+		wim->text = NULL;
+		g_warning("Not reporting text because it is invalid UTF-8");
+	}
+	else if(text){
+		/*
+		 * Send up to 4000 bytes with the selection in the middle
+		 *
+		 * .......*********|*******************^*********.......
+		 *        |        `---selection-------'        |
+		 *        `-----sent bytes----------------------'
+		 */
+		int sel_begin, sel_end;
+		const char *begin, *mid;
+		char *end;
+		if(wim->cursor < wim->anchor){
+			sel_begin = cursor;
+			sel_end = anchor;
+		}
+		else {
+			sel_end = cursor;
+			sel_begin = anchor;
+		}
+		if((sel_end - sel_begin) >= 4000){
+			sel_end = sel_begin = anchor = cursor;
+			g_warning("Not reporting selection because it is too long");
+		}
+		/* Find where the selection should start */
+		mid = text + sel_begin + (sel_end - sel_begin) / 2;
+		begin = text;
+		while((begin + 2000) < mid){
+			begin = g_utf8_next_char(begin);
+		}
+		/* Copy the selection */
+		wim->text = g_strdup(begin);
+		wim->cursor = cursor - (begin - text);
+		wim->anchor = anchor - (begin - text);
+		/* Find where the selection should end */
+		end = wim->text;
+		while(1){
+			char *next = g_utf8_next_char(end);
+			if(!*next){
+				break;
+			}
+			else if((next - wim->text) >= 4000){
+				*end = '\0';
+				break;
+			}
+			else {
+				end = next;
+			}
+		}
+		g_debug("Reporting text: %s (cursor=%d, anchor=%d)", wim->text,
+				wim->cursor, wim->anchor);
+	}
+	else {
+		wim->text = NULL;
+	}
 
 	/* The state can only be committed when the input is enabled. */
-	if(!im->enabled) return;
+	if(im->enabled) wayland_im_report_saved(im);
 }
 
 static void wayland_im_enable(bInputMethod *im)
@@ -238,12 +272,14 @@ static const bInputMethodOps wayland_im_ops = {
 	.destroy = wayland_im_destroy
 };
 
-bInputMethod *bCreateWaylandInputMethod(struct zwp_text_input_v3 *text_input)
+bInputMethod *bCreateWaylandInputMethod(struct wl_display *disp,
+		struct zwp_text_input_v3 *text_input)
 {
 	bInputMethod *im = g_malloc0(sizeof(bInputMethod));
 	bWaylandInputMethod *wim = g_malloc0(sizeof(bWaylandInputMethod));
 	im->ops = &wayland_im_ops;
 	im->private = wim;
+	wim->disp = disp;
 	wim->text_input = text_input;
 	zwp_text_input_v3_add_listener(text_input, &text_input_listener, im);
 	return im;

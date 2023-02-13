@@ -460,7 +460,7 @@ static bInputMethod *wayland_wnd_get_input_method(bWindow *wnd)
 	text_input = zwp_text_input_manager_v3_get_text_input(
 				ww->reg.text_input,
 				ww->reg.seat);
-	return bCreateWaylandInputMethod(text_input);
+	return bCreateWaylandInputMethod(ww->disp, text_input);
 }
 
 static const bWindowOps wayland_wnd_ops = {

@@ -98,7 +98,7 @@ static void inp_ime_disable(bInputWidget *inp)
 	bDisableInputMethod(inp->im);
 	g_clear_pointer(&inp->preedit, g_free);
 	inp->active = inp->cont->cursor_visible = 0;
-	bRequestFrame(inp->wnd);
+	inp_update(inp);
 }
 
 static int inp_handle_leave(void *param, void *data)
@@ -256,13 +256,12 @@ static int inp_handle_update(void *param, void *data)
 		inp->cursor += commitlen;
 		inp->curx = -1; /* invalidate horizontal offset */
 		inp_report_state(inp);
-		inp_update(inp);
 	}
-	else if(ev->preedit){
+	if(ev->preedit){
+		g_debug("- preedit: %s\n", ev->preedit);
 		inp->preedit = g_strdup(ev->preedit);
-		/* No need to issue a state report */
-		inp_update(inp);
 	}
+	inp_update(inp);
 	return 1;
 }
 
