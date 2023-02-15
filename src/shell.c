@@ -50,6 +50,10 @@ static void app_activate(GApplication *app, struct bsh_shell *shell)
 	shell->activated = 1;
 	g_application_hold(app); /* Shell should run forever */
 
+	shell->disp = bGetWaylandDisplay(bGetDefaultDisplay());
+	if(!shell->disp)
+		g_error("Failed to get wayland display");
+
 	shell->wl_interfaces.outputs = g_hash_table_new_full(
 			g_direct_hash, g_direct_equal, NULL,
 			(GDestroyNotify)wl_output_destroy);

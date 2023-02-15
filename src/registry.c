@@ -22,12 +22,12 @@
 #include "phosh-private-client-protocol.h"
 #include "foreign-toplevel-management-client-protocol.h"
 #include "input-method-client-protocol.h"
+#include "virtual-keyboard-client-protocol.h"
 #include "shell.h"
 #include "registry.h"
 
 struct bsh_registry {
 	struct bsh_shell *shell;
-	struct wl_display *disp;
 	struct wl_registry *wl_reg;
 };
 
@@ -67,6 +67,14 @@ static void registry_handle_global(void *data,
 				&zwp_input_method_manager_v2_interface,
 				1);
 	}
+	else if(0 == strcmp(interface, zwp_virtual_keyboard_manager_v1_interface.name))
+	{
+		reg->shell->wl_interfaces.virtual_keyboard_manager =
+			wl_registry_bind(
+				wl_reg, name,
+				&zwp_virtual_keyboard_manager_v1_interface,
+				1);
+	}
 }
 
 static void registry_handle_global_remove(void *data,
@@ -86,14 +94,8 @@ struct bsh_registry *create_registry(struct bsh_shell *shell)
 {
 	struct bsh_registry *reg = calloc(1, sizeof(struct bsh_registry));
 	reg->shell = shell;
-	reg->disp = bGetWaylandDisplay(bGetDefaultDisplay());
-	if(!reg->disp){
-		g_critical("Failed to get wayland display");
-		free(reg);
-		return NULL;
-	}
-	reg->wl_reg = wl_display_get_registry(reg->disp);
+	reg->wl_reg = wl_display_get_registry(shell->disp);
 	wl_registry_add_listener(reg->wl_reg, &registry_listener, reg);
-	wl_display_roundtrip(reg->disp);
+	wl_display_roundtrip(shell->disp);
 	return reg;
 }

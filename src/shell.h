@@ -19,10 +19,12 @@
 #define _SHELL_H_
 
 #include <gio/gio.h>
+#include <bananui/utils.h>
 
 struct bsh_shell {
 	int activated;
 	GApplication *app;
+	struct wl_display *disp;
 
 	struct {
 		GHashTable *outputs;
@@ -30,6 +32,7 @@ struct bsh_shell {
 		struct phosh_private *phosh_private;
 		struct zwlr_foreign_toplevel_manager_v1 *foreign_toplevel_manager;
 		struct zwp_input_method_manager_v2 *input_method_manager;
+		struct zwp_virtual_keyboard_manager_v1 *virtual_keyboard_manager;
 	} wl_interfaces;
 
 	struct bsh_homescreen *homescreen;
@@ -37,6 +40,7 @@ struct bsh_shell {
 	struct bsh_registry *registry;
 	struct bsh_startup_tracker *startup_tracker;
 	struct bsh_top_panel *top_panel;
+	struct bsh_virtual_keyboard *virtual_keyboard;
 	struct bsh_window_manager *window_manager;
 	GAppLaunchContext *launch_context;
 };

@@ -42,6 +42,7 @@ protocols = [
   ['screencopy', ['protocols/wlr-screencopy-unstable-v1.xml']],
   ['text-input', [wl_protocol_dir,
     'unstable/text-input/text-input-unstable-v3.xml']],
+  ['virtual-keyboard', ['protocols/virtual-keyboard-unstable-v1.xml']],
   ['xdg-shell', [wl_protocol_dir,
     'stable/xdg-shell/xdg-shell.xml']],
 ]
