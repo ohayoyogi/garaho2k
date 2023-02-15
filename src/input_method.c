@@ -24,6 +24,7 @@
 #include "virtual-keyboard-client-protocol.h"
 #include "shell.h"
 #include "top_panel.h"
+#include "homescreen.h"
 #include "input_method.h"
 
 struct bsh_input_method {
@@ -36,6 +37,8 @@ struct bsh_input_method {
 	uint32_t current_state, next_state;
 	GHashTable *keys;
 };
+
+#define RELEASE_KEY (1 << 31)
 
 #define IM_FLAG(c) ((c >= 'a' && c <= 'z') ? 1 << (c - 'a') : 1 << (c - '0'))
 #define IM_FLAG_AUTOCAPITALIZE IM_FLAG('a')
@@ -69,6 +72,7 @@ static void im_load_keymap(struct bsh_input_method *im)
 {
 	if(im->keys) g_hash_table_unref(im->keys);
 	im->keys = g_hash_table_new(g_direct_hash, g_direct_equal);
+
 	im_add_keymap_key(im, KEY_1, "tn_1\nt:.,!?1/_-*|&<>:;[]'\"@$=(){}~+-#%\\`");
 	im_add_keymap_key(im, KEY_2, "tn_2\ntu:ABC2\nt:abc2");
 	im_add_keymap_key(im, KEY_3, "tn_3\ntu:DEF3\nt:def3");
@@ -79,10 +83,21 @@ static void im_load_keymap(struct bsh_input_method *im)
 	im_add_keymap_key(im, KEY_8, "tn_8\ntu:TUV8\nt:tuv8");
 	im_add_keymap_key(im, KEY_9, "tn_9\ntu:WXYZ9\nt:wxyz9");
 	im_add_keymap_key(im, KEY_0, "tn_0\nt: 0");
+
 	/* Cycle: autocapitalize -> uppercase -> numeric -> lowercase */
 	im_add_keymap_key(im, KEY_NUMERIC_POUND, "ta-a+u;\ntu-u+n;\ntn-n;\nt+a;");
-	/* Non-phone environments */
-	im_add_keymap_key(im, KEY_RIGHTALT, "ta-a+u;\ntu-u+n;\ntn-n;\nt+a;");
+
+	/* Shortcuts */
+	im_add_keymap_key(im, KEY_NUMERIC_STAR, "+z");
+	im_add_keymap_key(im, KEY_NUMERIC_STAR | RELEASE_KEY, "-z");
+	im_add_keymap_key(im, KEY_DOWN, "z/h.");
+	im_add_keymap_key(im, KEY_MENU, "/o.");
+
+	/* Extra shortcuts for non-phone environments */
+	im_add_keymap_key(im, KEY_LEFTALT, "+z");
+	im_add_keymap_key(im, KEY_LEFTALT | RELEASE_KEY, "-z");
+	im_add_keymap_key(im, KEY_SPACE, "zta-a+u;\nztu-u+n;\nztn-n;\nzt+a;");
+	im_add_keymap_key(im, KEY_COMPOSE, "/o.");
 }
 
 static void im_commit(struct bsh_input_method *im)
@@ -156,9 +171,9 @@ static int im_handle_key(struct bsh_input_method *im,
 		uint32_t keycode, bool down)
 {
 	uint32_t required_flags = 0;
-	const char *action =
-		g_hash_table_lookup(im->keys, GINT_TO_POINTER(keycode));
-	if(!action || !down) return 0;
+	const char *action = g_hash_table_lookup(im->keys,
+			GINT_TO_POINTER(keycode | (down ? 0 : RELEASE_KEY)));
+	if(!action) return 0;
 
 	/* TODO: move generic rules to configuration */
 	if(im->next_state & IM_FLAG_AUTOCAPITALIZE)
@@ -273,6 +288,15 @@ static int im_handle_key(struct bsh_input_method *im,
 				im->next_state ^= 1 << (*action - 'a');
 			else
 				g_warning("Invalid flag in ^%c", *action);
+		}
+		else if(*action == '/'){
+			action++;
+			if(*action == 'o')
+				homescreen_show_overview(im->shell->homescreen);
+			else if(*action == 'h')
+				homescreen_show(im->shell->homescreen);
+			else
+				g_warning("Invalid operator /%c", *action);
 		}
 		else {
 			g_warning("Invalid flag or operator %c", *action);
