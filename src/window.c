@@ -292,7 +292,8 @@ static void handle_surface_frame(void *data, struct wl_callback *cb,
 	cairo_restore(wnd->renderer);
 
 	/* Request re-render */
-	bTriggerEvent(wnd->redraw, wnd);
+	if(bTriggerEventSafe(wnd->redraw, &wnd->destroy_guard, wnd) < 0)
+		return;
 
 	/* Commit wayland surface */
 	wl_surface_attach(ww->wlsurf, ww->buffer, 0, 0);
@@ -312,6 +313,7 @@ static void wayland_wnd_destroy(bWindow *wnd)
 	bWaylandWindow *ww = wnd->private;
 	int stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32,
 				wnd->width);
+	if(ww->frame_callback) wl_callback_destroy(ww->frame_callback);
 	if(ww->keyboard) wl_keyboard_destroy(ww->keyboard);
 	if(wnd->renderer) cairo_destroy(wnd->renderer);
 	if(ww->surf) cairo_surface_destroy(ww->surf);
