@@ -339,8 +339,10 @@ static void keyboard_handle_key(void *data,
 	bool ret = im_handle_key(im, key, down);
 	if(old_flags != im->next_state){
 		g_debug("key updated state");
-		set_top_panel_input_method_status(im->shell->top_panel,
-				get_mode_string(im));
+		if(im->next_state & IM_FLAG_EDITING){
+			set_top_panel_input_method_status(im->shell->top_panel,
+					get_mode_string(im));
+		}
 	}
 	if(ret) return;
 
