@@ -469,7 +469,7 @@ static void regenerate_applist(GAppInfoMonitor *monitor,
 		if(!g_app_info_should_show(G_APP_INFO(app->data)))
 			continue;
 		if(!page){
-			page = calloc(1, sizeof(struct app_list_page));
+			page = g_malloc0(sizeof(struct app_list_page));
 			page->card = bCreateCard("shell:applist:page");
 			bAddBox(page->card->box,
 				rows = bCreateBox("shell:applist:page:sub"));
@@ -528,7 +528,7 @@ struct bsh_homescreen *create_homescreen(struct bsh_shell *shell,
 		struct wl_output *output)
 {
 	bBox *clockbox, *titlebox;
-	struct bsh_homescreen *hs = calloc(1, sizeof(struct bsh_homescreen));
+	struct bsh_homescreen *hs = g_malloc0(sizeof(struct bsh_homescreen));
 
 	hs->shell = shell;
 	hs->output = output;

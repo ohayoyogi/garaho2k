@@ -92,7 +92,7 @@ static const struct wl_registry_listener registry_listener = {
 
 struct bsh_registry *create_registry(struct bsh_shell *shell)
 {
-	struct bsh_registry *reg = calloc(1, sizeof(struct bsh_registry));
+	struct bsh_registry *reg = g_malloc0(sizeof(struct bsh_registry));
 	reg->shell = shell;
 	reg->wl_reg = wl_display_get_registry(shell->disp);
 	wl_registry_add_listener(reg->wl_reg, &registry_listener, reg);

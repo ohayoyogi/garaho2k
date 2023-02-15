@@ -453,7 +453,7 @@ static const struct zwp_input_method_v2_listener input_method_listener = {
 
 struct bsh_input_method *create_input_method(struct bsh_shell *shell)
 {
-	struct bsh_input_method *im = calloc(1, sizeof(struct bsh_input_method));
+	struct bsh_input_method *im = g_malloc0(sizeof(struct bsh_input_method));
 	im->shell = shell;
 	im->input_method = zwp_input_method_manager_v2_get_input_method(
 			im->shell->wl_interfaces.input_method_manager,

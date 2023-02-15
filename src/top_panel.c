@@ -84,7 +84,7 @@ struct bsh_top_panel *create_top_panel(struct bsh_shell *shell,
 		struct wl_output *output, int height)
 {
 	bBox *imiconbox, *imstatusbox, *clockbox;
-	struct bsh_top_panel *p = calloc(1, sizeof(struct bsh_top_panel));
+	struct bsh_top_panel *p = g_malloc0(sizeof(struct bsh_top_panel));
 	p->shell = shell;
 	p->wnd = bCreateLayerWindow("bananui-shell top panel",
 			output, 0, height, ZWLR_LAYER_SHELL_V1_LAYER_TOP,
@@ -94,7 +94,7 @@ struct bsh_top_panel *create_top_panel(struct bsh_shell *shell,
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT,
 			height, 0);
 	if(!p->wnd){
-		free(p);
+		g_free(p);
 		return NULL;
 	}
 

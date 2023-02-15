@@ -297,7 +297,7 @@ static void layer_wnd_destroy(bWindow *wnd)
 	if(ww->reg.layer_shell)
 		zwlr_layer_shell_v1_destroy(ww->reg.layer_shell);
 	if(ww->disp) wl_display_flush(ww->disp);
-	free(ww);
+	g_free(ww);
 	wnd->private = NULL;
 }
 
@@ -350,7 +350,7 @@ bWindow *bCreateLayerWindow(const char *namespace,
 	struct wl_registry *reg;
 	bWindow *wnd = bCreateWindow2(namespace, NULL, 0, w, h, NULL,
 			&layer_wnd_ops);
-	bLayerWindow *ww = calloc(1, sizeof(bLayerWindow));
+	bLayerWindow *ww = g_malloc0(sizeof(bLayerWindow));
 	if(!ww){
 		g_critical("Failed to allocate memory for window");
 		goto destroy;

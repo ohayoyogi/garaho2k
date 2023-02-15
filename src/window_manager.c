@@ -49,8 +49,8 @@ static void handle_toplevel_app_id(void *data,
 		const char *app_id)
 {
 	struct wm_toplevel *toplevel = data;
-	free(toplevel->app_id);
-	toplevel->app_id = strdup(app_id);
+	g_free(toplevel->app_id);
+	toplevel->app_id = g_strdup(app_id);
 }
 
 static void handle_toplevel_output_enter(void *data,
@@ -118,8 +118,8 @@ static void handle_toplevel_closed(void *data,
 			homescreen_show(wm->shell->homescreen);
 		}
 	}
-	free(toplevel->app_id);
-	free(toplevel);
+	g_free(toplevel->app_id);
+	g_free(toplevel);
 }
 
 struct zwlr_foreign_toplevel_handle_v1_listener toplevel_listener = {
@@ -137,7 +137,7 @@ static void handle_toplevel(void *data,
 		struct zwlr_foreign_toplevel_handle_v1 *handle)
 {
 	struct bsh_window_manager *wm = data;
-	struct wm_toplevel *toplevel = calloc(1, sizeof(struct wm_toplevel));
+	struct wm_toplevel *toplevel = g_malloc0(sizeof(struct wm_toplevel));
 	g_debug("Got toplevel");
 	toplevel->wm = wm;
 	toplevel->handle = handle;
@@ -177,7 +177,7 @@ int window_manager_open_app(struct bsh_window_manager *wm,
 
 struct bsh_window_manager *create_window_manager(struct bsh_shell *shell)
 {
-	struct bsh_window_manager *wm = calloc(1, sizeof(struct bsh_window_manager));
+	struct bsh_window_manager *wm = g_malloc0(sizeof(struct bsh_window_manager));
 	wm->shell = shell;
 	zwlr_foreign_toplevel_manager_v1_add_listener(
 			wm->shell->wl_interfaces.foreign_toplevel_manager,
