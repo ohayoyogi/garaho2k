@@ -26,7 +26,6 @@
 #include <unistd.h>
 #include <errno.h>
 #include <sys/mman.h>
-#include <sys/timerfd.h>
 #include <glib.h>
 #include <xkbcommon/xkbcommon.h>
 #include <bananui/window.h>
@@ -472,25 +471,7 @@ static const bWindowOps wayland_wnd_ops = {
 	.get_input_method = wayland_wnd_get_input_method
 };
 
-static void arm_key_repeat(bWindow *wnd, int milliseconds)
-{
-	struct itimerspec it = {
-		.it_interval = {
-			.tv_sec = 0,
-			.tv_nsec = 0,
-		},
-		.it_value = {
-			.tv_sec = milliseconds / 1000,
-			.tv_nsec = milliseconds % 1000 * 1000000,
-		},
-	};
-	if(timerfd_settime(wnd->timerfd, 0, &it, NULL) < 0){
-		g_critical("key repeat timer: timerfd_settime: %s",
-				strerror(errno));
-	}
-}
-
-static void dispatch_key(bWindow *wnd, enum xkb_key_direction dir,
+static int dispatch_key(bWindow *wnd, enum xkb_key_direction dir,
 		int is_repeat)
 {
 	bKeyEvent ev = {
@@ -514,62 +495,71 @@ static void dispatch_key(bWindow *wnd, enum xkb_key_direction dir,
 					&wnd->destroy_guard, &ev);
 		}
 		/* if window is destroyed */
-		if(ret < 0) return;
+		if(ret < 0) return 0;
 	}
 	if(dir == XKB_KEY_UP || !xkb_keymap_key_repeats(
 				xkb_state_get_keymap(wnd->xkbstate),
 				wnd->keycode))
 	{
-		arm_key_repeat(wnd, 0);
+		return 0;
 	}
-	else {
-		arm_key_repeat(wnd, is_repeat
-				? wnd->key_repeat_rate
-				: wnd->key_repeat_delay);
-	}
+	return 1;
 }
 
 void bStopKeyRepeat(bWindow *wnd)
 {
-	arm_key_repeat(wnd, 0);
+	if(wnd->timeout_id){
+		g_source_remove(wnd->timeout_id);
+		wnd->timeout_id = 0;
+	}
+}
+
+static gboolean key_repeat_repeat(gpointer data)
+{
+	bWindow *wnd = data;
+	g_debug("Key repeat triggered on %p", wnd);
+	if(dispatch_key(wnd, XKB_KEY_DOWN, 1)){
+		return G_SOURCE_CONTINUE;
+	}
+	else {
+		wnd->timeout_id = 0;
+		return G_SOURCE_REMOVE;
+	}
+}
+
+static void key_repeat_first(gpointer data)
+{
+	bWindow *wnd = data;
+	g_debug("First key repeat triggered on %p", wnd);
+	if(dispatch_key(wnd, XKB_KEY_DOWN, 1)){
+		wnd->timeout_id = g_timeout_add(wnd->key_repeat_rate,
+				key_repeat_repeat,
+				wnd);
+	}
+	else {
+		wnd->timeout_id = 0;
+	}
 }
 
 void bWindowKey(bWindow *wnd, xkb_keycode_t kc, enum xkb_key_direction dir)
 {
 	wnd->keycode = kc;
-	dispatch_key(wnd, dir, 0);
-}
-
-static gboolean window_io(GIOChannel *source, GIOCondition condition,
-		gpointer wnd)
-{
-	if(condition & G_IO_HUP || condition & G_IO_ERR){
-		g_debug("Key repeat timer hangup/error on %p", wnd);
-		return FALSE;
+	if(dispatch_key(wnd, dir, 0)){
+		wnd->timeout_id = g_timeout_add_once(wnd->key_repeat_delay,
+				key_repeat_first,
+				wnd);
 	}
-	g_debug("Key repeat timer triggered on %p", wnd);
-	dispatch_key(wnd, XKB_KEY_DOWN, 1);
-	return TRUE;
+	else {
+		bStopKeyRepeat(wnd);
+	}
 }
 
 bWindow *bCreateWindow2(const char *title, const char *app_id,
 		int fullscreen, int width, int height, bDisplay *disp,
 		const bWindowOps *ops)
 {
-	GIOChannel *iochannel;
 	bWindow *wnd = g_malloc0(sizeof(bWindow));
 	wnd->disp = disp ?: bGetDefaultDisplay();
-	wnd->timerfd = timerfd_create(CLOCK_MONOTONIC, 0);
-	if(wnd->timerfd < 0){
-		g_critical("key repeat timer: timerfd_create: %s",
-				strerror(errno));
-		return NULL;
-	}
-
-	iochannel = g_io_channel_unix_new(wnd->timerfd);
-	wnd->watch = g_io_add_watch(iochannel,
-			G_IO_IN | G_IO_HUP | G_IO_ERR, window_io, wnd);
-	g_io_channel_unref(iochannel);
 
 	wnd->ops = ops ?: &wayland_wnd_ops;
 	if(wnd->ops->init(wnd, title, app_id, fullscreen, width, height) < 0){
@@ -601,8 +591,7 @@ void bDestroyWindow(bWindow *wnd)
 	bEventHandler *destroy = wnd->destroy_guard;
 	g_debug("Destroy window %p", wnd);
 	if(wnd->private) wnd->ops->destroy(wnd);
-	g_source_remove(wnd->watch);
-	close(wnd->timerfd);
+	g_source_remove(wnd->timeout_id);
 	bClearEvent(&wnd->keydown);
 	bClearEvent(&wnd->keyup);
 	bClearEvent(&wnd->fullscreenchange);

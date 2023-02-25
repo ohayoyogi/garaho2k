@@ -38,11 +38,10 @@ typedef struct bsWindow {
 
 	int width, height, key_repeat_rate, key_repeat_delay;
 	xkb_keycode_t keycode;
-	int timerfd;
 	unsigned int closing : 1;
 	unsigned int focused : 1;
 
-	unsigned int watch;
+	unsigned int timeout_id;
 } bWindow;
 
 typedef struct bsWindowOps {
