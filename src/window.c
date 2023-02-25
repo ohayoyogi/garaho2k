@@ -527,7 +527,7 @@ static gboolean key_repeat_repeat(gpointer data)
 	}
 }
 
-static void key_repeat_first(gpointer data)
+static gboolean key_repeat_first(gpointer data)
 {
 	bWindow *wnd = data;
 	g_debug("First key repeat triggered on %p", wnd);
@@ -539,6 +539,7 @@ static void key_repeat_first(gpointer data)
 	else {
 		wnd->timeout_id = 0;
 	}
+	return G_SOURCE_REMOVE;
 }
 
 void bWindowKey(bWindow *wnd, xkb_keycode_t kc, enum xkb_key_direction dir)
@@ -546,7 +547,7 @@ void bWindowKey(bWindow *wnd, xkb_keycode_t kc, enum xkb_key_direction dir)
 	wnd->keycode = kc;
 	bStopKeyRepeat(wnd);
 	if(dispatch_key(wnd, dir, 0)){
-		wnd->timeout_id = g_timeout_add_once(wnd->key_repeat_delay,
+		wnd->timeout_id = g_timeout_add(wnd->key_repeat_delay,
 				key_repeat_first,
 				wnd);
 	}
