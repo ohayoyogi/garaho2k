@@ -154,6 +154,29 @@ static int inp_navigate_down(bInputWidget *inp)
 	return bGetOffsetAtLineX(inp->cont, line+1, inp->curx);
 }
 
+static void inp_insert_text(bInputWidget *inp, const char *new_text)
+{
+	int textlen = strlen(inp->text), i = textlen + 1;
+	int insertlen = strlen(new_text);
+	g_debug("- insert: %s\n", new_text);
+	if(textlen + insertlen >= inp->bufsize){
+		while(textlen + insertlen >= inp->bufsize){
+			inp->bufsize = inp->bufsize*2;
+		}
+		inp->text = g_realloc(inp->text,
+				inp->bufsize * sizeof(char));
+	}
+	/* Insert insert string into text */
+	while(i > inp->cursor){
+		i--;
+		inp->text[i + insertlen] = inp->text[i];
+	}
+	memcpy(inp->text + inp->cursor, new_text, insertlen);
+	inp->cursor += insertlen;
+	inp->curx = -1; /* invalidate horizontal offset */
+	inp_report_state(inp);
+}
+
 static int inp_handle_keydown(void *param, void *data)
 {
 	bInputWidget *inp = data;
@@ -219,6 +242,11 @@ static int inp_handle_keydown(void *param, void *data)
 		inp_update_cursor(inp);
 		return 0;
 	}
+	else if(multiline && ev->sym == XKB_KEY_Return){
+		inp_insert_text(inp, "\n");
+		inp_update(inp);
+		return 0;
+	}
 	return 1;
 }
 
@@ -235,27 +263,7 @@ static int inp_handle_update(void *param, void *data)
 
 	g_debug("IME update");
 	if(ev->commit_string){
-		int textlen = strlen(inp->text), i = textlen + 1;
-		int commitlen = strlen(ev->commit_string);
-		g_debug("- commit: %s\n", ev->commit_string);
-		if(textlen + commitlen >= inp->bufsize){
-			while(textlen + commitlen >= inp->bufsize){
-				inp->bufsize = inp->bufsize*2;
-			}
-			inp->text = g_realloc(inp->text,
-					inp->bufsize * sizeof(char));
-		}
-		/* Insert commit string into text */
-		while(i > inp->cursor){
-			i--;
-			inp->text[i + commitlen] = inp->text[i];
-		}
-		memcpy(inp->text + inp->cursor,
-			ev->commit_string,
-			commitlen);
-		inp->cursor += commitlen;
-		inp->curx = -1; /* invalidate horizontal offset */
-		inp_report_state(inp);
+		inp_insert_text(inp, ev->commit_string);
 	}
 	if(ev->preedit){
 		g_debug("- preedit: %s\n", ev->preedit);
