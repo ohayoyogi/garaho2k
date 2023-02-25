@@ -35,9 +35,6 @@ brightness_changed_cb (GDBusProxy *proxy,
   int value;
   gboolean ret;
 
-  if (data->setting_brightness)
-    return;
-
   ret = g_variant_lookup (changed_props,
                           "Brightness",
                           "i", &value);
