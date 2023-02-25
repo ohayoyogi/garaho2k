@@ -15,20 +15,22 @@
  * You should have received a copy of the GNU General Public License
  * along with bananui.  If not, see <https://www.gnu.org/licenses/>.
  */
-#define G_LOG_DOMAIN "shell"
+#define G_LOG_DOMAIN "bsh-shell"
 
 #include <stdio.h>
 #include <gio/gio.h>
 #include <bananui/bananui.h>
-#include "screencopy-client-protocol.h"
-#include "phosh-private-client-protocol.h"
+#ifdef SYSTEMD
+#include <systemd/sd-daemon.h>
+#endif
+#include "bsh_wayland.h"
 #include "shell.h"
 #include "top_panel.h"
 #include "homescreen.h"
+#include "settings.h"
 #include "launch_context.h"
 #include "window_manager.h"
 #include "input_method.h"
-#include "registry.h"
 
 static const char *app_class[] = {
 	"shell",
@@ -40,6 +42,94 @@ static gint app_command_line(GApplication *self, GVariantDict *options,
 		struct bsh_shell *shell)
 {
 	return -1;
+}
+
+static void
+notify_ready (struct bsh_shell *shell)
+{
+  BshWayland *wl = bsh_wayland_get_default ();
+  struct phosh_private *pp = bsh_wayland_get_phosh_private (wl);
+
+#ifdef SYSTEMD
+  sd_notify (0, "READY=1");
+#endif
+
+  /* notify compositor that we're ready */
+ if (pp)
+   phosh_private_set_shell_state (pp, PHOSH_PRIVATE_SHELL_STATE_UP);
+}
+
+static void
+initialize_ui (struct bsh_shell *shell)
+{
+  if (shell->top_panel)
+    destroy_top_panel (shell->top_panel);
+  if (shell->homescreen)
+    destroy_homescreen (shell->homescreen);
+  if (shell->settings)
+    destroy_settings (shell->settings);
+
+  shell->top_panel = create_top_panel (shell, shell->primary_monitor->wl_output, 30);
+  if (!shell->top_panel)
+    g_error ("Failed to initialize top panel");
+  shell->homescreen = create_homescreen (shell, shell->primary_monitor->wl_output);
+  if (!shell->homescreen)
+    g_error ("Failed to initialize homescreen");
+  shell->settings = create_settings (shell, shell->primary_monitor->wl_output);
+  if (!shell->settings)
+    g_error ("Failed to initialize settings");
+}
+
+static void
+find_new_primary_monitor (struct bsh_shell *shell)
+{
+  int i, num = bsh_monitor_manager_get_num_monitors (shell->monitor_manager);
+
+  if (num == 0)
+    g_error ("No monitors available!");
+  else
+    g_debug ("Found %d monitors", num);
+
+  for (i = 0; i < num; i++) {
+    BshMonitor *tmp = bsh_monitor_manager_get_monitor (shell->monitor_manager, i);
+    if (tmp != shell->primary_monitor && bsh_monitor_is_builtin (tmp)) {
+      g_debug ("Setting primary monitor (%s)", tmp->name);
+      shell->primary_monitor = tmp;
+      return;
+    }
+  }
+
+  shell->primary_monitor = bsh_monitor_manager_get_monitor (shell->monitor_manager, 0);
+  g_debug ("Falling back to non-builtin primary monitor (%s)",
+           shell->primary_monitor->name);
+}
+
+static void
+on_monitor_added (struct bsh_shell *shell, BshMonitor *monitor)
+{
+  g_debug ("Monitor added (%s)", monitor->name);
+}
+
+static void
+on_monitor_removed (struct bsh_shell *shell, BshMonitor *monitor)
+{
+  if (shell->primary_monitor == monitor) {
+    g_debug ("Primary monitor removed (%s)", monitor->name);
+    find_new_primary_monitor (shell);
+    initialize_ui (shell);
+  } else {
+    g_debug ("Monitor removed (%s)", monitor->name);
+  }
+}
+
+void
+bsh_shell_set_primary_monitor (struct bsh_shell *shell, BshMonitor *monitor)
+{
+  if (shell->primary_monitor != monitor) {
+    g_debug ("Setting primary monitor (%s)", monitor->name);
+    shell->primary_monitor = monitor;
+    initialize_ui (shell);
+  }
 }
 
 static void app_activate(GApplication *app, struct bsh_shell *shell)
@@ -54,33 +144,23 @@ static void app_activate(GApplication *app, struct bsh_shell *shell)
 	if(!shell->disp)
 		g_error("Failed to get wayland display");
 
-	shell->wl_interfaces.outputs = g_hash_table_new_full(
-			g_direct_hash, g_direct_equal, NULL,
-			(GDestroyNotify)wl_output_destroy);
+	shell->monitor_manager = bsh_monitor_manager_new(shell);
+	if(!shell->monitor_manager)
+		g_error("Failed to initialize monitor manager");
 
-	shell->registry = create_registry(shell);
-	if(!shell->registry) g_error("Failed to initialize registry");
+	g_signal_connect_swapped (shell->monitor_manager,
+			"monitor-added",
+			G_CALLBACK (on_monitor_added),
+			shell);
+	g_signal_connect_swapped (shell->monitor_manager,
+			"monitor-removed",
+			G_CALLBACK (on_monitor_removed),
+			shell);
+	bsh_wayland_roundtrip (bsh_wayland_get_default ());
+	find_new_primary_monitor(shell);
 
-	/* registry sets shell->wl_interfaces */
+	initialize_ui(shell);
 
-	if(g_hash_table_size(shell->wl_interfaces.outputs) == 0)
-		g_warning("No outputs found");
-
-	if(!shell->wl_interfaces.phosh_private)
-		g_warning("No phosh_private interface found");
-	else {
-	       	/* notify compositor that we're ready */
-		phosh_private_set_shell_state(
-				shell->wl_interfaces.phosh_private,
-				PHOSH_PRIVATE_SHELL_STATE_UP);
-	}
-
-	shell->top_panel = create_top_panel(shell, NULL, 30);
-	if(!shell->top_panel)
-		g_error("Failed to initialize top panel");
-	shell->homescreen = create_homescreen(shell, NULL);
-	if(!shell->homescreen)
-		g_error("Failed to initialize homescreen");
 	shell->launch_context = bsh_launch_context_new(shell);
 	if(!shell->launch_context)
 		g_error("Failed to initialize launch context");
@@ -92,6 +172,7 @@ static void app_activate(GApplication *app, struct bsh_shell *shell)
 		g_error("Failed to initialize input method");
 
 	homescreen_show(shell->homescreen);
+	notify_ready(shell);
 }
 
 int main(int argc, char **argv)

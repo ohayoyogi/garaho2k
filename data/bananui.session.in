@@ -1,0 +1,3 @@
+[GNOME Session]
+Name=Bananui
+RequiredComponents=@required_components@

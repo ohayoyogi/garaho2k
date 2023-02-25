@@ -1,13 +1,36 @@
-shell_sources = [
+subdir('dbus')
+subdir('monitor')
+subdir('settings')
+
+enum_headers = files(
+  'bsh_wayland.h',
+  'monitor/monitor.h',
+)
+
+enums = gnome.mkenums('enums',
+  h_template: 'enums.h.in',
+  c_template: 'enums.c.in',
+  sources: enum_headers,
+)
+
+shell_sources = files(
+  'bsh_wayland.c',
   'homescreen.c',
+  'input_method.c',
   'launch_context.c',
   'layerwindow.c',
-  'input_method.c',
-  'registry.c',
+  'monitor_manager.c',
+  'settings.c',
   'shell.c',
   'top_panel.c',
+  'util.c',
   'window_manager.c',
-  protocol_sources,
+) + [
+  enums,
+  generated_dbus_sources,
+  monitor_sources,
+  wl_proto_sources,
+  settings_sources
 ]
 
 shell_deps = [
@@ -16,10 +39,20 @@ shell_deps = [
   gio,
   gnome_desktop,
   gobject,
+  libm,
   librt,
-  libsystemd,
   wl_client,
   xkbcommon,
 ]
 
-executable('bananui-shell', shell_sources, dependencies: shell_deps, install: true)
+if get_option('systemd')
+  shell_deps += libsystemd
+endif
+
+executable(
+  'bananui-shell',
+  shell_sources,
+  dependencies: shell_deps,
+  install: true,
+  install_dir: libexecdir,
+)

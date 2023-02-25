@@ -33,7 +33,7 @@
     <enum name="error">
       <entry name="bad_surface" value="0" summary="layer surface is not committed"/>
       <entry name="bad_anchors" value="1" summary="layer surface is not anchored to 3 edges"/>
-      <entry name="bad_margin" value="2" summary="layer surface has no margin to use"/>
+      <entry name="no_margin" value="2" summary="layer surface has no margin to use"/>
     </enum>
 
     <request name="get_draggable_layer_surface">

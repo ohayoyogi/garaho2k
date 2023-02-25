@@ -15,7 +15,7 @@
  * You should have received a copy of the GNU General Public License
  * along with bananui.  If not, see <https://www.gnu.org/licenses/>.
  */
-#define G_LOG_DOMAIN "homescreen"
+#define G_LOG_DOMAIN "bsh-homescreen"
 
 #include <stdbool.h>
 #include <gio/gdesktopappinfo.h>
@@ -23,9 +23,10 @@
 #include <libgnome-desktop/gnome-wall-clock.h>
 #include <bananui/bananui.h>
 #include "shell.h"
-#include "homescreen.h"
+#include "settings.h"
 #include "layerwindow.h"
 #include "window_manager.h"
+#include "homescreen.h"
 
 #define NUM_APP_COLUMNS 3
 #define NUM_APP_ROWS_PER_PAGE 3
@@ -268,7 +269,10 @@ static int homescreen_handle_key(void *param, void *data)
 	struct bsh_homescreen *hs = data;
 	bKeyEvent *ev = param;
 	if(hs->state == HOMESCREEN_HOME){
-		if(ev->sym == XKB_KEY_Down ||
+		if(ev->sym == XKB_KEY_Up){
+			settings_show(hs->shell->settings);
+		}
+		else if(ev->sym == XKB_KEY_Down ||
 				ev->sym == XKB_KEY_Return)
 		{
 			bTranslateCard(hs->home_card,
@@ -290,18 +294,27 @@ static int homescreen_handle_key(void *param, void *data)
 		}
 	}
 	else if(hs->state == HOMESCREEN_OVERVIEW){
-		if(ev->sym == XKB_KEY_Down){
+		if(ev->sym == XKB_KEY_Up){
+			/*
+			 * When overview is triggered from homescreen,
+			 * we want to go back to homescreen state.
+			 * Otherwise we want to hide our window.
+			 */
+			if(hs->active){
+				homescreen_show(hs);
+			}
+			settings_show(hs->shell->settings);
+			if(!hs->active) {
+				homescreen_hide(hs);
+			}
+		}
+		else if(ev->sym == XKB_KEY_Down){
 			homescreen_show(hs);
 		}
 		else if(ev->sym == XKB_KEY_Right){
 			window_switcher_start(hs);
 		}
 		else if(ev->sym == BANANUI_KEY_Back || ev->sym == BANANUI_KEY_EndCall){
-			/*
-			 * When overview is triggered from homescreen,
-			 * we want to go back to homescreen state.
-			 * Otherwise we want to hide our window.
-			 */
 			if(hs->active){
 				homescreen_show(hs);
 			}
@@ -379,6 +392,7 @@ static int homescreen_open(struct bsh_homescreen *hs)
 
 void homescreen_show(struct bsh_homescreen *hs)
 {
+	settings_hide_now(hs->shell->settings);
 	if(hs->wnd && hs->state != HOMESCREEN_OVERVIEW) return;
 	
 	g_debug("Opening homescreen");
@@ -401,6 +415,7 @@ void homescreen_show(struct bsh_homescreen *hs)
 
 void homescreen_show_overview(struct bsh_homescreen *hs)
 {
+	settings_hide_now(hs->shell->settings);
 	if(hs->wnd && hs->state == HOMESCREEN_OVERVIEW) return;
 
 	g_debug("Opening overview");
@@ -545,6 +560,7 @@ struct bsh_homescreen *create_homescreen(struct bsh_shell *shell,
 				gnome_wall_clock_get_clock(hs->wall_clock)));
 
 	hs->overview_card = bCreateCard("shell:overview");
+	overview_add_hint(hs, "@go-up-symbolic", "Settings");
 	overview_add_hint(hs, "@go-next-symbolic", "Open apps");
 	overview_add_hint(hs, "@go-down-symbolic", "Home");
 
@@ -566,4 +582,16 @@ struct bsh_homescreen *create_homescreen(struct bsh_shell *shell,
 	bFadeCard(hs->overview_card, 0, 0);
 
 	return hs;
+}
+
+void destroy_homescreen(struct bsh_homescreen *hs)
+{
+	g_clear_list(&hs->pages, destroy_page);
+	g_object_unref(hs->wall_clock);
+	homescreen_hide(hs);
+	bDestroyCard(hs->home_card);
+	bDestroyCard(hs->overview_card);
+	bDestroyCard(hs->apps_card);
+	g_object_unref(hs->monitor);
+	g_free(hs);
 }

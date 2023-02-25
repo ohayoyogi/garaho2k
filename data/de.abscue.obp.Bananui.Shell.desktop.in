@@ -1,0 +1,14 @@
+# based on sm.puri.Phosh.desktop from phosh
+[Desktop Entry]
+Type=Application
+Name=Bananui Shell
+Comment=Window management and application launching for Bananui
+Exec=@libexecdir@/bananui-shell
+Categories=System;GNOME;Core;
+OnlyShowIn=GNOME;
+NoDisplay=true
+X-GNOME-Autostart-Phase=DisplayServer
+X-GNOME-Provides=panel;windowmanager;
+X-GNOME-Autostart-Notify=true
+X-GNOME-AutoRestart=true
+@hidden_under_systemd@

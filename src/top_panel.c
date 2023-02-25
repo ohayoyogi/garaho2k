@@ -15,7 +15,7 @@
  * You should have received a copy of the GNU General Public License
  * along with bananui.  If not, see <https://www.gnu.org/licenses/>.
  */
-#define G_LOG_DOMAIN "top-panel"
+#define G_LOG_DOMAIN "bsh-top-panel"
 
 #define GNOME_DESKTOP_USE_UNSTABLE_API
 #include <libgnome-desktop/gnome-wall-clock.h>
@@ -119,4 +119,12 @@ struct bsh_top_panel *create_top_panel(struct bsh_shell *shell,
 	bRegisterEventHandler(&p->wnd->redraw, top_panel_render, p);
 	bRequestFrame(p->wnd);
 	return p;
+}
+
+void destroy_top_panel(struct bsh_top_panel *p)
+{
+	g_object_unref(p->wall_clock);
+	bDestroyWindow(p->wnd);
+	bDestroyCard(p->card);
+	g_free(p);
 }

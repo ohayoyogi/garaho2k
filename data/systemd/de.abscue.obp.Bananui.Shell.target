@@ -1,0 +1,11 @@
+# Based on sm.puri.Phosh.target from phosh
+[Unit]
+Description=Bananui Shell
+DefaultDependencies=no
+
+Requisite=gnome-session-initialized.target
+PartOf=gnome-session-initialized.target
+Before=gnome-session-initialized.target
+
+Requires=de.abscue.obp.Bananui.Shell.service
+After=de.abscue.obp.Bananui.Shell.service

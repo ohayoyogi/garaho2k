@@ -18,7 +18,7 @@
 #ifndef _LAYERWINDOW_H_
 #define _LAYERWINDOW_H_
 
-#include "layer-shell-client-protocol.h"
+#include "wlr-layer-shell-unstable-v1-client-protocol.h"
 
 bWindow *bCreateLayerWindow(const char *namespace,
 		struct wl_output *output,

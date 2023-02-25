@@ -15,14 +15,15 @@
  * You should have received a copy of the GNU General Public License
  * along with bananui.  If not, see <https://www.gnu.org/licenses/>.
  */
-#define G_LOG_DOMAIN "window-manager"
+#define G_LOG_DOMAIN "bsh-window-manager"
 
 #include <stdlib.h>
 #include <gio/gdesktopappinfo.h>
+#include "bsh_wayland.h"
 #include "shell.h"
+#include "util.h"
 #include "window_manager.h"
 #include "homescreen.h"
-#include "foreign-toplevel-management-client-protocol.h"
 
 struct wm_toplevel {
 	struct bsh_window_manager *wm;
@@ -96,6 +97,7 @@ static void handle_toplevel_done(void *data,
 static void handle_toplevel_closed(void *data,
 		struct zwlr_foreign_toplevel_handle_v1 *handle)
 {
+	BshWayland *wl = bsh_wayland_get_default();
 	struct wm_toplevel *toplevel = data;
 	struct bsh_window_manager *wm = toplevel->wm;
 	wm->toplevels = g_list_delete_link(wm->toplevels, toplevel->link);
@@ -109,7 +111,7 @@ static void handle_toplevel_closed(void *data,
 				g_debug("Activating toplevel with same app_id");
 				zwlr_foreign_toplevel_handle_v1_activate(
 						next->handle,
-						wm->shell->wl_interfaces.seat);
+						bsh_wayland_get_wl_seat(wl));
 				break;
 			}
 		}
@@ -155,13 +157,12 @@ foreign_toplevel_manager_listener = {
 int window_manager_open_app(struct bsh_window_manager *wm,
 		GAppInfo *app)
 {
+	BshWayland *wl = bsh_wayland_get_default();
 	GList *tl;
 	for(tl = wm->toplevels; tl; tl = tl->next){
 		struct wm_toplevel *toplevel = tl->data;
-		char *desktop_id = g_strdup_printf("%s.desktop", toplevel->app_id);
 		GDesktopAppInfo *toplevel_app =
-			g_desktop_app_info_new(desktop_id);
-		g_free(desktop_id);
+			bsh_get_desktop_app_info_for_app_id(toplevel->app_id);
 
 		if(!toplevel_app) continue;
 		if(!g_app_info_equal(G_APP_INFO(toplevel_app), app)) continue;
@@ -169,7 +170,7 @@ int window_manager_open_app(struct bsh_window_manager *wm,
 		g_debug("Found matching window (app_id %s)",
 				toplevel->app_id);
 		zwlr_foreign_toplevel_handle_v1_activate(toplevel->handle,
-				wm->shell->wl_interfaces.seat);
+				bsh_wayland_get_wl_seat(wl));
 		return 1;
 	}
 	return 0;
@@ -177,10 +178,11 @@ int window_manager_open_app(struct bsh_window_manager *wm,
 
 struct bsh_window_manager *create_window_manager(struct bsh_shell *shell)
 {
+	BshWayland *wl = bsh_wayland_get_default();
 	struct bsh_window_manager *wm = g_malloc0(sizeof(struct bsh_window_manager));
 	wm->shell = shell;
 	zwlr_foreign_toplevel_manager_v1_add_listener(
-			wm->shell->wl_interfaces.foreign_toplevel_manager,
+			bsh_wayland_get_zwlr_foreign_toplevel_manager_v1(wl),
 			&foreign_toplevel_manager_listener, wm);
 	return wm;
 }

@@ -29,5 +29,6 @@ void set_top_panel_color(struct bsh_top_panel *p,
 void set_top_panel_input_method_status(struct bsh_top_panel *p, const char *status);
 struct bsh_top_panel *create_top_panel(struct bsh_shell *shell,
 		struct wl_output *output, int height);
+void destroy_top_panel(struct bsh_top_panel *p);
 
 #endif

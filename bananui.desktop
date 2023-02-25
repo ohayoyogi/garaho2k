@@ -1,5 +1,0 @@
-[Desktop Entry]
-Name=Bananui
-Comment=Keypad-controlled user interface for feature phones
-Exec=dbus-run-session /usr/bin/phoc -E /usr/bin/bananui-shell -S
-TryExec=/usr/bin/bananui-shell

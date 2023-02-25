@@ -15,10 +15,9 @@
  * You should have received a copy of the GNU General Public License
  * along with bananui.  If not, see <https://www.gnu.org/licenses/>.
  */
-#define G_LOG_DOMAIN "launch-context"
+#define G_LOG_DOMAIN "bsh-launch-context"
 
-#include "screencopy-client-protocol.h"
-#include "phosh-private-client-protocol.h"
+#include "bsh_wayland.h"
 #include "shell.h"
 #include "homescreen.h"
 #include "launch_context.h"
@@ -73,11 +72,17 @@ startup_tracker_listener = {
 
 static void init_startup_tracker(BshLaunchContext *self)
 {
-	if(!self->shell->wl_interfaces.phosh_private) return;
-	self->startup_tracker = phosh_private_get_startup_tracker(
-			self->shell->wl_interfaces.phosh_private);
+	struct phosh_private *pp = bsh_wayland_get_phosh_private(bsh_wayland_get_default());
+	if(!pp) return;
+	self->startup_tracker = phosh_private_get_startup_tracker(pp);
 	phosh_private_startup_tracker_add_listener(self->startup_tracker,
 			&startup_tracker_listener, self);
+}
+
+static void bsh_launch_context_constructed(GObject *object)
+{
+	BshLaunchContext *self = BSH_LAUNCH_CONTEXT(object);
+	init_startup_tracker(self);
 }
 
 static void bsh_launch_context_set_property(GObject *object,
@@ -151,6 +156,7 @@ static void bsh_launch_context_class_init(BshLaunchContextClass *cls)
 	GObjectClass *object_class = G_OBJECT_CLASS(cls);
 	GAppLaunchContextClass *lc_class = G_APP_LAUNCH_CONTEXT_CLASS(cls);
 
+	object_class->constructed = bsh_launch_context_constructed;
 	object_class->set_property = bsh_launch_context_set_property;
 	object_class->get_property = bsh_launch_context_get_property;
 

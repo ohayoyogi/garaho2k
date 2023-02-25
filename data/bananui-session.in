@@ -1,0 +1,54 @@
+#!/bin/sh
+# Based on phosh-session.in from phosh
+
+COMPOSITOR="@compositor@"
+PHOC_INI="@pkgdatadir@/phoc.ini"
+GNOME_SESSION=${GNOME_SESSION:-gnome-session}
+
+help()
+{
+  cat <<EOF
+bananui-session - Session start script for Bananui
+
+This is usually invoked by a display manager but you can
+also run it from a tty.
+
+Usage: bananui-session
+EOF
+  exit 0
+}
+
+
+version()
+{
+   echo "@version@"
+   exit 0
+}
+
+case "$1" in
+  -h|-\?|--help)
+    help
+    ;;
+  --version)
+    version
+    ;;
+esac
+
+if [ -x @bindir@/phoc ]; then
+  COMPOSITOR=@bindir@/phoc
+fi
+
+if [ -f /etc/bananui/phoc.ini ]; then
+  PHOC_INI=/etc/bananui/phoc.ini
+elif [ -f /etc/phosh/phoc.ini ]; then
+  PHOC_INI=/etc/phosh/phoc.ini
+elif  [ -f /etc/phosh/rootston.ini ]; then
+  # honor old configs
+  PHOC_INI=/etc/phosh/rootston.ini
+fi
+
+# Run gnome-session through a login shell so it picks
+# variables from /etc/profile.d (XDG_*)
+[ -n "$WLR_BACKENDS" ] || WLR_BACKENDS=drm,libinput
+export WLR_BACKENDS
+exec "${COMPOSITOR}" -S -C "${PHOC_INI}" -E "bash -lc '${GNOME_SESSION} --disable-acceleration-check --session=bananui @session_manager@'"

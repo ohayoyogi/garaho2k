@@ -15,14 +15,14 @@
  * You should have received a copy of the GNU General Public License
  * along with bananui.  If not, see <https://www.gnu.org/licenses/>.
  */
-#define G_LOG_DOMAIN "input-method"
+#define G_LOG_DOMAIN "bsh-input-method"
 
 #include <glib.h>
 #include <stdbool.h>
 #include <linux/input-event-codes.h>
-#include "input-method-client-protocol.h"
-#include "virtual-keyboard-client-protocol.h"
+#include "bsh_wayland.h"
 #include "shell.h"
+#include "settings.h"
 #include "top_panel.h"
 #include "homescreen.h"
 #include "input_method.h"
@@ -90,6 +90,7 @@ static void im_load_keymap(struct bsh_input_method *im)
 	/* Shortcuts */
 	im_add_keymap_key(im, KEY_NUMERIC_STAR, "+z");
 	im_add_keymap_key(im, KEY_NUMERIC_STAR | RELEASE_KEY, "-z");
+	im_add_keymap_key(im, KEY_UP, "z/s.");
 	im_add_keymap_key(im, KEY_DOWN, "z/h.");
 	im_add_keymap_key(im, KEY_MENU, "/o.");
 
@@ -295,6 +296,8 @@ static int im_handle_key(struct bsh_input_method *im,
 				homescreen_show_overview(im->shell->homescreen);
 			else if(*action == 'h')
 				homescreen_show(im->shell->homescreen);
+			else if(*action == 's')
+				settings_show(im->shell->settings);
 			else
 				g_warning("Invalid operator /%c", *action);
 		}
@@ -479,19 +482,20 @@ static const struct zwp_input_method_v2_listener input_method_listener = {
 
 struct bsh_input_method *create_input_method(struct bsh_shell *shell)
 {
+	BshWayland *wl = bsh_wayland_get_default();
 	struct bsh_input_method *im = g_malloc0(sizeof(struct bsh_input_method));
 	im->shell = shell;
 	im->input_method = zwp_input_method_manager_v2_get_input_method(
-			im->shell->wl_interfaces.input_method_manager,
-			im->shell->wl_interfaces.seat);
+			bsh_wayland_get_zwp_input_method_manager_v2(wl),
+			bsh_wayland_get_wl_seat(wl));
 	zwp_input_method_v2_add_listener(im->input_method,
 			&input_method_listener, im);
 	im->grab = zwp_input_method_v2_grab_keyboard(im->input_method);
 	zwp_input_method_keyboard_grab_v2_add_listener(im->grab,
 			&keyboard_grab_listener, im);
 	im->virtual_keyboard = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(
-			im->shell->wl_interfaces.virtual_keyboard_manager,
-			im->shell->wl_interfaces.seat);
+			bsh_wayland_get_zwp_virtual_keyboard_manager_v1(wl),
+			bsh_wayland_get_wl_seat(wl));
 	im_load_keymap(im);
 	return im;
 }

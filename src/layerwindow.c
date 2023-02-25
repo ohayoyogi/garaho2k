@@ -22,8 +22,9 @@
 #include <sys/mman.h>
 #include <glib.h>
 #include <bananui/window.h>
+#include "util.h"
 #include "layerwindow.h"
-#include "text-input-client-protocol.h"
+#include "text-input-unstable-v3-client-protocol.h"
 
 struct registry_interfaces {
 	struct zwp_text_input_manager_v3 *text_input;
@@ -92,7 +93,7 @@ static void keyboard_handle_enter(void *data, struct wl_keyboard *kb,
 	if(ww->wlsurf != surface) return;
 	g_debug("Keyboard entered %p", wnd);
 	wnd->focused = 1;
-	bTriggerEvent(wnd->focusin, wnd);
+	bTriggerEventSafe(wnd->focusin, &wnd->destroy_guard, wnd);
 }
 static void keyboard_handle_leave(void *data, struct wl_keyboard *kb,
 		uint32_t serial, struct wl_surface *surface)
@@ -103,7 +104,7 @@ static void keyboard_handle_leave(void *data, struct wl_keyboard *kb,
 	g_debug("Keyboard left %p", wnd);
 	wnd->focused = 0;
 	bStopKeyRepeat(wnd);
-	bTriggerEvent(wnd->focusout, wnd);
+	bTriggerEventSafe(wnd->focusout, &wnd->destroy_guard, wnd);
 }
 static void keyboard_handle_key(void *data, struct wl_keyboard *kb,
 		uint32_t serial, uint32_t time, uint32_t key, uint32_t state)
@@ -140,49 +141,6 @@ static const struct wl_keyboard_listener keyboard_listener = {
 	.repeat_info = keyboard_handle_repeat_info,
 };
 
-static void shm_randname(char *buf)
-{
-	struct timespec ts;
-	clock_gettime(CLOCK_REALTIME, &ts);
-	long r = ts.tv_nsec;
-	for (int i = 0; i < 6; ++i) {
-		buf[i] = 'A'+(r&15)+(r&16)*2;
-		r >>= 5;
-	}
-}
-
-static int create_shm_file(void)
-{
-	int retries = 100;
-	do {
-		char name[] = "/wl_shm-XXXXXX";
-		shm_randname(name + sizeof(name) - 7);
-		--retries;
-		int fd = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
-		if (fd >= 0) {
-			shm_unlink(name);
-			return fd;
-		}
-	} while (retries > 0 && errno == EEXIST);
-	g_critical("shm create failed: %s", strerror(errno));
-	return -1;
-}
-
-static int allocate_shm(size_t size)
-{
-	int fd = create_shm_file();
-	if (fd < 0)
-		return -1;
-	int ret;
-	do {
-		ret = ftruncate(fd, size);
-	} while (ret < 0 && errno == EINTR);
-	if (ret < 0) {
-		close(fd);
-		return -1;
-	}
-	return fd;
-}
 static void layer_surface_handle_configure(void *data,
 		struct zwlr_layer_surface_v1 *layer_surface,
 		uint32_t serial, uint32_t width, uint32_t height)
@@ -261,7 +219,8 @@ static void handle_surface_frame(void *data, struct wl_callback *cb,
 	cairo_restore(wnd->renderer);
 
 	/* Request re-render */
-	bTriggerEvent(wnd->redraw, wnd);
+	if(bTriggerEventSafe(wnd->redraw, &wnd->destroy_guard, wnd) < 0)
+		return;
 
 	/* Commit wayland surface */
 	wl_surface_attach(ww->wlsurf, ww->buffer, 0, 0);
@@ -281,6 +240,7 @@ static void layer_wnd_destroy(bWindow *wnd)
 	bLayerWindow *ww = wnd->private;
 	int stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32,
 				wnd->width);
+	if(ww->frame_callback) wl_callback_destroy(ww->frame_callback);
 	if(ww->keyboard) wl_keyboard_destroy(ww->keyboard);
 	if(wnd->renderer) cairo_destroy(wnd->renderer);
 	if(ww->surf) cairo_surface_destroy(ww->surf);
@@ -428,7 +388,7 @@ bWindow *bCreateLayerWindow(const char *namespace,
 
 	stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32,
 			wnd->width);
-	ww->shmfd = allocate_shm(stride * wnd->height);
+	ww->shmfd = bsh_create_shm_file(stride * wnd->height);
 	if(ww->shmfd < 0) goto destroy;
 	ww->pixels = mmap(NULL, stride * wnd->height,
 		PROT_READ | PROT_WRITE,

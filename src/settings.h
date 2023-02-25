@@ -15,13 +15,18 @@
  * You should have received a copy of the GNU General Public License
  * along with bananui.  If not, see <https://www.gnu.org/licenses/>.
  */
-#ifndef _REGISTRY_H_
-#define _REGISTRY_H_
+#ifndef _SETTINGS_H_
+#define _SETTINGS_H_
 
-struct bsh_shell;
-struct bsh_registry;
 struct wl_output;
+struct bsh_shell;
+struct bsh_settings;
 
-struct bsh_registry *create_registry(struct bsh_shell *shell);
+void settings_show(struct bsh_settings *settings);
+void settings_hide_now(struct bsh_settings *settings);
+void settings_hide(struct bsh_settings *settings);
+struct bsh_settings *create_settings(struct bsh_shell *shell,
+		struct wl_output *output);
+void destroy_settings(struct bsh_settings *settings);
 
 #endif
