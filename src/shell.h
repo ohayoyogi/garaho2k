@@ -22,6 +22,7 @@
 #include <bananui/utils.h>
 #include "monitor_manager.h"
 #include "monitor/monitor.h"
+#include "session_manager.h"
 
 struct bsh_shell {
 	int activated;
@@ -38,6 +39,7 @@ struct bsh_shell {
 	struct bsh_window_manager *window_manager;
 	BshMonitor *primary_monitor;
 	BshMonitorManager *monitor_manager;
+	BshSessionManager *session_manager;
 	GAppLaunchContext *launch_context;
 };
 

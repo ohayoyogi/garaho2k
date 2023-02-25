@@ -7,3 +7,18 @@ generated_dbus_sources += gnome.gdbus_codegen('bsh-display-dbus',
                                               'org.gnome.Mutter.DisplayConfig.xml',
                                               interface_prefix: 'org.gnome.Mutter',
                                               namespace: 'BshDBus')
+
+generated_dbus_sources += gnome.gdbus_codegen('bsh-end-session-dialog-dbus',
+                                              'org.gnome.SessionManager.EndSessionDialog.xml',
+                                              interface_prefix: 'org.gnome.SessionManager',
+                                              namespace: 'BshDBus')
+
+generated_dbus_sources += gnome.gdbus_codegen('gnome-session-dbus',
+                                              'org.gnome.SessionManager.xml',
+                                              interface_prefix: 'org.gnome',
+                                              namespace: 'BshDBus')
+
+generated_dbus_sources += gnome.gdbus_codegen('gnome-session-client-private-dbus',
+                                              'org.gnome.SessionManager.ClientPrivate.xml',
+                                              interface_prefix: 'org.gnome.SessionManager',
+                                              namespace: 'BshSessionClientPrivateDBus')

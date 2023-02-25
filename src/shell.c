@@ -32,6 +32,8 @@
 #include "window_manager.h"
 #include "input_method.h"
 
+#define BANANUI_SHELL_APP_ID "de.abscue.obp.Bananui.Shell"
+
 static const char *app_class[] = {
 	"shell",
 	"settings",
@@ -49,6 +51,11 @@ notify_ready (struct bsh_shell *shell)
 {
   BshWayland *wl = bsh_wayland_get_default ();
   struct phosh_private *pp = bsh_wayland_get_phosh_private (wl);
+
+  bsh_session_manager_register (shell->session_manager,
+                                BANANUI_SHELL_APP_ID,
+                                g_getenv ("DESKTOP_AUTOSTART_ID"));
+  g_unsetenv ("DESKTOP_AUTOSTART_ID");
 
 #ifdef SYSTEMD
   sd_notify (0, "READY=1");
@@ -161,6 +168,9 @@ static void app_activate(GApplication *app, struct bsh_shell *shell)
 
 	initialize_ui(shell);
 
+	shell->session_manager = bsh_session_manager_new();
+	if(!shell->session_manager)
+		g_error("Failed to initialize session manager");
 	shell->launch_context = bsh_launch_context_new(shell);
 	if(!shell->launch_context)
 		g_error("Failed to initialize launch context");
@@ -181,7 +191,7 @@ int main(int argc, char **argv)
 
 	bGlobalAppClass = app_class;
 
-	shell.app = g_application_new("de.abscue.obp.Bananui.Shell",
+	shell.app = g_application_new(BANANUI_SHELL_APP_ID,
 			G_APPLICATION_DEFAULT_FLAGS);
 	g_signal_connect(shell.app, "activate",
 			G_CALLBACK(app_activate), &shell);

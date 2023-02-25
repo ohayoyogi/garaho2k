@@ -20,6 +20,7 @@ shell_sources = files(
   'launch_context.c',
   'layerwindow.c',
   'monitor_manager.c',
+  'session_manager.c',
   'settings.c',
   'shell.c',
   'top_panel.c',
