@@ -95,6 +95,8 @@ brightness_set_cb (GDBusProxy                    *proxy,
 
   var = g_dbus_proxy_call_finish (proxy, res, &err);
 
+  data->setting_brightness = FALSE;
+
   if (err) {
     g_warning ("Could not set brightness: %s", err->message);
     g_error_free (err);
@@ -103,8 +105,6 @@ brightness_set_cb (GDBusProxy                    *proxy,
 
   if (var)
     g_variant_unref (var);
-
-  data->setting_brightness = FALSE;
 }
 
 
