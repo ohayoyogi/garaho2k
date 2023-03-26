@@ -1,6 +1,6 @@
 project('bananui2', 'c',
         version: '2.0.0',
-        license: 'GPLv3+',
+        license: 'LGPLv3+',
         meson_version: '>= 0.48.0',
         default_options: [
           'warning_level=2',
