@@ -1,0 +1,124 @@
+;< "themes/default.ipt"
+[style shell dialer phone number]{
+	.[align at center]
+	.[hfill]
+	.[hlimit]
+	[set wrap_mode ELLIPSIZE_START]
+	.[margin [0] [5] [0] [5]]
+}
+[style shell dialer phone number field]{
+	.[flow ltr]
+	.[hfill]
+	.[hlimit]
+	.[height [120]]
+	.[background-color	[0x00] [0x7F] [0x00] [0xFF]]
+}
+[style shell dialer]{
+	.[background-color	[0x00] [0x00] [0x00] [0x7F]]
+	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+}
+[build shell dialer]{
+	[box ["shell dialer phone number field"]]
+	[box ["shell dialer phone number"]]
+	[put [#\n 0] endbox]
+	[endbox]
+}
+[style shell top panel item]{
+	.[align at center]
+	.[margin [0] [2] [0] [2]]
+}
+[style shell top panel]{
+	.[flow ltr]
+	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+}
+[build shell top panel]{
+	[box ["shell top panel item"]] ; input method icon
+	[put [#\n 0] endbox]
+	[box ["shell top panel item"]] ; input method text
+	[put [#\n 1] endbox]
+	[box ["fill"]]
+	[endbox]
+	[box ["shell top panel item"]] ; clock
+	[put [#\n 2] endbox]
+}
+[style shell homescreen]{
+	.[flow down]
+	[set font_name ["Open Sans"]]
+}
+[style shell homescreen clock]{
+	.[margin [50] [0] [0] [0]]
+	.[align at center]
+	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+	.[font-size [45]]
+	.[font-weight [700]]
+}
+[build shell homescreen]{
+	[box ["shell homescreen clock"]]
+	[put [#\n 0] endbox]
+}
+[build shell overview]{
+	[box ["shell overview hints"]]
+	[put [#\n 0] endbox]
+}
+[style shell applist]{
+	.[text at center]
+	.[hfill]
+	.[padding [31] [0] [0] [0]]
+	.[font-size [19]]
+	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+}
+[style shell applist title]{
+	.[hfill]
+	.[padding [1] [0] [0] [0]]
+}
+[build shell applist]{
+	[box ["shell applist title"]]
+	[put [#\n 0] endbox]
+}
+[style shell applist page]{
+	.[flow down]
+	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+}
+[style shell applist apps]{
+	.[align at center]
+	.[margin [64] [0] [64] [0]]
+	.[vfill]
+}
+[build shell applist page]{
+	[box ["shell applist apps"]]
+	[put [#\n 0] endbox]
+}
+[style shell applist row]{
+	.[align at center]
+	.[flow ltr]
+	.[width [192]]
+}
+[style shell applist app]{
+	.[flow down]
+	.[corner-radius [18]]
+	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+	.[width [64]]
+	.[max-width [64]]
+	.[height [64]]
+	.[max-height [64]]
+	.[clip]
+}
+[style shell applist app :selected]{
+	[style shell applist app]
+	.[content-color		[0x00] [0x00] [0x00] [0xFF]]
+	.[background-color	[0xA0] [0xC0] [0xC0] [0xFF]]
+}
+[style shell applist app sub]{
+	.[flow ltr]
+	.[align at center]
+	.[vfill]
+}
+[style shell applist app icon]{
+	.[align at center]
+}
+[build shell applist app]{
+	[box ["shell applist app sub"]]
+		[box ["shell applist app icon"]]
+		[put [#\n 0] endbox]
+	[endbox]
+}

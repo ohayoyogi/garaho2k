@@ -57,6 +57,7 @@ struct bsh_homescreen {
 	enum bsh_homescreen_state state;
 	bWindow *wnd;
 	bCard *home_card, *overview_card, *apps_card, *animated;
+	bBox *overview_hints;
 	bContent *app_title;
 	GList *pages;
 	struct app_list_app *selected;
@@ -114,13 +115,13 @@ static void window_switcher_start(struct bsh_homescreen *hs)
 static void set_selected_app(struct bsh_homescreen *hs,
 		struct app_list_app *app)
 {
-	if(hs->selected)
-		bBindStyle(hs->selected->box, "shell:applist:app");
+	if (hs->selected)
+		bBindStyle(hs->selected->box, "shell applist app");
 	hs->selected = app;
-	if(app){
-		bBindStyle(app->box, "shell:applist:app:selected");
+	if (app) {
+		bBindStyle(app->box, "shell applist app :selected");
 		bSetText(hs->app_title,
-				g_app_info_get_display_name(app->app_info));
+			 g_app_info_get_display_name(app->app_info));
 	}
 }
 
@@ -269,7 +270,23 @@ static int homescreen_handle_key(void *param, void *data)
 	struct bsh_homescreen *hs = data;
 	bKeyEvent *ev = param;
 	if(hs->state == HOMESCREEN_HOME){
-		if(ev->sym == XKB_KEY_Up){
+		if (ev->sym == XKB_KEY_1 ||
+			ev->sym == XKB_KEY_2 ||
+			ev->sym == XKB_KEY_3 ||
+			ev->sym == XKB_KEY_4 ||
+			ev->sym == XKB_KEY_5 ||
+			ev->sym == XKB_KEY_6 ||
+			ev->sym == XKB_KEY_7 ||
+			ev->sym == XKB_KEY_8 ||
+			ev->sym == XKB_KEY_9 ||
+			ev->sym == BANANUI_KEY_Star ||
+			ev->sym == XKB_KEY_0 ||
+			ev->sym == BANANUI_KEY_Pound)
+		{
+			bsh_dialer_show(hs->shell->dialer);
+			bsh_dialer_key(hs->shell->dialer, ev->sym);
+		}
+		else if(ev->sym == XKB_KEY_Up){
 			settings_show(hs->shell->settings);
 		}
 		else if(ev->sym == XKB_KEY_Down ||
@@ -435,34 +452,47 @@ static void destroy_page(void *ptr)
 	bDestroyCard(page->card);
 }
 
-static void app_create_widgets(struct app_list_app *app,
-		bBox *row)
+static void app_create_widgets(struct app_list_app *app, bBox *row)
 {
-	bBox *vb, *hb;
+	bBox *iconbox = NULL;
 	bContent *icon = NULL;
 	GIcon *gicon = g_app_info_get_icon(app->app_info);
-	bAddBox(row, app->box = bCreateBox("shell:applist:app"));
-	bAddBox(app->box, vb = bCreateBox("shell:applist:app:vertical"));
-	bAddBox(vb, hb = bCreateBox("shell:applist:app:horizontal"));
-	if(G_IS_THEMED_ICON(gicon)){
+	app->box = bBuildBox(bDefaultTheme(NULL),
+			     "shell applist app",
+			     1,
+			     &iconbox);
+	if (!app->box) {
+		/* placeholder */
+		app->box = bCreateBox("shell applist app");
+		bAddBox(row, app->box);
+		return;
+	}
+	bAddBox(row, app->box);
+	if (!iconbox)
+		return;
+	if (G_IS_THEMED_ICON(gicon)) {
 		const char * const *names =
 			g_themed_icon_get_names(G_THEMED_ICON(gicon));
-		for(; *names && !icon; names++){
+		for (; *names && !icon; names++) {
 			icon = bCreateIcon(*names, 56);
 		}
 	}
-	else if(G_IS_FILE_ICON(gicon)){
+	else if (G_IS_FILE_ICON(gicon)) {
 		GFile *file = g_file_icon_get_file(G_FILE_ICON(gicon));
 		char *path = g_file_get_path(file);
 		icon = bCreateIcon(path, 56);
-		if(!icon) g_warning("Failed to load image %s\n", path);
+		if (!icon)
+			g_warning("Failed to load image %s\n", path);
 		g_free(path);
 	}
-	if(!icon){
+	if (!icon) {
 		icon = bCreateIcon("image-missing", 56);
-		if(!icon) g_warning("Failed to load image-missing icon");
+		if (!icon) {
+			g_warning("Failed to load image-missing icon");
+			return;
+		}
 	}
-	bAddContent(hb, icon);
+	bAddContent(iconbox, icon);
 }
 
 static void regenerate_applist(GAppInfoMonitor *monitor,
@@ -471,7 +501,6 @@ static void regenerate_applist(GAppInfoMonitor *monitor,
 	struct app_list_page *page = NULL;
 	struct app_list_app *first_app = NULL;
 	GList *apps, *app;
-	/* these do not have to be initialized, but some compilers don't understand that */
 	bBox *rows = NULL, *row = NULL;
 	unsigned int x = 0, y = 0;
 
@@ -480,38 +509,47 @@ static void regenerate_applist(GAppInfoMonitor *monitor,
 	g_clear_list(&hs->pages, destroy_page);
 
 	apps = g_app_info_get_all();
-	for(app = apps; app; app = app->next){
-		if(!g_app_info_should_show(G_APP_INFO(app->data)))
+	for (app = apps; app; app = app->next) {
+		if (!g_app_info_should_show(G_APP_INFO(app->data)))
 			continue;
-		if(!page){
-			page = g_malloc0(sizeof(struct app_list_page));
-			page->card = bCreateCard("shell:applist:page");
-			bAddBox(page->card->box,
-				rows = bCreateBox("shell:applist:page:sub"));
+		if (!page) {
+			page = g_new0(struct app_list_page, 1);
+			page->card = bBuildCard(bDefaultTheme(NULL),
+						"shell applist page",
+						1,
+						&rows);
+			if (!page->card)
+				page->card = bCreateCard("shell applist page");
+			if (!rows)
+				bAddBox(page->card->box,
+					rows = bCreateBox("shell applist apps"));
 			hs->pages = g_list_prepend(hs->pages, page);
 			x = 0;
 			y = 0;
 		}
-		if(x == 0){
-			bAddBox(rows, row = bCreateBox("shell:applist:row"));
+		if (x == 0) {
+			bAddBox(rows, row = bCreateBox("shell applist row"));
 		}
 		page->apps[y][x].page = hs->pages;
 		page->apps[y][x].x = x;
 		page->apps[y][x].y = y;
 		page->apps[y][x].app_info = G_APP_INFO(app->data);
 		app_create_widgets(&page->apps[y][x], row);
-		if(!first_app) first_app = &page->apps[y][x];
+		if (!first_app)
+			first_app = &page->apps[y][x];
 		x++;
-		if(x >= NUM_APP_COLUMNS){
+		if (x >= NUM_APP_COLUMNS) {
 			x = 0;
 			y++;
-			if(y >= NUM_APP_ROWS_PER_PAGE){
+			if (y >= NUM_APP_ROWS_PER_PAGE) {
 				page = NULL;
 			}
 		}
 	}
-	if(first_app) set_selected_app(hs, first_app);
-	if(hs->wnd) bRequestFrame(hs->wnd);
+	if (first_app)
+		set_selected_app(hs, first_app);
+	if (hs->wnd)
+		bRequestFrame(hs->wnd);
 	g_list_free(apps);
 }
 
@@ -526,24 +564,24 @@ static void overview_add_hint(struct bsh_homescreen *hs, const char *sym,
 		const char *label)
 {
 	bBox *row, *sym_box, *label_box;
-	bAddBox(hs->overview_card->box,
-		row = bCreateBox("shell:overview:hint"));
+	bAddBox(hs->overview_hints,
+		row = bCreateBox("shell overview hint"));
 	bAddBox(row,
-		sym_box = bCreateBox("shell:overview:hint:icon"));
+		sym_box = bCreateBox("shell overview hint icon"));
 	if(sym[0] == '@')
 		bAddContent(sym_box, bCreateIcon(sym+1, 16));
 	else
 		bAddContent(sym_box, bCreateText(sym));
 	bAddBox(row,
-		label_box = bCreateBox("shell:overview:hint:label"));
+		label_box = bCreateBox("shell overview hint label"));
 	bAddContent(label_box, bCreateText(label));
 }
 
 struct bsh_homescreen *create_homescreen(struct bsh_shell *shell,
 		struct wl_output *output)
 {
-	bBox *clockbox, *titlebox;
-	struct bsh_homescreen *hs = g_malloc0(sizeof(struct bsh_homescreen));
+	bBox *home_boxes[1] = { 0 }, *apps_boxes[1] = { 0 };
+	struct bsh_homescreen *hs = g_new0(struct bsh_homescreen, 1);
 
 	hs->shell = shell;
 	hs->output = output;
@@ -553,21 +591,36 @@ struct bsh_homescreen *create_homescreen(struct bsh_shell *shell,
 	g_signal_connect(hs->wall_clock, "notify::clock",
 			G_CALLBACK(handle_clock_update), hs);
 
-	hs->home_card = bCreateCard("shell:homescreen");
-	bAddBox(hs->home_card->box,
-		clockbox = bCreateBox("shell:homescreen:clock"));
-	bAddContent(clockbox, hs->clock = bCreateText(
-				gnome_wall_clock_get_clock(hs->wall_clock)));
+	hs->home_card = bBuildCard(bDefaultTheme(NULL),
+				   "shell homescreen",
+				   1,
+				   home_boxes);
+	if (!hs->home_card)
+		g_error("Failed to build home card");
+	if (home_boxes[0])
+		bAddContent(home_boxes[0],
+			    hs->clock = bCreateText(
+				    gnome_wall_clock_get_clock(hs->wall_clock)));
 
-	hs->overview_card = bCreateCard("shell:overview");
+	hs->overview_card = bBuildCard(bDefaultTheme(NULL),
+				       "shell overview",
+				       1,
+				       &hs->overview_hints);
+	if (!hs->overview_card)
+		g_error("Failed to build overview card");
 	overview_add_hint(hs, "@go-up-symbolic", "Settings");
 	overview_add_hint(hs, "@go-next-symbolic", "Open apps");
 	overview_add_hint(hs, "@go-down-symbolic", "Home");
 
-	hs->apps_card = bCreateCard("shell:applist");
-	bAddBox(hs->apps_card->box,
-		titlebox = bCreateBox("shell:applist:title"));
-	bAddContent(titlebox, hs->app_title = bCreateText("No apps"));
+	hs->apps_card = bBuildCard(bDefaultTheme(NULL),
+				   "shell applist",
+				   1,
+				   apps_boxes);
+	if (!hs->apps_card)
+		g_error("Failed to build apps card");
+	if (apps_boxes[0])
+		bAddContent(apps_boxes[0],
+			    hs->app_title = bCreateText("No apps"));
 
 	regenerate_applist(NULL, hs);
 

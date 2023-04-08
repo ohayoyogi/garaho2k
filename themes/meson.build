@@ -1,10 +1,8 @@
 theme_files = [
-  'common-shell.ini',
-  'dark-shell.ini',
-  'light-shell.ini',
+  'shell.ipt',
 ]
 
 install_data(
   theme_files,
-  install_dir: 'share/bananui/themes'
+  install_dir: 'share/bananui/scripts/themes'
 )

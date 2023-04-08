@@ -62,13 +62,16 @@ void unset_top_panel_color(struct bsh_top_panel *p)
 
 void set_top_panel_input_method_status(struct bsh_top_panel *p, const char *status)
 {
-	if(status){
-		bSetIcon(p->im_icon, "document-edit-symbolic", 16);
-		bSetText(p->im_status, status);
-	}
-	else {
-		bClearContent(p->im_icon);
-		bClearContent(p->im_status);
+	if (status) {
+		if (p->im_icon)
+			bSetIcon(p->im_icon, "document-edit-symbolic", 16);
+		if (p->im_status)
+			bSetText(p->im_status, status);
+	} else {
+		if (p->im_icon)
+			bClearContent(p->im_icon);
+		if (p->im_status)
+			bClearContent(p->im_status);
 	}
 	bRequestFrame(p->wnd);
 }
@@ -76,14 +79,15 @@ void set_top_panel_input_method_status(struct bsh_top_panel *p, const char *stat
 static void handle_clock_update(GnomeWallClock *clock,
 		GParamSpec *pspec, struct bsh_top_panel *p)
 {
-	bSetText(p->clock, gnome_wall_clock_get_clock(clock));
+	if (p->clock)
+		bSetText(p->clock, gnome_wall_clock_get_clock(clock));
 	bRequestFrame(p->wnd);
 }
 
 struct bsh_top_panel *create_top_panel(struct bsh_shell *shell,
 		struct wl_output *output, int height)
 {
-	bBox *imiconbox, *imstatusbox, *clockbox;
+	bBox *boxes[3] = { 0 };
 	struct bsh_top_panel *p = g_malloc0(sizeof(struct bsh_top_panel));
 	p->shell = shell;
 	p->wnd = bCreateLayerWindow("bananui-shell top panel",
@@ -103,18 +107,19 @@ struct bsh_top_panel *create_top_panel(struct bsh_shell *shell,
 	g_signal_connect(p->wall_clock, "notify::clock",
 			G_CALLBACK(handle_clock_update), p);
 
-	p->card = bCreateCard("shell:top_panel");
-	bAddBox(p->card->box,
-		imiconbox = bCreateBox("shell:top_panel:icon"));
-	bAddContent(imiconbox, p->im_icon = bCreateEmpty());
-	bAddBox(p->card->box,
-		imstatusbox = bCreateBox("shell:top_panel:icon"));
-	bAddContent(imstatusbox, p->im_status = bCreateEmpty());
-	bAddBox(p->card->box, bCreateBox("fill"));
-	bAddBox(p->card->box,
-		clockbox = bCreateBox("shell:top_panel:clock"));
-	bAddContent(clockbox, p->clock = bCreateText(
-				gnome_wall_clock_get_clock(p->wall_clock)));
+	p->card = bBuildCard(bDefaultTheme(NULL),
+			     "shell top panel",
+			     3,
+			     boxes);
+	if (!p->card)
+		g_error("Failed to build top panel card");
+	if (boxes[0])
+		bAddContent(boxes[0], p->im_icon = bCreateEmpty());
+	if (boxes[1])
+		bAddContent(boxes[1], p->im_status = bCreateEmpty());
+	if (boxes[2])
+		bAddContent(boxes[2], p->clock = bCreateText(
+				    gnome_wall_clock_get_clock(p->wall_clock)));
 
 	bRegisterEventHandler(&p->wnd->redraw, top_panel_render, p);
 	bRequestFrame(p->wnd);

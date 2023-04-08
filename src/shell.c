@@ -34,12 +34,6 @@
 
 #define BANANUI_SHELL_APP_ID "de.abscue.obp.Bananui.Shell"
 
-static const char *app_class[] = {
-	"shell",
-	"settings",
-	NULL
-};
-
 static gint app_command_line(GApplication *self, GVariantDict *options,
 		struct bsh_shell *shell)
 {
@@ -69,6 +63,8 @@ notify_ready (struct bsh_shell *shell)
 static void
 initialize_ui (struct bsh_shell *shell)
 {
+  if (shell->dialer)
+    g_object_unref (shell->dialer);
   if (shell->top_panel)
     destroy_top_panel (shell->top_panel);
   if (shell->homescreen)
@@ -76,6 +72,9 @@ initialize_ui (struct bsh_shell *shell)
   if (shell->settings)
     destroy_settings (shell->settings);
 
+  shell->dialer = bsh_dialer_new (shell->primary_monitor->wl_output);
+  if (!shell->dialer)
+    g_error ("Failed to initialize dialer");
   shell->top_panel = create_top_panel (shell, shell->primary_monitor->wl_output, 30);
   if (!shell->top_panel)
     g_error ("Failed to initialize top panel");
@@ -189,7 +188,7 @@ int main(int argc, char **argv)
 {
 	struct bsh_shell shell = {};
 
-	bGlobalAppClass = app_class;
+	bDefaultTheme(bLoadScript("themes/shell.ipt"));
 
 	shell.app = g_application_new(BANANUI_SHELL_APP_ID,
 			G_APPLICATION_DEFAULT_FLAGS);

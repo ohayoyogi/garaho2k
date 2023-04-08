@@ -20,6 +20,7 @@
 
 #include <gio/gio.h>
 #include <bananui/utils.h>
+#include "dialer.h"
 #include "monitor_manager.h"
 #include "monitor/monitor.h"
 #include "session_manager.h"
@@ -37,6 +38,7 @@ struct bsh_shell {
 	struct bsh_top_panel *top_panel;
 	struct bsh_virtual_keyboard *virtual_keyboard;
 	struct bsh_window_manager *window_manager;
+	BshDialer *dialer;
 	BshMonitor *primary_monitor;
 	BshMonitorManager *monitor_manager;
 	BshSessionManager *session_manager;

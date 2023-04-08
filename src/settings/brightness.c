@@ -196,10 +196,9 @@ brightness_add (bWindow                       **wnd,
            data->slider_fill = bCreateBox("shell:settings:slider:fill"));
   bAddBox (data->slider,
            data->slider_handle = bCreateBox("shell:settings:slider:handle"));
-  data->slider_fill_style.inherits = data->slider_fill->style;
   data->slider_fill_style.override_min_width = 1;
   data->slider_fill_style.items.min_width = data->brightness;
-  bBindCustomStyle (data->slider_fill, &data->slider_fill_style);
+  data->slider_fill->custom_style = &data->slider_fill_style;
 
   session_con = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, &err);
   if (err != NULL) {
