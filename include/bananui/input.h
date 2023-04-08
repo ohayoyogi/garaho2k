@@ -36,15 +36,14 @@ typedef struct bsInputWidget {
 	bWindow *wnd;
 	bInputMethod *im;
 
-	const char *style_name, *focused_style_name;
+	char *style_name, *focused_style_name;
 
-	bBox *outerbox, *innerbox, *textbox;
 	bContent *cont;
 } bInputWidget;
 
 bInputWidget *bCreateInputWidget(const char *style_name,
-		const char *focused_style_name,
-		bInputMode mode, bInputFlags flags);
+				 bInputMode mode,
+				 bInputFlags flags);
 
 char *bGetInputText(bInputWidget *inp);
 int bSetInputText(bInputWidget *inp, const char *text);

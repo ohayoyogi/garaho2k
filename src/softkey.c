@@ -20,23 +20,19 @@
 bSoftkeyPanel *bCreateSoftkeyPanel(void)
 {
 	bSoftkeyPanel *panel;
-	panel = g_malloc(sizeof(bSoftkeyPanel));
-	panel->card = bCreateCard("fill");
-	bAddBox(panel->card->box, bCreateBox("fill"));
-	bAddBox(panel->card->box,
-		panel->box = bCreateBox("softkeys"));
-	bAddBox(panel->box,
-		panel->lbox = bCreateBox("softkeys:left"));
-	bAddBox(panel->box,
-		panel->cbox = bCreateBox("softkeys:center"));
-	bAddBox(panel->box,
-		panel->rbox = bCreateBox("softkeys:right"));
-	bAddContent(panel->lbox,
-		panel->lcont = bCreateEmpty());
-	bAddContent(panel->cbox,
-		panel->ccont = bCreateEmpty());
-	bAddContent(panel->rbox,
-		panel->rcont = bCreateEmpty());
+	bBox *boxes[3] = { 0 };
+	panel = g_new0(bSoftkeyPanel, 1);
+	panel->card = bBuildCard(bDefaultTheme(NULL), "softkeys", 3, boxes);
+	if (!panel->card) {
+		g_free(panel);
+		return NULL;
+	}
+	if (boxes[0])
+		bAddContent(boxes[0], panel->lcont = bCreateEmpty());
+	if (boxes[1])
+		bAddContent(boxes[1], panel->ccont = bCreateEmpty());
+	if (boxes[2])
+		bAddContent(boxes[2], panel->rcont = bCreateEmpty());
 	return panel;
 }
 

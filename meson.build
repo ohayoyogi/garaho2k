@@ -26,6 +26,13 @@ rsvg = dependency('librsvg-2.0')
 wl_client = dependency('wayland-client')
 wl_protocols = dependency('wayland-protocols')
 xkbcommon = dependency('xkbcommon')
+libigi = subproject(
+  'igel-interpreter',
+  default_options: [
+    'examples=false',
+    'tests=false',
+    'default_library=static',
+  ])
 librt = cc.find_library('rt')
 
 wl_scanner = find_program('wayland-scanner')

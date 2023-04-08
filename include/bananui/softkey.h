@@ -22,7 +22,6 @@
 
 typedef struct bsSoftkeyPanel {
 	bCard *card;
-	bBox *box, *lbox, *cbox, *rbox;
 	bContent *lcont, *ccont, *rcont;
 } bSoftkeyPanel;
 

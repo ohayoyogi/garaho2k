@@ -19,6 +19,7 @@
 #define _BANANUI_BANANUI_H_
 
 #include <bananui/utils.h>
+#include <bananui/script.h>
 #include <bananui/widget.h>
 #include <bananui/window.h>
 #include <bananui/card.h>

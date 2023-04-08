@@ -55,6 +55,10 @@ typedef struct bsFocusEvent {
 } bFocusEvent;
 
 bCard *bCreateCard(const char *style_name);
+bCard *bBuildCard(bScript *script,
+		  const char *style_name,
+		  uint16_t n_refs,
+		  bBox **refs);
 void bScaleCard(bCard *card, double x, double y, double time);
 void bRotateCard(bCard *card, double angle, double time);
 void bTranslateCard(bCard *card, double x, double y, double time);

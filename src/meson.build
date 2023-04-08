@@ -5,6 +5,7 @@ bananui_sources = [
   'input.c',
   'input_method.c',
   'menu.c',
+  'script.c',
   'settings.c',
   'softkey.c',
   'utils.c',
@@ -14,6 +15,7 @@ bananui_sources = [
 ]
 
 bananui_deps = [
+  libigi.get_variable('libigi'),
   librt,
   pangocairo,
   rsvg,

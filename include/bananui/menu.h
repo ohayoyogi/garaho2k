@@ -53,7 +53,7 @@ typedef int (*bMenuClickFunc)(bMenu *m, void *arg);
 typedef int (*bMenuButtonFunc)(bMenu *m, bButtonWidget *btn, void *arg);
 
 typedef struct bsMenuEntry {
-	const char *name, *icon, *style, *focused_style;
+	const char *name, *icon, *style;
 	bButtonFunc func;
 	bMenuClickFunc click_handler;
 	bMenuButtonFunc button_handler;
@@ -87,7 +87,6 @@ static inline int bOpenMenuHandlerWrapper(bMenu *m, void *arg) {
 			.name = _name, \
 			.icon = "go-next-symbolic", \
 			.style = "menubutton", \
-			.focused_style = "menubutton:focus", \
 			.func = B_BUTTON_FUNC_PUSHBUTTON, \
 			.click_handler = bOpenMenuHandlerWrapper, \
 			.arg = &_shortname ## __bMenu__, \

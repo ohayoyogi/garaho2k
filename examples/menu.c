@@ -9,11 +9,6 @@
 
 #define MAX_MENU_DEPTH 8
 
-static const char *app_class[] = {
-	"settings",
-	NULL
-};
-
 static const char about_text[] =
 "\n"
 "Bananui is a user interface for smart feature phones.\n"
@@ -65,7 +60,6 @@ B_MENU_ITEMS(more) = {
 		.name = "Checkbox",
 		.func = B_BUTTON_FUNC_CHECKBOX,
 		.style = "checkbox",
-		.focused_style = "checkbox:focus",
 		.click_handler = handle_checkbox_click,
 		.button_handler = handle_checkbox_button,
 	},
@@ -73,19 +67,16 @@ B_MENU_ITEMS(more) = {
 		.name = "Radio button 1",
 		.func = B_BUTTON_FUNC_RADIO,
 		.style = "radiobutton",
-		.focused_style = "radiobutton:focus",
 	},
 	{
 		.name = "Radio button 2",
 		.func = B_BUTTON_FUNC_RADIO,
 		.style = "radiobutton",
-		.focused_style = "radiobutton:focus",
 	},
 	{
 		.name = "Pushbutton",
 		.func = B_BUTTON_FUNC_PUSHBUTTON,
 		.style = "pushbutton",
-		.focused_style = "pushbutton:focus",
 	},
 };
 B_DEFINE_MENU(more, "More tests") {
@@ -187,8 +178,6 @@ static void app_activate(GApplication *self, struct application_state *as)
 int main(int argc, char **argv)
 {
 	struct application_state as = {};
-
-	bGlobalAppClass = app_class;
 
 	as.gapp = g_application_new("de.abscue.obp.Bananui.MenuExample",
 #if GLIB_CHECK_VERSION(2, 74, 0)

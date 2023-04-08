@@ -14,12 +14,6 @@ static const char the_long_text[] =
 "With emojis 🔎 and long long long long long long long long long long long long long long long long long long long long long long long lines\n"
 "And very looooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooong words";
 
-static const char *app_class[] = {
-	"uitest",
-	"phone",
-	NULL
-};
-
 #define NUM_VIEWS 4
 
 struct application_state {
@@ -134,10 +128,11 @@ int main(int argc, char * const *argv)
 	bInputWidget *inp1, *inp2, *inp3;
 	struct application_state as = {};
 
-	bGlobalAppClass = app_class;
+	bDefaultTheme(bLoadScript("themes/uitest.ipt"));
 
 	wnd = bCreateWindow("UI test", "de.abscue.obp.Bananui.UITest");
-	if(!wnd) return 1;
+	if (!wnd)
+		return 1;
 
 	as.views[0] = bCreateCard("top");
 	as.views[1] = bCreateCard("top");
@@ -151,57 +146,60 @@ int main(int argc, char * const *argv)
 	hbuttons = bCreateBox("ltr");
 
 	v0btn1 = bCreateButtonWidget("Test Button",
-		"checkbox", "checkbox:focus",
-		B_BUTTON_FUNC_CHECKBOX);
+				     "checkbox",
+				     B_BUTTON_FUNC_CHECKBOX);
 	v1btn1 = bCreateButtonWidget("Test test",
-		"radiobutton", "radiobutton:focus",
-		B_BUTTON_FUNC_RADIO);
+				     "radiobutton",
+				     B_BUTTON_FUNC_RADIO);
 	v1btn2 = bCreateButtonWidget("Test test test",
-		"radiobutton", "radiobutton:focus",
-		B_BUTTON_FUNC_RADIO);
+				     "radiobutton",
+				     B_BUTTON_FUNC_RADIO);
 	v1btn3 = bCreateButtonWidget("Test test test test",
-		"radiobutton", "radiobutton:focus",
-		B_BUTTON_FUNC_RADIO);
+				     "radiobutton",
+				     B_BUTTON_FUNC_RADIO);
 	v1btn4 = bCreateButtonWidget("Test test test test test",
-		"radiobutton", "radiobutton:focus",
-		B_BUTTON_FUNC_RADIO);
+				     "radiobutton",
+				     B_BUTTON_FUNC_RADIO);
 	v1btn5 = bCreateButtonWidget(
 		"Test test test test test test test test test test test",
-		"radiobutton", "radiobutton:focus",
+		"radiobutton",
 		B_BUTTON_FUNC_RADIO);
 	v1btn6 = bCreateButtonWidget("A button with an icon",
-			"iconbutton", "iconbutton:focus",
-			B_BUTTON_FUNC_PUSHBUTTON);
+				     "iconbutton",
+				     B_BUTTON_FUNC_PUSHBUTTON);
 	v3btn1 = bCreateButtonWidget("First button",
-			"uitest:magicbutton", "uitest:magicbutton:focus",
-			B_BUTTON_FUNC_PUSHBUTTON);
+				     "uitest:magicbutton",
+				     B_BUTTON_FUNC_PUSHBUTTON);
 	v3btn2 = bCreateButtonWidget("Second button",
-			"uitest:magicbutton2", "uitest:magicbutton2:focus",
-			B_BUTTON_FUNC_PUSHBUTTON);
+				     "uitest:magicbutton2",
+				     B_BUTTON_FUNC_PUSHBUTTON);
 	v3btn3 = bCreateButtonWidget("Third button",
-			"uitest:magicbutton2", "uitest:magicbutton2:focus",
-			B_BUTTON_FUNC_PUSHBUTTON);
+				     "uitest:magicbutton2",
+				     B_BUTTON_FUNC_PUSHBUTTON);
 	pbtn = bCreateButtonWidget("Push me",
-			"pushbutton", "pushbutton:focus",
-			B_BUTTON_FUNC_PUSHBUTTON);
+				   "pushbutton",
+				   B_BUTTON_FUNC_PUSHBUTTON);
 	pbtn2 = bCreateButtonWidget("Push me too",
-			"pushbutton", "pushbutton:focus",
-			B_BUTTON_FUNC_PUSHBUTTON);
-	inp1 = bCreateInputWidget("input", "input:focus",
-			B_INPUT_MODE_ALPHA, B_INPUT_FLAG_NONE);
+				    "pushbutton",
+				    B_BUTTON_FUNC_PUSHBUTTON);
+	inp1 = bCreateInputWidget("input",
+				  B_INPUT_MODE_ALPHA,
+				  B_INPUT_FLAG_NONE);
 	bSetInputText(inp1, "Enter something please... test...");
-	inp2 = bCreateInputWidget("input", "input:focus",
-			B_INPUT_MODE_ALPHA, B_INPUT_FLAG_MULTILINE);
+	inp2 = bCreateInputWidget("multiline-input",
+				  B_INPUT_MODE_ALPHA,
+				  B_INPUT_FLAG_MULTILINE);
 	bSetInputText(inp2, "This text has multiple long lines and does not wrap\n"
-			"This is the second line of the text");
-	inp3 = bCreateInputWidget("input", "input:focus",
-			B_INPUT_MODE_ALPHA, B_INPUT_FLAG_MULTILINE_WRAP);
+			    "This is the second line of the text");
+	inp3 = bCreateInputWidget("wrap-input",
+				  B_INPUT_MODE_ALPHA,
+				  B_INPUT_FLAG_MULTILINE_WRAP);
 	bSetInputText(inp3, "This text has multiple long lines that wrap\n"
-			"This is the second line of the text\n"
-			"The text is long enough to make this text input\n"
-			"(insert words here...)\n"
-			"(3... 2... 1...)\n"
-			"scroll vertically");
+			    "This is the second line of the text\n"
+			    "The text is long enough to make this text input\n"
+			    "(insert words here...)\n"
+			    "(3... 2... 1...)\n"
+			    "scroll vertically");
 
 	longtext = bCreateText(the_long_text);
 	bodytext2 = bCreateText("small text");
@@ -248,9 +246,9 @@ int main(int argc, char * const *argv)
 
 	bSetSoftkeyText(as.sk, "Hello", "WONDERFUL", "World");
 
-	bSetText(v0btn1->subtitle, "Hello Subtitle");
-	bSetText(v3btn1->subtitle, "With a subtitle");
-	bSetIcon(v1btn6->icon, "battery-level-10-symbolic", 32);
+	bSetButtonSubtitle(v0btn1, "Hello Subtitle");
+	bSetButtonSubtitle(v3btn1, "With a subtitle");
+	bSetButtonIcon(v1btn6, "battery-level-10-symbolic", 32);
 
 	as.scroll = 0;
 	as.xscroll = 0;

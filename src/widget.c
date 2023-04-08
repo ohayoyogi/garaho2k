@@ -28,474 +28,58 @@
 #include <pango/pangocairo.h>
 #include <assert.h>
 #include <bananui/utils.h>
+#include <bananui/script.h>
 #include <bananui/widget.h>
 
 struct bsRsvgHandleWrapper {
 	RsvgHandle *hd;
 };
 
-const char **bGlobalAppClass = { NULL };
+static bScript *default_theme = NULL;
+static GHashTable *style_cache = NULL;
 
-static GKeyFile *loadThemeFile(void)
+bScript *bDefaultTheme(bScript *theme)
 {
-	static GKeyFile *theme = NULL;
-	char *themepath, *dirpath;
-	GError *err = NULL;
-
-	if(theme) return theme;
-
-	themepath = g_strdup_printf("%s/bananui/theme.ini",
-			g_get_user_config_dir());
-	theme = g_key_file_new();
-	if(!theme) goto free_path;
-	if(!g_key_file_load_from_file(theme, themepath,
-			G_KEY_FILE_NONE, &err))
-	{
-		g_key_file_set_string(theme, "Metadata", "Inherits", "light");
-		/* ignore save errors */
-		dirpath = g_strdup(themepath);
-		if(dirpath){
-			dirpath[strlen(dirpath) - strlen("/theme.ini")] = '\0';
-			mkdir(dirpath, 0777);
-			g_free(dirpath);
-		}
-		g_key_file_save_to_file(theme, themepath, NULL);
-	}
-	g_free(themepath);
-	return theme;
-free_path:
-	g_free(themepath);
-	return NULL;
-}
-
-static GKeyFile *loadSystemTheme(const char *name, const char *class)
-{
-	GKeyFile *theme;
-	const char * const *datadirs;
-	char *themepath = NULL;
-
-	theme = g_key_file_new();
-	if(!theme) return NULL;
-
-	datadirs = g_get_system_data_dirs();
-
-	for(; *datadirs; datadirs++){
-		themepath = g_strdup_printf("%s/bananui/themes/%s%s%s.ini",
-				*datadirs, name,
-				class ? "-" : "", class ?: "");
-		g_debug("Checking for theme file %s", themepath);
-		if(g_key_file_load_from_file(theme, themepath,
-				G_KEY_FILE_NONE, NULL))
-		{
-			return theme;
-		}
-		g_clear_pointer(&themepath, g_free);
-	}
-	if(!themepath){
-		themepath = g_strdup_printf("%s/bananui/themes/%s%s%s.ini",
-				g_get_user_data_dir(), name,
-				class ? "-" : "", class ?: "");
-		g_debug("Checking for theme file %s", themepath);
-		if(g_key_file_load_from_file(theme, themepath,
-				G_KEY_FILE_NONE, NULL))
-		{
-			return theme;
-		}
-		g_free(themepath);
-	}
-	g_key_file_unref(theme);
-	return NULL;
-}
-
-struct bananui_theme {
-	GKeyFile *kf;
-	struct bananui_theme *parent;
-};
-
-static struct bananui_theme *loadTheme(void)
-{
-	static struct bananui_theme *theme;
-
-	if(theme) return theme;
-
-	theme = g_malloc(sizeof(struct bananui_theme));
-	if(!theme) return NULL;
-
-	theme->parent = NULL;
-	theme->kf = loadThemeFile();
-	if(!theme->kf) goto free_theme;
-
-	return theme;
-
-free_theme:
-	g_clear_pointer(&theme, g_free);
-	return NULL;
-}
-
-static char *themeGetString(const char *section, const char *name)
-{
-	const char **class;
-	struct bananui_theme *theme = loadTheme();
-	for(; theme; theme = theme->parent){
-		char *str;
-		str = g_key_file_get_string(theme->kf, section, name, NULL);
-		if(str) return str;
-		if(!theme->parent){
-			str = g_key_file_get_string(theme->kf,
-				"Metadata", "Inherits", NULL);
-			if(!str) break;
-			theme->parent = g_malloc(sizeof(struct bananui_theme));
-			if(!theme->parent){
-				g_free(str);
-				break;
-			}
-			theme->parent->parent = NULL;
-			theme->parent->kf = NULL;
-			if(str[0] == '!'){
-				theme->parent->kf = loadSystemTheme(str+1,
-						NULL);
-			}
-			else for(class = bGlobalAppClass;
-				!theme->parent->kf && *class;
-				class++)
-			{
-				theme->parent->kf = loadSystemTheme(str,
-						*class);
-			}
-			if(!theme->parent->kf){
-				theme->parent->kf = loadSystemTheme(str,
-						NULL);
-				if(!theme->parent->kf){
-					g_clear_pointer(&theme->parent, g_free);
-				}
-			}
-			g_free(str);
-		}
-	}
-	return NULL;
-}
-
-static int themeGetInteger(const char *section, const char *name, int *d)
-{
-	char *end, *str = themeGetString(section, name);
-	if(!str){
-		return -1;
-	}
-	errno = 0;
-	*d = strtol(str, &end, 10);
-	if(errno){
-		g_warning("Failed to parse %s %s: %s\n",
-				section, name, strerror(errno));
-		g_free(str);
-		return -1;
-	}
-	if(end == str || (end && *end != '\0')){
-		g_warning("Failed to parse %s %s: Invalid number\n",
-				section, name);
-		g_free(str);
-		return -1;
-	}
-	g_free(str);
-	return 0;
-}
-
-static int themeGetDouble(const char *section, const char *name, double *d)
-{
-	char *end, *str = themeGetString(section, name);
-	if(!str){
-		return -1;
-	}
-	errno = 0;
-	*d = strtod(str, &end);
-	if(errno){
-		g_warning("Failed to parse %s %s: %s",
-				section, name, strerror(errno));
-		g_free(str);
-		return -1;
-	}
-	if(end == str || (end && *end != '\0')){
-		g_warning("Failed to parse %s %s: Invalid number",
-				section, name);
-		g_free(str);
-		return -1;
-	}
-	g_free(str);
-	return 0;
-}
-
-static unsigned char hex_digit(char digit, const char **err)
-{
-	if(digit >= '0' && digit <= '9')
-		return digit - '0';
-	else if(digit >= 'a' && digit <= 'f')
-		return digit - 'a' + 10;
-	else if(digit >= 'A' && digit <= 'F')
-		return digit - 'A' + 10;
-	else {
-		if(digit){
-			static char msg[] =
-			"Hexadecimal digit must be in range [0-9], [a-f] or [A-F], found 'x'";
-			if(digit)
-			msg[sizeof(msg) - 3] = digit;
-			*err = msg;
-		}
-		else {
-			*err = "Found end of string instead of hex digit";
-		}
-		return 0;
-	}
-}
-
-static unsigned char hex_byte(char high, char low, const char **err)
-{
-	unsigned char highval, lowval;
-	highval = hex_digit(high, err);
-	lowval = hex_digit(low, err);
-	return (highval << 4) | lowval;
-}
-
-static int themeGetColor(const char *section, const char *name, double *dest)
-{
-	const char *err = NULL;
-	char *color = themeGetString(section, name);
-	if(!color){
-		return -1;
-	}
-	if(color[0] != '#'){
-		err = "value must start with '#'";
-		goto parse_error;
-	}
-	*dest++ = hex_byte(color[1], color[2], &err) / 255.0;
-	if(err) goto parse_error;
-	*dest++ = hex_byte(color[3], color[4], &err) / 255.0;
-	if(err) goto parse_error;
-	*dest++ = hex_byte(color[5], color[6], &err) / 255.0;
-	if(err) goto parse_error;
-	*dest++ = hex_byte(color[7], color[8], &err) / 255.0;
-	g_free(color);
-	return 0;
-parse_error:
-	if(err){
-		g_warning("Failed to parse %s %s: %s!", section, name, err);
-	}
-	return -1;
-}
-
-void bBindCustomStyle(bBox *box, bStyleSpec *style)
-{
-	box->style = style;
-}
-
-struct style_cache_item {
-	bStyleSpec style;
-	char *name;
-	int loading;
-	struct style_cache_item *next;
-};
-
-static struct style_cache_item *style_cache = NULL;
-
-static bStyleSpec *loadStyle(const char *style_name)
-{
-	bStyleSpec *st;
-	bStyle *si;
-	struct style_cache_item *tmp;
-	char *str;
-	for(tmp = style_cache; tmp; tmp = tmp->next){
-		if(0 == strcmp(tmp->name, style_name)){
-			if(tmp->loading){
-				g_warning(
-					"%s: detected recursive style inheritance!",
-					style_name);
-				return NULL;
-			}
-			return &tmp->style;
-		}
-	}
-	tmp = g_malloc0(sizeof(struct style_cache_item));
-	tmp->loading = 1;
-	tmp->next = style_cache;
-	tmp->name = g_strdup(style_name);
-	st = &tmp->style;
-	si = &tmp->style.items;
-	si->font_name = themeGetString(style_name, "FontName");
-	str = themeGetString(style_name, "Alignment");
-	if(str){
-		if(0 == strcasecmp(str, "start")){
-			si->alignment = B_ALIGN_START;
-			st->override_alignment = 1;
-		}
-		else if(0 == strcasecmp(str, "end")){
-			si->alignment = B_ALIGN_END;
-			st->override_alignment = 1;
-		}
-		else if(0 == strcasecmp(str, "center")){
-			si->alignment = B_ALIGN_CENTER;
-			st->override_alignment = 1;
-		}
-		else {
-			g_warning("%s: invalid alignment %s", style_name, str);
-		}
-		g_free(str);
-	}
-	str = themeGetString(style_name, "ContentAlignment");
-	if(str){
-		if(0 == strcasecmp(str, "start")){
-			si->content_alignment = B_ALIGN_START;
-			st->override_content_alignment = 1;
-		}
-		else if(0 == strcasecmp(str, "end")){
-			si->content_alignment = B_ALIGN_END;
-			st->override_content_alignment = 1;
-		}
-		else if(0 == strcasecmp(str, "center")){
-			si->content_alignment = B_ALIGN_CENTER;
-			st->override_content_alignment = 1;
-		}
-		else {
-			g_warning("%s: invalid content alignment %s",
-					style_name, str);
-		}
-		g_free(str);
-	}
-	str = themeGetString(style_name, "FlowDirection");
-	if(str){
-		if(0 == strcasecmp(str, "down")){
-			si->flow_direction = B_DOWN;
-			st->override_flow_direction = 1;
-		}
-		else if(0 == strcasecmp(str, "ltr")){
-			si->flow_direction = B_LTR;
-			st->override_flow_direction = 1;
-		}
-		else if(0 == strcasecmp(str, "up")){
-			si->flow_direction = B_UP;
-			st->override_flow_direction = 1;
-		}
-		else if(0 == strcasecmp(str, "rtl")){
-			si->flow_direction = B_RTL;
-			st->override_flow_direction = 1;
-		}
-		else {
-			g_warning("%s: invalid flow direction %s",
-					style_name, str);
-		}
-		g_free(str);
-	}
-	str = themeGetString(style_name, "FontStyle");
-	if(str){
-		if(0 == strcasecmp(str, "normal")){
-			si->font_style = B_FONT_NORMAL;
-			st->override_font_style = 1;
-		}
-		else if(0 == strcasecmp(str, "oblique")){
-			si->font_style = B_FONT_OBLIQUE;
-			st->override_font_style = 1;
-		}
-		else if(0 == strcasecmp(str, "italic")){
-			si->font_style = B_FONT_ITALIC;
-			st->override_font_style = 1;
-		}
-		else {
-			g_warning("%s: invalid font style %s",
-					style_name, str);
-		}
-		g_free(str);
-	}
-	str = themeGetString(style_name, "WrapMode");
-	if(str){
-		if(0 == strcasecmp(str, "word")){
-			si->wrap_mode = B_WRAP_WORD;
-			st->override_wrap_mode = 1;
-		}
-		else if(0 == strcasecmp(str, "break")){
-			si->wrap_mode = B_WRAP_BREAK;
-			st->override_wrap_mode = 1;
-		}
-		else if(0 == strcasecmp(str, "ellipsize")){
-			si->wrap_mode = B_WRAP_ELLIPSIZE;
-			st->override_wrap_mode = 1;
-		}
-		else if(0 == strcasecmp(str, "ellipsize-start")){
-			si->wrap_mode = B_WRAP_ELLIPSIZE_START;
-			st->override_wrap_mode = 1;
-		}
-		else {
-			g_warning("%s: invalid wrap mode %s",
-					style_name, str);
-		}
-		g_free(str);
-	}
-
-#define PROP(_type, _name, _slug) \
-	if(themeGet ## _type (style_name, #_name, &si->_slug) == 0) { \
-		st->override_ ## _slug = 1; \
-	}
-
-	/* The difference here is that si->_slug is an array */
-#define PROP_COLOR(_name, _slug) \
-	if(themeGetColor(style_name, #_name, si->_slug) == 0) { \
-		st->override_ ## _slug = 1; \
-	}
-
-	PROP(Double, MarginLeft, mgn_l)
-	PROP(Double, MarginRight, mgn_r)
-	PROP(Double, MarginTop, mgn_t)
-	PROP(Double, MarginBottom, mgn_b)
-	PROP(Double, PaddingLeft, pad_l)
-	PROP(Double, PaddingRight, pad_r)
-	PROP(Double, PaddingTop, pad_t)
-	PROP(Double, PaddingBottom, pad_b)
-	PROP(Double, RoundingRadius, rounding_radius)
-	PROP(Double, MinWidth, min_width)
-	PROP(Double, MaxWidth, max_width)
-	PROP(Double, MinHeight, min_height)
-	PROP(Double, MaxHeight, max_height)
-	PROP(Integer, Clip, clip)
-	PROP(Integer, FontSize, font_size)
-	PROP(Integer, FontWeight, font_weight)
-	PROP_COLOR(BackgroundColor, background_color)
-	PROP_COLOR(ContentColor, content_color)
-	PROP_COLOR(WarnColor, content_warn_color)
-	PROP_COLOR(ErrorColor, content_error_color)
-	PROP_COLOR(SuccessColor, content_success_color)
-
-#undef PROP_COLOR
-#undef PROP
-
-	style_cache = tmp;
-	str = themeGetString(style_name, "Inherits");
-	if(str){
-		st->inherits = loadStyle(str);
-		g_free(str);
-	}
-	tmp->loading = 0;
-	return st;
+	bScript *old_theme = default_theme;
+	if (theme)
+		default_theme = theme;
+	else if (!default_theme)
+		default_theme = bLoadScript("themes/default.ipt");
+	if (!default_theme)
+		g_error("Failed to load default theme!!!");
+	return theme ? old_theme : default_theme;
 }
 
 void bBindStyle(bBox *box, const char *style_name)
 {
-	box->style = loadStyle(style_name);
-}
-
-bBox *bCreateCustomBox(bStyleSpec *style)
-{
-	bBox *box = g_malloc0(sizeof(bBox));
-	if(!box) return NULL;
-	box->focusable = 0;
-	box->self = NULL;
-	box->focusin = box->focusout = box->destroy =
-		box->click = box->skleft = box->skright = NULL;
-	box->children.first = box->children.last = NULL;
-	box->style = style;
-	return box;
+	bStyleSpec *style;
+	if (style_cache) {
+		style = g_hash_table_lookup(style_cache, style_name);
+		if (style) {
+			g_debug("Using cached style %s", style_name);
+			box->style = style;
+			return;
+		}
+	} else {
+		style_cache = g_hash_table_new_full(g_str_hash,
+						    g_str_equal,
+						    g_free,
+						    g_free);
+	}
+	if (bDefaultTheme(NULL)) {
+		style = g_new(bStyleSpec, 1);
+		bBuildStyle(default_theme, style, style_name);
+		g_hash_table_insert(style_cache, g_strdup(style_name), style);
+		g_debug("Loaded style %s", style_name);
+		box->style = style;
+	}
 }
 
 bBox *bCreateBox(const char *style_name)
 {
-	bBox *box = bCreateCustomBox(NULL);
-	if(!box) return NULL;
-	bBindStyle(box, style_name);
+	bBox *box = g_new0(bBox, 1);
+	if (style_name)
+		bBindStyle(box, style_name);
 	return box;
 }
 
@@ -671,18 +255,18 @@ static void recolorSVG(bBox *box, char **css)
 		g = box->computed.style.content_color[1],
 		b = box->computed.style.content_color[2],
 		a = box->computed.style.content_color[3],
-		wr = box->computed.style.content_warn_color[0],
-		wg = box->computed.style.content_warn_color[1],
-		wb = box->computed.style.content_warn_color[2],
-		wa = box->computed.style.content_warn_color[3],
-		er = box->computed.style.content_error_color[0],
-		eg = box->computed.style.content_error_color[1],
-		eb = box->computed.style.content_error_color[2],
-		ea = box->computed.style.content_error_color[3],
-		sr = box->computed.style.content_success_color[0],
-		sg = box->computed.style.content_success_color[1],
-		sb = box->computed.style.content_success_color[2],
-		sa = box->computed.style.content_success_color[3];
+		wr = box->computed.style.warn_color[0],
+		wg = box->computed.style.warn_color[1],
+		wb = box->computed.style.warn_color[2],
+		wa = box->computed.style.warn_color[3],
+		er = box->computed.style.error_color[0],
+		eg = box->computed.style.error_color[1],
+		eb = box->computed.style.error_color[2],
+		ea = box->computed.style.error_color[3],
+		sr = box->computed.style.success_color[0],
+		sg = box->computed.style.success_color[1],
+		sb = box->computed.style.success_color[2],
+		sa = box->computed.style.success_color[3];
 
 	*css = g_strdup_printf(
 		"rect, path {\n"
@@ -1127,43 +711,37 @@ static double box_compute_height(bBox *box, cairo_t *cr,
 static void resetLayout(bBox *box)
 {
 	bWidgetListItem *tmp;
-	bStyleSpec *style;
 	int i;
 
 #define SET_STYLE(_prop, _parent_inherit, _default) \
-	style = box->style; \
-	while(style && !style->override_ ## _prop){ \
-		style = style->inherits; \
-	} \
-	if(style){ \
-		box->computed.style._prop = style->items._prop; \
-	} \
-	else if(_parent_inherit && box->self && box->self->owner){ \
+	if (box->custom_style && box->custom_style->override_ ## _prop) { \
+		box->computed.style._prop = box->custom_style->items._prop; \
+	} else if (box->style && box->style->override_ ## _prop) { \
+		box->computed.style._prop = box->style->items._prop; \
+	} else if (_parent_inherit && box->self && box->self->owner) { \
 		box->computed.style._prop = \
 			box->self->owner->computed.style._prop; \
-	} \
-	else { \
+	} else { \
 		box->computed.style._prop = (_default); \
 	}
 
 #define SET_STYLE_COLOR(_prop, _parent_inherit, _r, _g, _b, _a) \
-	style = box->style; \
-	while(style && !style->override_ ## _prop){ \
-		style = style->inherits; \
-	} \
-	if(style){ \
-		for(i = 0; i < 4; i++){ \
+	if (box->custom_style && box->custom_style->override_ ## _prop) { \
+		for (i = 0; i < 4; i++) { \
 			box->computed.style._prop[i] = \
-				style->items._prop[i]; \
+				box->custom_style->items._prop[i]; \
 		} \
-	} \
-	else if(_parent_inherit && box->self && box->self->owner){ \
-		for(i = 0; i < 4; i++){ \
+	} else if (box->style && box->style->override_ ## _prop) { \
+		for (i = 0; i < 4; i++) { \
+			box->computed.style._prop[i] = \
+				box->style->items._prop[i]; \
+		} \
+	} else if (_parent_inherit && box->self && box->self->owner) { \
+		for (i = 0; i < 4; i++) { \
 			box->computed.style._prop[i] = \
 				box->self->owner->computed.style._prop[i]; \
 		} \
-	} \
-	else { \
+	} else { \
 		box->computed.style._prop[0] = _r; \
 		box->computed.style._prop[1] = _g; \
 		box->computed.style._prop[2] = _b; \
@@ -1174,26 +752,22 @@ static void resetLayout(bBox *box)
 	 * Strings have no override property, non-NULL values always override
 	 */
 #define SET_STYLE_STRING(_prop, _parent_inherit, _default) \
-	style = box->style; \
-	while(style && !style->items._prop){ \
-		style = style->inherits; \
-	} \
-	if(style){ \
-		box->computed.style._prop = style->items._prop; \
-	} \
-	else if(_parent_inherit && box->self && box->self->owner){ \
+	if (box->custom_style && box->custom_style->items._prop) { \
+		box->computed.style._prop = box->custom_style->items._prop; \
+	} else if (box->style && box->style->items._prop) { \
+		box->computed.style._prop = box->style->items._prop; \
+	} else if (_parent_inherit && box->self && box->self->owner) { \
 		box->computed.style._prop = \
 			box->self->owner->computed.style._prop; \
-	} \
-	else { \
+	} else { \
 		box->computed.style._prop = (_default); \
 	}
 
 	SET_STYLE_COLOR(background_color, 0, 0, 0, 0, 0)
 	SET_STYLE_COLOR(content_color, 1, 0, 0, 0, 1)
-	SET_STYLE_COLOR(content_warn_color, 1, 0, 0, 0, 1)
-	SET_STYLE_COLOR(content_error_color, 1, 0, 0, 0, 1)
-	SET_STYLE_COLOR(content_success_color, 1, 0, 0, 0, 1)
+	SET_STYLE_COLOR(warn_color, 1, 0, 0, 0, 1)
+	SET_STYLE_COLOR(error_color, 1, 0, 0, 0, 1)
+	SET_STYLE_COLOR(success_color, 1, 0, 0, 0, 1)
 	SET_STYLE(mgn_l, 0, 0)
 	SET_STYLE(mgn_t, 0, 0)
 	SET_STYLE(mgn_b, 0, 0)
@@ -1220,6 +794,25 @@ static void resetLayout(bBox *box)
 #undef SET_STYLE_STRING
 #undef SET_STYLE_COLOR
 #undef SET_STYLE
+
+	if (box->custom_style && box->custom_style->items.render_func) {
+		box->computed.style.render_func =
+			box->custom_style->items.render_func;
+		box->computed.style.render_class =
+			box->custom_style->items.render_class;
+		box->computed.style.render_userdata =
+			box->custom_style->items.render_userdata;
+	} else if (box->style && box->style->items.render_func) {
+		box->computed.style.render_func =
+			box->style->items.render_func;
+		box->computed.style.render_class =
+			box->style->items.render_class;
+		box->computed.style.render_userdata =
+			box->style->items.render_userdata;
+	} else {
+		box->computed.style.render_func = NULL;
+		box->computed.style.render_userdata = NULL;
+	}
 
 	box->computed.horizontal =
 		box->computed.style.flow_direction == B_LTR ||
@@ -1372,6 +965,15 @@ static void renderBox_recursive(cairo_t *cr, bBox *box, int indent,
 			box->computed.style.background_color[2],
 			box->computed.style.background_color[3]);
 	cairo_fill(cr);
+
+	if (box->computed.style.render_func) {
+		box->computed.style.render_func(
+			cr, left, top,
+			box->computed.width,
+			box->computed.height,
+			box->computed.style.render_class,
+			box->computed.style.render_userdata);
+	}
 
 	switch(box->computed.style.flow_direction){
 		case B_DOWN:
@@ -1816,21 +1418,17 @@ static char *getIconFilename(const char *name, int size)
 	struct icon_directory *dir;
 	char *best_path = NULL;
 	int best_sizediff = INT_MAX, best_scalable = 0;
-	if(!iconThemes){
-		char *theme_name = themeGetString("Metadata",
-				"IconTheme");
-		iconThemes = loadIconThemes(theme_name ?
-				theme_name : "Adwaita");
-	}
+	if(!iconThemes)
+		iconThemes = loadIconThemes("Adwaita");
 	for(thm = iconThemes; thm; thm = thm->next){
-		g_debug("Looking for %s in a theme", name);
+		/* g_debug("Looking for %s in a theme", name); */
 		for(dir = thm->dirs; dir; dir = dir->next){
 			char *path;
 			const char **suffix = suffixes;
 			size_t maxpath;
 			int sizediff, fd;
-			g_debug("Looking for %s in %s",
-				name, dir->path);
+			/* g_debug("Looking for %s in %s",
+				name, dir->path); */
 			if(size < dir->minsize){
 				sizediff = dir->minsize - size;
 			}
@@ -1873,28 +1471,28 @@ static char *getIconFilename(const char *name, int size)
 int bSetIcon(bContent *cont, const char *name, int size)
 {
 	double width, height;
-	if(name[0] != '/'){
+	if (name[0] != '/') {
 		char *filename = getIconFilename(name, size);
-		if(!filename) return -1;
+		if (!filename)
+			return -1;
 		g_debug("Icon file: %s", filename);
-		if(bSetImagePath(cont, filename) < 0){
+		if (bSetImagePath(cont, filename) < 0) {
 			g_free(filename);
 			return -1;
 		}
 		g_free(filename);
-	}
-	else {
+	} else {
 		g_debug("Icon file: %s", name);
-		if(!bSetImagePath(cont, name)) return 0;
+		if (bSetImagePath(cont, name) < 0)
+			return 0;
 	}
-	if(cont->type == B_CONTENT_TYPE_IMAGE){
+	if (cont->type == B_CONTENT_TYPE_IMAGE) {
 		width = cairo_image_surface_get_width(cont->imgsurf);
 		height = cairo_image_surface_get_height(cont->imgsurf);
 		cont->imgscale =
 			((double)size) / (width > height ? width : height);
-	}
-	else if(cont->type == B_CONTENT_TYPE_IMAGE_SVG){
-		if(stringEndsWith(name, "-symbolic", strlen(name))){
+	} else if (cont->type == B_CONTENT_TYPE_IMAGE_SVG) {
+		if (stringEndsWith(name, "-symbolic", strlen(name))) {
 			cont->svgrecolor = 1;
 		}
 		cont->svgwidth = cont->svgheight = size;

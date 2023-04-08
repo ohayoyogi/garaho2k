@@ -28,23 +28,26 @@ typedef enum beButtonFunc {
 	B_BUTTON_FUNC_RADIO
 } bButtonFunc;
 typedef struct bsButtonWidget {
-	/* Use these fields to set the button text and icon */
 	bBox *box;
 	bContent *icon;
-	bContent *cont;
+	bContent *text;
 	bContent *subtitle;
 
 	bButtonFunc func;
 	int state, focused;
 
-	const char *style_name, *focused_style_name;
+	char *style_name;
+	char *focused_style_name;
 
 	bBox *subbox, *subbox2, *iconbox;
 } bButtonWidget;
 
 bButtonWidget *bCreateButtonWidget(const char *text,
-		const char *style_name, const char *focused_style_name,
-		bButtonFunc func);
+				   const char *style_name,
+				   bButtonFunc func);
 void bSetButtonState(bButtonWidget *btn, int state);
+void bSetButtonText(bButtonWidget *btn, const char *text);
+void bSetButtonSubtitle(bButtonWidget *btn, const char *subtitle);
+void bSetButtonIcon(bButtonWidget *btn, const char *icon, int size);
 
 #endif

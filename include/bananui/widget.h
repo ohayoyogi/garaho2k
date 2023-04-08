@@ -20,6 +20,7 @@
 
 #include <pango/pangocairo.h>
 #include <bananui/utils.h>
+#include <bananui/script.h>
 
 /*=================== Enums ===================*/
 typedef enum beAlignment {
@@ -87,9 +88,9 @@ typedef struct bsWidgetList {
 typedef struct bsStyle {
 	double background_color[4];
 	double content_color[4];
-	double content_warn_color[4];
-	double content_error_color[4];
-	double content_success_color[4];
+	double warn_color[4];
+	double error_color[4];
+	double success_color[4];
 
 	double mgn_t, mgn_l, mgn_b, mgn_r;
 	double pad_t, pad_l, pad_b, pad_r;
@@ -105,6 +106,13 @@ typedef struct bsStyle {
 	const char *font_name;
 
 	double min_width, min_height, max_width, max_height, rounding_radius;
+
+	void (*render_func)(cairo_t *cr,
+			    double x, double y,
+			    double width, double height,
+			    void *rclass,
+			    void *userdata);
+	void *render_class, *render_userdata;
 } bStyle;
 
 typedef struct bsComputedLayout {
@@ -120,13 +128,11 @@ typedef struct bsComputedLayout {
 } bComputedLayout;
 
 typedef struct bsStyleSpec {
-	struct bsStyleSpec *inherits;
-
 	unsigned int override_background_color : 1;
 	unsigned int override_content_color : 1;
-	unsigned int override_content_warn_color : 1;
-	unsigned int override_content_error_color : 1;
-	unsigned int override_content_success_color : 1;
+	unsigned int override_warn_color : 1;
+	unsigned int override_error_color : 1;
+	unsigned int override_success_color : 1;
 	unsigned int override_mgn_l : 1;
 	unsigned int override_mgn_r : 1;
 	unsigned int override_mgn_t : 1;
@@ -156,7 +162,7 @@ typedef struct bsBox {
 	bWidgetList children;
 	bComputedLayout computed;
 
-	bStyleSpec *style;
+	bStyleSpec *style, *custom_style;
 
 	unsigned int focusable, clip;
 
@@ -200,6 +206,8 @@ typedef struct bsContent {
 
 /* Public API */
 
+bScript *bDefaultTheme(bScript *theme);
+
 void bComputeSizes(cairo_t *renderer, bBox *box);
 void bRenderBox(cairo_t *renderer, bBox *box, double top, double left);
 
@@ -208,10 +216,7 @@ int bAddBox(bBox *box, bBox *child);
 int bAddContent(bBox *box, bContent *cont);
 int bAddFill(bBox *box);
 
-bBox *bCreateCustomBox(bStyleSpec *style);
-bBox *bCreateBox(const char *style);
-
-void bBindCustomStyle(bBox *box, bStyleSpec *style);
+bBox *bCreateBox(const char *style_name);
 void bBindStyle(bBox *box, const char *style_name);
 
 bContent *bCreateEmpty(void);
@@ -228,7 +233,5 @@ int bSetIcon(bContent *cont, const char *name, int size);
 
 void bDestroyBoxRecursive(bBox *box);
 void bDestroyBoxChildren(bBox *box);
-
-extern const char **bGlobalAppClass;
 
 #endif

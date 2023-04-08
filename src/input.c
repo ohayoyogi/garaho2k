@@ -17,7 +17,6 @@
  */
 #define G_LOG_DOMAIN "bananui-input"
 
-#include <assert.h>
 #include <string.h>
 #include <stdlib.h>
 #include <glib.h>
@@ -104,7 +103,7 @@ static void inp_ime_disable(bInputWidget *inp)
 static int inp_handle_leave(void *param, void *data)
 {
 	bInputWidget *inp = data;
-	assert(inp->wnd);
+	g_assert(inp->wnd);
 	inp_ime_disable(inp);
 	return 1;
 }
@@ -112,7 +111,7 @@ static int inp_handle_leave(void *param, void *data)
 static int inp_handle_enter(void *param, void *data)
 {
 	bInputWidget *inp = data;
-	assert(inp->wnd);
+	g_assert(inp->wnd);
 	inp_ime_enable(inp);
 	return 1;
 }
@@ -159,15 +158,19 @@ static void inp_insert_text(bInputWidget *inp, const char *new_text)
 	int textlen = strlen(inp->text), i = textlen + 1;
 	int insertlen = strlen(new_text);
 	g_debug("- insert: %s\n", new_text);
-	if(textlen + insertlen >= inp->bufsize){
-		while(textlen + insertlen >= inp->bufsize){
+	if (textlen + insertlen >= inp->bufsize) {
+		char *newtext;
+		while (textlen + insertlen >= inp->bufsize)
 			inp->bufsize = inp->bufsize*2;
-		}
-		inp->text = g_realloc(inp->text,
-				inp->bufsize * sizeof(char));
+		newtext = g_try_realloc(inp->text,
+					inp->bufsize * sizeof(char));
+		if (newtext)
+			inp->text = newtext;
+		else
+			return;
 	}
 	/* Insert insert string into text */
-	while(i > inp->cursor){
+	while (i > inp->cursor) {
 		i--;
 		inp->text[i + insertlen] = inp->text[i];
 	}
@@ -259,7 +262,7 @@ static int inp_handle_update(void *param, void *data)
 {
 	bInputWidget *inp = data;
 	bInputMethodEvent *ev = param;
-	assert(inp->wnd);
+	g_assert(inp->wnd);
 
 	g_debug("IME update");
 	if(ev->commit_string){
@@ -278,11 +281,11 @@ static int inp_focus_handler(void *param, void *data)
 	bFocusEvent *ev = param;
 	bInputWidget *inp = data;
 	if(inp->wnd) return 1;
-	bBindStyle(inp->box, inp->focused_style_name);
 	inp->wnd = ev->wnd;
 	inp->im = bGetInputMethod(inp->wnd);
 	inp_report_state(inp);
 	inp_ime_enable(inp);
+	bBindStyle(inp->box, inp->focused_style_name);
 	bRegisterEventHandler(&inp->im->update, inp_handle_update, inp);
 	bRegisterEventHandler(&inp->im->leave, inp_handle_leave, inp);
 	bRegisterEventHandler(&inp->im->enter, inp_handle_enter, inp);
@@ -295,12 +298,12 @@ static int inp_unfocus_handler(void *param, void *data)
 {
 	bInputWidget *inp = data;
 	if(!inp->wnd) return 1;
-	bBindStyle(inp->box, inp->style_name);
 	bUnregisterEventHandler(&inp->im->update, inp_handle_update, inp);
 	bUnregisterEventHandler(&inp->im->leave, inp_handle_leave, inp);
 	bUnregisterEventHandler(&inp->im->enter, inp_handle_enter, inp);
 	bUnregisterEventHandler(&inp->wnd->keydown, inp_handle_keydown, inp);
 	bUnregisterEventHandler(&inp->wnd->keyup, inp_handle_keyup, inp);
+	bBindStyle(inp->box, inp->style_name);
 	inp_ime_disable(inp);
 	g_clear_pointer(&inp->im, bDestroyInputMethod);
 	inp->wnd = NULL;
@@ -311,46 +314,43 @@ static int inp_destroy_handler(void *param, void *data)
 {
 	bInputWidget *inp = data;
 	bClearEvent(&inp->change);
+	g_free(inp->focused_style_name);
+	g_free(inp->style_name);
 	g_free(inp->text);
 	g_free(inp);
 	return 1;
 }
 
 bInputWidget *bCreateInputWidget(const char *style_name,
-		const char *focused_style_name,
-		bInputMode mode, bInputFlags flags)
+				 bInputMode mode,
+				 bInputFlags flags)
 {
 	bInputWidget *inp;
-	assert(mode != B_INPUT_MODE_PASSWORD || ("Not implemented" && 0));
+	bBox *content = NULL;
+	g_assert(mode != B_INPUT_MODE_PASSWORD || ("Not implemented" && 0));
 
-	inp = g_malloc0(sizeof(bInputWidget));
-	if(!inp) return NULL;
-
-	inp->style_name = style_name;
-	inp->focused_style_name = focused_style_name;
+	inp = g_new0(bInputWidget, 1);
 	inp->flags = flags;
 	inp->mode = mode;
 	inp->curx = -1;
 	inp->bufsize = 512;
-	inp->box = bCreateBox(style_name);
+	inp->box = bBuildBox(bDefaultTheme(NULL), style_name, 1, &content);
+	if (!inp->box) {
+		g_free(inp);
+		return NULL;
+	}
+	if (!content) {
+		g_critical("%s content location not specified in theme",
+			   style_name);
+		bDestroyBoxRecursive(inp->box);
+		g_free(inp);
+		return NULL;
+	}
 	inp->box->focusable = 1;
+	inp->style_name = g_strdup(style_name);
+	inp->focused_style_name = g_strdup_printf("%s :focus", style_name);
 
-#define INPUT_STYLE(str) (flags & B_INPUT_FLAG_MULTILINE_WRAP) ? \
-		("multiline_wrap_input:" str) : \
-		(flags & B_INPUT_FLAG_MULTILINE) ? \
-		("multiline_input:" str) : \
-		("input:" str)
-
-	bAddBox(inp->box,
-		inp->outerbox = bCreateBox(INPUT_STYLE("outer")));
-	bAddBox(inp->outerbox,
-		inp->innerbox = bCreateBox(INPUT_STYLE("inner")));
-	bAddBox(inp->innerbox,
-		inp->textbox = bCreateBox(INPUT_STYLE("text")));
-	bAddContent(inp->textbox,
-		inp->cont = bCreateText(""));
-
-#undef INPUT_STYLE
+	bAddContent(content, inp->cont = bCreateText(""));
 
 	inp->cont->cursor_hscroll = (flags & B_INPUT_FLAG_MULTILINE_WRAP) ? 0 : 1;
 
@@ -377,23 +377,21 @@ char *bGetInputText(bInputWidget *inp)
 int bSetInputText(bInputWidget *inp, const char *text)
 {
 	int newsize = strlen(text);
-	if(!g_utf8_validate(text, -1, NULL)){
+	if (!g_utf8_validate(text, -1, NULL)) {
 		g_warning("Invalid UTF-8 string passed to text input");
 		return -1;
 	}
-	if(newsize >= inp->bufsize){
+	if (newsize >= inp->bufsize) {
 		char *newtext;
-		while(newsize >= inp->bufsize){
+		while (newsize >= inp->bufsize)
 			inp->bufsize *= 2;
-		}
-		newtext = realloc(inp->text, inp->bufsize * sizeof(char));
-		if(!newtext){
+		newtext = g_try_realloc(inp->text, inp->bufsize * sizeof(char));
+		if (!newtext)
 			return -1;
-		}
 		inp->text = newtext;
 	}
 	strcpy(inp->text, text);
-	if(inp->cursor > newsize){
+	if (inp->cursor > newsize) {
 		inp->cursor = newsize;
 		inp->curx = -1; /* invalidate horizontal offset */
 	}

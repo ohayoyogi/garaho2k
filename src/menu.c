@@ -35,7 +35,8 @@ static void destroyDisappearing(bMenu *m)
 {
 	if(m->disappearing){
 		bDestroyCard(m->disappearing->card);
-		bDestroyCard(m->disappearing->header);
+		if (m->disappearing->header)
+			bDestroyCard(m->disappearing->header);
 		bDestroySoftkeyPanel(m->disappearing->sk);
 		g_free(m->disappearing);
 		m->disappearing = NULL;
@@ -48,14 +49,15 @@ int bPopMenu(bMenu *m, bMenuTransition transition)
 	m->disappearing = m->current;
 	m->current = m->disappearing->prev;
 	bUnfocusCard(m->wnd, m->disappearing->card);
-	if(m->current && transition != 0){
+	if (m->current && transition != 0){
 		bFocusCard(m->wnd, m->current->card);
-		if(transition & B_MENU_TRANSITION_SLIDE)
+		if (transition & B_MENU_TRANSITION_SLIDE)
 			bTranslateCard(m->disappearing->card, 240, 0, 0.25);
-		if(transition & B_MENU_TRANSITION_FADE)
+		if (transition & B_MENU_TRANSITION_FADE)
 			bFadeCard(m->disappearing->card, 0, 0.25);
-		bAnimateCardWith(m->disappearing->header,
-				m->disappearing->card);
+		if (m->disappearing->header)
+			bAnimateCardWith(m->disappearing->header,
+					m->disappearing->card);
 		bAnimateCardWith(m->disappearing->sk->card,
 				m->disappearing->card);
 		bRequestFrame(m->wnd);
@@ -88,34 +90,32 @@ static int handle_click(void *param, void *data)
 int bOpenMenuPrivate(bMenu *m, bMenuDef *def, bMenuTransition transition)
 {
 	unsigned int i;
-	bBox *headerbox, *headertextbox;
+	bBox *headerbox = NULL;
 	bMenuView *mv;
 
-	mv = g_malloc0(sizeof(bMenuView));
+	mv = g_new0(bMenuView, 1);
 	mv->card = bCreateCard("menu");
-	mv->header = bCreateCard("fill");
-	bAddBox(mv->header->box,
-		headerbox = bCreateBox("header"));
-	bAddBox(headerbox,
-		headertextbox = bCreateBox("header:text"));
-	bAddContent(headertextbox,
-		mv->header_text = bCreateText(def->title ?: ""));
+	mv->header = bBuildCard(bDefaultTheme(NULL),
+				"menu header",
+				1,
+				&headerbox);
+	if (headerbox)
+		bAddContent(headerbox,
+			    mv->header_text = bCreateText(def->title ?: ""));
 	mv->sk = bCreateSoftkeyPanel();
 	bSetSoftkeyText(mv->sk, "", "SELECT", "");
 
-	for(i = 0; i < def->num_entries; i++){
+	for (i = 0; i < def->num_entries; i++) {
 		struct menu_click *click;
 		bButtonWidget *btn;
 		bMenuEntry *ent = &def->entries[i];
 
-		click = g_malloc0(sizeof(struct menu_click));
+		click = g_new0(struct menu_click, 1);
 		click->e = ent;
 		click->m = m;
 
-		btn = bCreateButtonWidget(ent->name,
-				ent->style, ent->focused_style,
-				ent->func);
-		if(ent->icon){
+		btn = bCreateButtonWidget(ent->name, ent->style, ent->func);
+		if (ent->icon) {
 			bSetIcon(btn->icon, ent->icon,
 					ent->iconsize ? ent->iconsize : 24);
 		}
@@ -123,23 +123,26 @@ int bOpenMenuPrivate(bMenu *m, bMenuDef *def, bMenuTransition transition)
 		bRegisterEventHandler(&btn->box->click, handle_click, click);
 		bRegisterEventHandler(&btn->box->destroy, handle_destroy, click);
 		bAddBox(mv->card->box, btn->box);
-		if(ent->button_handler) ent->button_handler(m, btn, ent->arg);
+		if (ent->button_handler)
+			ent->button_handler(m, btn, ent->arg);
 	}
 
-	if(m->current) bUnfocusCard(m->wnd, m->current->card);
+	if (m->current)
+		bUnfocusCard(m->wnd, m->current->card);
 	mv->prev = m->prev = m->current;
 	m->current = mv;
 	def->init(m);
-	if(transition != 0){
-		if(transition & B_MENU_TRANSITION_SLIDE){
+	if (transition != 0) {
+		if (transition & B_MENU_TRANSITION_SLIDE) {
 			bTranslateCard(mv->card, 240, 0, 0);
 			bTranslateCard(mv->card, 0, 0, 0.25);
 		}
-		if(transition & B_MENU_TRANSITION_FADE){
+		if (transition & B_MENU_TRANSITION_FADE) {
 			bFadeCard(mv->card, 0, 0);
 			bFadeCard(mv->card, 1, 0.25);
 		}
-		bAnimateCardWith(mv->header, mv->card);
+		if (mv->header)
+			bAnimateCardWith(mv->header, mv->card);
 		bAnimateCardWith(mv->sk->card, mv->card);
 	}
 	bFocusCard(m->wnd, mv->card);
@@ -161,16 +164,19 @@ void bRenderMenu(bMenu *m)
 		bRenderCard(m->wnd, m->disappearing->card);
 
 	if(m->prev){
-		bRenderCard(m->wnd, m->prev->header);
+		if (m->prev->header)
+			bRenderCard(m->wnd, m->prev->header);
 		bRenderCard(m->wnd, m->prev->sk->card);
 		if(bAnimationComplete(m->current->card)){
 			m->prev = NULL;
 		}
 	}
-	bRenderCard(m->wnd, m->current->header);
+	if (m->current->header)
+		bRenderCard(m->wnd, m->current->header);
 	bRenderCard(m->wnd, m->current->sk->card);
 	if(m->disappearing){
-		bRenderCard(m->wnd, m->disappearing->header);
+		if (m->disappearing->header)
+			bRenderCard(m->wnd, m->disappearing->header);
 		bRenderCard(m->wnd, m->disappearing->sk->card);
 		if(bAnimationComplete(m->disappearing->card)){
 			destroyDisappearing(m);

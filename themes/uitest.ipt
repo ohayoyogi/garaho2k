@@ -1,0 +1,27 @@
+;< "themes/default.ipt"
+[style uitest:magicbutton]{
+	[style pushbutton]
+	.[hfill]
+	.[vfill]
+}
+[style uitest:magicbutton :focus]{
+	[style pushbutton :focus]
+	.[hfill]
+	.[vfill]
+}
+[build uitest:magicbutton]{
+	[build pushbutton]
+}
+[style uitest:magicbutton2]{
+	[style pushbutton]
+	.[hfill]
+	.[vfill]
+}
+[style uitest:magicbutton2 :focus]{
+	[style pushbutton :focus]
+	.[hfill]
+	.[vfill]
+}
+[build uitest:magicbutton2]{
+	[build pushbutton]
+}

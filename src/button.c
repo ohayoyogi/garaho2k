@@ -38,64 +38,78 @@ static int unfocus_handler(void *param, void *data)
 static int btn_destroy_handler(void *param, void *data)
 {
 	bButtonWidget *btn = data;
+	g_free(btn->style_name);
+	g_free(btn->focused_style_name);
 	g_free(btn);
 	return 1;
 }
 
 bButtonWidget *bCreateButtonWidget(const char *text,
-		const char *style_name, const char *focused_style_name,
-		bButtonFunc func)
+				   const char *style_name,
+				   bButtonFunc func)
 {
 	bButtonWidget *btn;
-	btn = g_malloc0(sizeof(bButtonWidget));
-	if(!btn) return NULL;
-	btn->style_name = style_name;
-	btn->focused_style_name = focused_style_name;
+	bBox *boxes[3] = { 0 };
+	btn = g_new0(bButtonWidget, 1);
 	btn->func = func;
-	btn->box = bCreateBox(style_name);
-	if(!btn->box){
+	btn->box = bBuildBox(bDefaultTheme(NULL), style_name, 3, boxes);
+	if (!btn->box) {
 		g_free(btn);
 		return NULL;
 	}
 	btn->box->focusable = 1;
-	bAddBox(btn->box,
-		btn->iconbox = bCreateBox("button:icon"));
-	bAddContent(btn->iconbox,
-		btn->icon = bCreateEmpty());
-	bAddBox(btn->box,
-		btn->subbox = bCreateBox("button:sub"));
-	bAddContent(btn->subbox,
-		btn->cont = bCreateText(text));
-	bAddBox(btn->subbox,
-		btn->subbox2 = bCreateBox("button:sub:sub"));
-	bAddContent(btn->subbox2,
-		btn->subtitle = bCreateEmpty());
-	if(func == B_BUTTON_FUNC_RADIO){
-		bSetIcon(btn->icon, "radio-symbolic", 24);
+	btn->focused_style_name = g_strdup_printf("%s :focus", style_name);
+	btn->style_name = g_strdup(style_name);
+	if (boxes[0]) {
+		bAddContent(boxes[0], btn->icon = bCreateEmpty());
+		if(func == B_BUTTON_FUNC_RADIO){
+			bSetIcon(btn->icon, "radio-symbolic", 24);
+		}
+		else if(func == B_BUTTON_FUNC_CHECKBOX){
+			bSetIcon(btn->icon, "checkbox-symbolic", 24);
+		}
 	}
-	else if(func == B_BUTTON_FUNC_CHECKBOX){
-		bSetIcon(btn->icon, "checkbox-symbolic", 24);
-	}
+	if (boxes[1])
+		bAddContent(boxes[1], btn->text = bCreateText(text));
+	if (boxes[2])
+		bAddContent(boxes[2], btn->subtitle = bCreateEmpty());
 	bRegisterEventHandler(&btn->box->focusin, focus_handler, btn);
 	bRegisterEventHandler(&btn->box->focusout, unfocus_handler, btn);
 	bRegisterEventHandler(&btn->box->destroy, btn_destroy_handler, btn);
 	return btn;
 }
 
+void bSetButtonText(bButtonWidget *btn, const char *text)
+{
+	if (btn->text)
+		bSetText(btn->text, text);
+}
+
+void bSetButtonSubtitle(bButtonWidget *btn, const char *subtitle)
+{
+	if (btn->subtitle)
+		bSetText(btn->subtitle, subtitle);
+}
+
+void bSetButtonIcon(bButtonWidget *btn, const char *icon, int size)
+{
+	if (btn->icon)
+		bSetIcon(btn->icon, icon, size);
+}
+
 void bSetButtonState(bButtonWidget *btn, int state)
 {
-	if(btn->state == state) return;
+	if (btn->state == state)
+		return;
 	btn->state = state;
-	if(btn->func == B_BUTTON_FUNC_RADIO && state == 0){
+	if (!btn->icon)
+		return;
+	if(btn->func == B_BUTTON_FUNC_RADIO && state == 0)
 		bSetIcon(btn->icon, "radio-symbolic", 24);
-	}
-	else if(btn->func == B_BUTTON_FUNC_RADIO && state == 1){
+	else if(btn->func == B_BUTTON_FUNC_RADIO && state == 1)
 		bSetIcon(btn->icon, "radio-checked-symbolic", 24);
-	}
-	else if(btn->func == B_BUTTON_FUNC_CHECKBOX && state == 0){
+	else if(btn->func == B_BUTTON_FUNC_CHECKBOX && state == 0)
 		bSetIcon(btn->icon, "checkbox-symbolic", 24);
-	}
-	else if(btn->func == B_BUTTON_FUNC_CHECKBOX && state == 1){
+	else if(btn->func == B_BUTTON_FUNC_CHECKBOX && state == 1)
 		bSetIcon(btn->icon, "checkbox-checked-symbolic", 24);
-	}
 }

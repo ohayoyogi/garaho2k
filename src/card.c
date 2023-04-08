@@ -25,13 +25,30 @@
 
 bCard *bCreateCard(const char *style_name)
 {
-	bCard *card = g_malloc0(sizeof(bCard));
+	bCard *card = g_new0(bCard, 1);
 	card->scale.to[0] = card->scale.to[1] = card->opacity.to = 1;
 	card->box = bCreateBox(style_name);
-	card->style.inherits = card->box->style;
+	card->box->custom_style = &card->style;
 	card->style.override_min_width = 1;
 	card->style.override_min_height = 1;
-	bBindCustomStyle(card->box, &card->style);
+	return card;
+}
+
+bCard *bBuildCard(bScript *script,
+		  const char *style_name,
+		  uint16_t n_refs,
+		  bBox **refs)
+{
+	bCard *card = g_new0(bCard, 1);
+	card->scale.to[0] = card->scale.to[1] = card->opacity.to = 1;
+	card->box = bBuildBox(script, style_name, n_refs, refs);
+	if (!card->box) {
+		g_free(card);
+		return NULL;
+	}
+	card->box->custom_style = &card->style;
+	card->style.override_min_width = 1;
+	card->style.override_min_height = 1;
 	return card;
 }
 
