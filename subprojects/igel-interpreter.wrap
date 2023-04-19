@@ -1,6 +1,0 @@
-[wrap-git]
-directory=igel-interpreter
-url=https://git.abscue.de/stachel-os/igel-interpreter.git
-push-url=ssh://git@git.abscue.de/stachel-os/igel-interpreter.git
-revision=main
-depth=1

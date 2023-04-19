@@ -6,4 +6,3 @@ debian/libbananui*/
 debian/tmp/
 _build/
 obj-*
-subprojects/igel-interpreter/
