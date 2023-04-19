@@ -472,6 +472,7 @@ static uint32_t load_resource(bScript *script,
 		g_clear_pointer(&surface, cairo_surface_destroy);
 		break;
 	default:
+		break;
 	}
 	if (!surface) {
 		g_warning("Failed to open %s as a PNG file: %s", file, error);
