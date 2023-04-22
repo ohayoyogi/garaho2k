@@ -123,14 +123,14 @@ struct bsh_settings *create_settings(struct bsh_shell *shell,
 	struct bsh_settings *s = g_malloc0(sizeof(struct bsh_settings));
 	s->shell = shell;
 	s->output = output;
-	s->card = bCreateCard("shell:settings");
+	s->card = bCreateCard("shell settings");
 
-	bAddBox(s->card->box, s->row1 = bCreateBox("shell:settings:row"));
+	bAddBox(s->card->box, s->row1 = bCreateBox("shell settings row"));
 
 	brightness_add(&s->wnd, s->row1, &s->brightness);
 
-	bAddBox(s->card->box, close_box = bCreateBox("shell:settings:row"));
-	bAddBox(close_box, close_icon_box = bCreateBox("shell:settings:close"));
+	bAddBox(s->card->box, close_box = bCreateBox("shell settings row"));
+	bAddBox(close_box, close_icon_box = bCreateBox("shell settings close"));
 	bAddContent(close_icon_box, bCreateIcon("go-down-symbolic", 32));
 	return s;
 }

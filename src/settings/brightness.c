@@ -185,17 +185,17 @@ brightness_add (bWindow                       **wnd,
   data->brightness = 100;
 
   bAddBox (parent,
-           data->box = bCreateBox("shell:settings:brightness"));
+           data->box = bCreateBox("shell settings brightness"));
   bAddBox (data->box,
-           data->iconbox = bCreateBox("shell:settings:brightness:icon"));
+           data->iconbox = bCreateBox("shell settings brightness icon"));
   bAddContent (data->iconbox,
                data->icon = bCreateIcon("display-brightness-symbolic", 32));
   bAddBox (data->box,
-           data->slider = bCreateBox("shell:settings:slider"));
+           data->slider = bCreateBox("shell settings slider"));
   bAddBox (data->slider,
-           data->slider_fill = bCreateBox("shell:settings:slider:fill"));
+           data->slider_fill = bCreateBox("shell settings slider fill"));
   bAddBox (data->slider,
-           data->slider_handle = bCreateBox("shell:settings:slider:handle"));
+           data->slider_handle = bCreateBox("shell settings slider handle"));
   data->slider_fill_style.override_min_width = 1;
   data->slider_fill_style.items.min_width = data->brightness;
   data->slider_fill->custom_style = &data->slider_fill_style;
