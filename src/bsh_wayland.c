@@ -40,6 +40,7 @@ struct _BshWayland {
   uint32_t phosh_private_version;
   struct zwp_input_method_manager_v2 *zwp_input_method_manager_v2;
   struct zwp_virtual_keyboard_manager_v1 *zwp_virtual_keyboard_manager_v1;
+  struct zwlr_virtual_pointer_manager_v1 *zwlr_virtual_pointer_manager_v1;
   struct wl_display *display;
   struct wl_registry *registry;
   struct wl_seat *wl_seat;
@@ -172,6 +173,12 @@ registry_handle_global (void *data,
       name,
       &zwp_virtual_keyboard_manager_v1_interface,
       1);
+  } else if (!strcmp (interface, zwlr_virtual_pointer_manager_v1_interface.name)) {
+    self->zwlr_virtual_pointer_manager_v1 = wl_registry_bind (
+      registry,
+      name,
+      &zwlr_virtual_pointer_manager_v1_interface,
+      2);
   }
 }
 
@@ -527,6 +534,14 @@ bsh_wayland_get_zwp_virtual_keyboard_manager_v1 (BshWayland *self)
   g_return_val_if_fail (BSH_IS_WAYLAND (self), NULL);
 
   return self->zwp_virtual_keyboard_manager_v1;
+}
+
+struct zwlr_virtual_pointer_manager_v1*
+bsh_wayland_get_zwlr_virtual_pointer_manager_v1 (BshWayland *self)
+{
+  g_return_val_if_fail (BSH_IS_WAYLAND (self), NULL);
+
+  return self->zwlr_virtual_pointer_manager_v1;
 }
 
 

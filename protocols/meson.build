@@ -22,6 +22,7 @@ wl_protos = [
   ['wlr-output-management-unstable-v1.xml'],
   ['wlr-output-power-management-unstable-v1.xml'],
   ['wlr-screencopy-unstable-v1.xml'],
+  ['wlr-virtual-pointer-unstable-v1.xml'],
 ]
 
 wl_proto_sources = []

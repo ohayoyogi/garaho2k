@@ -32,9 +32,13 @@ struct bsh_input_method {
 	struct zwp_input_method_v2 *input_method;
 	struct zwp_input_method_keyboard_grab_v2 *grab;
 	struct zwp_virtual_keyboard_v1 *virtual_keyboard;
+	struct zwlr_virtual_pointer_v1 *virtual_pointer;
 	const char *current_chars, *current_char;
 	uint32_t serial;
 	uint32_t current_state, next_state;
+	uint32_t move_timestamp;
+	unsigned int move_timeout;
+	int move_x, move_y;
 	GHashTable *keys;
 };
 
@@ -77,7 +81,7 @@ static void im_load_keymap(struct bsh_input_method *im)
 	im_add_keymap_key(im, KEY_2, "tn_2\ntu:ABC2\nt:abc2");
 	im_add_keymap_key(im, KEY_3, "tn_3\ntu:DEF3\nt:def3");
 	im_add_keymap_key(im, KEY_4, "tn_4\ntu:GHI4\nt:ghi4");
-	im_add_keymap_key(im, KEY_5, "tn_5\ntu:JKL5\nt:jkl5");
+	im_add_keymap_key(im, KEY_5, "z^v.\ntn_5\ntu:JKL5\nt:jkl5");
 	im_add_keymap_key(im, KEY_6, "tn_6\ntu:MNO6\nt:mno6");
 	im_add_keymap_key(im, KEY_7, "tn_7\ntu:PQRS7\nt:pqrs7");
 	im_add_keymap_key(im, KEY_8, "tn_8\ntu:TUV8\nt:tuv8");
@@ -90,8 +94,16 @@ static void im_load_keymap(struct bsh_input_method *im)
 	/* Shortcuts */
 	im_add_keymap_key(im, KEY_NUMERIC_STAR, "+z");
 	im_add_keymap_key(im, KEY_NUMERIC_STAR | RELEASE_KEY, "-z");
-	im_add_keymap_key(im, KEY_UP, "z/s.");
-	im_add_keymap_key(im, KEY_DOWN, "z/h.");
+	im_add_keymap_key(im, KEY_UP, "z/s.\nvY-.");
+	im_add_keymap_key(im, KEY_UP | RELEASE_KEY, "vY0.");
+	im_add_keymap_key(im, KEY_DOWN, "z/h.\nvY+.");
+	im_add_keymap_key(im, KEY_DOWN | RELEASE_KEY, "vY0.");
+	im_add_keymap_key(im, KEY_LEFT, "vX-.");
+	im_add_keymap_key(im, KEY_LEFT | RELEASE_KEY, "vX0.");
+	im_add_keymap_key(im, KEY_RIGHT, "vX+.");
+	im_add_keymap_key(im, KEY_RIGHT | RELEASE_KEY, "vX0.");
+	im_add_keymap_key(im, KEY_ENTER, "vMl1.");
+	im_add_keymap_key(im, KEY_ENTER | RELEASE_KEY, "vMl0.");
 	im_add_keymap_key(im, KEY_MENU, "/o.");
 
 	/* Extra shortcuts for non-phone environments */
@@ -168,36 +180,82 @@ static void im_update_preedit(struct bsh_input_method *im, const char *chars)
 	}
 }
 
-static int im_handle_key(struct bsh_input_method *im,
-		uint32_t keycode, bool down)
+static gboolean vp_move_handler(gpointer user_data)
+{
+	struct bsh_input_method *im = user_data;
+	zwlr_virtual_pointer_v1_motion(im->virtual_pointer,
+				       im->move_timestamp,
+				       im->move_x * 1000,
+				       im->move_y * 1000);
+	zwlr_virtual_pointer_v1_frame(im->virtual_pointer);
+	wl_display_flush(im->shell->disp);
+	im->move_timestamp += 50;
+	return G_SOURCE_CONTINUE;
+}
+
+static void vp_move_reschedule(struct bsh_input_method *im)
+{
+	if (!im->move_x && !im->move_y && im->move_timeout) {
+		g_source_remove(im->move_timeout);
+		im->move_timeout = 0;
+	} else if (!im->move_timeout && (im->move_x || im->move_y)) {
+		im->move_timeout = g_timeout_add(50, vp_move_handler, im);
+	}
+}
+
+static void vp_move_x(struct bsh_input_method *im, uint32_t time, int d)
+{
+	im->move_x = d;
+	im->move_timestamp = time;
+	vp_move_reschedule(im);
+}
+
+static void vp_move_y(struct bsh_input_method *im, uint32_t time, int d)
+{
+	im->move_y = d;
+	im->move_timestamp = time;
+	vp_move_reschedule(im);
+}
+
+static void vp_button(struct bsh_input_method *im, uint32_t time, uint32_t code, int pressed)
+{
+	zwlr_virtual_pointer_v1_button(im->virtual_pointer,
+				       time, code, pressed
+				       ? WL_POINTER_BUTTON_STATE_PRESSED
+				       : WL_POINTER_BUTTON_STATE_RELEASED);
+	zwlr_virtual_pointer_v1_frame(im->virtual_pointer);
+	wl_display_flush(im->shell->disp);
+}
+
+static int im_handle_key(struct bsh_input_method *im, uint32_t time,
+			 uint32_t keycode, bool down)
 {
 	uint32_t required_flags = 0;
-	const char *action = g_hash_table_lookup(im->keys,
-			GINT_TO_POINTER(keycode | (down ? 0 : RELEASE_KEY)));
-	if(!action) return 0;
+	const char *action = g_hash_table_lookup(
+		im->keys, GINT_TO_POINTER(keycode | (down ? 0 : RELEASE_KEY)));
+	if (!action)
+		return 0;
 
 	/* TODO: move generic rules to configuration */
-	if(im->next_state & IM_FLAG_AUTOCAPITALIZE)
-	{
-		if(im->next_state & IM_FLAG_CAPITALIZE)
+	if (im->next_state & IM_FLAG_AUTOCAPITALIZE) {
+		if (im->next_state & IM_FLAG_CAPITALIZE)
 			im->next_state |= IM_FLAG_UPPERCASE;
 		else
 			im->next_state &= ~IM_FLAG_UPPERCASE;
 	}
 
 	/* First loop: find action */
-	while(1){
+	while (1) {
 		/* flag labels: abcdefghijklmnopqrstuvwxyz012345 (32 flags) */
-		if(*action >= '0' && *action <= '5')
+		if (*action >= '0' && *action <= '5')
 			required_flags |= 1 << (*action - '0' + 26);
-		else if(*action >= 'a' && *action <= 'z')
+		else if (*action >= 'a' && *action <= 'z')
 			required_flags |= 1 << (*action - 'a');
 		/* check if the key is in select mode */
-		else if((im->current_state & required_flags) == required_flags
-			&& *action == ':' && im->current_chars == action+1)
-		{
+		else if ((im->current_state & required_flags) == required_flags &&
+			 *action == ':' && im->current_chars == action + 1) {
 			action++;
-			if(!(im->current_state & IM_FLAG_EDITING)){
+			if (!(im->current_state & IM_FLAG_EDITING)) {
 				g_warning("Cannot insert when input inactive");
 			}
 			im_update_preedit(im, action);
@@ -205,10 +263,10 @@ static int im_handle_key(struct bsh_input_method *im,
 			return 1;
 		}
 		/* if flags do not match, look for next action */
-		else if((im->next_state & required_flags) != required_flags){
-			while(*action && *action != '\n')
+		else if ((im->next_state & required_flags) != required_flags) {
+			while (*action && *action != '\n')
 				action++;
-			if(!*action)
+			if (!*action)
 				return 0;
 			required_flags = 0;
 		}
@@ -220,11 +278,11 @@ static int im_handle_key(struct bsh_input_method *im,
 	}
 
 	/* Second loop: process action */
-	while(*action){
+	while (*action) {
 		/* activate select mode (only valid when editing) (always stops) */
-		if(*action == ':'){
+		if (*action == ':') {
 			action++;
-			if(!(im->next_state & IM_FLAG_EDITING)){
+			if (!(im->next_state & IM_FLAG_EDITING)) {
 				g_warning("Cannot insert when input inactive");
 			}
 			im_update_preedit(im, action);
@@ -232,76 +290,109 @@ static int im_handle_key(struct bsh_input_method *im,
 			return 1;
 		}
 		/* insert static (only valid when editing) (always stops) */
-		if(*action == '_'){
+		if (*action == '_') {
 			char *copy, *terminator;
 			action++;
-			if(!(im->next_state & IM_FLAG_EDITING)){
+			if (!(im->next_state & IM_FLAG_EDITING)) {
 				g_warning("Cannot insert when input inactive");
 			}
 			im_remove_preedit(im);
 			im_commit_pending(im);
 			copy = g_strdup(action);
 			terminator = strchr(copy, '\n');
-			if(terminator) *terminator = '\0';
+			if (terminator)
+				*terminator = '\0';
 			im_commit_text(im, copy);
 			g_free(copy);
 			im_commit(im);
 			return 1;
 		}
 		/* stop and forward key */
-		if(*action == ';'){
+		if (*action == ';') {
 			return 0;
 		}
 		/* stop and do not forward key */
-		if(*action == '.'){
+		if (*action == '.') {
 			return 1;
 		}
 		/* commit pending */
-		if(*action == ','){
+		if (*action == ',') {
 			im_commit_pending(im);
 		}
 		/* set flag */
-		else if(*action == '+'){
+		else if (*action == '+') {
 			action++;
-			if(*action >= '0' && *action <= '5')
+			if (*action >= '0' && *action <= '5')
 				im->next_state |= 1 << (*action - '0' + 26);
-			else if(*action >= 'a' && *action <= 'z')
+			else if (*action >= 'a' && *action <= 'z')
 				im->next_state |= 1 << (*action - 'a');
 			else
 				g_warning("Invalid flag in +%c", *action);
 		}
 		/* unset flag */
-		else if(*action == '-'){
+		else if (*action == '-') {
 			action++;
-			if(*action >= '0' && *action <= '5')
+			if (*action >= '0' && *action <= '5')
 				im->next_state &= ~(1 << (*action - '0' + 26));
-			else if(*action >= 'a' && *action <= 'z')
+			else if (*action >= 'a' && *action <= 'z')
 				im->next_state &= ~(1 << (*action - 'a'));
 			else
 				g_warning("Invalid flag in -%c", *action);
 		}
 		/* toggle flag */
-		else if(*action == '^'){
+		else if (*action == '^') {
 			action++;
-			if(*action >= '0' && *action <= '5')
+			if (*action >= '0' && *action <= '5')
 				im->next_state ^= 1 << (*action - '0' + 26);
-			else if(*action >= 'a' && *action <= 'z')
+			else if (*action >= 'a' && *action <= 'z')
 				im->next_state ^= 1 << (*action - 'a');
 			else
 				g_warning("Invalid flag in ^%c", *action);
-		}
-		else if(*action == '/'){
+		} else if (*action == '/') {
 			action++;
-			if(*action == 'o')
+			if (*action == 'o')
 				homescreen_show_overview(im->shell->homescreen);
-			else if(*action == 'h')
+			else if (*action == 'h')
 				homescreen_show(im->shell->homescreen);
-			else if(*action == 's')
+			else if (*action == 's')
 				settings_show(im->shell->settings);
 			else
 				g_warning("Invalid operator /%c", *action);
-		}
-		else {
+		} else if (*action == 'X') {
+			action++;
+			if (*action == '-')
+				vp_move_x(im, time, -1);
+			else if (*action == '+')
+				vp_move_x(im, time, 1);
+			else if (*action == '0')
+				vp_move_x(im, time, 0);
+			else
+				g_warning("Invalid operator Y%c", *action);
+		} else if (*action == 'Y') {
+			action++;
+			if (*action == '-')
+				vp_move_y(im, time, -1);
+			else if (*action == '+')
+				vp_move_y(im, time, 1);
+			else if (*action == '0')
+				vp_move_y(im, time, 0);
+			else
+				g_warning("Invalid operator Y%c", *action);
+		} else if (*action == 'M') {
+			action++;
+			if (action[0] == 'l' && action[1] == '0')
+				vp_button(im, time, BTN_LEFT, 0);
+			else if (action[0] == 'l' && action[1] == '1')
+				vp_button(im, time, BTN_LEFT, 1);
+			else if (action[0] == 'r' && action[1] == '0')
+				vp_button(im, time, BTN_RIGHT, 0);
+			else if (action[0] == 'r' && action[1] == '1')
+				vp_button(im, time, BTN_RIGHT, 1);
+			else
+				g_warning("Invalid operator M%c%c",
+				          action[0], action[1]);
+			action++;
+		} else {
 			g_warning("Invalid flag or operator %c", *action);
 		}
 		action++;
@@ -339,7 +430,7 @@ static void keyboard_handle_key(void *data,
 {
 	struct bsh_input_method *im = data;
 	uint32_t old_flags = im->next_state;
-	bool ret = im_handle_key(im, key, down);
+	bool ret = im_handle_key(im, time, key, down);
 	if(old_flags != im->next_state){
 		g_debug("key updated state");
 		if(im->next_state & IM_FLAG_EDITING){
@@ -483,7 +574,7 @@ static const struct zwp_input_method_v2_listener input_method_listener = {
 struct bsh_input_method *create_input_method(struct bsh_shell *shell)
 {
 	BshWayland *wl = bsh_wayland_get_default();
-	struct bsh_input_method *im = g_malloc0(sizeof(struct bsh_input_method));
+	struct bsh_input_method *im = g_new0(struct bsh_input_method, 1);
 	im->shell = shell;
 	im->input_method = zwp_input_method_manager_v2_get_input_method(
 			bsh_wayland_get_zwp_input_method_manager_v2(wl),
@@ -495,6 +586,9 @@ struct bsh_input_method *create_input_method(struct bsh_shell *shell)
 			&keyboard_grab_listener, im);
 	im->virtual_keyboard = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(
 			bsh_wayland_get_zwp_virtual_keyboard_manager_v1(wl),
+			bsh_wayland_get_wl_seat(wl));
+	im->virtual_pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(
+			bsh_wayland_get_zwlr_virtual_pointer_manager_v1(wl),
 			bsh_wayland_get_wl_seat(wl));
 	im_load_keymap(im);
 	return im;

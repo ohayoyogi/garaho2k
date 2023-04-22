@@ -22,6 +22,7 @@
 #include "wlr-output-power-management-unstable-v1-client-protocol.h"
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
+#include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
 #include "xdg-output-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 #include "phoc-layer-shell-effects-unstable-v1-client-protocol.h"
@@ -79,6 +80,7 @@ struct zxdg_output_manager_v1        *bsh_wayland_get_zxdg_output_manager_v1 (Bs
 struct zwlr_screencopy_manager_v1    *bsh_wayland_get_zwlr_screencopy_manager_v1 (BshWayland *self);
 struct zwp_input_method_manager_v2   *bsh_wayland_get_zwp_input_method_manager_v2 (BshWayland *self);
 struct zwp_virtual_keyboard_manager_v1 *bsh_wayland_get_zwp_virtual_keyboard_manager_v1 (BshWayland *self);
+struct zwlr_virtual_pointer_manager_v1 *bsh_wayland_get_zwlr_virtual_pointer_manager_v1 (BshWayland *self);
 void                                  bsh_wayland_roundtrip (BshWayland *self);
 BshWaylandSeatCapabilities            bsh_wayland_get_seat_capabilities (BshWayland *self);
 struct zphoc_layer_shell_effects_v1  *bsh_wayland_get_zphoc_layer_shell_effects_v1 (BshWayland *self);
