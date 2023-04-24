@@ -51,6 +51,7 @@ struct bsh_input_method {
 #define IM_FLAG_EDITING IM_FLAG('t')
 #define IM_FLAG_PENDING_AFFECTS_CASE IM_FLAG('p')
 #define IM_FLAG_UPPERCASE IM_FLAG('u')
+#define IM_FLAG_VIRTUAL_POINTER IM_FLAG('v')
 
 static bool want_autolowercase(gunichar uch)
 {
@@ -183,6 +184,8 @@ static void im_update_preedit(struct bsh_input_method *im, const char *chars)
 static gboolean vp_move_handler(gpointer user_data)
 {
 	struct bsh_input_method *im = user_data;
+	if (!im->virtual_pointer)
+		return G_SOURCE_REMOVE;
 	zwlr_virtual_pointer_v1_motion(im->virtual_pointer,
 				       im->move_timestamp,
 				       im->move_x * 1000,
@@ -219,12 +222,29 @@ static void vp_move_y(struct bsh_input_method *im, uint32_t time, int d)
 
 static void vp_button(struct bsh_input_method *im, uint32_t time, uint32_t code, int pressed)
 {
+	if (!im->virtual_pointer)
+		return;
 	zwlr_virtual_pointer_v1_button(im->virtual_pointer,
 				       time, code, pressed
 				       ? WL_POINTER_BUTTON_STATE_PRESSED
 				       : WL_POINTER_BUTTON_STATE_RELEASED);
 	zwlr_virtual_pointer_v1_frame(im->virtual_pointer);
 	wl_display_flush(im->shell->disp);
+}
+
+static void vp_enable(struct bsh_input_method *im)
+{
+	BshWayland *wl = bsh_wayland_get_default();
+	if (im->virtual_pointer)
+		return;
+	im->virtual_pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(
+			bsh_wayland_get_zwlr_virtual_pointer_manager_v1(wl),
+			bsh_wayland_get_wl_seat(wl));
+}
+
+static void vp_disable(struct bsh_input_method *im)
+{
+	g_clear_pointer(&im->virtual_pointer, zwlr_virtual_pointer_v1_destroy);
 }
 
 static int im_handle_key(struct bsh_input_method *im, uint32_t time,
@@ -433,6 +453,10 @@ static void keyboard_handle_key(void *data,
 	bool ret = im_handle_key(im, time, key, down);
 	if(old_flags != im->next_state){
 		g_debug("key updated state");
+		if(im->next_state & IM_FLAG_VIRTUAL_POINTER)
+			vp_enable(im);
+		else
+			vp_disable(im);
 		if(im->next_state & IM_FLAG_EDITING){
 			set_top_panel_input_method_status(im->shell->top_panel,
 					get_mode_string(im));
@@ -586,9 +610,6 @@ struct bsh_input_method *create_input_method(struct bsh_shell *shell)
 			&keyboard_grab_listener, im);
 	im->virtual_keyboard = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(
 			bsh_wayland_get_zwp_virtual_keyboard_manager_v1(wl),
-			bsh_wayland_get_wl_seat(wl));
-	im->virtual_pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(
-			bsh_wayland_get_zwlr_virtual_pointer_manager_v1(wl),
 			bsh_wayland_get_wl_seat(wl));
 	im_load_keymap(im);
 	return im;
