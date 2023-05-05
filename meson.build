@@ -30,6 +30,7 @@ endif
 gio = dependency('gio-2.0')
 gnome_desktop = dependency('gnome-desktop-3.0')
 gobject = dependency('gobject-2.0')
+mm_glib = dependency('mm-glib')
 wl_client = dependency('wayland-client')
 wl_protocols = dependency('wayland-protocols')
 xkbcommon = dependency('xkbcommon')

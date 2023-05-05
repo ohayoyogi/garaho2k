@@ -21,6 +21,7 @@
 #include "dialer.h"
 
 #include <bananui/bananui.h>
+#include "cellular/manager.h"
 #include "layerwindow.h"
 
 enum {
@@ -202,6 +203,25 @@ bsh_dialer_hide (BshDialer *self)
 }
 
 
+static void
+place_call (const char *number)
+{
+  BshCellularManager   *cm = bsh_cellular_manager_get_default ();
+  g_autoptr(GPtrArray)  slots = bsh_cellular_manager_get_sim_slots (cm);
+  unsigned int          i;
+
+  for (i = 0; i < slots->len; i++) {
+    BshSIMSlot *slot = g_ptr_array_index (slots, i);
+    if (slot->imsi)
+      g_debug ("SIM%u: %s", slot->index, slot->imsi);
+    else
+      g_debug ("SIM%u: empty", slot->index);
+  }
+
+  g_debug ("Total SIM slots: %u", i);
+}
+
+
 void
 bsh_dialer_key (BshDialer *self, xkb_keysym_t key)
 {
@@ -222,6 +242,7 @@ bsh_dialer_key (BshDialer *self, xkb_keysym_t key)
     self->number[i - 1] = '\0';
     self->content->cursor--;
   } else if (key == XKB_KEY_Return) {
+    place_call (self->number);
     bsh_dialer_hide (self);
     return;
   } else {

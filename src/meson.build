@@ -1,3 +1,4 @@
+subdir('cellular')
 subdir('dbus')
 subdir('monitor')
 subdir('settings')
@@ -29,6 +30,7 @@ shell_sources = files(
   'window_manager.c',
 ) + [
   enums,
+  cellular_sources,
   generated_dbus_sources,
   monitor_sources,
   wl_proto_sources,
@@ -43,6 +45,7 @@ shell_deps = [
   gobject,
   libm,
   librt,
+  mm_glib,
   wl_client,
   xkbcommon,
 ]
