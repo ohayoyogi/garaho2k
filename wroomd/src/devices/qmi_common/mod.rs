@@ -1,0 +1,42 @@
+use qmi::{QmiEnum, QmiStruct};
+
+pub mod uim;
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, QmiEnum)]
+#[repr(u32)]
+pub enum QmiService {
+    CTL = 0,
+    WDS = 1,
+    DMS = 2,
+    NAS = 3,
+    QOS = 4,
+    WMS = 5,
+    Auth = 7,
+    AT = 8,
+    Voice = 9,
+    CAT = 10,
+    UIM = 11,
+    PBM = 12,
+    RMTFS = 14,
+    Test = 15,
+    LOC = 16,
+    SAR = 17,
+    IMSS = 18,
+    Time = 22,
+    TS = 23,
+    TMD = 24,
+    WDA = 26,
+    CSVT = 29,
+    IMSA = 33,
+    COEX = 34,
+    PDC = 36,
+    RFRPE = 41,
+    DSD = 42,
+    SSCTL = 43,
+    DPM = 47,
+    DFS = 48,
+    OTT = 68,
+    UIMHttp = 71,
+    IMSPrivate = 77,
+    SLIMbus = 769,
+}

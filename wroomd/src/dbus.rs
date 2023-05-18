@@ -1,0 +1,179 @@
+use crate::devices::{Action, CardStatus, CodeKind, SlotID, SlotStatus};
+use crate::state::StateContext;
+use log::debug;
+use zbus::{dbus_interface, Connection};
+
+pub fn fmt_path(id: impl std::fmt::Display) -> String {
+    format!("/de/abscue/obp/Wroomd/{id}")
+}
+
+pub struct Manager;
+
+#[dbus_interface(name = "de.abscue.obp.Wroomd")]
+impl Manager {
+    #[dbus_interface(property)]
+    fn version(&self) -> String {
+        String::from(env!("CARGO_PKG_VERSION"))
+    }
+}
+
+#[derive(Debug, zbus::DBusError)]
+#[dbus_error(prefix = "de.abscue.obp.Wroomd")]
+enum Error {
+    Internal(String),
+    NoCard(String),
+    AlreadyVerified(String),
+    InvalidCode(String),
+}
+
+pub struct Slot {
+    ctx: StateContext,
+    id: SlotID,
+    status: SlotStatus,
+}
+
+fn parse_code_kind(code_kind: &str) -> Result<CodeKind, Error> {
+    match code_kind {
+        "pin1" => Ok(CodeKind::PIN1),
+        "pin2" => Ok(CodeKind::PIN2),
+        "upin" => Ok(CodeKind::UPIN),
+        s => Err(Error::InvalidCode(format!(
+            "value '{s}' invalid for code_kind"
+        ))),
+    }
+}
+
+impl Slot {
+    fn check_unlock_ability(&self, ck: &CodeKind) -> Result<(), Error> {
+        if let Some(card) = &self.status.card {
+            if let Some(code) = card.codes.iter().find(|code| *ck == code.kind) {
+                if code.verified {
+                    Err(Error::AlreadyVerified(format!("{ck} already unlocked")))
+                } else {
+                    Ok(())
+                }
+            } else {
+                Err(Error::InvalidCode(String::from("not supported by card")))
+            }
+        } else {
+            Err(Error::NoCard(String::from("card not present")))
+        }
+    }
+}
+
+#[dbus_interface(name = "de.abscue.obp.Wroomd.Slot")]
+impl Slot {
+    async fn unlock(&self, code_kind: String, code: String) -> Result<(), Error> {
+        let ck = parse_code_kind(&code_kind)?;
+        debug!("unlock {:#?} with {code}", ck);
+        self.check_unlock_ability(&ck)?;
+        self.ctx
+            .action(Action::UnlockCard {
+                slot: self.id.clone(),
+                code_kind: ck,
+                code,
+            })
+            .await
+            .map_err(|err| Error::Internal(err.to_string()))?;
+        Ok(())
+    }
+    async fn unblock(&self, code_kind: String, puk: String, new_code: String) -> Result<(), Error> {
+        let ck = parse_code_kind(&code_kind)?;
+        debug!("unblock {:#?} with puk {puk} and new code {new_code}", ck);
+        self.check_unlock_ability(&ck)?;
+        self.ctx
+            .action(Action::UnblockCard {
+                slot: self.id.clone(),
+                code_kind: ck,
+                puk,
+                new_code,
+            })
+            .await
+            .map_err(|err| Error::Internal(err.to_string()))?;
+        Ok(())
+    }
+    #[dbus_interface(property)]
+    fn card_present(&self) -> bool {
+        self.status.card.is_some()
+    }
+    #[dbus_interface(property)]
+    fn lock(&self) -> String {
+        match &self.status.card {
+            Some(CardStatus { lock, .. }) => lock.to_string(),
+            None => String::from("none"),
+        }
+    }
+    #[dbus_interface(property)]
+    fn codes(&self) -> Vec<(String, (bool, u32, u32))> {
+        match &self.status.card {
+            Some(CardStatus { codes, .. }) => codes
+                .iter()
+                .map(|code| {
+                    (
+                        code.kind.to_string(),
+                        (code.verified, code.retries, code.unblock_retries),
+                    )
+                })
+                .collect(),
+            None => vec![],
+        }
+    }
+}
+
+pub async fn update_slot(
+    conn: &Connection,
+    ctx: &StateContext,
+    id: &SlotID,
+    update: impl FnOnce(&SlotStatus) -> SlotStatus,
+) -> zbus::Result<()> {
+    let path = fmt_path(id);
+    let srv = conn.object_server();
+    match srv.interface::<_, Slot>(path.clone()).await {
+        Ok(iface_ref) => {
+            let mut iface = iface_ref.get_mut().await;
+            let sc = iface_ref.signal_context();
+
+            let new = update(&iface.status);
+
+            let mut card_present_changed = false;
+            let mut lock_changed = false;
+            let mut codes_changed = false;
+
+            if new.card.is_none() != iface.status.card.is_none() {
+                card_present_changed = true;
+                codes_changed = true;
+            } else if let (Some(nc), Some(c)) = (&new.card, &iface.status.card) {
+                if c.lock != nc.lock {
+                    lock_changed = true;
+                }
+                if c.codes != nc.codes {
+                    codes_changed = true;
+                }
+            }
+
+            iface.status = new;
+            if card_present_changed {
+                iface.card_present_changed(sc).await?;
+            }
+            if lock_changed {
+                iface.lock_changed(sc).await?;
+            }
+            if codes_changed {
+                iface.codes_changed(sc).await?;
+            }
+            Ok(())
+        }
+        Err(zbus::Error::InterfaceNotFound) => {
+            let default_status = SlotStatus::default();
+            let status = update(&default_status);
+            let iface = Slot {
+                ctx: ctx.clone(),
+                id: id.clone(),
+                status,
+            };
+            srv.at(path, iface).await?;
+            Ok(())
+        }
+        Err(err) => Err(err),
+    }
+}

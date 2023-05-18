@@ -1,0 +1,14 @@
+build-alpine-armv7:
+  image: "alpine:edge"
+  stage: build
+  script:
+    - apk add git rustup lld build-base
+    - rustup-init -y
+    - source /root/.cargo/env
+    - export CARGO_BUILD_TARGET=armv7-unknown-linux-musleabihf
+    - export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=lld
+    - rustup target add $CARGO_BUILD_TARGET
+    - cargo build
+  artifacts:
+    paths:
+      - target/armv7-unknown-linux-musleabihf/debug/wroomd
