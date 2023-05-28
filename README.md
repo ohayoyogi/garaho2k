@@ -1,0 +1,25 @@
+# wroomd
+
+Wroomd is a mobile modem manager daemon written in Rust.
+
+Unlike ModemManager, it supports multi-SIM devices by design, as its D-Bus API is centered around SIM slots and not modem devices.
+
+Currently, wroomd only supports Qualcomm SoCs with QRTR and doesn't have any features except unlocking SIM cards.
+
+## Repository structure
+
+The wroomd project consists of multiple crates, all located in this repository:
+ - `qmi/`: Pure functions needed for constructing and parsing QMI messages, and nothing else
+ - `qmi-macros/`: Derive macros for defining QMI structures and messages
+ - `qrtr/`: Rust interface for QRTR sockets, based on tokio. Contains nothing related to the QMI protocol
+ - `wroomd/`: The daemon itself
+
+The daemon consists of a D-Bus interface implementation (`wroomd/src/dbus.rs`), a device abstraction layer (`wroomd/src/devices/`) and a central event loop which manages the mutable state and interactions between both subsystems (`wroomd/src/state.rs`).
+
+Each device type has:
+ - its own part of the state
+ - one or more modules in `wroomd/src/devices/`, which:
+   - establish a connection to the device
+   - convert between device-specific messages and wroomd's events and actions
+
+Only one device type is currently implemented.
