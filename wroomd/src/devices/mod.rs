@@ -1,9 +1,7 @@
-use crate::state::Lookup;
-use futures::sink::{self, Sink, SinkExt};
-use futures::stream::{self, Stream};
+use futures::future::BoxFuture;
+use std::collections::HashMap;
 use std::error::Error;
 use std::fmt::{self, Display};
-use std::pin::Pin;
 
 pub mod qmi_common;
 mod qmi_modem;
@@ -27,7 +25,7 @@ impl Display for DeviceID {
 #[derive(Debug, Hash, Clone, Eq, PartialEq)]
 pub struct SlotID {
     pub device: DeviceID,
-    pub slot: usize,
+    pub slot: u32,
 }
 
 impl Display for SlotID {
@@ -86,6 +84,7 @@ pub struct Code {
 
 #[derive(Clone, Debug)]
 pub struct CardStatus {
+    pub priority: u32,
     pub lock: Lock,
     pub codes: Vec<Code>,
 }
@@ -97,12 +96,11 @@ pub struct SlotStatus {
 
 #[derive(Debug)]
 pub enum Action {
-    QmiReloadCardStatus,
     QrtrInit,
-    QrtrInitService {
-        service: QmiService,
-        port: u32,
-    },
+    QmiInitService(QmiService),
+    QmiReloadCardStatus,
+    ActivateCard(SlotID),
+    DeactivateCard(SlotID),
     UnlockCard {
         slot: SlotID,
         code_kind: CodeKind,
@@ -121,18 +119,17 @@ pub enum ActionError {
     Other(String),
     Qmi(qmi::Error),
     QmiServiceNotFound,
-    TooManyActions,
 }
 
-#[derive(Debug)]
-pub struct Txn(pub u8, pub Action);
-
 impl ActionError {
-    fn from_error(err: impl Error) -> Self {
+    pub fn from_error(err: impl Error) -> Self {
         ActionError::Other(err.to_string())
     }
-    fn from_qmi(err: qmi::Error) -> Self {
-        ActionError::Qmi(err)
+}
+
+impl From<qmi::Error> for ActionError {
+    fn from(e: qmi::Error) -> Self {
+        ActionError::Qmi(e)
     }
 }
 
@@ -142,62 +139,22 @@ impl Display for ActionError {
             ActionError::Other(msg) => f.write_str(msg),
             ActionError::Qmi(err) => write!(f, "QMI error: {err}"),
             ActionError::QmiServiceNotFound => f.write_str("QMI service not found"),
-            ActionError::TooManyActions => f.write_str("too many simultaneous actions"),
         }
     }
 }
 
 impl Error for ActionError {}
 
-pub type ActionResult = Result<(), ActionError>;
-
-pub enum Event {
-    Action(
-        Action,
-        Option<futures::channel::oneshot::Sender<ActionResult>>,
-    ),
-    ActionComplete(u8, ActionResult),
-    StateLookup(Box<dyn Lookup + Send>),
-    DeviceError(DeviceID, String),
-    QrtrUpdateLookup {
-        service: QmiService,
-        port: u32,
-    },
-    UpdateSlot(SlotID, Box<dyn FnOnce(&SlotStatus) -> SlotStatus + Send>),
+pub trait DeviceHandle {
+    fn action<'a>(&'a self, act: Action) -> BoxFuture<'a, Result<(), ActionError>>;
 }
 
-trait MapErrorEvent {
-    type Inner;
-    fn map_error_event(self, dev: DeviceID) -> Self::Inner;
-}
-
-impl<T> MapErrorEvent for Result<Vec<Event>, T>
-where
-    T: Error,
-{
-    type Inner = Vec<Event>;
-    fn map_error_event(self, dev: DeviceID) -> Vec<Event> {
-        match self {
-            Ok(events) => events,
-            Err(err) => vec![Event::DeviceError(dev, err.to_string())],
-        }
-    }
-}
-
-pub struct Channel<'a> {
-    pub inp: Pin<Box<dyn Sink<Txn, Error = ActionError> + 'a>>,
-    pub out: Pin<Box<dyn Stream<Item = Event> + 'a>>,
-}
-
-impl Channel<'_> {
-    pub fn once(ev: Event) -> Self {
-        Channel {
-            inp: Box::pin(sink::drain().sink_map_err(|_| -> ActionError {
-                // This closure is never called and only needed
-                // for its return type
-                panic!("unreachable")
-            })),
-            out: Box::pin(stream::iter([ev])),
-        }
-    }
+#[derive(Default)]
+pub struct State {
+    aids: HashMap<u32, Vec<u8>>,
+    qmi_session_slots: Vec<Option<u32>>,
+    qmi_slot_sessions: Vec<Option<u32>>,
+    qrtr_ports: HashMap<QmiService, u32>,
+    qrtr_services: HashMap<u32, QmiService>,
+    qmi_txn_id: std::num::Wrapping<u16>,
 }

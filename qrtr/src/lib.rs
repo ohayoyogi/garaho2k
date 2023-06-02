@@ -1,5 +1,5 @@
 use futures::sink::Sink;
-use futures::stream::Stream;
+use futures::stream::BoxStream;
 use libc::{self, c_int, sa_family_t, SOCK_CLOEXEC, SOCK_DGRAM, SOCK_NONBLOCK};
 use log::trace;
 use std::io::{Error, Result};
@@ -94,7 +94,7 @@ impl QrtrSocket {
             fd: AsyncFd::new(fd)?,
         })
     }
-    pub fn sink(&self) -> Pin<Box<dyn Sink<QrtrMessage, Error = Error> + '_>> {
+    pub fn sink(&self) -> Pin<Box<dyn Sink<QrtrMessage, Error = Error> + Send + '_>> {
         Box::pin(futures::sink::unfold(0, |_, msg| async {
             self.write(msg).await?;
             Ok(0)
@@ -112,7 +112,7 @@ impl QrtrSocket {
             }
         }
     }
-    pub fn stream(&self) -> Pin<Box<dyn Stream<Item = Result<QrtrMessage>> + '_>> {
+    pub fn stream(&self) -> BoxStream<'_, Result<QrtrMessage>> {
         Box::pin(futures::stream::unfold(0, |_| async {
             Some((self.read().await, 0))
         }))

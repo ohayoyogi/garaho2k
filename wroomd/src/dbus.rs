@@ -1,5 +1,5 @@
 use crate::devices::{Action, CardStatus, CodeKind, SlotID, SlotStatus};
-use crate::state::StateContext;
+use crate::context::StateContext;
 use log::debug;
 use zbus::{dbus_interface, Connection};
 
@@ -63,6 +63,20 @@ impl Slot {
 
 #[dbus_interface(name = "de.abscue.obp.Wroomd.Slot")]
 impl Slot {
+    async fn activate(&self) -> Result<(), Error> {
+        self.ctx
+            .action(Action::ActivateCard(self.id.clone()))
+            .await
+            .map_err(|err| Error::Internal(err.to_string()))?;
+        Ok(())
+    }
+    async fn deactivate(&self) -> Result<(), Error> {
+        self.ctx
+            .action(Action::DeactivateCard(self.id.clone()))
+            .await
+            .map_err(|err| Error::Internal(err.to_string()))?;
+        Ok(())
+    }
     async fn unlock(&self, code_kind: String, code: String) -> Result<(), Error> {
         let ck = parse_code_kind(&code_kind)?;
         debug!("unlock {:#?} with {code}", ck);
@@ -95,6 +109,13 @@ impl Slot {
     #[dbus_interface(property)]
     fn card_present(&self) -> bool {
         self.status.card.is_some()
+    }
+    #[dbus_interface(property)]
+    fn priority(&self) -> u32 {
+        match &self.status.card {
+            Some(CardStatus { priority, .. }) => *priority,
+            None => 0,
+        }
     }
     #[dbus_interface(property)]
     fn lock(&self) -> String {
@@ -136,6 +157,7 @@ pub async fn update_slot(
             let new = update(&iface.status);
 
             let mut card_present_changed = false;
+            let mut priority_changed = false;
             let mut lock_changed = false;
             let mut codes_changed = false;
 
@@ -143,6 +165,9 @@ pub async fn update_slot(
                 card_present_changed = true;
                 codes_changed = true;
             } else if let (Some(nc), Some(c)) = (&new.card, &iface.status.card) {
+                if c.priority != nc.priority {
+                    priority_changed = true;
+                }
                 if c.lock != nc.lock {
                     lock_changed = true;
                 }
@@ -154,6 +179,9 @@ pub async fn update_slot(
             iface.status = new;
             if card_present_changed {
                 iface.card_present_changed(sc).await?;
+            }
+            if priority_changed {
+                iface.priority_changed(sc).await?;
             }
             if lock_changed {
                 iface.lock_changed(sc).await?;

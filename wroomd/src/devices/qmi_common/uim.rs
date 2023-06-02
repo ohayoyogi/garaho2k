@@ -164,6 +164,18 @@ pub struct AppInfo {
 }
 
 #[derive(Debug, QmiStruct)]
+pub struct AppIndex {
+    pub slot: u8,
+    pub application: u8,
+}
+
+#[derive(Debug, QmiStruct)]
+pub struct AppProvisioningInfo {
+    pub slot: u8,
+    pub aid: Vec<u8>,
+}
+
+#[derive(Debug, QmiStruct)]
 pub struct CardInfo {
     pub state: CardState,
     pub upin: PinInfo,
@@ -173,8 +185,8 @@ pub struct CardInfo {
 
 #[derive(Debug, QmiStruct)]
 pub struct CardStatus {
-    pub index_gw: Vec<u16>,
-    pub index_1x: Vec<u16>,
+    pub index_gw: Vec<AppIndex>,
+    pub index_1x: Vec<AppIndex>,
     pub cards: Vec<CardInfo>,
 }
 
@@ -182,6 +194,12 @@ pub struct CardStatus {
 pub struct SessionInfo {
     pub session: SessionType,
     pub aid: Vec<u8>,
+}
+
+#[derive(Debug, QmiStruct)]
+pub struct SessionChange {
+    pub session: SessionType,
+    pub activate: u8,
 }
 
 #[derive(Debug, QmiStruct)]
@@ -230,6 +248,13 @@ pub enum Req {
         #[id = 0x10]
         extended: Option<u8>,
     },
+    #[id = 0x38]
+    ChangeProvisioningSession {
+        #[id = 0x01]
+        session_change: Option<SessionChange>,
+        #[id = 0x10]
+        application: Option<AppProvisioningInfo>,
+    },
 }
 
 #[derive(Debug, QmiMessage)]
@@ -260,6 +285,11 @@ pub enum Resp {
         result: Option<QmiResult>,
         #[id = 0x13]
         card_status: Option<CardStatus>,
+    },
+    #[id = 0x38]
+    ChangeProvisioningSession {
+        #[id = 0x02]
+        result: Option<QmiResult>,
     },
 }
 
