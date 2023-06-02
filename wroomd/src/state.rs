@@ -1,17 +1,13 @@
 use crate::context::StateContext;
 use crate::dbus;
 use crate::devices::{self, Action, ActionError, DeviceHandle, State};
-use crate::event::{Event, ResultSender, Visitor};
+use crate::event::{Event, ResultSender};
 use futures::stream::{self, StreamExt};
 use log::{debug, error};
 use std::collections::HashMap;
 use zbus::Connection;
 
-fn action(
-    handle: impl DeviceHandle + Send + 'static,
-    a: Action,
-    sender: Option<ResultSender>,
-) {
+fn action(handle: impl DeviceHandle + Send + 'static, a: Action, sender: Option<ResultSender>) {
     debug!("starting action {:#?}", a);
     tokio::spawn(async move {
         let pending_action = handle.action(a);
@@ -36,8 +32,7 @@ pub async fn track_state(conn: Connection) {
     let mut handlers = HashMap::<u32, ResultSender>::new();
 
     // There is only one QRTR device. TODO: implement more device types
-    let qrtr = devices::qrtr::QrtrDevice::new(ctx.clone())
-        .expect("failed to create qrtr device");
+    let qrtr = devices::qrtr::QrtrDevice::new(ctx.clone()).expect("failed to create qrtr device");
 
     while let Some(event) = stream.next().await {
         match event {
@@ -48,18 +43,16 @@ pub async fn track_state(conn: Connection) {
                 debug!("waiting for {token}");
                 handlers.insert(token, tx);
             }
-            Event::Complete(token, result) => {
-                match handlers.remove(&token) {
-                    Some(tx) => {
-                        debug!("{token} completed");
-                        match tx.send(result) {
-                            Ok(_) => (),
-                            Err(_) => error!("completion handler gone"),
-                        }
+            Event::Complete(token, result) => match handlers.remove(&token) {
+                Some(tx) => {
+                    debug!("{token} completed");
+                    match tx.send(result) {
+                        Ok(_) => (),
+                        Err(_) => error!("completion handler gone"),
                     }
-                    None => error!("got unexpected completion {token}"),
                 }
-            }
+                None => error!("got unexpected completion {token}"),
+            },
             Event::StateUpdate(visitor) => {
                 let (new_state, ok) = visitor.visit(state);
                 state = new_state;

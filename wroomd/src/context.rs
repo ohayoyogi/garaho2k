@@ -1,5 +1,5 @@
-use crate::event::{Event, Visitor};
 use crate::devices::{Action, ActionError, SlotID, SlotStatus, State};
+use crate::event::{Event, Visitor};
 use futures::channel::{mpsc, oneshot};
 
 pub struct StateVisitor<T, F>
@@ -52,10 +52,7 @@ impl StateContext {
 
     pub async fn wait(&self, token: u32) -> Result<(), ActionError> {
         let (tx, rx) = oneshot::channel::<Result<(), ActionError>>();
-        let result = self
-            .sender
-            .clone()
-            .unbounded_send(Event::Wait(token, tx));
+        let result = self.sender.clone().unbounded_send(Event::Wait(token, tx));
         match result {
             Ok(_) => match rx.await {
                 Ok(r) => r,
@@ -63,7 +60,9 @@ impl StateContext {
                     "waiting for completion failed: {e}"
                 ))),
             },
-            Err(e) => Err(ActionError::Other(format!("failed to send completion token: {e}"))),
+            Err(e) => Err(ActionError::Other(format!(
+                "failed to send completion token: {e}"
+            ))),
         }
     }
 
@@ -71,10 +70,8 @@ impl StateContext {
         &self,
         token: u32,
         result: Result<(), ActionError>,
-    ) -> Result<(), ActionError>
-    {
-        self
-            .sender
+    ) -> Result<(), ActionError> {
+        self.sender
             .clone()
             .unbounded_send(Event::Complete(token, result))
             .map_err(|e| ActionError::Other(format!("failed to send completion: {e}")))
@@ -109,13 +106,12 @@ impl StateContext {
         &self,
         id: SlotID,
         handler: impl FnOnce(&SlotStatus) -> SlotStatus + Send + 'static,
-    ) -> Result<(), ActionError>
-    {
+    ) -> Result<(), ActionError> {
         let (tx, rx) = oneshot::channel::<Result<(), ActionError>>();
-        let result = self
-            .sender
-            .clone()
-            .unbounded_send(Event::UpdateSlot(id, Box::new(handler), tx));
+        let result =
+            self.sender
+                .clone()
+                .unbounded_send(Event::UpdateSlot(id, Box::new(handler), tx));
         match result {
             Ok(_) => match rx.await {
                 Ok(r) => r,

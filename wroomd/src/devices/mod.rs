@@ -146,7 +146,7 @@ impl Display for ActionError {
 impl Error for ActionError {}
 
 pub trait DeviceHandle {
-    fn action<'a>(&'a self, act: Action) -> BoxFuture<'a, Result<(), ActionError>>;
+    fn action(&self, act: Action) -> BoxFuture<'_, Result<(), ActionError>>;
 }
 
 #[derive(Default)]

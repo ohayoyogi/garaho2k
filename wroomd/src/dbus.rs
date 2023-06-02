@@ -1,5 +1,5 @@
-use crate::devices::{Action, CardStatus, CodeKind, SlotID, SlotStatus};
 use crate::context::StateContext;
+use crate::devices::{Action, CardStatus, CodeKind, SlotID, SlotStatus};
 use log::debug;
 use zbus::{dbus_interface, Connection};
 

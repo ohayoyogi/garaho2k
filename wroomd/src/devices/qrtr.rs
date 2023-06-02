@@ -4,10 +4,9 @@ use super::{Action, ActionError, DeviceHandle, DeviceID};
 use crate::context::StateContext;
 use futures::channel::mpsc;
 use futures::future::BoxFuture;
-use futures::sink::SinkExt;
 use futures::stream::StreamExt;
 use log::{error, trace};
-use qmi::{self, QmiEnum, QmiMessage, QmiStruct};
+use qmi::{self, QmiEnum, QmiStruct};
 use qrtr::{self, QrtrMessage, QrtrSocket};
 use std::io;
 
@@ -48,7 +47,8 @@ async fn process_ctrl_packet(ctx: &StateContext, msg: &QrtrMessage) -> Result<()
                 state.qrtr_ports.insert(server.service, server.port);
                 state.qrtr_services.insert(server.port, server.service);
                 (state, ())
-            }).await?;
+            })
+            .await?;
             ctx.action(action).await
         } else {
             Ok(())
@@ -64,17 +64,14 @@ async fn process_message(ctx: &StateContext, msg: &QrtrMessage) -> Result<(), Ac
     } else if msg.node == 0 {
         trace!("Message: {:#?}", msg);
         let port = msg.port;
-        let service = ctx.with(move |state| {
-            let service = state.qrtr_services.get(&port).cloned();
-            (state, service)
-        }).await?;
+        let service = ctx
+            .with(move |state| {
+                let service = state.qrtr_services.get(&port).cloned();
+                (state, service)
+            })
+            .await?;
         match service {
-            Some(service) => qmi_modem::process_msg(
-                ctx,
-                DeviceID::QRTR,
-                service,
-                &msg.data
-            ).await,
+            Some(service) => qmi_modem::process_msg(ctx, DeviceID::QRTR, service, &msg.data).await,
             None => Ok(()),
         }
     } else {
@@ -95,41 +92,46 @@ impl QrtrDevice {
         let ctx2 = ctx.clone();
         let (sender, receiver) = mpsc::unbounded();
         tokio::spawn(async move {
-            receiver.for_each(|msg| async {
-                match socket.write(msg).await {
-                    Ok(_) => (),
-                    Err(e) => error!("failed to send QRTR message: {e}"),
-                }
-            }).await;
+            receiver
+                .for_each(|msg| async {
+                    match socket.write(msg).await {
+                        Ok(_) => (),
+                        Err(e) => error!("failed to send QRTR message: {e}"),
+                    }
+                })
+                .await;
         });
         tokio::spawn(async move {
-            socket2.stream().for_each(|result| async {
-                match result {
-                    Ok(msg) => {
-                        let ctx = ctx2.clone();
-                        tokio::spawn(async move {
-                            match process_message(&ctx, &msg).await {
-                                Ok(_) => (),
-                                Err(e) => error!("failed to process QRTR message: {e}"),
-                            }
-                        });
-                    },
-                    Err(e) => error!("failed to receive QRTR message: {e}"),
-                }
-            }).await;
+            socket2
+                .stream()
+                .for_each(|result| async {
+                    match result {
+                        Ok(msg) => {
+                            let ctx = ctx2.clone();
+                            tokio::spawn(async move {
+                                match process_message(&ctx, &msg).await {
+                                    Ok(_) => (),
+                                    Err(e) => error!("failed to process QRTR message: {e}"),
+                                }
+                            });
+                        }
+                        Err(e) => error!("failed to receive QRTR message: {e}"),
+                    }
+                })
+                .await;
         });
         Ok(QrtrDevice { ctx, sender })
     }
 
     async fn qrtr_init(&self) -> Result<(), ActionError> {
         let msg = CtrlPacketType::NewLookup;
-        self.sender.unbounded_send(QrtrMessage {
-            node: 1,
-            port: QRTR_PORT_CTRL,
-            data: msg.to_bytes().map_err(ActionError::from_error)?,
-        }).map_err(|e| ActionError::Other(
-            format!("failed to send QRTR message: {e}")
-        ))
+        self.sender
+            .unbounded_send(QrtrMessage {
+                node: 1,
+                port: QRTR_PORT_CTRL,
+                data: msg.to_bytes().map_err(ActionError::from_error)?,
+            })
+            .map_err(|e| ActionError::Other(format!("failed to send QRTR message: {e}")))
     }
 }
 
@@ -139,13 +141,14 @@ impl QmiDevice for QrtrDevice {
         ctx: &'a StateContext,
         service: QmiService,
         data: Vec<u8>,
-    ) -> BoxFuture<'a, Result<(), ActionError>>
-    {
+    ) -> BoxFuture<'a, Result<(), ActionError>> {
         Box::pin(async move {
-            let port = ctx.with(move |state| {
-                let port = state.qrtr_ports.get(&service).cloned();
-                (state, port)
-            }).await?;
+            let port = ctx
+                .with(move |state| {
+                    let port = state.qrtr_ports.get(&service).cloned();
+                    (state, port)
+                })
+                .await?;
             let msg = match port {
                 Some(port) => Ok(QrtrMessage {
                     node: 0,
@@ -154,15 +157,15 @@ impl QmiDevice for QrtrDevice {
                 }),
                 None => Err(ActionError::QmiServiceNotFound),
             }?;
-            self.sender.unbounded_send(msg).map_err(|e| ActionError::Other(
-                format!("failed to send QRTR message: {e}")
-            ))
+            self.sender
+                .unbounded_send(msg)
+                .map_err(|e| ActionError::Other(format!("failed to send QRTR message: {e}")))
         })
     }
 }
 
 impl DeviceHandle for QrtrDevice {
-    fn action<'a>(&'a self, act: Action) -> BoxFuture<'a, Result<(), ActionError>> {
+    fn action(&self, act: Action) -> BoxFuture<'_, Result<(), ActionError>> {
         Box::pin(async move {
             match act {
                 Action::QrtrInit => self.qrtr_init().await,
