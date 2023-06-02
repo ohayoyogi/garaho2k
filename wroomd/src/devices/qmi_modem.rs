@@ -377,22 +377,21 @@ pub async fn action(
         }
         Action::ActivateCard(this_slot) => {
             let this_slot_id = this_slot.slot;
-            let updates = ctx
+            let updates: Vec<(u32, u32, Vec<u8>)> = ctx
                 .with(move |state| {
                     let nsessions = state.qmi_session_slots.len() as u32;
-                    let updates: Vec<(u32, u32, Vec<u8>)> = state
+                    let updates = state
                         .qmi_session_slots
                         .iter()
+                        .flatten()
+                        .filter(|slot_id| **slot_id != this_slot_id)
                         .zip(1..nsessions)
-                        .chain([(&Some(this_slot_id), 0)])
-                        .filter_map(|(slot, index)| {
-                            slot.and_then(|slot_id| {
-                                state
-                                    .aids
-                                    .get(&slot_id)
-                                    .cloned()
-                                    .map(|aid| (index, slot_id, aid))
-                            })
+                        .chain([(&this_slot_id, 0)])
+                        .filter_map(|(slot_id, index)| {
+                            state
+                                .aids
+                                .get(slot_id)
+                                .map(|aid| (index, *slot_id, aid.to_vec()))
                         })
                         .collect();
                     (state, updates)
