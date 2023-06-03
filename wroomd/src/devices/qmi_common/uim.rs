@@ -165,8 +165,8 @@ pub struct AppInfo {
 
 #[derive(Debug, QmiStruct)]
 pub struct AppIndex {
-    pub slot: u8,
     pub application: u8,
+    pub slot: u8,
 }
 
 #[derive(Debug, QmiStruct)]
