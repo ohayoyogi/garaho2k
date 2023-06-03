@@ -1,5 +1,5 @@
 use crate::devices::{Action, ActionError, SlotID, SlotStatus, State};
-use crate::event::{Event, Visitor};
+use crate::event::{DBusEvent, Event, Visitor};
 use futures::channel::{mpsc, oneshot};
 
 pub struct StateVisitor<T, F>
@@ -23,12 +23,18 @@ where
 #[derive(Clone)]
 pub struct StateContext {
     sender: mpsc::UnboundedSender<Event>,
+    dbus_sender: mpsc::UnboundedSender<DBusEvent>,
 }
 
 impl StateContext {
-    pub fn new() -> (Self, mpsc::UnboundedReceiver<Event>) {
+    pub fn new() -> (
+        Self,
+        mpsc::UnboundedReceiver<Event>,
+        mpsc::UnboundedReceiver<DBusEvent>,
+    ) {
         let (sender, receiver) = mpsc::unbounded();
-        (StateContext { sender }, receiver)
+        let (dbus_sender, dbus_receiver) = mpsc::unbounded();
+        (StateContext { sender, dbus_sender }, receiver, dbus_receiver)
     }
 
     /// If awaiting these methods blocks the event loop, they will never complete!
@@ -109,9 +115,9 @@ impl StateContext {
     ) -> Result<(), ActionError> {
         let (tx, rx) = oneshot::channel::<Result<(), ActionError>>();
         let result =
-            self.sender
+            self.dbus_sender
                 .clone()
-                .unbounded_send(Event::UpdateSlot(id, Box::new(handler), tx));
+                .unbounded_send(DBusEvent::UpdateSlot(id, Box::new(handler), tx));
         match result {
             Ok(_) => match rx.await {
                 Ok(r) => r,

@@ -151,6 +151,7 @@ pub async fn update_slot(
     let srv = conn.object_server();
     match srv.interface::<_, Slot>(path.clone()).await {
         Ok(iface_ref) => {
+            debug!("Found existing D-Bus interface for {path}");
             let mut iface = iface_ref.get_mut().await;
             let sc = iface_ref.signal_context();
 
@@ -192,6 +193,7 @@ pub async fn update_slot(
             Ok(())
         }
         Err(zbus::Error::InterfaceNotFound) => {
+            debug!("Creating new D-Bus interface for {path}");
             let default_status = SlotStatus::default();
             let status = update(&default_status);
             let iface = Slot {

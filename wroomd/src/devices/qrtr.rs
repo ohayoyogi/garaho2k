@@ -70,6 +70,7 @@ async fn process_message(ctx: &StateContext, msg: &QrtrMessage) -> Result<(), Ac
                 (state, service)
             })
             .await?;
+        trace!("Message service: {:#?}", service);
         match service {
             Some(service) => qmi_modem::process_msg(ctx, DeviceID::QRTR, service, &msg.data).await,
             None => Ok(()),

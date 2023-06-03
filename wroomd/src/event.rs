@@ -11,6 +11,9 @@ pub enum Event {
     Wait(u32, ResultSender),
     Complete(u32, Result<(), ActionError>),
     StateUpdate(Box<dyn Visitor + Send>),
+}
+
+pub enum DBusEvent {
     UpdateSlot(
         SlotID,
         Box<dyn FnOnce(&SlotStatus) -> SlotStatus + Send>,

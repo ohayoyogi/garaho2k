@@ -1,9 +1,9 @@
 use crate::context::StateContext;
 use crate::dbus;
 use crate::devices::{self, Action, ActionError, DeviceHandle, State};
-use crate::event::{Event, ResultSender};
+use crate::event::{DBusEvent, Event, ResultSender};
 use futures::stream::{self, StreamExt};
-use log::{debug, error};
+use log::{debug, error, trace};
 use std::collections::HashMap;
 use zbus::Connection;
 
@@ -24,7 +24,7 @@ fn action(handle: impl DeviceHandle + Send + 'static, a: Action, sender: Option<
 
 pub async fn track_state(conn: Connection) {
     let mut state = State::default();
-    let (ctx, ctx_rx) = StateContext::new();
+    let (ctx, ctx_rx, ctx_dbus_rx) = StateContext::new();
 
     let init_stream = stream::iter(vec![Event::Action(Action::QrtrInit, None)]);
     let mut stream = Box::pin(init_stream.chain(ctx_rx));
@@ -34,9 +34,30 @@ pub async fn track_state(conn: Connection) {
     // There is only one QRTR device. TODO: implement more device types
     let qrtr = devices::qrtr::QrtrDevice::new(ctx.clone()).expect("failed to create qrtr device");
 
+    tokio::spawn(async move {
+        let mut stream = Box::pin(ctx_dbus_rx);
+        while let Some(event) = stream.next().await {
+            match event {
+                DBusEvent::UpdateSlot(id, update, tx) => {
+                    trace!("[D-Bus] Event::UpdateSlot {:#?}", id);
+                    let r = match dbus::update_slot(&conn, &ctx, &id, update).await {
+                        Ok(_) => Ok(()),
+                        Err(e) => Err(ActionError::from_error(e)),
+                    };
+                    match tx.send(r) {
+                        Ok(_) => (),
+                        Err(_) => error!("slot update completion handler gone"),
+                    }
+                }
+            }
+            trace!("Finished processing D-Bus event");
+        }
+    });
+
     while let Some(event) = stream.next().await {
         match event {
             Event::Action(a, sender) => {
+                trace!("Event::Action {:#?}", a);
                 action(qrtr.clone(), a, sender);
             }
             Event::Wait(token, tx) => {
@@ -54,22 +75,14 @@ pub async fn track_state(conn: Connection) {
                 None => error!("got unexpected completion {token}"),
             },
             Event::StateUpdate(visitor) => {
+                trace!("Event::StateUpdate");
                 let (new_state, ok) = visitor.visit(state);
                 state = new_state;
                 if !ok {
                     error!("state handler disconnected");
                 }
             }
-            Event::UpdateSlot(id, update, tx) => {
-                let r = match dbus::update_slot(&conn, &ctx, &id, update).await {
-                    Ok(_) => Ok(()),
-                    Err(e) => Err(ActionError::from_error(e)),
-                };
-                match tx.send(r) {
-                    Ok(_) => (),
-                    Err(_) => error!("slot update completion handler gone"),
-                }
-            }
         }
+        trace!("Finished processing event");
     }
 }
