@@ -4,8 +4,8 @@ use super::{Action, ActionError, DeviceHandle, DeviceID};
 use crate::context::StateContext;
 use futures::channel::mpsc;
 use futures::future::BoxFuture;
-use futures::stream::{Abortable, AbortHandle, StreamExt, TryStreamExt};
-use log::{error, debug, trace, warn};
+use futures::stream::{AbortHandle, Abortable, StreamExt, TryStreamExt};
+use log::{debug, error, trace, warn};
 use qmi::{self, QmiEnum, QmiStruct};
 use qrtr::{self, QrtrMessage, QrtrSocket};
 use std::collections::HashMap;
@@ -59,7 +59,11 @@ async fn process_ctrl_packet(ctx: &StateContext, msg: &QrtrMessage) -> Result<()
     }
 }
 
-async fn process_message(ctx: &StateContext, cid: Client, msg: &QrtrMessage) -> Result<(), ActionError> {
+async fn process_message(
+    ctx: &StateContext,
+    cid: Client,
+    msg: &QrtrMessage,
+) -> Result<(), ActionError> {
     if msg.port == QRTR_PORT_CTRL {
         process_ctrl_packet(ctx, msg).await
     } else if msg.node == 0 {
@@ -73,7 +77,9 @@ async fn process_message(ctx: &StateContext, cid: Client, msg: &QrtrMessage) -> 
             .await?;
         trace!("Message service: {:?}", service);
         match service {
-            Some(service) => qmi_modem::process_msg(ctx, DeviceID::QRTR, cid, service, &msg.data).await,
+            Some(service) => {
+                qmi_modem::process_msg(ctx, DeviceID::QRTR, cid, service, &msg.data).await
+            }
             None => Ok(()),
         }
     } else {
@@ -106,7 +112,7 @@ fn spawn_socket(ctx: StateContext, cid: Client) -> io::Result<mpsc::UnboundedSen
                         Ok(_) => Ok(()),
                         Err(e) => Err(QrtrErr::Fail(e)),
                     },
-                    QrtrCmd::Close => Err(QrtrErr::Close)
+                    QrtrCmd::Close => Err(QrtrErr::Close),
                 }
             })
             .await;
@@ -118,20 +124,22 @@ fn spawn_socket(ctx: StateContext, cid: Client) -> io::Result<mpsc::UnboundedSen
     });
     tokio::spawn(async move {
         let stream = Abortable::new(socket2.stream(), abort_reg);
-        stream.for_each(|result| async {
-            match result {
-                Ok(msg) => {
-                    let ctx = ctx.clone();
-                    tokio::spawn(async move {
-                        match process_message(&ctx, cid, &msg).await {
-                            Ok(_) => (),
-                            Err(e) => warn!("failed to process QRTR message: {e}"),
-                        }
-                    });
+        stream
+            .for_each(|result| async {
+                match result {
+                    Ok(msg) => {
+                        let ctx = ctx.clone();
+                        tokio::spawn(async move {
+                            match process_message(&ctx, cid, &msg).await {
+                                Ok(_) => (),
+                                Err(e) => warn!("failed to process QRTR message: {e}"),
+                            }
+                        });
+                    }
+                    Err(e) => error!("failed to receive QRTR message: {e}"),
                 }
-                Err(e) => error!("failed to receive QRTR message: {e}"),
-            }
-        }).await;
+            })
+            .await;
         debug!("Closed QRTR {:?} socket", cid);
     });
     Ok(sender)
@@ -155,7 +163,7 @@ impl QrtrDevice {
     pub fn new(ctx: StateContext) -> io::Result<Self> {
         let mut dev = QrtrDevice {
             ctx,
-            senders: HashMap::new()
+            senders: HashMap::new(),
         };
         dev.alloc_client(Client::Primary)?;
         dev.alloc_client(Client::Secondary)?;

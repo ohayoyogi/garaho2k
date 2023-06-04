@@ -1,8 +1,8 @@
 use super::qmi_common::{dms, nas, uim, QmiService, Subscription};
 use super::util::{gsm8_decode, ucs2le_decode};
 use super::{
-    Action, ActionError, CardStatus, Code, CodeKind, DeviceID, Lock, NetworkStatus, NetworkState,
-    SlotID, SlotStatus
+    Action, ActionError, CardStatus, Code, CodeKind, DeviceID, Lock, NetworkState, NetworkStatus,
+    SlotID, SlotStatus,
 };
 use crate::context::StateContext;
 use futures::future::BoxFuture;
@@ -31,19 +31,18 @@ pub trait QmiDevice {
     ) -> BoxFuture<'a, Result<(), ActionError>>;
 }
 
-async fn slot_from_client(
-    ctx: &StateContext,
-    cid: Client,
-) -> Result<u32, ActionError> {
+async fn slot_from_client(ctx: &StateContext, cid: Client) -> Result<u32, ActionError> {
     let sid = match cid {
         Client::Primary => 0,
         Client::Secondary => 1,
         Client::Tertiary => 2,
     };
-    let index = ctx.with(move |state| {
-        let index = state.qmi_session_slots[sid];
-        (state, index)
-    }).await?;
+    let index = ctx
+        .with(move |state| {
+            let index = state.qmi_session_slots[sid];
+            (state, index)
+        })
+        .await?;
     index.ok_or(ActionError::NoSlotSubscription)
 }
 
@@ -69,7 +68,9 @@ async fn process_nas_resp(
     match msg {
         nas::Resp::RegisterIndications { result } => process_response(ctx, txn_id, result).await,
         nas::Resp::BindSubscription { result } => process_response(ctx, txn_id, result).await,
-        nas::Resp::ConfigurePLMNNameReporting { result } => process_response(ctx, txn_id, result).await,
+        nas::Resp::ConfigurePLMNNameReporting { result } => {
+            process_response(ctx, txn_id, result).await
+        }
     }
 }
 
@@ -86,9 +87,13 @@ async fn process_nas_ind(
     };
     debug!("The message is an indication: {:#?}", msg);
     match msg {
-        nas::Ind::ServingSystem { serving_system, roaming_indicator, .. } => {
+        nas::Ind::ServingSystem {
+            serving_system,
+            roaming_indicator,
+            ..
+        } => {
             let ss = serving_system.ok_or(ActionError::Other(String::from(
-                "QMI ServingSystem indication missing serving system"
+                "QMI ServingSystem indication missing serving system",
             )))?;
             use nas::AttachState as AS;
             use nas::RegistrationState as RS;
@@ -101,43 +106,41 @@ async fn process_nas_ind(
                     RS::Denied => NetworkState::Denied,
                 },
             };
-            ctx.update_slot(slot, move |SlotStatus { card, network }| {
-                SlotStatus {
-                    card: card.clone(),
-                    network: NetworkStatus {
-                        signal: network.signal,
-                        state: new_state,
-                        operator: network.operator.clone(),
-                        roaming: match roaming_indicator {
-                            Some(ind) => match ind {
-                                nas::RoamingIndicator::On => true,
-                                nas::RoamingIndicator::Off => false,
-                            },
-                            None => network.roaming,
+            ctx.update_slot(slot, move |SlotStatus { card, network }| SlotStatus {
+                card: card.clone(),
+                network: NetworkStatus {
+                    signal: network.signal,
+                    state: new_state,
+                    operator: network.operator.clone(),
+                    roaming: match roaming_indicator {
+                        Some(ind) => match ind {
+                            nas::RoamingIndicator::On => true,
+                            nas::RoamingIndicator::Off => false,
                         },
+                        None => network.roaming,
                     },
-                }
-            }).await
+                },
+            })
+            .await
         }
         nas::Ind::CurrentPLMNName { spn, .. } => {
             let spn = spn.ok_or(ActionError::Other(String::from(
-                "QMI PLMN name indication missing SPN"
+                "QMI PLMN name indication missing SPN",
             )))?;
             let name = match spn.encoding {
                 nas::Encoding::GSM8 => gsm8_decode(&spn.name),
                 nas::Encoding::UCS2LE => ucs2le_decode(&spn.name),
             };
-            ctx.update_slot(slot, move |SlotStatus { card, network }| {
-                SlotStatus {
-                    card: card.clone(),
-                    network: NetworkStatus {
-                        signal: network.signal,
-                        state: network.state.clone(),
-                        operator: name,
-                        roaming: network.roaming,
-                    },
-                }
-            }).await
+            ctx.update_slot(slot, move |SlotStatus { card, network }| SlotStatus {
+                card: card.clone(),
+                network: NetworkStatus {
+                    signal: network.signal,
+                    state: network.state.clone(),
+                    operator: name,
+                    roaming: network.roaming,
+                },
+            })
+            .await
         }
     }
 }
@@ -242,12 +245,11 @@ async fn process_card_status(
         .map(Ok)
         .try_for_each(|(slot, card, aid)| async move {
             let slot_id = slot.slot;
-            ctx.update_slot(slot, move |SlotStatus { network, .. }| {
-                SlotStatus {
-                    card,
-                    network: network.clone(),
-                }
-            }).await?;
+            ctx.update_slot(slot, move |SlotStatus { network, .. }| SlotStatus {
+                card,
+                network: network.clone(),
+            })
+            .await?;
             ctx.with(move |mut state| {
                 match &aid {
                     Some(aid) => state.aids.insert(slot_id, aid.clone()),
@@ -543,7 +545,8 @@ pub async fn action(
                     nas::Req::BindSubscription {
                         subscription: Some(Subscription::Primary),
                     },
-                ).await?;
+                )
+                .await?;
 
                 // 3. Try binding the secondary subscription to client 2.
                 //    If this fails, the secondary client will **not** be used.
@@ -555,7 +558,9 @@ pub async fn action(
                     nas::Req::BindSubscription {
                         subscription: Some(Subscription::Secondary),
                     },
-                ).await {
+                )
+                .await
+                {
                     Ok(_) => (),
                     Err(e) => {
                         d.close(Client::Secondary).await;
@@ -577,7 +582,9 @@ pub async fn action(
                     nas::Req::BindSubscription {
                         subscription: Some(Subscription::Tertiary),
                     },
-                ).await {
+                )
+                .await
+                {
                     Ok(_) => (),
                     Err(e) => {
                         d.close(Client::Tertiary).await;

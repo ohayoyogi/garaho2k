@@ -177,7 +177,9 @@ impl Display for ActionError {
             ActionError::Other(msg) => f.write_str(msg),
             ActionError::Qmi(err) => write!(f, "QMI error: {err}"),
             ActionError::QmiServiceNotFound => f.write_str("QMI service not found"),
-            ActionError::NoSlotSubscription => f.write_str("slot <-> subscription mapping not found"),
+            ActionError::NoSlotSubscription => {
+                f.write_str("slot <-> subscription mapping not found")
+            }
         }
     }
 }

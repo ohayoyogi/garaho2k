@@ -34,7 +34,14 @@ impl StateContext {
     ) {
         let (sender, receiver) = mpsc::unbounded();
         let (dbus_sender, dbus_receiver) = mpsc::unbounded();
-        (StateContext { sender, dbus_sender }, receiver, dbus_receiver)
+        (
+            StateContext {
+                sender,
+                dbus_sender,
+            },
+            receiver,
+            dbus_receiver,
+        )
     }
 
     /// If awaiting these methods blocks the event loop, they will never complete!
@@ -114,10 +121,10 @@ impl StateContext {
         handler: impl FnOnce(&SlotStatus) -> SlotStatus + Send + 'static,
     ) -> Result<(), ActionError> {
         let (tx, rx) = oneshot::channel::<Result<(), ActionError>>();
-        let result =
-            self.dbus_sender
-                .clone()
-                .unbounded_send(DBusEvent::UpdateSlot(id, Box::new(handler), tx));
+        let result = self
+            .dbus_sender
+            .clone()
+            .unbounded_send(DBusEvent::UpdateSlot(id, Box::new(handler), tx));
         match result {
             Ok(_) => match rx.await {
                 Ok(r) => r,
