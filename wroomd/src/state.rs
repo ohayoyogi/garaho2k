@@ -1,6 +1,6 @@
 use crate::context::StateContext;
 use crate::dbus;
-use crate::devices::{self, Action, ActionError, DeviceHandle, State};
+use crate::devices::{self, Action, DeviceHandle, State};
 use crate::event::{DBusEvent, Event, ResultSender};
 use futures::stream::{self, StreamExt};
 use log::{debug, error, trace};
@@ -42,7 +42,7 @@ pub async fn track_state(conn: Connection) {
                     trace!("[D-Bus] Event::UpdateSlot {:#?}", id);
                     let r = match dbus::update_slot(&conn, &ctx, &id, update).await {
                         Ok(_) => Ok(()),
-                        Err(e) => Err(ActionError::from_error(e)),
+                        Err(e) => Err(e.into()),
                     };
                     match tx.send(r) {
                         Ok(_) => (),
@@ -57,7 +57,7 @@ pub async fn track_state(conn: Connection) {
     while let Some(event) = stream.next().await {
         match event {
             Event::Action(a, sender) => {
-                trace!("Event::Action {:#?}", a);
+                trace!("Event::Action {:?}", a);
                 action(qrtr.clone(), a, sender);
             }
             Event::Wait(token, tx) => {

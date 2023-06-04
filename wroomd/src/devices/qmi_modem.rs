@@ -1,31 +1,147 @@
-use super::qmi_common::{uim, QmiService};
-use super::{Action, ActionError, CardStatus, Code, CodeKind, DeviceID, Lock, SlotID, SlotStatus};
+use super::qmi_common::{dms, nas, uim, QmiService, Subscription};
+use super::util::{gsm8_decode, ucs2le_decode};
+use super::{
+    Action, ActionError, CardStatus, Code, CodeKind, DeviceID, Lock, NetworkStatus, NetworkState,
+    SlotID, SlotStatus
+};
 use crate::context::StateContext;
 use futures::future::BoxFuture;
 use futures::stream::{self, StreamExt, TryStreamExt};
-use log::debug;
+use log::{debug, info};
 use qmi::{check_result, QmiMessage};
 use std::collections::HashMap;
 
+// This is currently the same as Subscription, but we might need more clients
+// in the future
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Client {
+    Primary,
+    Secondary,
+    Tertiary,
+}
+
 pub trait QmiDevice {
+    fn close(&self, cid: Client) -> BoxFuture<'_, ()>;
     fn send_msg<'a>(
         &'a self,
         ctx: &'a StateContext,
+        cid: Client,
         service: QmiService,
         data: Vec<u8>,
     ) -> BoxFuture<'a, Result<(), ActionError>>;
 }
 
-/*
-pub fn init_uim() -> Vec<uim::Req> {
-    vec![
-        uim::Req::GetCardStatus { extended: Some(1) },
-        uim::Req::RegisterEvents {
-            mask: Some(uim::EVENT_EXTENDED_CARD_STATUS),
-        },
-    ]
+async fn slot_from_client(
+    ctx: &StateContext,
+    cid: Client,
+) -> Result<u32, ActionError> {
+    let sid = match cid {
+        Client::Primary => 0,
+        Client::Secondary => 1,
+        Client::Tertiary => 2,
+    };
+    let index = ctx.with(move |state| {
+        let index = state.qmi_session_slots[sid];
+        (state, index)
+    }).await?;
+    index.ok_or(ActionError::NoSlotSubscription)
 }
-*/
+
+async fn process_dms_resp(
+    ctx: &StateContext,
+    dev: DeviceID,
+    txn_id: u16,
+    msg: dms::Resp,
+) -> Result<(), ActionError> {
+    debug!("The message is a response: {:#?}", msg);
+    match msg {
+        dms::Resp::SetOperatingMode { result } => process_response(ctx, txn_id, result).await,
+    }
+}
+
+async fn process_nas_resp(
+    ctx: &StateContext,
+    dev: DeviceID,
+    txn_id: u16,
+    msg: nas::Resp,
+) -> Result<(), ActionError> {
+    debug!("The message is a response: {:#?}", msg);
+    match msg {
+        nas::Resp::RegisterIndications { result } => process_response(ctx, txn_id, result).await,
+        nas::Resp::BindSubscription { result } => process_response(ctx, txn_id, result).await,
+        nas::Resp::ConfigurePLMNNameReporting { result } => process_response(ctx, txn_id, result).await,
+    }
+}
+
+async fn process_nas_ind(
+    ctx: &StateContext,
+    dev: DeviceID,
+    cid: Client,
+    data: &[u8],
+) -> Result<(), ActionError> {
+    let (_txn_id, msg) = nas::Ind::from_bytes(data)?;
+    let slot = SlotID {
+        device: dev,
+        slot: slot_from_client(ctx, cid).await?,
+    };
+    debug!("The message is an indication: {:#?}", msg);
+    match msg {
+        nas::Ind::ServingSystem { serving_system, roaming_indicator, .. } => {
+            let ss = serving_system.ok_or(ActionError::Other(String::from(
+                "QMI ServingSystem indication missing serving system"
+            )))?;
+            use nas::AttachState as AS;
+            use nas::RegistrationState as RS;
+            let new_state = match ss.cs_attach {
+                AS::Unknown | AS::Detached => NetworkState::Unavailable,
+                AS::Attached => match ss.registration {
+                    RS::NotRegistered | RS::Unknown => NetworkState::Unavailable,
+                    RS::Registered => NetworkState::Registered,
+                    RS::Searching => NetworkState::Searching,
+                    RS::Denied => NetworkState::Denied,
+                },
+            };
+            ctx.update_slot(slot, move |SlotStatus { card, network }| {
+                SlotStatus {
+                    card: card.clone(),
+                    network: NetworkStatus {
+                        signal: network.signal,
+                        state: new_state,
+                        operator: network.operator.clone(),
+                        roaming: match roaming_indicator {
+                            Some(ind) => match ind {
+                                nas::RoamingIndicator::On => true,
+                                nas::RoamingIndicator::Off => false,
+                            },
+                            None => network.roaming,
+                        },
+                    },
+                }
+            }).await
+        }
+        nas::Ind::CurrentPLMNName { spn, .. } => {
+            let spn = spn.ok_or(ActionError::Other(String::from(
+                "QMI PLMN name indication missing SPN"
+            )))?;
+            let name = match spn.encoding {
+                nas::Encoding::GSM8 => gsm8_decode(&spn.name),
+                nas::Encoding::UCS2LE => ucs2le_decode(&spn.name),
+            };
+            ctx.update_slot(slot, move |SlotStatus { card, network }| {
+                SlotStatus {
+                    card: card.clone(),
+                    network: NetworkStatus {
+                        signal: network.signal,
+                        state: network.state.clone(),
+                        operator: name,
+                        roaming: network.roaming,
+                    },
+                }
+            }).await
+        }
+        _ => Ok(())
+    }
+}
 
 pub fn card_status_from_app(card: &uim::CardInfo, priority: u32, app: &uim::AppInfo) -> CardStatus {
     fn code(kind: CodeKind, info: &uim::PinInfo) -> Code {
@@ -127,7 +243,12 @@ async fn process_card_status(
         .map(Ok)
         .try_for_each(|(slot, card, aid)| async move {
             let slot_id = slot.slot;
-            ctx.update_slot(slot, move |_| SlotStatus { card }).await?;
+            ctx.update_slot(slot, move |SlotStatus { network, .. }| {
+                SlotStatus {
+                    card,
+                    network: network.clone(),
+                }
+            }).await?;
             ctx.with(move |mut state| {
                 match &aid {
                     Some(aid) => state.aids.insert(slot_id, aid.clone()),
@@ -205,9 +326,36 @@ async fn process_uim_ind(
     }
 }
 
+async fn process_dms_msg(
+    ctx: &StateContext,
+    dev: DeviceID,
+    _cid: Client,
+    data: &[u8],
+) -> Result<(), ActionError> {
+    match dms::Resp::from_bytes(data) {
+        Ok((txn_id, resp)) => process_dms_resp(ctx, dev, txn_id, resp).await,
+        // Err(qmi::Error::UnexpectedType) => process_dms_ind(ctx, dev, data).await,
+        Err(err) => Err(err.into()),
+    }
+}
+
+async fn process_nas_msg(
+    ctx: &StateContext,
+    dev: DeviceID,
+    cid: Client,
+    data: &[u8],
+) -> Result<(), ActionError> {
+    match nas::Resp::from_bytes(data) {
+        Ok((txn_id, resp)) => process_nas_resp(ctx, dev, txn_id, resp).await,
+        Err(qmi::Error::UnexpectedType) => process_nas_ind(ctx, dev, cid, data).await,
+        Err(err) => Err(err.into()),
+    }
+}
+
 async fn process_uim_msg(
     ctx: &StateContext,
     dev: DeviceID,
+    _cid: Client,
     data: &[u8],
 ) -> Result<(), ActionError> {
     match uim::Resp::from_bytes(data) {
@@ -220,12 +368,15 @@ async fn process_uim_msg(
 pub async fn process_msg(
     ctx: &StateContext,
     dev: DeviceID,
+    cid: Client,
     service: QmiService,
     data: &[u8],
 ) -> Result<(), ActionError> {
-    debug!("{:#?} message on {:#?}", service, dev);
+    debug!("{:?} message on {:?}, client {:?}", service, dev, cid);
     match service {
-        QmiService::UIM => process_uim_msg(ctx, dev, data).await,
+        QmiService::DMS => process_dms_msg(ctx, dev, cid, data).await,
+        QmiService::NAS => process_nas_msg(ctx, dev, cid, data).await,
+        QmiService::UIM => process_uim_msg(ctx, dev, cid, data).await,
         _ => Ok(()),
     }
 }
@@ -324,6 +475,7 @@ pub fn deactivate_provisioning_session(index: u32) -> Result<uim::Req, qmi::Erro
 async fn transaction(
     d: &impl QmiDevice,
     ctx: &StateContext,
+    cid: Client,
     service: QmiService,
     msg: impl QmiMessage + std::fmt::Debug,
 ) -> Result<(), ActionError> {
@@ -335,7 +487,7 @@ async fn transaction(
             (state, txn_id.0)
         })
         .await?;
-    d.send_msg(ctx, service, msg.to_bytes(txn_id)?).await?;
+    d.send_msg(ctx, cid, service, msg.to_bytes(txn_id)?).await?;
     ctx.wait(txn_id as u32).await
 }
 
@@ -346,10 +498,101 @@ pub async fn action(
 ) -> Result<(), ActionError> {
     match act {
         Action::QmiInitService(service) => match service {
+            QmiService::DMS => {
+                transaction(
+                    d,
+                    ctx,
+                    Client::Primary,
+                    QmiService::DMS,
+                    dms::Req::SetOperatingMode {
+                        mode: Some(dms::OperatingMode::Online),
+                    },
+                )
+                .await
+            }
+            QmiService::NAS => {
+                let msg = nas::Req::RegisterIndications {
+                    system_selection_preference: Some(0),
+                    ddtm_events: Some(0),
+                    serving_system_events: Some(1),
+                    dual_standby_preference: Some(0),
+                    subscription_info: Some(0),
+                    network_time: Some(0),
+                    system_info: Some(0),
+                    signal_info: Some(0),
+                    error_rate: Some(0),
+                    hdr_new_uati_assigned: Some(0),
+                    hdr_session_closed: Some(0),
+                    managed_roaming: Some(0),
+                    current_plmn_name: Some(1),
+                    embms_status: Some(0),
+                    rf_band_info: Some(0),
+                    network_reject_info: None,
+                };
+                // The order here is important.
+                // 1. Initialize client 1.
+                let msg2 = msg.clone();
+                transaction(d, ctx, Client::Primary, QmiService::NAS, msg).await?;
+
+                // 2. Try binding the primary subscription.
+                //    If this fails, we use the primary client as-is.
+                transaction(
+                    d,
+                    ctx,
+                    Client::Primary,
+                    QmiService::NAS,
+                    nas::Req::BindSubscription {
+                        subscription: Some(Subscription::Primary),
+                    },
+                ).await?;
+
+                // 3. Try binding the secondary subscription to client 2.
+                //    If this fails, the secondary client will **not** be used.
+                match transaction(
+                    d,
+                    ctx,
+                    Client::Secondary,
+                    QmiService::NAS,
+                    nas::Req::BindSubscription {
+                        subscription: Some(Subscription::Secondary),
+                    },
+                ).await {
+                    Ok(_) => (),
+                    Err(e) => {
+                        d.close(Client::Secondary).await;
+                        info!("Secondary subscription unsupported: {e}");
+                        return Ok(());
+                    }
+                }
+                // 4. If this succeeds, initialize client 2.
+                let msg3 = msg2.clone();
+                transaction(d, ctx, Client::Secondary, QmiService::NAS, msg2).await?;
+
+                // 5. Do the same with client 3 and the tertiary subscription.
+                //    If this fails, the tertiary client will **not** be used.
+                match transaction(
+                    d,
+                    ctx,
+                    Client::Tertiary,
+                    QmiService::NAS,
+                    nas::Req::BindSubscription {
+                        subscription: Some(Subscription::Tertiary),
+                    },
+                ).await {
+                    Ok(_) => (),
+                    Err(e) => {
+                        d.close(Client::Tertiary).await;
+                        info!("Tertiary subscription unsupported: {e}");
+                        return Ok(());
+                    }
+                }
+                transaction(d, ctx, Client::Tertiary, QmiService::NAS, msg3).await
+            }
             QmiService::UIM => {
                 transaction(
                     d,
                     ctx,
+                    Client::Primary,
                     QmiService::UIM,
                     uim::Req::GetCardStatus { extended: Some(1) },
                 )
@@ -357,6 +600,7 @@ pub async fn action(
                 transaction(
                     d,
                     ctx,
+                    Client::Primary,
                     QmiService::UIM,
                     uim::Req::RegisterEvents {
                         mask: Some(uim::EVENT_EXTENDED_CARD_STATUS),
@@ -370,6 +614,7 @@ pub async fn action(
             transaction(
                 d,
                 ctx,
+                Client::Primary,
                 QmiService::UIM,
                 uim::Req::GetCardStatus { extended: Some(1) },
             )
@@ -403,6 +648,7 @@ pub async fn action(
                     transaction(
                         d,
                         ctx,
+                        Client::Primary,
                         QmiService::UIM,
                         change_provisioning_session(index, slot_id, &aid)?,
                     )
@@ -423,6 +669,7 @@ pub async fn action(
                     transaction(
                         d,
                         ctx,
+                        Client::Primary,
                         QmiService::UIM,
                         deactivate_provisioning_session(index)?,
                     )
@@ -439,6 +686,7 @@ pub async fn action(
             transaction(
                 d,
                 ctx,
+                Client::Primary,
                 QmiService::UIM,
                 unlock_card(slot.slot, &code_kind, &code)?,
             )
@@ -453,13 +701,14 @@ pub async fn action(
             transaction(
                 d,
                 ctx,
+                Client::Primary,
                 QmiService::UIM,
                 unblock_card(slot.slot, &code_kind, &puk, &new_code)?,
             )
             .await
         }
         _ => {
-            debug!("action not implemented: {:#?}", act);
+            debug!("action not implemented: {:?}", act);
             Ok(())
         }
     }

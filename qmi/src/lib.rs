@@ -9,7 +9,7 @@ pub use r#struct::QmiStruct;
 
 use crate as qmi; // needed for the macros
 
-#[derive(Debug, QmiStruct)]
+#[derive(Clone, Debug, QmiStruct)]
 pub struct QmiResult {
     pub result: u16,
     pub error: u16,

@@ -5,7 +5,7 @@ pub const EVENT_SAP_CONNECTION: u32 = 1 << 1;
 pub const EVENT_EXTENDED_CARD_STATUS: u32 = 1 << 2;
 pub const EVENT_PHYSICAL_SLOT_STATUS: u32 = 1 << 4;
 
-#[derive(Debug, QmiEnum)]
+#[derive(Clone, Debug, QmiEnum)]
 #[repr(u8)]
 pub enum CardState {
     Absent = 0,
@@ -14,7 +14,7 @@ pub enum CardState {
     Unknown = 3,
 }
 
-#[derive(Debug, QmiEnum)]
+#[derive(Clone, Debug, QmiEnum)]
 #[repr(u8)]
 pub enum CardError {
     Unknown = 0,
@@ -29,7 +29,7 @@ pub enum CardError {
     SAPConnected = 9,
 }
 
-#[derive(Debug, QmiEnum)]
+#[derive(Clone, Debug, QmiEnum)]
 #[repr(u8)]
 pub enum PinId {
     Unknown = 0,
@@ -39,7 +39,7 @@ pub enum PinId {
     HiddenKey = 4,
 }
 
-#[derive(Debug, QmiEnum)]
+#[derive(Clone, Debug, QmiEnum)]
 #[repr(u8)]
 pub enum PinState {
     Unknown = 0,
@@ -50,14 +50,14 @@ pub enum PinState {
     PermanentlyBlocked = 5,
 }
 
-#[derive(Debug, QmiEnum)]
+#[derive(Clone, Debug, QmiEnum)]
 #[repr(u8)]
 pub enum MainPinType {
     PIN1 = 0,
     UPIN = 1,
 }
 
-#[derive(Debug, QmiEnum)]
+#[derive(Clone, Debug, QmiEnum)]
 #[repr(u8)]
 pub enum AppType {
     Unknown = 0,
@@ -68,7 +68,7 @@ pub enum AppType {
     ISIM = 5,
 }
 
-#[derive(Debug, QmiEnum)]
+#[derive(Clone, Debug, QmiEnum)]
 #[repr(u8)]
 pub enum AppState {
     Unknown = 0,
@@ -81,7 +81,7 @@ pub enum AppState {
     Ready = 7,
 }
 
-#[derive(Debug, QmiEnum)]
+#[derive(Clone, Debug, QmiEnum)]
 #[repr(u8)]
 pub enum PersoState {
     Unknown = 0,
@@ -92,7 +92,7 @@ pub enum PersoState {
     PermanentlyBlocked = 5,
 }
 
-#[derive(Debug, QmiEnum)]
+#[derive(Clone, Debug, QmiEnum)]
 #[repr(u8)]
 pub enum PersoFeatures {
     // GW
@@ -112,7 +112,7 @@ pub enum PersoFeatures {
     Unknown = 11,
 }
 
-#[derive(Debug, QmiEnum)]
+#[derive(Clone, Debug, QmiEnum)]
 #[repr(u8)]
 pub enum SessionType {
     PrimaryGwProvisioning = 0,
@@ -142,14 +142,14 @@ pub enum SessionType {
     LogicalChannelSlot5 = 24,
 }
 
-#[derive(Debug, QmiStruct)]
+#[derive(Clone, Debug, QmiStruct)]
 pub struct PinInfo {
     pub state: PinState,
     pub retries: u8,
     pub puk_retries: u8,
 }
 
-#[derive(Debug, QmiStruct)]
+#[derive(Clone, Debug, QmiStruct)]
 pub struct AppInfo {
     pub ty: AppType,
     pub state: AppState,
@@ -163,19 +163,19 @@ pub struct AppInfo {
     pub pin2: PinInfo,
 }
 
-#[derive(Debug, QmiStruct)]
+#[derive(Clone, Debug, QmiStruct)]
 pub struct AppIndex {
     pub application: u8,
     pub slot: u8,
 }
 
-#[derive(Debug, QmiStruct)]
+#[derive(Clone, Debug, QmiStruct)]
 pub struct AppProvisioningInfo {
     pub slot: u8,
     pub aid: Vec<u8>,
 }
 
-#[derive(Debug, QmiStruct)]
+#[derive(Clone, Debug, QmiStruct)]
 pub struct CardInfo {
     pub state: CardState,
     pub upin: PinInfo,
@@ -183,45 +183,45 @@ pub struct CardInfo {
     pub applications: Vec<AppInfo>,
 }
 
-#[derive(Debug, QmiStruct)]
+#[derive(Clone, Debug, QmiStruct)]
 pub struct CardStatus {
     pub index_gw: Vec<AppIndex>,
     pub index_1x: Vec<AppIndex>,
     pub cards: Vec<CardInfo>,
 }
 
-#[derive(Debug, QmiStruct)]
+#[derive(Clone, Debug, QmiStruct)]
 pub struct SessionInfo {
     pub session: SessionType,
     pub aid: Vec<u8>,
 }
 
-#[derive(Debug, QmiStruct)]
+#[derive(Clone, Debug, QmiStruct)]
 pub struct SessionChange {
     pub session: SessionType,
     pub activate: u8,
 }
 
-#[derive(Debug, QmiStruct)]
+#[derive(Clone, Debug, QmiStruct)]
 pub struct VerifyPinInfo {
     pub id: PinId,
     pub value: String,
 }
 
-#[derive(Debug, QmiStruct)]
+#[derive(Clone, Debug, QmiStruct)]
 pub struct UnblockPinInfo {
     pub id: PinId,
     pub puk: String,
     pub new_pin: String,
 }
 
-#[derive(Debug, QmiStruct)]
+#[derive(Clone, Debug, QmiStruct)]
 pub struct PinRetriesLeft {
     pub retries: u8,
     pub unblock_retries: u8,
 }
 
-#[derive(Debug, QmiMessage)]
+#[derive(Clone, Debug, QmiMessage)]
 #[qmi_request]
 pub enum Req {
     #[id = 0x26]
@@ -257,7 +257,7 @@ pub enum Req {
     },
 }
 
-#[derive(Debug, QmiMessage)]
+#[derive(Clone, Debug, QmiMessage)]
 #[qmi_response]
 pub enum Resp {
     #[id = 0x26]
@@ -293,7 +293,7 @@ pub enum Resp {
     },
 }
 
-#[derive(Debug, QmiMessage)]
+#[derive(Clone, Debug, QmiMessage)]
 #[qmi_indication]
 pub enum Ind {
     #[id = 0x32]

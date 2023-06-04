@@ -1,5 +1,7 @@
 use qmi::{QmiEnum, QmiStruct};
 
+pub mod dms;
+pub mod nas;
 pub mod uim;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, QmiEnum)]
@@ -39,4 +41,12 @@ pub enum QmiService {
     UIMHttp = 71,
     IMSPrivate = 77,
     SLIMbus = 769,
+}
+
+#[derive(Clone, Debug, QmiEnum)]
+#[repr(u8)]
+pub enum Subscription {
+    Primary = 0,
+    Secondary = 1,
+    Tertiary = 2,
 }

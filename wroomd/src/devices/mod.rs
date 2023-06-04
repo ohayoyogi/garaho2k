@@ -6,6 +6,7 @@ use std::fmt::{self, Display};
 pub mod qmi_common;
 mod qmi_modem;
 pub mod qrtr;
+pub mod util;
 
 use qmi_common::QmiService;
 
@@ -89,9 +90,44 @@ pub struct CardStatus {
     pub codes: Vec<Code>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NetworkState {
+    Unavailable,
+    Searching,
+    Denied,
+    Registered,
+}
+
+impl Display for NetworkState {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let s = match self {
+            NetworkState::Unavailable => "unavailable",
+            NetworkState::Searching => "searching",
+            NetworkState::Denied => "denied",
+            NetworkState::Registered => "registered",
+        };
+        f.write_str(s)
+    }
+}
+
+impl Default for NetworkState {
+    fn default() -> Self {
+        NetworkState::Unavailable
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct NetworkStatus {
+    pub signal: u32,
+    pub state: NetworkState,
+    pub operator: String,
+    pub roaming: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct SlotStatus {
     pub card: Option<CardStatus>,
+    pub network: NetworkStatus,
 }
 
 #[derive(Debug)]
@@ -119,11 +155,18 @@ pub enum ActionError {
     Other(String),
     Qmi(qmi::Error),
     QmiServiceNotFound,
+    NoSlotSubscription,
 }
 
-impl ActionError {
-    pub fn from_error(err: impl Error) -> Self {
-        ActionError::Other(err.to_string())
+impl From<std::io::Error> for ActionError {
+    fn from(e: std::io::Error) -> Self {
+        ActionError::Other(e.to_string())
+    }
+}
+
+impl From<zbus::Error> for ActionError {
+    fn from(e: zbus::Error) -> Self {
+        ActionError::Other(e.to_string())
     }
 }
 
@@ -139,6 +182,7 @@ impl Display for ActionError {
             ActionError::Other(msg) => f.write_str(msg),
             ActionError::Qmi(err) => write!(f, "QMI error: {err}"),
             ActionError::QmiServiceNotFound => f.write_str("QMI service not found"),
+            ActionError::NoSlotSubscription => f.write_str("slot <-> subscription mapping not found"),
         }
     }
 }

@@ -1,13 +1,14 @@
 use super::qmi_common::QmiService;
-use super::qmi_modem::{self, QmiDevice};
+use super::qmi_modem::{self, Client, QmiDevice};
 use super::{Action, ActionError, DeviceHandle, DeviceID};
 use crate::context::StateContext;
 use futures::channel::mpsc;
 use futures::future::BoxFuture;
-use futures::stream::StreamExt;
-use log::{error, trace};
+use futures::stream::{Abortable, AbortHandle, StreamExt, TryStreamExt};
+use log::{error, debug, trace, warn};
 use qmi::{self, QmiEnum, QmiStruct};
 use qrtr::{self, QrtrMessage, QrtrSocket};
+use std::collections::HashMap;
 use std::io;
 
 const QRTR_PORT_CTRL: u32 = 0xfffffffe;
@@ -58,21 +59,21 @@ async fn process_ctrl_packet(ctx: &StateContext, msg: &QrtrMessage) -> Result<()
     }
 }
 
-async fn process_message(ctx: &StateContext, msg: &QrtrMessage) -> Result<(), ActionError> {
+async fn process_message(ctx: &StateContext, cid: Client, msg: &QrtrMessage) -> Result<(), ActionError> {
     if msg.port == QRTR_PORT_CTRL {
         process_ctrl_packet(ctx, msg).await
     } else if msg.node == 0 {
-        trace!("Message: {:#?}", msg);
+        trace!("({:?}) Message: {:?}", cid, msg);
         let port = msg.port;
         let service = ctx
             .with(move |state| {
-                let service = state.qrtr_services.get(&port).cloned();
+                let service = state.qrtr_services.get(&port).copied();
                 (state, service)
             })
             .await?;
-        trace!("Message service: {:#?}", service);
+        trace!("Message service: {:?}", service);
         match service {
-            Some(service) => qmi_modem::process_msg(ctx, DeviceID::QRTR, service, &msg.data).await,
+            Some(service) => qmi_modem::process_msg(ctx, DeviceID::QRTR, cid, service, &msg.data).await,
             None => Ok(()),
         }
     } else {
@@ -80,73 +81,125 @@ async fn process_message(ctx: &StateContext, msg: &QrtrMessage) -> Result<(), Ac
     }
 }
 
+enum QrtrCmd {
+    Msg(QrtrMessage),
+    Close,
+}
+
+enum QrtrErr {
+    Fail(io::Error),
+    Close,
+}
+
+fn spawn_socket(ctx: StateContext, cid: Client) -> io::Result<mpsc::UnboundedSender<QrtrCmd>> {
+    debug!("Opening QRTR {:?} socket", cid);
+    let socket = std::sync::Arc::new(QrtrSocket::new()?);
+    let socket2 = socket.clone();
+    let (abort_handle, abort_reg) = AbortHandle::new_pair();
+    let (sender, receiver) = mpsc::unbounded();
+    tokio::spawn(async move {
+        let result = receiver
+            .map(Ok)
+            .try_for_each(|cmd| async {
+                match cmd {
+                    QrtrCmd::Msg(msg) => match socket.write(msg).await {
+                        Ok(_) => Ok(()),
+                        Err(e) => Err(QrtrErr::Fail(e)),
+                    },
+                    QrtrCmd::Close => Err(QrtrErr::Close)
+                }
+            })
+            .await;
+        match result {
+            Ok(_) => error!("unexpected end of stream"),
+            Err(QrtrErr::Fail(e)) => error!("failed to send QRTR message: {e}"),
+            Err(QrtrErr::Close) => abort_handle.abort(),
+        }
+    });
+    tokio::spawn(async move {
+        let stream = Abortable::new(socket2.stream(), abort_reg);
+        stream.for_each(|result| async {
+            match result {
+                Ok(msg) => {
+                    let ctx = ctx.clone();
+                    tokio::spawn(async move {
+                        match process_message(&ctx, cid, &msg).await {
+                            Ok(_) => (),
+                            Err(e) => warn!("failed to process QRTR message: {e}"),
+                        }
+                    });
+                }
+                Err(e) => error!("failed to receive QRTR message: {e}"),
+            }
+        }).await;
+        debug!("Closed QRTR {:?} socket", cid);
+    });
+    Ok(sender)
+}
+
 #[derive(Clone)]
 pub struct QrtrDevice {
     ctx: StateContext,
-    sender: mpsc::UnboundedSender<QrtrMessage>,
+    senders: HashMap<Client, mpsc::UnboundedSender<QrtrCmd>>,
 }
 
 impl QrtrDevice {
+    fn alloc_client(&mut self, cid: Client) -> io::Result<()> {
+        if self.senders.get(&cid).is_none() {
+            let sender = spawn_socket(self.ctx.clone(), cid)?;
+            self.senders.insert(cid, sender);
+        }
+        Ok(())
+    }
+
     pub fn new(ctx: StateContext) -> io::Result<Self> {
-        let socket = std::sync::Arc::new(QrtrSocket::new()?);
-        let socket2 = socket.clone();
-        let ctx2 = ctx.clone();
-        let (sender, receiver) = mpsc::unbounded();
-        tokio::spawn(async move {
-            receiver
-                .for_each(|msg| async {
-                    match socket.write(msg).await {
-                        Ok(_) => (),
-                        Err(e) => error!("failed to send QRTR message: {e}"),
-                    }
-                })
-                .await;
-        });
-        tokio::spawn(async move {
-            socket2
-                .stream()
-                .for_each(|result| async {
-                    match result {
-                        Ok(msg) => {
-                            let ctx = ctx2.clone();
-                            tokio::spawn(async move {
-                                match process_message(&ctx, &msg).await {
-                                    Ok(_) => (),
-                                    Err(e) => error!("failed to process QRTR message: {e}"),
-                                }
-                            });
-                        }
-                        Err(e) => error!("failed to receive QRTR message: {e}"),
-                    }
-                })
-                .await;
-        });
-        Ok(QrtrDevice { ctx, sender })
+        let mut dev = QrtrDevice {
+            ctx,
+            senders: HashMap::new()
+        };
+        dev.alloc_client(Client::Primary)?;
+        dev.alloc_client(Client::Secondary)?;
+        dev.alloc_client(Client::Tertiary)?;
+        Ok(dev)
     }
 
     async fn qrtr_init(&self) -> Result<(), ActionError> {
         let msg = CtrlPacketType::NewLookup;
-        self.sender
-            .unbounded_send(QrtrMessage {
+        self.senders
+            .get(&Client::Primary)
+            .expect("no primary client")
+            .unbounded_send(QrtrCmd::Msg(QrtrMessage {
                 node: 1,
                 port: QRTR_PORT_CTRL,
-                data: msg.to_bytes().map_err(ActionError::from_error)?,
-            })
+                data: msg.to_bytes()?,
+            }))
             .map_err(|e| ActionError::Other(format!("failed to send QRTR message: {e}")))
     }
 }
 
 impl QmiDevice for QrtrDevice {
+    fn close(&self, cid: Client) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            match self.senders.get(&cid) {
+                None => warn!("closing nonexistent client"),
+                Some(tx) => match tx.unbounded_send(QrtrCmd::Close) {
+                    Ok(_) => (),
+                    Err(e) => warn!("sending close message failed: {e}"),
+                },
+            }
+        })
+    }
     fn send_msg<'a>(
         &'a self,
         ctx: &'a StateContext,
+        cid: Client,
         service: QmiService,
         data: Vec<u8>,
     ) -> BoxFuture<'a, Result<(), ActionError>> {
         Box::pin(async move {
             let port = ctx
                 .with(move |state| {
-                    let port = state.qrtr_ports.get(&service).cloned();
+                    let port = state.qrtr_ports.get(&service).copied();
                     (state, port)
                 })
                 .await?;
@@ -158,8 +211,10 @@ impl QmiDevice for QrtrDevice {
                 }),
                 None => Err(ActionError::QmiServiceNotFound),
             }?;
-            self.sender
-                .unbounded_send(msg)
+            self.senders
+                .get(&cid)
+                .ok_or(ActionError::NoSlotSubscription)?
+                .unbounded_send(QrtrCmd::Msg(msg))
                 .map_err(|e| ActionError::Other(format!("failed to send QRTR message: {e}")))
         })
     }

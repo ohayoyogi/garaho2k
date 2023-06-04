@@ -133,8 +133,10 @@ impl QrtrSocket {
 
 impl Drop for QrtrSocket {
     fn drop(&mut self) {
+        let fd = *self.fd.get_ref();
+        trace!("Closing {fd}");
         unsafe {
-            libc::close(*self.fd.get_ref());
+            libc::close(fd);
         }
     }
 }

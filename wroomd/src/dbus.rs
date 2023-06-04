@@ -1,6 +1,6 @@
 use crate::context::StateContext;
 use crate::devices::{Action, CardStatus, CodeKind, SlotID, SlotStatus};
-use log::debug;
+use log::{debug, info};
 use zbus::{dbus_interface, Connection};
 
 pub fn fmt_path(id: impl std::fmt::Display) -> String {
@@ -139,6 +139,22 @@ impl Slot {
             None => vec![],
         }
     }
+    #[dbus_interface(property)]
+    fn signal(&self) -> u32 {
+        self.status.network.signal
+    }
+    #[dbus_interface(property)]
+    fn network_state(&self) -> String {
+        self.status.network.state.to_string()
+    }
+    #[dbus_interface(property)]
+    fn network_operator(&self) -> String {
+        self.status.network.operator.clone()
+    }
+    #[dbus_interface(property)]
+    fn roaming(&self) -> bool {
+        self.status.network.roaming
+    }
 }
 
 pub async fn update_slot(
@@ -161,6 +177,10 @@ pub async fn update_slot(
             let mut priority_changed = false;
             let mut lock_changed = false;
             let mut codes_changed = false;
+            let mut signal_changed = false;
+            let mut network_state_changed = false;
+            let mut network_operator_changed = false;
+            let mut roaming_changed = false;
 
             if new.card.is_none() != iface.status.card.is_none() {
                 card_present_changed = true;
@@ -176,6 +196,18 @@ pub async fn update_slot(
                     codes_changed = true;
                 }
             }
+            if new.network.signal != iface.status.network.signal {
+                signal_changed = true;
+            }
+            if new.network.state != iface.status.network.state {
+                network_state_changed = true;
+            }
+            if new.network.operator != iface.status.network.operator {
+                network_operator_changed = true;
+            }
+            if new.network.roaming != iface.status.network.roaming {
+                roaming_changed = true;
+            }
 
             iface.status = new;
             if card_present_changed {
@@ -190,10 +222,22 @@ pub async fn update_slot(
             if codes_changed {
                 iface.codes_changed(sc).await?;
             }
+            if signal_changed {
+                iface.signal_changed(sc).await?;
+            }
+            if network_state_changed {
+                iface.network_state_changed(sc).await?;
+            }
+            if network_operator_changed {
+                iface.network_operator_changed(sc).await?;
+            }
+            if roaming_changed {
+                iface.roaming_changed(sc).await?;
+            }
             Ok(())
         }
         Err(zbus::Error::InterfaceNotFound) => {
-            debug!("Creating new D-Bus interface for {path}");
+            info!("New D-Bus interface at {path}");
             let default_status = SlotStatus::default();
             let status = update(&default_status);
             let iface = Slot {
