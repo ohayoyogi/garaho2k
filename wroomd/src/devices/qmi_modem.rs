@@ -49,7 +49,7 @@ async fn slot_from_client(
 
 async fn process_dms_resp(
     ctx: &StateContext,
-    dev: DeviceID,
+    _dev: DeviceID,
     txn_id: u16,
     msg: dms::Resp,
 ) -> Result<(), ActionError> {
@@ -61,7 +61,7 @@ async fn process_dms_resp(
 
 async fn process_nas_resp(
     ctx: &StateContext,
-    dev: DeviceID,
+    _dev: DeviceID,
     txn_id: u16,
     msg: nas::Resp,
 ) -> Result<(), ActionError> {
@@ -139,7 +139,6 @@ async fn process_nas_ind(
                 }
             }).await
         }
-        _ => Ok(())
     }
 }
 

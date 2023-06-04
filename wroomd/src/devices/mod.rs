@@ -90,8 +90,9 @@ pub struct CardStatus {
     pub codes: Vec<Code>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum NetworkState {
+    #[default]
     Unavailable,
     Searching,
     Denied,
@@ -107,12 +108,6 @@ impl Display for NetworkState {
             NetworkState::Registered => "registered",
         };
         f.write_str(s)
-    }
-}
-
-impl Default for NetworkState {
-    fn default() -> Self {
-        NetworkState::Unavailable
     }
 }
 
