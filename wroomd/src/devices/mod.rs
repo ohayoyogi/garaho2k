@@ -35,6 +35,18 @@ impl Display for SlotID {
     }
 }
 
+#[derive(Debug, Hash, Clone, Eq, PartialEq)]
+pub struct CallID {
+    pub slot: SlotID,
+    pub call: u32,
+}
+
+impl Display for CallID {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}/call/{}", self.slot, self.call)
+    }
+}
+
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub enum Lock {
     None,
@@ -125,6 +137,59 @@ pub struct SlotStatus {
     pub network: NetworkStatus,
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum Direction {
+    #[default]
+    Unknown,
+    Outgoing,
+    Incoming,
+}
+
+impl Display for Direction {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let s = match self {
+            Direction::Unknown => "unknown",
+            Direction::Outgoing => "outgoing",
+            Direction::Incoming => "incoming",
+        };
+        f.write_str(s)
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum CallState {
+    #[default]
+    Unknown,
+    Initializing,
+    Ringing,
+    Active,
+    Hold,
+    Waiting,
+    Ending,
+}
+
+impl Display for CallState {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let s = match self {
+            CallState::Unknown => "unknown",
+            CallState::Initializing => "initializing",
+            CallState::Ringing => "ringing",
+            CallState::Active => "active",
+            CallState::Hold => "hold",
+            CallState::Waiting => "waiting",
+            CallState::Ending => "ending",
+        };
+        f.write_str(s)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CallStatus {
+    pub number: String,
+    pub direction: Direction,
+    pub state: CallState,
+}
+
 #[derive(Debug)]
 pub enum Action {
     QrtrInit,
@@ -143,6 +208,12 @@ pub enum Action {
         puk: String,
         new_code: String,
     },
+    Dial {
+        slot: SlotID,
+        number: String,
+    },
+    Accept(CallID),
+    Hangup(CallID),
 }
 
 #[derive(Debug)]

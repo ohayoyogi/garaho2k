@@ -1,4 +1,4 @@
-use crate::devices::{Action, ActionError, SlotID, SlotStatus, State};
+use crate::devices::{Action, ActionError, CallID, CallStatus, SlotID, SlotStatus, State};
 
 pub trait Visitor {
     fn visit(self: Box<Self>, state: State) -> (State, bool);
@@ -19,4 +19,10 @@ pub enum DBusEvent {
         Box<dyn FnOnce(&SlotStatus) -> SlotStatus + Send>,
         ResultSender,
     ),
+    UpdateCall(
+        CallID,
+        Box<dyn FnOnce(&CallStatus) -> CallStatus + Send>,
+        ResultSender,
+    ),
+    RemoveCall(CallID, ResultSender),
 }

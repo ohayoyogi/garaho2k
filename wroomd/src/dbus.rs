@@ -1,5 +1,5 @@
 use crate::context::StateContext;
-use crate::devices::{Action, CardStatus, CodeKind, SlotID, SlotStatus};
+use crate::devices::{Action, CallID, CallStatus, CardStatus, CodeKind, SlotID, SlotStatus};
 use log::{debug, info};
 use zbus::{dbus_interface, Connection};
 
@@ -101,6 +101,17 @@ impl Slot {
                 code_kind: ck,
                 puk,
                 new_code,
+            })
+            .await
+            .map_err(|err| Error::Internal(err.to_string()))?;
+        Ok(())
+    }
+    async fn dial(&self, number: String) -> Result<(), Error> {
+        debug!("dial {number}");
+        self.ctx
+            .action(Action::Dial {
+                slot: self.id.clone(),
+                number,
             })
             .await
             .map_err(|err| Error::Internal(err.to_string()))?;
@@ -237,7 +248,7 @@ pub async fn update_slot(
             Ok(())
         }
         Err(zbus::Error::InterfaceNotFound) => {
-            info!("New D-Bus interface at {path}");
+            info!("New slot at {path}");
             let default_status = SlotStatus::default();
             let status = update(&default_status);
             let iface = Slot {
@@ -250,4 +261,109 @@ pub async fn update_slot(
         }
         Err(err) => Err(err),
     }
+}
+
+pub struct Call {
+    ctx: StateContext,
+    id: CallID,
+    status: CallStatus,
+}
+
+#[dbus_interface(name = "de.abscue.obp.Wroomd.Call")]
+impl Call {
+    async fn accept(&self) -> Result<(), Error> {
+        self.ctx
+            .action(Action::Accept(self.id.clone()))
+            .await
+            .map_err(|err| Error::Internal(err.to_string()))?;
+        Ok(())
+    }
+    async fn hangup(&self) -> Result<(), Error> {
+        self.ctx
+            .action(Action::Hangup(self.id.clone()))
+            .await
+            .map_err(|err| Error::Internal(err.to_string()))?;
+        Ok(())
+    }
+    #[dbus_interface(property)]
+    fn number(&self) -> String {
+        self.status.number.clone()
+    }
+    #[dbus_interface(property)]
+    fn direction(&self) -> String {
+        self.status.direction.to_string()
+    }
+    #[dbus_interface(property)]
+    fn state(&self) -> String {
+        self.status.state.to_string()
+    }
+}
+
+pub async fn update_call(
+    conn: &Connection,
+    ctx: &StateContext,
+    id: &CallID,
+    update: impl FnOnce(&CallStatus) -> CallStatus,
+) -> zbus::Result<()> {
+    let path = fmt_path(id);
+    let srv = conn.object_server();
+    match srv.interface::<_, Call>(path.clone()).await {
+        Ok(iface_ref) => {
+            debug!("Found existing D-Bus interface for {path}");
+            let mut iface = iface_ref.get_mut().await;
+            let sc = iface_ref.signal_context();
+
+            let new = update(&iface.status);
+
+            let mut number_changed = false;
+            let mut direction_changed = false;
+            let mut state_changed = false;
+
+            if new.number != iface.status.number {
+                number_changed = true;
+            }
+            if new.direction != iface.status.direction {
+                direction_changed = true;
+            }
+            if new.state != iface.status.state {
+                state_changed = true;
+            }
+
+            iface.status = new;
+            if number_changed {
+                iface.number_changed(sc).await?;
+            }
+            if direction_changed {
+                iface.direction_changed(sc).await?;
+            }
+            if state_changed {
+                iface.state_changed(sc).await?;
+            }
+            Ok(())
+        }
+        Err(zbus::Error::InterfaceNotFound) => {
+            info!("New call at {path}");
+            let default_status = CallStatus::default();
+            let status = update(&default_status);
+            let iface = Call {
+                ctx: ctx.clone(),
+                id: id.clone(),
+                status,
+            };
+            srv.at(path, iface).await?;
+            Ok(())
+        }
+        Err(err) => Err(err),
+    }
+}
+
+pub async fn remove_call(conn: &Connection, id: &CallID) -> zbus::Result<()> {
+    let path = fmt_path(id);
+    let srv = conn.object_server();
+    match srv.remove::<Call, _>(path.clone()).await {
+        Ok(_) => info!("Removed call at {path}"),
+        Err(zbus::Error::InterfaceNotFound) => debug!("Call at {path} does not exist"),
+        Err(err) => return Err(err),
+    }
+    Ok(())
 }

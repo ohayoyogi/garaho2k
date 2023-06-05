@@ -5,7 +5,7 @@ pub mod tlv;
 pub use qmi_macros::*;
 
 pub use error::{Error, Result};
-pub use r#struct::QmiStruct;
+pub use r#struct::{QmiStruct, Unprefixed};
 
 use crate as qmi; // needed for the macros
 

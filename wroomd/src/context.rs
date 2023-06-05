@@ -1,4 +1,4 @@
-use crate::devices::{Action, ActionError, SlotID, SlotStatus, State};
+use crate::devices::{Action, ActionError, CallID, CallStatus, SlotID, SlotStatus, State};
 use crate::event::{DBusEvent, Event, Visitor};
 use futures::channel::{mpsc, oneshot};
 
@@ -134,6 +134,48 @@ impl StateContext {
             },
             Err(e) => Err(ActionError::Other(format!(
                 "failed to send slot update: {e}"
+            ))),
+        }
+    }
+
+    pub async fn update_call(
+        &self,
+        id: CallID,
+        handler: impl FnOnce(&CallStatus) -> CallStatus + Send + 'static,
+    ) -> Result<(), ActionError> {
+        let (tx, rx) = oneshot::channel::<Result<(), ActionError>>();
+        let result = self
+            .dbus_sender
+            .clone()
+            .unbounded_send(DBusEvent::UpdateCall(id, Box::new(handler), tx));
+        match result {
+            Ok(_) => match rx.await {
+                Ok(r) => r,
+                Err(e) => Err(ActionError::Other(format!(
+                    "waiting for call update failed: {e}"
+                ))),
+            },
+            Err(e) => Err(ActionError::Other(format!(
+                "failed to send call update: {e}"
+            ))),
+        }
+    }
+
+    pub async fn remove_call(&self, id: CallID) -> Result<(), ActionError> {
+        let (tx, rx) = oneshot::channel::<Result<(), ActionError>>();
+        let result = self
+            .dbus_sender
+            .clone()
+            .unbounded_send(DBusEvent::RemoveCall(id, tx));
+        match result {
+            Ok(_) => match rx.await {
+                Ok(r) => r,
+                Err(e) => Err(ActionError::Other(format!(
+                    "waiting for call removal failed: {e}"
+                ))),
+            },
+            Err(e) => Err(ActionError::Other(format!(
+                "failed to send call removal: {e}"
             ))),
         }
     }

@@ -49,6 +49,28 @@ pub async fn track_state(conn: Connection) {
                         Err(_) => error!("slot update completion handler gone"),
                     }
                 }
+                DBusEvent::UpdateCall(id, update, tx) => {
+                    trace!("[D-Bus] Event::UpdateCall {:#?}", id);
+                    let r = match dbus::update_call(&conn, &ctx, &id, update).await {
+                        Ok(_) => Ok(()),
+                        Err(e) => Err(e.into()),
+                    };
+                    match tx.send(r) {
+                        Ok(_) => (),
+                        Err(_) => error!("call update completion handler gone"),
+                    }
+                }
+                DBusEvent::RemoveCall(id, tx) => {
+                    trace!("[D-Bus] Event::RemoveCall {:#?}", id);
+                    let r = match dbus::remove_call(&conn, &id).await {
+                        Ok(_) => Ok(()),
+                        Err(e) => Err(e.into()),
+                    };
+                    match tx.send(r) {
+                        Ok(_) => (),
+                        Err(_) => error!("call removal completion handler gone"),
+                    }
+                }
             }
             trace!("Finished processing D-Bus event");
         }

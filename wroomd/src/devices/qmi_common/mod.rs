@@ -3,6 +3,7 @@ use qmi::{QmiEnum, QmiStruct};
 pub mod dms;
 pub mod nas;
 pub mod uim;
+pub mod voice;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, QmiEnum)]
 #[repr(u32)]

@@ -5,6 +5,9 @@ pub trait QmiStruct: Sized {
     fn to_bytes(&self) -> Result<Vec<u8>>;
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Unprefixed<T>(pub T);
+
 impl QmiStruct for u8 {
     fn from_bytes(bytes: &[u8]) -> Result<(Self, &[u8])> {
         if bytes.is_empty() {
@@ -130,6 +133,15 @@ impl QmiStruct for i64 {
     }
 }
 
+impl QmiStruct for Unprefixed<String> {
+    fn from_bytes(bytes: &[u8]) -> Result<(Self, &[u8])> {
+        Ok((Unprefixed(String::from_utf8_lossy(bytes).to_string()), &[]))
+    }
+    fn to_bytes(&self) -> Result<Vec<u8>> {
+        Ok((*self.0.clone().into_bytes()).to_vec())
+    }
+}
+
 impl QmiStruct for String {
     fn from_bytes(bytes: &[u8]) -> Result<(Self, &[u8])> {
         if bytes.is_empty() {
@@ -180,6 +192,27 @@ where
     let rest = rests.last().unwrap_or(&bytes);
 
     Ok((values, rest))
+}
+
+impl<T> QmiStruct for Unprefixed<Vec<T>>
+where
+    T: QmiStruct,
+{
+    fn from_bytes(bytes: &[u8]) -> Result<(Self, &[u8])> {
+        if bytes.is_empty() {
+            Ok((Unprefixed(vec![]), bytes))
+        } else {
+            parse_vec(bytes, usize::MAX).map(|(v, rest)| (Unprefixed(v), rest))
+        }
+    }
+    fn to_bytes(&self) -> Result<Vec<u8>> {
+        let bytes = self
+            .0
+            .iter()
+            .map(|e| e.to_bytes())
+            .collect::<Result<Vec<_>>>()?;
+        Ok(bytes.concat())
+    }
 }
 
 impl<T> QmiStruct for Vec<T>

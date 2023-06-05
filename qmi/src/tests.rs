@@ -107,6 +107,29 @@ fn can_parse_struct_with_variable_size_vec_items() {
     assert_eq!(reconstructed, msg);
 }
 
+#[derive(Debug, Eq, PartialEq, QmiStruct)]
+struct ExampleUnprefixedStruct {
+    the_vec: Unprefixed<Vec<Unprefixed<String>>>,
+}
+
+#[test]
+fn uses_available_space_for_unprefixed_sequences() {
+    let msg = ExampleUnprefixedStruct {
+        the_vec: Unprefixed(vec![
+            Unprefixed(String::from("Hello, World!")),
+            Unprefixed(String::from("test")),
+        ]),
+    };
+    let bytes = msg.to_bytes().unwrap();
+    let reconstructed: ExampleUnprefixedStruct = struct_from_bytes(&bytes).unwrap();
+    assert_eq!(
+        reconstructed,
+        ExampleUnprefixedStruct {
+            the_vec: Unprefixed(vec![Unprefixed(String::from("Hello, World!test"))]),
+        }
+    );
+}
+
 #[test]
 fn fails_to_decode_if_too_short() {
     let bytes: [u8; 3] = [1, 0, 2];

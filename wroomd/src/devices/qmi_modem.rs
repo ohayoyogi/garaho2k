@@ -1,8 +1,8 @@
-use super::qmi_common::{dms, nas, uim, QmiService, Subscription};
+use super::qmi_common::{dms, nas, uim, voice, QmiService, Subscription};
 use super::util::{gsm8_decode, ucs2le_decode};
 use super::{
-    Action, ActionError, CardStatus, Code, CodeKind, DeviceID, Lock, NetworkState, NetworkStatus,
-    SlotID, SlotStatus,
+    Action, ActionError, CallID, CallState, CallStatus, CardStatus, Code, CodeKind, DeviceID,
+    Direction, Lock, NetworkState, NetworkStatus, SlotID, SlotStatus,
 };
 use crate::context::StateContext;
 use futures::future::BoxFuture;
@@ -44,6 +44,34 @@ async fn slot_from_client(ctx: &StateContext, cid: Client) -> Result<u32, Action
         })
         .await?;
     index.ok_or(ActionError::NoSlotSubscription)
+}
+
+async fn slot_to_client(ctx: &StateContext, slot: u32) -> Result<Client, ActionError> {
+    let index = ctx
+        .with(move |state| {
+            let index = state.qmi_slot_sessions[slot as usize];
+            (state, index)
+        })
+        .await?
+        .ok_or(ActionError::NoSlotSubscription)?;
+    match index {
+        0 => Ok(Client::Primary),
+        1 => Ok(Client::Secondary),
+        2 => Ok(Client::Tertiary),
+        _ => Err(ActionError::NoSlotSubscription),
+    }
+}
+
+async fn process_response(
+    ctx: &StateContext,
+    txn_id: u16,
+    result: Option<qmi::QmiResult>,
+) -> Result<(), ActionError> {
+    ctx.complete(
+        txn_id as u32,
+        check_result(result.as_ref()).map_err(|e| e.into()),
+    )
+    .await
 }
 
 async fn process_dms_resp(
@@ -263,18 +291,6 @@ async fn process_card_status(
     Ok(())
 }
 
-async fn process_response(
-    ctx: &StateContext,
-    txn_id: u16,
-    result: Option<qmi::QmiResult>,
-) -> Result<(), ActionError> {
-    ctx.complete(
-        txn_id as u32,
-        check_result(result.as_ref()).map_err(|e| e.into()),
-    )
-    .await
-}
-
 async fn process_uim_resp(
     ctx: &StateContext,
     dev: DeviceID,
@@ -327,6 +343,115 @@ async fn process_uim_ind(
     }
 }
 
+async fn process_call_status(
+    ctx: &StateContext,
+    slot: &SlotID,
+    ci: Vec<voice::CallInfo>,
+    rpn: Option<Vec<voice::CallNumberInfo>>,
+) -> Result<(), ActionError> {
+    let numbers: HashMap<u8, String> = rpn
+        .into_iter()
+        .flatten()
+        .map(|ni| (ni.id, ni.number))
+        .collect();
+    let call_updates = ci.into_iter().map(|info| {
+        let direction = match info.dir {
+            voice::CallDirection::Unknown => Direction::Unknown,
+            voice::CallDirection::Outgoing => Direction::Outgoing,
+            voice::CallDirection::Incoming => Direction::Incoming,
+        };
+        let state = match info.state {
+            voice::CallState::Origination => CallState::Initializing,
+            voice::CallState::Incoming => CallState::Ringing, // in
+            voice::CallState::Conversation => CallState::Active,
+            voice::CallState::CCInProgress => CallState::Initializing,
+            voice::CallState::Alerting => CallState::Ringing, // out
+            voice::CallState::Hold => CallState::Hold,
+            voice::CallState::Waiting => CallState::Waiting,
+            voice::CallState::Disconnecting => CallState::Ending,
+            // voice::CallState::End is handled below by removing the call
+            _ => CallState::Unknown,
+        };
+        let call = CallID {
+            slot: slot.clone(),
+            call: info.id as u32,
+        };
+        match info.state {
+            voice::CallState::Unknown | voice::CallState::End => (call, None),
+            _ => (
+                call,
+                Some((numbers.get(&info.id).cloned(), direction, state)),
+            ),
+        }
+    });
+    stream::iter(call_updates)
+        .map(Ok)
+        .try_for_each(|(call, status)| async move {
+            match status {
+                Some((new_number, direction, state)) => {
+                    ctx.update_call(call, move |CallStatus { number, .. }| CallStatus {
+                        number: match new_number {
+                            Some(n) => n,
+                            None => number.clone(),
+                        },
+                        direction,
+                        state,
+                    })
+                    .await
+                }
+                None => ctx.remove_call(call).await,
+            }
+        })
+        .await?;
+    Ok(())
+}
+
+async fn process_voice_resp(
+    ctx: &StateContext,
+    _dev: DeviceID,
+    txn_id: u16,
+    msg: voice::Resp,
+) -> Result<(), ActionError> {
+    debug!("The message is a response: {:#?}", msg);
+    match msg {
+        voice::Resp::RegisterIndications { result } => process_response(ctx, txn_id, result).await,
+        voice::Resp::DialCall { result, .. } => process_response(ctx, txn_id, result).await,
+        voice::Resp::EndCall { result, .. } => process_response(ctx, txn_id, result).await,
+        voice::Resp::AnswerCall { result, .. } => process_response(ctx, txn_id, result).await,
+        voice::Resp::BindSubscription { result } => process_response(ctx, txn_id, result).await,
+    }
+}
+
+async fn process_voice_ind(
+    ctx: &StateContext,
+    dev: DeviceID,
+    cid: Client,
+    data: &[u8],
+) -> Result<(), ActionError> {
+    let (_txn_id, msg) = voice::Ind::from_bytes(data)?;
+    debug!("The message is an indication: {:#?}", msg);
+    match msg {
+        voice::Ind::AllCallStatus {
+            call_info,
+            remote_party_number,
+        } => match call_info {
+            Some(ci) => {
+                process_call_status(
+                    ctx,
+                    &SlotID {
+                        device: dev.clone(),
+                        slot: slot_from_client(ctx, cid).await?,
+                    },
+                    ci,
+                    remote_party_number,
+                )
+                .await
+            }
+            None => Err(ActionError::Other(String::from("No QMI call info found"))),
+        },
+    }
+}
+
 async fn process_dms_msg(
     ctx: &StateContext,
     dev: DeviceID,
@@ -366,6 +491,19 @@ async fn process_uim_msg(
     }
 }
 
+async fn process_voice_msg(
+    ctx: &StateContext,
+    dev: DeviceID,
+    cid: Client,
+    data: &[u8],
+) -> Result<(), ActionError> {
+    match voice::Resp::from_bytes(data) {
+        Ok((txn_id, resp)) => process_voice_resp(ctx, dev, txn_id, resp).await,
+        Err(qmi::Error::UnexpectedType) => process_voice_ind(ctx, dev, cid, data).await,
+        Err(err) => Err(err.into()),
+    }
+}
+
 pub async fn process_msg(
     ctx: &StateContext,
     dev: DeviceID,
@@ -378,6 +516,7 @@ pub async fn process_msg(
         QmiService::DMS => process_dms_msg(ctx, dev, cid, data).await,
         QmiService::NAS => process_nas_msg(ctx, dev, cid, data).await,
         QmiService::UIM => process_uim_msg(ctx, dev, cid, data).await,
+        QmiService::Voice => process_voice_msg(ctx, dev, cid, data).await,
         _ => Ok(()),
     }
 }
@@ -614,6 +753,75 @@ pub async fn action(
                 )
                 .await
             }
+            QmiService::Voice => {
+                let msg = voice::Req::RegisterIndications {
+                    dtmf_events: Some(0),
+                    voice_privacy_events: Some(0),
+                    sups_notifications: Some(0),
+                    call_notifications: Some(1),
+                    handover_events: Some(0),
+                    speech_codec_events: Some(0),
+                    ussd_notifications: Some(0),
+                    modification_events: Some(0),
+                    uus_events: Some(0),
+                    aoc_events: Some(0),
+                    conference_events: Some(0),
+                    ext_burst_ii_events: Some(0),
+                    mt_page_miss_events: Some(0),
+                };
+                // See comments above for NAS.
+                let msg2 = msg.clone();
+                transaction(d, ctx, Client::Primary, QmiService::Voice, msg).await?;
+                transaction(
+                    d,
+                    ctx,
+                    Client::Primary,
+                    QmiService::Voice,
+                    nas::Req::BindSubscription {
+                        subscription: Some(Subscription::Primary),
+                    },
+                )
+                .await?;
+                match transaction(
+                    d,
+                    ctx,
+                    Client::Secondary,
+                    QmiService::Voice,
+                    nas::Req::BindSubscription {
+                        subscription: Some(Subscription::Secondary),
+                    },
+                )
+                .await
+                {
+                    Ok(_) => (),
+                    Err(e) => {
+                        d.close(Client::Secondary).await;
+                        info!("Secondary subscription unsupported: {e}");
+                        return Ok(());
+                    }
+                }
+                let msg3 = msg2.clone();
+                transaction(d, ctx, Client::Secondary, QmiService::Voice, msg2).await?;
+                match transaction(
+                    d,
+                    ctx,
+                    Client::Tertiary,
+                    QmiService::Voice,
+                    nas::Req::BindSubscription {
+                        subscription: Some(Subscription::Tertiary),
+                    },
+                )
+                .await
+                {
+                    Ok(_) => (),
+                    Err(e) => {
+                        d.close(Client::Tertiary).await;
+                        info!("Tertiary subscription unsupported: {e}");
+                        return Ok(());
+                    }
+                }
+                transaction(d, ctx, Client::Tertiary, QmiService::Voice, msg3).await
+            }
             _ => Ok(()),
         },
         Action::QmiReloadCardStatus => {
@@ -710,6 +918,47 @@ pub async fn action(
                 Client::Primary,
                 QmiService::UIM,
                 unblock_card(slot.slot, &code_kind, &puk, &new_code)?,
+            )
+            .await
+        }
+        Action::Dial { slot, number } => {
+            transaction(
+                d,
+                ctx,
+                slot_to_client(ctx, slot.slot).await?,
+                QmiService::Voice,
+                voice::Req::DialCall {
+                    number: Some(qmi::Unprefixed(number)),
+                    ty: Some(voice::CallType::Voice),
+                },
+            )
+            .await
+        }
+        Action::Accept(call) => {
+            let call_id: u8 = call
+                .call
+                .try_into()
+                .expect("invalid call ID passed to QMI backend");
+            transaction(
+                d,
+                ctx,
+                slot_to_client(ctx, call.slot.slot).await?,
+                QmiService::Voice,
+                voice::Req::AnswerCall { id: Some(call_id) },
+            )
+            .await
+        }
+        Action::Hangup(call) => {
+            let call_id: u8 = call
+                .call
+                .try_into()
+                .expect("invalid call ID passed to QMI backend");
+            transaction(
+                d,
+                ctx,
+                slot_to_client(ctx, call.slot.slot).await?,
+                QmiService::Voice,
+                voice::Req::EndCall { id: Some(call_id) },
             )
             .await
         }

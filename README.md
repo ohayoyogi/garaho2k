@@ -4,7 +4,9 @@ Wroomd is a mobile modem manager daemon written in Rust.
 
 Unlike ModemManager, it supports multi-SIM devices by design, as its D-Bus API is centered around SIM slots and not modem devices.
 
-Currently, wroomd only supports Qualcomm SoCs with QRTR and doesn't have any features except unlocking SIM cards.
+Currently, wroomd only supports Qualcomm SoCs with QRTR and only has the following features:
+ - SIM management and unlocking
+ - Voice call management (not linked to audio stack yet, would require another daemon)
 
 ## Repository structure
 
