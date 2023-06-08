@@ -777,7 +777,7 @@ pub async fn action(
                     ctx,
                     Client::Primary,
                     QmiService::Voice,
-                    nas::Req::BindSubscription {
+                    voice::Req::BindSubscription {
                         subscription: Some(Subscription::Primary),
                     },
                 )
@@ -787,7 +787,7 @@ pub async fn action(
                     ctx,
                     Client::Secondary,
                     QmiService::Voice,
-                    nas::Req::BindSubscription {
+                    voice::Req::BindSubscription {
                         subscription: Some(Subscription::Secondary),
                     },
                 )
@@ -807,7 +807,7 @@ pub async fn action(
                     ctx,
                     Client::Tertiary,
                     QmiService::Voice,
-                    nas::Req::BindSubscription {
+                    voice::Req::BindSubscription {
                         subscription: Some(Subscription::Tertiary),
                     },
                 )
