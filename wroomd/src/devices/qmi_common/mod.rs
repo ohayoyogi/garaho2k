@@ -1,9 +1,12 @@
 use qmi::{QmiEnum, QmiStruct};
 
 pub mod dms;
+pub mod dpm;
 pub mod nas;
 pub mod uim;
 pub mod voice;
+pub mod wda;
+pub mod wds;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, QmiEnum)]
 #[repr(u32)]
@@ -50,4 +53,20 @@ pub enum Subscription {
     Primary = 0,
     Secondary = 1,
     Tertiary = 2,
+}
+
+#[derive(Clone, Debug, QmiEnum)]
+#[repr(u32)]
+pub enum EpType {
+    HSIC = 1,
+    HSUSB = 2,
+    PCIE = 3,
+    Embedded = 4,
+    BamDmux = 5,
+}
+
+#[derive(Clone, Debug, QmiStruct)]
+pub struct EpId {
+    pub ty: EpType,
+    pub iface: u32,
 }

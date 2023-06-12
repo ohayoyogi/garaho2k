@@ -3,7 +3,8 @@ use std::error::Error;
 use std::future::pending;
 use zbus::ConnectionBuilder;
 
-#[tokio::main]
+// using multiple threads causes problems with QRTR sockets (they hang sometimes)
+#[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
     env_logger::init();
 

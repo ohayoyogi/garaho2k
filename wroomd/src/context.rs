@@ -1,4 +1,7 @@
-use crate::devices::{Action, ActionError, CallID, CallStatus, SlotID, SlotStatus, State};
+use crate::devices::{
+    Action, ActionError, CallID, CallStatus, DataNetworkID, DataNetworkStatus, SlotID, SlotStatus,
+    State,
+};
 use crate::event::{DBusEvent, Event, Visitor};
 use futures::channel::{mpsc, oneshot};
 
@@ -176,6 +179,48 @@ impl StateContext {
             },
             Err(e) => Err(ActionError::Other(format!(
                 "failed to send call removal: {e}"
+            ))),
+        }
+    }
+
+    pub async fn update_net(
+        &self,
+        id: DataNetworkID,
+        handler: impl FnOnce(&DataNetworkStatus) -> DataNetworkStatus + Send + 'static,
+    ) -> Result<(), ActionError> {
+        let (tx, rx) = oneshot::channel::<Result<(), ActionError>>();
+        let result = self
+            .dbus_sender
+            .clone()
+            .unbounded_send(DBusEvent::UpdateNet(id, Box::new(handler), tx));
+        match result {
+            Ok(_) => match rx.await {
+                Ok(r) => r,
+                Err(e) => Err(ActionError::Other(format!(
+                    "waiting for network update failed: {e}"
+                ))),
+            },
+            Err(e) => Err(ActionError::Other(format!(
+                "failed to send network update: {e}"
+            ))),
+        }
+    }
+
+    pub async fn remove_net(&self, id: DataNetworkID) -> Result<(), ActionError> {
+        let (tx, rx) = oneshot::channel::<Result<(), ActionError>>();
+        let result = self
+            .dbus_sender
+            .clone()
+            .unbounded_send(DBusEvent::RemoveNet(id, tx));
+        match result {
+            Ok(_) => match rx.await {
+                Ok(r) => r,
+                Err(e) => Err(ActionError::Other(format!(
+                    "waiting for network removal failed: {e}"
+                ))),
+            },
+            Err(e) => Err(ActionError::Other(format!(
+                "failed to send network removal: {e}"
             ))),
         }
     }

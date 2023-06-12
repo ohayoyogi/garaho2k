@@ -13,6 +13,28 @@ use std::io;
 
 const QRTR_PORT_CTRL: u32 = 0xfffffffe;
 
+#[derive(Clone)]
+pub struct QrtrDevice {
+    ctx: StateContext,
+    senders: HashMap<Client, mpsc::UnboundedSender<QrtrCmd>>,
+}
+
+pub struct State {
+    pub handle: QrtrDevice,
+    ports: HashMap<QmiService, u32>,
+    services: HashMap<u32, QmiService>,
+}
+
+impl State {
+    pub fn new(handle: QrtrDevice) -> Self {
+        State {
+            handle,
+            ports: HashMap::new(),
+            services: HashMap::new(),
+        }
+    }
+}
+
 #[derive(Debug, QmiEnum)]
 #[repr(u32)]
 enum CtrlPacketType {
@@ -45,8 +67,8 @@ async fn process_ctrl_packet(ctx: &StateContext, msg: &QrtrMessage) -> Result<()
         if (server.instance >> 8) == 0 && server.node == 0 {
             let action = Action::QmiInitService(server.service);
             ctx.with(move |mut state| {
-                state.qrtr_ports.insert(server.service, server.port);
-                state.qrtr_services.insert(server.port, server.service);
+                state.qrtr.ports.insert(server.service, server.port);
+                state.qrtr.services.insert(server.port, server.service);
                 (state, ())
             })
             .await?;
@@ -71,7 +93,7 @@ async fn process_message(
         let port = msg.port;
         let service = ctx
             .with(move |state| {
-                let service = state.qrtr_services.get(&port).copied();
+                let service = state.qrtr.services.get(&port).copied();
                 (state, service)
             })
             .await?;
@@ -145,36 +167,22 @@ fn spawn_socket(ctx: StateContext, cid: Client) -> io::Result<mpsc::UnboundedSen
     Ok(sender)
 }
 
-#[derive(Clone)]
-pub struct QrtrDevice {
-    ctx: StateContext,
-    senders: HashMap<Client, mpsc::UnboundedSender<QrtrCmd>>,
-}
-
 impl QrtrDevice {
-    fn alloc_client(&mut self, cid: Client) -> io::Result<()> {
-        if self.senders.get(&cid).is_none() {
-            let sender = spawn_socket(self.ctx.clone(), cid)?;
-            self.senders.insert(cid, sender);
-        }
-        Ok(())
-    }
-
     pub fn new(ctx: StateContext) -> io::Result<Self> {
         let mut dev = QrtrDevice {
             ctx,
             senders: HashMap::new(),
         };
-        dev.alloc_client(Client::Primary)?;
-        dev.alloc_client(Client::Secondary)?;
-        dev.alloc_client(Client::Tertiary)?;
+        dev.alloc_client(Client::Subs(0))?;
+        dev.alloc_client(Client::Subs(1))?;
+        dev.alloc_client(Client::Subs(2))?;
         Ok(dev)
     }
 
     async fn qrtr_init(&self) -> Result<(), ActionError> {
         let msg = CtrlPacketType::NewLookup;
         self.senders
-            .get(&Client::Primary)
+            .get(&Client::Subs(0))
             .expect("no primary client")
             .unbounded_send(QrtrCmd::Msg(QrtrMessage {
                 node: 1,
@@ -186,6 +194,14 @@ impl QrtrDevice {
 }
 
 impl QmiDevice for QrtrDevice {
+    fn alloc_client(&mut self, cid: Client) -> io::Result<()> {
+        if self.senders.get(&cid).is_none() {
+            let sender = spawn_socket(self.ctx.clone(), cid)?;
+            self.senders.insert(cid, sender);
+        }
+        Ok(())
+    }
+
     fn close(&self, cid: Client) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             match self.senders.get(&cid) {
@@ -197,6 +213,7 @@ impl QmiDevice for QrtrDevice {
             }
         })
     }
+
     fn send_msg<'a>(
         &'a self,
         ctx: &'a StateContext,
@@ -207,7 +224,7 @@ impl QmiDevice for QrtrDevice {
         Box::pin(async move {
             let port = ctx
                 .with(move |state| {
-                    let port = state.qrtr_ports.get(&service).copied();
+                    let port = state.qrtr.ports.get(&service).copied();
                     (state, port)
                 })
                 .await?;
@@ -221,7 +238,7 @@ impl QmiDevice for QrtrDevice {
             }?;
             self.senders
                 .get(&cid)
-                .ok_or(ActionError::NoSlotSubscription)?
+                .ok_or(ActionError::NotMapped)?
                 .unbounded_send(QrtrCmd::Msg(msg))
                 .map_err(|e| ActionError::Other(format!("failed to send QRTR message: {e}")))
         })

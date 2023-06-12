@@ -23,7 +23,6 @@ fn action(handle: impl DeviceHandle + Send + 'static, a: Action, sender: Option<
 }
 
 pub async fn track_state(conn: Connection) {
-    let mut state = State::default();
     let (ctx, ctx_rx, ctx_dbus_rx) = StateContext::new();
 
     let init_stream = stream::iter(vec![Event::Action(Action::QrtrInit, None)]);
@@ -33,6 +32,10 @@ pub async fn track_state(conn: Connection) {
 
     // There is only one QRTR device. TODO: implement more device types
     let qrtr = devices::qrtr::QrtrDevice::new(ctx.clone()).expect("failed to create qrtr device");
+    let mut state = State {
+        qmi: Default::default(),
+        qrtr: devices::qrtr::State::new(qrtr),
+    };
 
     tokio::spawn(async move {
         let mut stream = Box::pin(ctx_dbus_rx);
@@ -71,6 +74,28 @@ pub async fn track_state(conn: Connection) {
                         Err(_) => error!("call removal completion handler gone"),
                     }
                 }
+                DBusEvent::UpdateNet(id, update, tx) => {
+                    trace!("[D-Bus] Event::UpdateNet {:#?}", id);
+                    let r = match dbus::update_net(&conn, &ctx, &id, update).await {
+                        Ok(_) => Ok(()),
+                        Err(e) => Err(e.into()),
+                    };
+                    match tx.send(r) {
+                        Ok(_) => (),
+                        Err(_) => error!("network update completion handler gone"),
+                    }
+                }
+                DBusEvent::RemoveNet(id, tx) => {
+                    trace!("[D-Bus] Event::RemoveNet {:#?}", id);
+                    let r = match dbus::remove_net(&conn, &id).await {
+                        Ok(_) => Ok(()),
+                        Err(e) => Err(e.into()),
+                    };
+                    match tx.send(r) {
+                        Ok(_) => (),
+                        Err(_) => error!("network removal completion handler gone"),
+                    }
+                }
             }
             trace!("Finished processing D-Bus event");
         }
@@ -80,7 +105,7 @@ pub async fn track_state(conn: Connection) {
         match event {
             Event::Action(a, sender) => {
                 trace!("Event::Action {:?}", a);
-                action(qrtr.clone(), a, sender);
+                action(state.qrtr.handle.clone(), a, sender);
             }
             Event::Wait(token, tx) => {
                 debug!("waiting for {token}");

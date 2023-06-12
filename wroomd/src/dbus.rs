@@ -1,6 +1,10 @@
 use crate::context::StateContext;
-use crate::devices::{Action, CallID, CallStatus, CardStatus, CodeKind, SlotID, SlotStatus};
+use crate::devices::{
+    Action, CallID, CallStatus, CardStatus, CodeKind, DataConfigIpv4, DataConfigIpv6,
+    DataNetworkID, DataNetworkStatus, SlotID, SlotStatus,
+};
 use log::{debug, info};
+use std::collections::HashMap;
 use zbus::{dbus_interface, Connection};
 
 pub fn fmt_path(id: impl std::fmt::Display) -> String {
@@ -20,6 +24,8 @@ impl Manager {
 #[derive(Debug, zbus::DBusError)]
 #[dbus_error(prefix = "de.abscue.obp.Wroomd")]
 enum Error {
+    #[dbus_error(zbus_error)]
+    ZBus(zbus::Error),
     Internal(String),
     NoCard(String),
     AlreadyVerified(String),
@@ -67,15 +73,13 @@ impl Slot {
         self.ctx
             .action(Action::ActivateCard(self.id.clone()))
             .await
-            .map_err(|err| Error::Internal(err.to_string()))?;
-        Ok(())
+            .map_err(|err| Error::Internal(err.to_string()))
     }
     async fn deactivate(&self) -> Result<(), Error> {
         self.ctx
             .action(Action::DeactivateCard(self.id.clone()))
             .await
-            .map_err(|err| Error::Internal(err.to_string()))?;
-        Ok(())
+            .map_err(|err| Error::Internal(err.to_string()))
     }
     async fn unlock(&self, code_kind: String, code: String) -> Result<(), Error> {
         let ck = parse_code_kind(&code_kind)?;
@@ -88,8 +92,7 @@ impl Slot {
                 code,
             })
             .await
-            .map_err(|err| Error::Internal(err.to_string()))?;
-        Ok(())
+            .map_err(|err| Error::Internal(err.to_string()))
     }
     async fn unblock(&self, code_kind: String, puk: String, new_code: String) -> Result<(), Error> {
         let ck = parse_code_kind(&code_kind)?;
@@ -103,8 +106,7 @@ impl Slot {
                 new_code,
             })
             .await
-            .map_err(|err| Error::Internal(err.to_string()))?;
-        Ok(())
+            .map_err(|err| Error::Internal(err.to_string()))
     }
     async fn dial(&self, number: String) -> Result<(), Error> {
         debug!("dial {number}");
@@ -114,8 +116,7 @@ impl Slot {
                 number,
             })
             .await
-            .map_err(|err| Error::Internal(err.to_string()))?;
-        Ok(())
+            .map_err(|err| Error::Internal(err.to_string()))
     }
     #[dbus_interface(property)]
     fn card_present(&self) -> bool {
@@ -143,7 +144,11 @@ impl Slot {
                 .map(|code| {
                     (
                         code.kind.to_string(),
-                        (code.verified, code.retries, code.unblock_retries),
+                        (
+                            code.verified,
+                            code.retries as u32,
+                            code.unblock_retries as u32,
+                        ),
                     )
                 })
                 .collect(),
@@ -152,7 +157,7 @@ impl Slot {
     }
     #[dbus_interface(property)]
     fn signal(&self) -> u32 {
-        self.status.network.signal
+        self.status.network.signal as u32
     }
     #[dbus_interface(property)]
     fn network_state(&self) -> String {
@@ -275,15 +280,13 @@ impl Call {
         self.ctx
             .action(Action::Accept(self.id.clone()))
             .await
-            .map_err(|err| Error::Internal(err.to_string()))?;
-        Ok(())
+            .map_err(|err| Error::Internal(err.to_string()))
     }
     async fn hangup(&self) -> Result<(), Error> {
         self.ctx
             .action(Action::Hangup(self.id.clone()))
             .await
-            .map_err(|err| Error::Internal(err.to_string()))?;
-        Ok(())
+            .map_err(|err| Error::Internal(err.to_string()))
     }
     #[dbus_interface(property)]
     fn number(&self) -> String {
@@ -363,6 +366,141 @@ pub async fn remove_call(conn: &Connection, id: &CallID) -> zbus::Result<()> {
     match srv.remove::<Call, _>(path.clone()).await {
         Ok(_) => info!("Removed call at {path}"),
         Err(zbus::Error::InterfaceNotFound) => debug!("Call at {path} does not exist"),
+        Err(err) => return Err(err),
+    }
+    Ok(())
+}
+
+pub struct Network {
+    ctx: StateContext,
+    id: DataNetworkID,
+    status: DataNetworkStatus,
+}
+
+#[dbus_interface(name = "de.abscue.obp.Wroomd.Network")]
+impl Network {
+    async fn start(&self) -> Result<(), Error> {
+        self.ctx
+            .action(Action::StartNetwork(self.id.clone()))
+            .await
+            .map_err(|err| Error::Internal(err.to_string()))
+    }
+    #[dbus_interface(property)]
+    fn apn(&self) -> String {
+        self.status.apn.clone()
+    }
+    #[dbus_interface(property)]
+    fn ipv4_state(&self) -> String {
+        self.status.state_ipv4.to_string()
+    }
+    #[dbus_interface(property)]
+    fn ipv6_state(&self) -> String {
+        self.status.state_ipv6.to_string()
+    }
+    #[dbus_interface(property)]
+    fn ipv4(&self) -> HashMap<String, String> {
+        let DataConfigIpv4 { addr, gateway, dns } = self.status.config_ipv4;
+        [
+            ("Address", addr.map(|n| n.to_string())),
+            ("Gateway", gateway.map(|a| a.to_string())),
+            ("DNS", dns.map(|a| a.to_string())),
+        ]
+        .into_iter()
+        .filter_map(|(key, option)| option.map(move |value| (key.into(), value)))
+        .collect()
+    }
+    #[dbus_interface(property)]
+    fn ipv6(&self) -> HashMap<String, String> {
+        let DataConfigIpv6 { addr, gateway, dns } = self.status.config_ipv6;
+        [
+            ("Address", addr.map(|n| n.to_string())),
+            ("Gateway", gateway.map(|a| a.to_string())),
+            ("DNS", dns.map(|a| a.to_string())),
+        ]
+        .into_iter()
+        .filter_map(|(key, option)| option.map(move |value| (key.into(), value)))
+        .collect()
+    }
+}
+
+pub async fn update_net(
+    conn: &Connection,
+    ctx: &StateContext,
+    id: &DataNetworkID,
+    update: impl FnOnce(&DataNetworkStatus) -> DataNetworkStatus,
+) -> zbus::Result<()> {
+    let path = fmt_path(id);
+    let srv = conn.object_server();
+    match srv.interface::<_, Network>(path.clone()).await {
+        Ok(iface_ref) => {
+            debug!("Found existing D-Bus interface for {path}");
+            let mut iface = iface_ref.get_mut().await;
+            let sc = iface_ref.signal_context();
+
+            let new = update(&iface.status);
+
+            let mut apn_changed = false;
+            let mut ipv4_state_changed = false;
+            let mut ipv6_state_changed = false;
+            let mut ipv4_changed = false;
+            let mut ipv6_changed = false;
+
+            if new.apn != iface.status.apn {
+                apn_changed = true;
+            }
+            if new.state_ipv4 != iface.status.state_ipv4 {
+                ipv4_state_changed = true;
+            }
+            if new.state_ipv6 != iface.status.state_ipv6 {
+                ipv6_state_changed = true;
+            }
+            if new.config_ipv4 != iface.status.config_ipv4 {
+                ipv4_changed = true;
+            }
+            if new.config_ipv6 != iface.status.config_ipv6 {
+                ipv6_changed = true;
+            }
+
+            iface.status = new;
+            if apn_changed {
+                iface.apn_changed(sc).await?;
+            }
+            if ipv4_state_changed {
+                iface.ipv4_state_changed(sc).await?;
+            }
+            if ipv6_state_changed {
+                iface.ipv6_state_changed(sc).await?;
+            }
+            if ipv4_changed {
+                iface.ipv4_changed(sc).await?;
+            }
+            if ipv6_changed {
+                iface.ipv6_changed(sc).await?;
+            }
+            Ok(())
+        }
+        Err(zbus::Error::InterfaceNotFound) => {
+            info!("New network at {path}");
+            let default_status = DataNetworkStatus::default();
+            let status = update(&default_status);
+            let iface = Network {
+                ctx: ctx.clone(),
+                id: id.clone(),
+                status,
+            };
+            srv.at(path, iface).await?;
+            Ok(())
+        }
+        Err(err) => Err(err),
+    }
+}
+
+pub async fn remove_net(conn: &Connection, id: &DataNetworkID) -> zbus::Result<()> {
+    let path = fmt_path(id);
+    let srv = conn.object_server();
+    match srv.remove::<Network, _>(path.clone()).await {
+        Ok(_) => info!("Removed network at {path}"),
+        Err(zbus::Error::InterfaceNotFound) => debug!("Network at {path} does not exist"),
         Err(err) => return Err(err),
     }
     Ok(())

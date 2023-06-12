@@ -1,7 +1,8 @@
 use futures::future::BoxFuture;
-use std::collections::HashMap;
+use ipnet::{Ipv4Net, Ipv6Net};
 use std::error::Error;
 use std::fmt::{self, Display};
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 pub mod qmi_common;
 mod qmi_modem;
@@ -26,7 +27,7 @@ impl Display for DeviceID {
 #[derive(Debug, Hash, Clone, Eq, PartialEq)]
 pub struct SlotID {
     pub device: DeviceID,
-    pub slot: u32,
+    pub slot: u8,
 }
 
 impl Display for SlotID {
@@ -38,12 +39,24 @@ impl Display for SlotID {
 #[derive(Debug, Hash, Clone, Eq, PartialEq)]
 pub struct CallID {
     pub slot: SlotID,
-    pub call: u32,
+    pub call: u8,
 }
 
 impl Display for CallID {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "{}/call/{}", self.slot, self.call)
+    }
+}
+
+#[derive(Debug, Hash, Clone, Eq, PartialEq)]
+pub struct DataNetworkID {
+    pub slot: SlotID,
+    pub network: u8,
+}
+
+impl Display for DataNetworkID {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}/net/{}", self.slot, self.network)
     }
 }
 
@@ -90,8 +103,8 @@ impl Display for CodeKind {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Code {
     pub kind: CodeKind,
-    pub retries: u32,
-    pub unblock_retries: u32,
+    pub retries: u8,
+    pub unblock_retries: u8,
     pub verified: bool,
 }
 
@@ -125,7 +138,7 @@ impl Display for NetworkState {
 
 #[derive(Clone, Debug, Default)]
 pub struct NetworkStatus {
-    pub signal: u32,
+    pub signal: u8,
     pub state: NetworkState,
     pub operator: String,
     pub roaming: bool,
@@ -190,11 +203,57 @@ pub struct CallStatus {
     pub state: CallState,
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum DataNetworkState {
+    #[default]
+    Idle,
+    Configuring,
+    Active,
+    Paused,
+}
+
+impl Display for DataNetworkState {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let s = match self {
+            DataNetworkState::Idle => "idle",
+            DataNetworkState::Configuring => "configuring",
+            DataNetworkState::Active => "active",
+            DataNetworkState::Paused => "paused",
+        };
+        f.write_str(s)
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DataConfigIpv4 {
+    pub addr: Option<Ipv4Net>,
+    pub gateway: Option<Ipv4Addr>,
+    pub dns: Option<Ipv4Addr>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DataConfigIpv6 {
+    pub addr: Option<Ipv6Net>,
+    pub gateway: Option<Ipv6Addr>,
+    pub dns: Option<Ipv6Addr>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DataNetworkStatus {
+    pub apn: String,
+    pub state_ipv4: DataNetworkState,
+    pub state_ipv6: DataNetworkState,
+    pub config_ipv4: DataConfigIpv4,
+    pub config_ipv6: DataConfigIpv6,
+}
+
 #[derive(Debug)]
 pub enum Action {
     QrtrInit,
     QmiInitService(QmiService),
     QmiReloadCardStatus,
+    QmiReloadNetwork(u8, u8),
+    QmiReloadIpConfig(self::qmi_modem::Client),
     ActivateCard(SlotID),
     DeactivateCard(SlotID),
     UnlockCard {
@@ -214,6 +273,7 @@ pub enum Action {
     },
     Accept(CallID),
     Hangup(CallID),
+    StartNetwork(DataNetworkID),
 }
 
 #[derive(Debug)]
@@ -221,7 +281,7 @@ pub enum ActionError {
     Other(String),
     Qmi(qmi::Error),
     QmiServiceNotFound,
-    NoSlotSubscription,
+    NotMapped,
 }
 
 impl From<std::io::Error> for ActionError {
@@ -248,8 +308,8 @@ impl Display for ActionError {
             ActionError::Other(msg) => f.write_str(msg),
             ActionError::Qmi(err) => write!(f, "QMI error: {err}"),
             ActionError::QmiServiceNotFound => f.write_str("QMI service not found"),
-            ActionError::NoSlotSubscription => {
-                f.write_str("slot <-> subscription mapping not found")
+            ActionError::NotMapped => {
+                f.write_str("entity (network, slot or subscription, etc.) not mapped")
             }
         }
     }
@@ -261,12 +321,7 @@ pub trait DeviceHandle {
     fn action(&self, act: Action) -> BoxFuture<'_, Result<(), ActionError>>;
 }
 
-#[derive(Default)]
 pub struct State {
-    aids: HashMap<u32, Vec<u8>>,
-    qmi_session_slots: Vec<Option<u32>>,
-    qmi_slot_sessions: Vec<Option<u32>>,
-    qrtr_ports: HashMap<QmiService, u32>,
-    qrtr_services: HashMap<u32, QmiService>,
-    qmi_txn_id: std::num::Wrapping<u16>,
+    pub qmi: self::qmi_modem::State,
+    pub qrtr: self::qrtr::State,
 }
