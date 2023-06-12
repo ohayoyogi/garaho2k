@@ -145,6 +145,11 @@ pub enum Req {
         #[id = 0x01]
         subscription: Option<super::Subscription>,
     },
+    #[id = 0x4B]
+    SetDualStandbyPreference {
+        #[id = 0x12]
+        data_subscription: Option<super::Subscription>,
+    },
     #[id = 0x75]
     ConfigurePLMNNameReporting {
         #[id = 0x01]
@@ -162,6 +167,11 @@ pub enum Resp {
     },
     #[id = 0x45]
     BindSubscription {
+        #[id = 0x02]
+        result: Option<QmiResult>,
+    },
+    #[id = 0x4B]
+    SetDualStandbyPreference {
         #[id = 0x02]
         result: Option<QmiResult>,
     },

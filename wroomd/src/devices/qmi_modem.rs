@@ -152,6 +152,9 @@ async fn process_nas_resp(
     match msg {
         nas::Resp::RegisterIndications { result } => process_response(ctx, txn_id, result).await,
         nas::Resp::BindSubscription { result } => process_response(ctx, txn_id, result).await,
+        nas::Resp::SetDualStandbyPreference { result } => {
+            process_response(ctx, txn_id, result).await
+        }
         nas::Resp::ConfigurePLMNNameReporting { result } => {
             process_response(ctx, txn_id, result).await
         }
@@ -1423,6 +1426,22 @@ pub async fn action(
                 })
                 .await?
                 .ok_or(ActionError::NotMapped)?;
+            let bind_subs = match subs {
+                0 => Ok(Subscription::Primary),
+                1 => Ok(Subscription::Secondary),
+                2 => Ok(Subscription::Tertiary),
+                _ => Err(ActionError::NotMapped),
+            }?;
+            transaction(
+                d,
+                ctx,
+                Client::Subs(0),
+                QmiService::NAS,
+                nas::Req::SetDualStandbyPreference {
+                    data_subscription: Some(bind_subs),
+                },
+            )
+            .await?;
             let (r1, r2) = tokio::join!(
                 start_network(d, ctx, Client::Net(subs, net_id)),
                 start_network(d, ctx, Client::Net6(subs, net_id)),
