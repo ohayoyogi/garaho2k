@@ -33,7 +33,7 @@ enum Error {
 }
 
 pub struct Slot {
-    ctx: StateContext,
+    ctx: StateContext<()>,
     id: SlotID,
     status: SlotStatus,
 }
@@ -175,7 +175,7 @@ impl Slot {
 
 pub async fn update_slot(
     conn: &Connection,
-    ctx: &StateContext,
+    ctx: &StateContext<()>,
     id: &SlotID,
     update: impl FnOnce(&SlotStatus) -> SlotStatus,
 ) -> zbus::Result<()> {
@@ -269,7 +269,7 @@ pub async fn update_slot(
 }
 
 pub struct Call {
-    ctx: StateContext,
+    ctx: StateContext<()>,
     id: CallID,
     status: CallStatus,
 }
@@ -304,7 +304,7 @@ impl Call {
 
 pub async fn update_call(
     conn: &Connection,
-    ctx: &StateContext,
+    ctx: &StateContext<()>,
     id: &CallID,
     update: impl FnOnce(&CallStatus) -> CallStatus,
 ) -> zbus::Result<()> {
@@ -372,7 +372,7 @@ pub async fn remove_call(conn: &Connection, id: &CallID) -> zbus::Result<()> {
 }
 
 pub struct Network {
-    ctx: StateContext,
+    ctx: StateContext<()>,
     id: DataNetworkID,
     status: DataNetworkStatus,
 }
@@ -384,6 +384,18 @@ impl Network {
             .action(Action::StartNetwork(self.id.clone()))
             .await
             .map_err(|err| Error::Internal(err.to_string()))
+    }
+    async fn stop(&mut self) -> Result<(), Error> {
+        self.ctx
+            .action(Action::StopNetwork(self.id.clone()))
+            .await
+            .map_err(|err| Error::Internal(err.to_string()))?;
+        // reset status
+        self.status = DataNetworkStatus {
+            apn: self.status.apn.clone(),
+            ..Default::default()
+        };
+        Ok(())
     }
     #[dbus_interface(property)]
     fn apn(&self) -> String {
@@ -425,7 +437,7 @@ impl Network {
 
 pub async fn update_net(
     conn: &Connection,
-    ctx: &StateContext,
+    ctx: &StateContext<()>,
     id: &DataNetworkID,
     update: impl FnOnce(&DataNetworkStatus) -> DataNetworkStatus,
 ) -> zbus::Result<()> {

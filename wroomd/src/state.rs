@@ -1,44 +1,24 @@
-use crate::context::StateContext;
+use crate::context::{spawn_context, DBusEvent, ResultSender};
 use crate::dbus;
-use crate::devices::{self, Action, DeviceHandle, State};
-use crate::event::{DBusEvent, Event, ResultSender};
+use crate::devices::{self, Action, DeviceHandle, DeviceID};
+use futures::channel::mpsc;
 use futures::stream::{self, StreamExt};
 use log::{debug, error, trace};
-use std::collections::HashMap;
 use zbus::Connection;
 
-fn action(handle: impl DeviceHandle + Send + 'static, a: Action, sender: Option<ResultSender>) {
-    debug!("starting action {:#?}", a);
-    tokio::spawn(async move {
-        let pending_action = handle.action(a);
-        let result = pending_action.await;
-        debug!("action completed");
-        if let Some(tx) = sender {
-            match tx.send(result) {
-                Ok(_) => (),
-                Err(_) => error!("action completion handler gone"),
-            }
-        }
-    });
-}
-
 pub async fn track_state(conn: Connection) {
-    let (ctx, ctx_rx, ctx_dbus_rx) = StateContext::new();
-
-    let init_stream = stream::iter(vec![Event::Action(Action::QrtrInit, None)]);
-    let mut stream = Box::pin(init_stream.chain(ctx_rx));
-
-    let mut handlers = HashMap::<u32, ResultSender>::new();
+    let (action_tx, action_rx) = mpsc::unbounded::<(Action, Option<ResultSender>)>();
+    let (dbus_tx, dbus_rx) = mpsc::unbounded::<DBusEvent>();
+    let init_stream = stream::iter(vec![(Action::QrtrInit, None)]);
+    let mut stream = Box::pin(init_stream.chain(action_rx));
 
     // There is only one QRTR device. TODO: implement more device types
-    let qrtr = devices::qrtr::QrtrDevice::new(ctx.clone()).expect("failed to create qrtr device");
-    let mut state = State {
-        qmi: Default::default(),
-        qrtr: devices::qrtr::State::new(qrtr),
-    };
+    let qrtr =
+        devices::qmi::qrtr::QrtrBundle::new(DeviceID::QRTR, action_tx.clone(), dbus_tx.clone());
 
     tokio::spawn(async move {
-        let mut stream = Box::pin(ctx_dbus_rx);
+        let ctx = spawn_context((), action_tx, dbus_tx);
+        let mut stream = Box::pin(dbus_rx);
         while let Some(event) = stream.next().await {
             match event {
                 DBusEvent::UpdateSlot(id, update, tx) => {
@@ -101,35 +81,19 @@ pub async fn track_state(conn: Connection) {
         }
     });
 
-    while let Some(event) = stream.next().await {
-        match event {
-            Event::Action(a, sender) => {
-                trace!("Event::Action {:?}", a);
-                action(state.qrtr.handle.clone(), a, sender);
-            }
-            Event::Wait(token, tx) => {
-                debug!("waiting for {token}");
-                handlers.insert(token, tx);
-            }
-            Event::Complete(token, result) => match handlers.remove(&token) {
-                Some(tx) => {
-                    debug!("{token} completed");
-                    match tx.send(result) {
-                        Ok(_) => (),
-                        Err(_) => error!("completion handler gone"),
-                    }
-                }
-                None => error!("got unexpected completion {token}"),
-            },
-            Event::StateUpdate(visitor) => {
-                trace!("Event::StateUpdate");
-                let (new_state, ok) = visitor.visit(state);
-                state = new_state;
-                if !ok {
-                    error!("state handler disconnected");
+    while let Some((a, sender)) = stream.next().await {
+        debug!("starting action {:#?}", a);
+        let handle = qrtr.clone();
+        tokio::spawn(async move {
+            let result = handle.action(a).await;
+            debug!("action completed");
+            if let Some(tx) = sender {
+                match tx.send(result) {
+                    Ok(_) => (),
+                    Err(_) => error!("action completion handler gone"),
                 }
             }
-        }
-        trace!("Finished processing event");
+        });
+        trace!("Finished processing action");
     }
 }

@@ -4,14 +4,12 @@ use std::error::Error;
 use std::fmt::{self, Display};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-pub mod qmi_common;
-mod qmi_modem;
-pub mod qrtr;
+pub mod qmi;
 pub mod util;
 
-use qmi_common::QmiService;
+use self::qmi::services::QmiService;
 
-#[derive(Debug, Hash, Clone, Eq, PartialEq)]
+#[derive(Debug, Hash, Clone, Copy, Eq, PartialEq)]
 pub enum DeviceID {
     QRTR,
 }
@@ -253,7 +251,7 @@ pub enum Action {
     QmiInitService(QmiService),
     QmiReloadCardStatus,
     QmiReloadNetwork(u8, u8),
-    QmiReloadIpConfig(self::qmi_modem::Client),
+    QmiReloadIpConfig(self::qmi::Client),
     ActivateCard(SlotID),
     DeactivateCard(SlotID),
     UnlockCard {
@@ -274,14 +272,16 @@ pub enum Action {
     Accept(CallID),
     Hangup(CallID),
     StartNetwork(DataNetworkID),
+    StopNetwork(DataNetworkID),
 }
 
 #[derive(Debug)]
 pub enum ActionError {
     Other(String),
-    Qmi(qmi::Error),
+    Qmi(::qmi::Error),
     QmiServiceNotFound,
     NotMapped,
+    DeviceUnsupported,
 }
 
 impl From<std::io::Error> for ActionError {
@@ -296,8 +296,8 @@ impl From<zbus::Error> for ActionError {
     }
 }
 
-impl From<qmi::Error> for ActionError {
-    fn from(e: qmi::Error) -> Self {
+impl From<::qmi::Error> for ActionError {
+    fn from(e: ::qmi::Error) -> Self {
         ActionError::Qmi(e)
     }
 }
@@ -311,6 +311,7 @@ impl Display for ActionError {
             ActionError::NotMapped => {
                 f.write_str("entity (network, slot or subscription, etc.) not mapped")
             }
+            ActionError::DeviceUnsupported => f.write_str("operation unsupported by device type"),
         }
     }
 }
@@ -318,10 +319,5 @@ impl Display for ActionError {
 impl Error for ActionError {}
 
 pub trait DeviceHandle {
-    fn action(&self, act: Action) -> BoxFuture<'_, Result<(), ActionError>>;
-}
-
-pub struct State {
-    pub qmi: self::qmi_modem::State,
-    pub qrtr: self::qrtr::State,
+    fn action(self, act: Action) -> BoxFuture<'static, Result<(), ActionError>>;
 }

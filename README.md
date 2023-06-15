@@ -17,7 +17,7 @@ The wroomd project consists of multiple crates, all located in this repository:
  - `qrtr/`: Rust interface for QRTR sockets, based on tokio. Contains nothing related to the QMI protocol
  - `wroomd/`: The daemon itself
 
-The daemon consists of a D-Bus interface implementation (`wroomd/src/dbus.rs`), a device abstraction layer (`wroomd/src/devices/`) and a central event loop which manages the mutable state and interactions between both subsystems (`wroomd/src/state.rs` and other files).
+The daemon consists of a D-Bus interface implementation (`wroomd/src/dbus.rs`), a device abstraction layer (`wroomd/src/devices/`) and multiple event loops managing events, actions and the state of devices (`wroomd/src/state.rs`, `wroomd/src/context.rs`).
 
 Each device type has:
  - its own part of the state
@@ -26,4 +26,4 @@ Each device type has:
    - process incoming messages from the device
    - convert wroomd's actions into outgoing messages
 
-Only one device type is currently implemented, so the infrastructure for supporting multiple devices is still missing a few things.
+Only one device type is currently implemented, so the infrastructure for supporting multiple devices is still missing a few things, although it has improved since the first commit.

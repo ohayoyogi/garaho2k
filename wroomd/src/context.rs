@@ -1,60 +1,89 @@
 use crate::devices::{
     Action, ActionError, CallID, CallStatus, DataNetworkID, DataNetworkStatus, SlotID, SlotStatus,
-    State,
 };
-use crate::event::{DBusEvent, Event, Visitor};
 use futures::channel::{mpsc, oneshot};
+use futures::stream::StreamExt;
+use log::{debug, error, trace};
+use std::collections::HashMap;
+use std::marker::PhantomData;
 
-pub struct StateVisitor<T, F>
-where
-    F: Fn(State) -> (State, T),
-{
-    sender: oneshot::Sender<T>,
-    handler: F,
+pub type ResultSender = futures::channel::oneshot::Sender<Result<(), ActionError>>;
+
+pub enum DBusEvent {
+    UpdateSlot(
+        SlotID,
+        Box<dyn FnOnce(&SlotStatus) -> SlotStatus + Send>,
+        ResultSender,
+    ),
+    UpdateCall(
+        CallID,
+        Box<dyn FnOnce(&CallStatus) -> CallStatus + Send>,
+        ResultSender,
+    ),
+    RemoveCall(CallID, ResultSender),
+    UpdateNet(
+        DataNetworkID,
+        Box<dyn FnOnce(&DataNetworkStatus) -> DataNetworkStatus + Send>,
+        ResultSender,
+    ),
+    RemoveNet(DataNetworkID, ResultSender),
 }
 
-impl<T, F> Visitor for StateVisitor<T, F>
+pub enum Event<S> {
+    Wait(u32, ResultSender),
+    Complete(u32, Result<(), ActionError>),
+    Access(Box<dyn Visitor<S> + Send>),
+    Stop,
+}
+
+pub trait Visitor<S> {
+    fn visit(self: Box<Self>, state: &mut S) -> Result<(), ActionError>;
+}
+
+pub struct StateVisitor<S, T, H>
 where
-    F: Fn(State) -> (State, T),
+    H: FnOnce(&mut S) -> T,
 {
-    fn visit(self: Box<Self>, state: State) -> (State, bool) {
-        let (state, response) = (self.handler)(state);
-        (state, self.sender.send(response).is_ok())
+    sender: oneshot::Sender<Result<T, ActionError>>,
+    handler: H,
+    phantom: PhantomData<S>,
+}
+
+impl<S, T, H> Visitor<S> for StateVisitor<S, T, H>
+where
+    H: FnOnce(&mut S) -> T,
+{
+    fn visit(self: Box<Self>, state: &mut S) -> Result<(), ActionError> {
+        let response = (self.handler)(state);
+        self.sender
+            .send(Ok(response))
+            .map_err(|_| ActionError::Other(String::from("failed to send handler response")))
     }
 }
 
-#[derive(Clone)]
-pub struct StateContext {
-    sender: mpsc::UnboundedSender<Event>,
+pub struct StateContext<S> {
+    sender: mpsc::UnboundedSender<Event<S>>,
+    action_sender: mpsc::UnboundedSender<(Action, Option<ResultSender>)>,
     dbus_sender: mpsc::UnboundedSender<DBusEvent>,
 }
 
-impl StateContext {
-    pub fn new() -> (
-        Self,
-        mpsc::UnboundedReceiver<Event>,
-        mpsc::UnboundedReceiver<DBusEvent>,
-    ) {
-        let (sender, receiver) = mpsc::unbounded();
-        let (dbus_sender, dbus_receiver) = mpsc::unbounded();
-        (
-            StateContext {
-                sender,
-                dbus_sender,
-            },
-            receiver,
-            dbus_receiver,
-        )
+impl<S> Clone for StateContext<S> {
+    fn clone(&self) -> Self {
+        StateContext {
+            sender: self.sender.clone(),
+            action_sender: self.action_sender.clone(),
+            dbus_sender: self.dbus_sender.clone(),
+        }
     }
+}
 
-    /// If awaiting these methods blocks the event loop, they will never complete!
-
+impl<S: Send + 'static> StateContext<S> {
     pub async fn action(&self, action: Action) -> Result<(), ActionError> {
         let (tx, rx) = oneshot::channel::<Result<(), ActionError>>();
         let result = self
-            .sender
+            .action_sender
             .clone()
-            .unbounded_send(Event::Action(action, Some(tx)));
+            .unbounded_send((action, Some(tx)));
         match result {
             Ok(_) => match rx.await {
                 Ok(r) => r,
@@ -95,26 +124,26 @@ impl StateContext {
 
     pub async fn with<T>(
         &self,
-        handler: impl Fn(State) -> (State, T) + Send + 'static,
+        handler: impl FnOnce(&mut S) -> T + Send + 'static,
     ) -> Result<T, ActionError>
     where
         T: Send + 'static,
     {
-        let (tx, rx) = oneshot::channel::<T>();
+        let (tx, rx) = oneshot::channel::<Result<T, ActionError>>();
         let result = self
             .sender
             .clone()
-            .unbounded_send(Event::StateUpdate(Box::new(StateVisitor {
+            .unbounded_send(Event::Access(Box::new(StateVisitor {
                 sender: tx,
                 handler,
+                phantom: PhantomData,
             })));
         match result {
             Ok(_) => rx
                 .await
-                .map_err(|e| ActionError::Other(format!("state update returned error: {e}"))),
-            Err(e) => Err(ActionError::Other(format!(
-                "failed to send state handler: {e}"
-            ))),
+                .map_err(|e| ActionError::Other(format!("state access returned error: {e}")))
+                .and_then(|r| r),
+            Err(e) => Err(ActionError::Other(format!("failed to send handler: {e}"))),
         }
     }
 
@@ -224,4 +253,50 @@ impl StateContext {
             ))),
         }
     }
+}
+
+pub fn spawn_context<S: Send + 'static>(
+    mut state: S,
+    action_sender: mpsc::UnboundedSender<(Action, Option<ResultSender>)>,
+    dbus_sender: mpsc::UnboundedSender<DBusEvent>,
+) -> StateContext<S> {
+    let (sender, receiver) = mpsc::unbounded::<Event<S>>();
+    let ctx = StateContext {
+        sender,
+        action_sender,
+        dbus_sender,
+    };
+    tokio::spawn(async move {
+        let mut stream = Box::pin(receiver);
+        let mut waiting = HashMap::<u32, ResultSender>::new();
+        while let Some(ev) = stream.next().await {
+            match ev {
+                Event::Wait(token, tx) => {
+                    debug!("waiting for {token}");
+                    waiting.insert(token, tx);
+                }
+                Event::Complete(token, result) => match waiting.remove(&token) {
+                    Some(tx) => {
+                        debug!("{token} completed");
+                        match tx.send(result) {
+                            Ok(_) => (),
+                            Err(_) => error!("completion handler gone"),
+                        }
+                    }
+                    None => error!("got unexpected completion {token}"),
+                },
+                Event::Access(visitor) => {
+                    trace!("Event::Access");
+                    match visitor.visit(&mut state) {
+                        Ok(_) => (),
+                        Err(e) => error!("failed to process state access: {e}"),
+                    }
+                }
+                Event::Stop => break,
+            }
+            trace!("Finished processing event");
+        }
+        trace!("Event loop exited");
+    });
+    ctx
 }

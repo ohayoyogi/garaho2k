@@ -1,12 +1,11 @@
-use super::qmi_common::{dms, dpm, nas, uim, voice, wds, EpId, EpType, QmiService, Subscription};
-use super::util::{gsm8_decode, ucs2le_decode};
-use super::{
+use super::services::{dms, dpm, nas, uim, voice, wds, EpId, EpType, QmiService, Subscription};
+use super::{Client, QmiDevice};
+use crate::devices::util::{gsm8_decode, ucs2le_decode};
+use crate::devices::{
     Action, ActionError, CallID, CallState, CallStatus, CardStatus, Code, CodeKind, DataConfigIpv4,
     DataConfigIpv6, DataNetworkID, DataNetworkState, DataNetworkStatus, DeviceID, Direction, Lock,
     NetworkState, NetworkStatus, SlotID, SlotStatus,
 };
-use crate::context::StateContext;
-use futures::future::BoxFuture;
 use futures::stream::{self, StreamExt, TryStreamExt};
 use ipnet::{Ipv4Net, Ipv6Net};
 use log::{debug, info};
@@ -14,62 +13,32 @@ use qmi::{check_result, QmiMessage};
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-#[derive(Default)]
-pub struct State {
-    aids: HashMap<u8, Vec<u8>>,
-    ports: HashMap<(u8, u8), u8>,
-    last_used_port: u8,
-    session_slots: Vec<Option<u8>>,
-    slot_sessions: Vec<Option<u8>>,
-    txn_id: std::num::Wrapping<u16>,
-}
+type BoxDevice = Box<dyn QmiDevice + Sync + Send>;
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum Client {
-    Subs(u8),
-    Net(u8, u8),
-    Net6(u8, u8),
-}
-
-pub trait QmiDevice {
-    fn alloc_client(&mut self, cid: Client) -> std::io::Result<()>;
-    fn close(&self, cid: Client) -> BoxFuture<'_, ()>;
-    fn send_msg<'a>(
-        &'a self,
-        ctx: &'a StateContext,
-        cid: Client,
-        service: QmiService,
-        data: Vec<u8>,
-    ) -> BoxFuture<'a, Result<(), ActionError>>;
-}
-
-async fn slot_from_client(ctx: &StateContext, cid: Client) -> Result<u8, ActionError> {
+async fn slot_from_client(ctx: &BoxDevice, cid: Client) -> Result<u8, ActionError> {
     let subs = match cid {
         Client::Subs(s) => s,
         _ => panic!("slot_from_client called on non-subscription client"),
     };
-    let index = ctx
-        .with(move |state| {
-            let index = state.qmi.session_slots[subs as usize];
-            (state, index)
-        })
-        .await?;
-    index.ok_or(ActionError::NotMapped)
+    ctx.state()
+        .with(move |state| state.session_slots.get(subs as usize).copied())
+        .await?
+        .flatten()
+        .ok_or(ActionError::NotMapped)
 }
 
-async fn slot_to_client(ctx: &StateContext, slot: u8) -> Result<Client, ActionError> {
+async fn slot_to_client(ctx: &BoxDevice, slot: u8) -> Result<Client, ActionError> {
     let index = ctx
-        .with(move |state| {
-            let index = state.qmi.slot_sessions[slot as usize];
-            (state, index)
-        })
+        .state()
+        .with(move |state| state.slot_sessions.get(slot as usize).copied())
         .await?
+        .flatten()
         .ok_or(ActionError::NotMapped)?;
     Ok(Client::Subs(index))
 }
 
 async fn unwrap_network_client(
-    ctx: &StateContext,
+    ctx: &BoxDevice,
     dev: DeviceID,
     cid: Client,
 ) -> Result<(wds::IpFamily, DataNetworkID, u8), ActionError> {
@@ -79,18 +48,19 @@ async fn unwrap_network_client(
         _ => panic!("unwrap_network_client called on non-network client"),
     };
     let (slot, port) = ctx
-        .with(move |mut state| {
-            let slot = state.qmi.session_slots[subs as usize];
-            let port = match state.qmi.ports.get(&(subs, net_id)) {
+        .state()
+        .with(move |state| {
+            let slot = state.session_slots.get(subs as usize).copied().flatten();
+            let port = match state.ports.get(&(subs, net_id)) {
                 Some(port) => *port,
                 None => {
-                    let port = state.qmi.last_used_port + 1;
-                    state.qmi.ports.insert((subs, net_id), port);
-                    state.qmi.last_used_port = port;
+                    let port = state.last_used_port + 1;
+                    state.ports.insert((subs, net_id), port);
+                    state.last_used_port = port;
                     port
                 }
             };
-            (state, (slot, port))
+            (slot, port)
         })
         .await?;
     Ok((
@@ -107,62 +77,66 @@ async fn unwrap_network_client(
 }
 
 async fn process_response(
-    ctx: &StateContext,
+    ctx: &BoxDevice,
     txn_id: u16,
     result: Option<qmi::QmiResult>,
 ) -> Result<(), ActionError> {
-    ctx.complete(
-        txn_id as u32,
-        check_result(result.as_ref()).map_err(|e| e.into()),
-    )
-    .await
+    ctx.state()
+        .complete(
+            txn_id as u32,
+            check_result(result.as_ref()).or_else(|e| match e {
+                qmi::Error::NoEffect => Ok(()),
+                _ => Err(e.into()),
+            }),
+        )
+        .await
 }
 
 async fn process_dms_resp(
-    ctx: &StateContext,
+    ctx: BoxDevice,
     _dev: DeviceID,
     txn_id: u16,
     msg: dms::Resp,
 ) -> Result<(), ActionError> {
     debug!("The message is a response: {:#?}", msg);
     match msg {
-        dms::Resp::SetOperatingMode { result } => process_response(ctx, txn_id, result).await,
+        dms::Resp::SetOperatingMode { result } => process_response(&ctx, txn_id, result).await,
     }
 }
 
 async fn process_dpm_resp(
-    ctx: &StateContext,
+    ctx: BoxDevice,
     _dev: DeviceID,
     txn_id: u16,
     msg: dpm::Resp,
 ) -> Result<(), ActionError> {
     debug!("The message is a response: {:#?}", msg);
     match msg {
-        dpm::Resp::OpenPort { result } => process_response(ctx, txn_id, result).await,
+        dpm::Resp::OpenPort { result } => process_response(&ctx, txn_id, result).await,
     }
 }
 
 async fn process_nas_resp(
-    ctx: &StateContext,
+    ctx: BoxDevice,
     _dev: DeviceID,
     txn_id: u16,
     msg: nas::Resp,
 ) -> Result<(), ActionError> {
     debug!("The message is a response: {:#?}", msg);
     match msg {
-        nas::Resp::RegisterIndications { result } => process_response(ctx, txn_id, result).await,
-        nas::Resp::BindSubscription { result } => process_response(ctx, txn_id, result).await,
+        nas::Resp::RegisterIndications { result } => process_response(&ctx, txn_id, result).await,
+        nas::Resp::BindSubscription { result } => process_response(&ctx, txn_id, result).await,
         nas::Resp::SetDualStandbyPreference { result } => {
-            process_response(ctx, txn_id, result).await
+            process_response(&ctx, txn_id, result).await
         }
         nas::Resp::ConfigurePLMNNameReporting { result } => {
-            process_response(ctx, txn_id, result).await
+            process_response(&ctx, txn_id, result).await
         }
     }
 }
 
 async fn process_nas_ind(
-    ctx: &StateContext,
+    ctx: BoxDevice,
     dev: DeviceID,
     cid: Client,
     data: &[u8],
@@ -170,7 +144,7 @@ async fn process_nas_ind(
     let (_txn_id, msg) = nas::Ind::from_bytes(data)?;
     let slot = SlotID {
         device: dev,
-        slot: slot_from_client(ctx, cid).await?,
+        slot: slot_from_client(&ctx, cid).await?,
     };
     debug!("The message is an indication: {:#?}", msg);
     match msg {
@@ -193,22 +167,23 @@ async fn process_nas_ind(
                     RS::Denied => NetworkState::Denied,
                 },
             };
-            ctx.update_slot(slot, move |SlotStatus { card, network }| SlotStatus {
-                card: card.clone(),
-                network: NetworkStatus {
-                    signal: network.signal,
-                    state: new_state,
-                    operator: network.operator.clone(),
-                    roaming: match roaming_indicator {
-                        Some(ind) => match ind {
-                            nas::RoamingIndicator::On => true,
-                            nas::RoamingIndicator::Off => false,
+            ctx.state()
+                .update_slot(slot, move |SlotStatus { card, network }| SlotStatus {
+                    card: card.clone(),
+                    network: NetworkStatus {
+                        signal: network.signal,
+                        state: new_state,
+                        operator: network.operator.clone(),
+                        roaming: match roaming_indicator {
+                            Some(ind) => match ind {
+                                nas::RoamingIndicator::On => true,
+                                nas::RoamingIndicator::Off => false,
+                            },
+                            None => network.roaming,
                         },
-                        None => network.roaming,
                     },
-                },
-            })
-            .await
+                })
+                .await
         }
         nas::Ind::CurrentPLMNName { spn, .. } => {
             let spn = spn.ok_or(ActionError::Other(String::from(
@@ -218,16 +193,17 @@ async fn process_nas_ind(
                 nas::Encoding::GSM8 => gsm8_decode(&spn.name),
                 nas::Encoding::UCS2LE => ucs2le_decode(&spn.name),
             };
-            ctx.update_slot(slot, move |SlotStatus { card, network }| SlotStatus {
-                card: card.clone(),
-                network: NetworkStatus {
-                    signal: network.signal,
-                    state: network.state.clone(),
-                    operator: name,
-                    roaming: network.roaming,
-                },
-            })
-            .await
+            ctx.state()
+                .update_slot(slot, move |SlotStatus { card, network }| SlotStatus {
+                    card: card.clone(),
+                    network: NetworkStatus {
+                        signal: network.signal,
+                        state: network.state.clone(),
+                        operator: name,
+                        roaming: network.roaming,
+                    },
+                })
+                .await
         }
     }
 }
@@ -265,8 +241,8 @@ pub fn card_status_from_app(card: &uim::CardInfo, priority: u32, app: &uim::AppI
 }
 
 async fn process_card_status(
-    ctx: &StateContext,
-    dev: &DeviceID,
+    ctx: &BoxDevice,
+    dev: DeviceID,
     cs: uim::CardStatus,
 ) -> Result<(), ActionError> {
     // The card with the highest priority is the primary subscription,
@@ -314,7 +290,7 @@ async fn process_card_status(
             _ => None,
         };
         let slot = SlotID {
-            device: dev.clone(),
+            device: dev,
             slot: id,
         };
         match new_card_status {
@@ -322,79 +298,76 @@ async fn process_card_status(
             None => (slot, None, None),
         }
     });
-    ctx.with(move |mut state| {
-        state.qmi.session_slots = session_slots.clone();
-        state.qmi.slot_sessions = slot_sessions.clone();
-        (state, ())
-    })
-    .await?;
+    ctx.state()
+        .with(move |state| {
+            state.session_slots = session_slots;
+            state.slot_sessions = slot_sessions;
+        })
+        .await?;
     stream::iter(slot_updates)
         .map(Ok)
         .try_for_each(|(slot, card, aid)| async move {
             let slot_id = slot.slot;
-            ctx.update_slot(slot, move |SlotStatus { network, .. }| SlotStatus {
-                card,
-                network: network.clone(),
-            })
-            .await?;
-            ctx.with(move |mut state| {
-                match &aid {
-                    Some(aid) => state.qmi.aids.insert(slot_id, aid.clone()),
-                    None => state.qmi.aids.remove(&slot_id),
-                };
-                (state, ())
-            })
-            .await
+            ctx.state()
+                .update_slot(slot, move |SlotStatus { network, .. }| SlotStatus {
+                    card,
+                    network: network.clone(),
+                })
+                .await?;
+            ctx.state()
+                .with(move |state| {
+                    match aid {
+                        Some(aid) => state.aids.insert(slot_id, aid),
+                        None => state.aids.remove(&slot_id),
+                    };
+                })
+                .await
         })
         .await?;
     Ok(())
 }
 
 async fn process_uim_resp(
-    ctx: &StateContext,
+    ctx: BoxDevice,
     dev: DeviceID,
     txn_id: u16,
     msg: uim::Resp,
 ) -> Result<(), ActionError> {
     debug!("The message is a response: {:#?}", msg);
     match msg {
-        uim::Resp::RegisterEvents { result } => process_response(ctx, txn_id, result).await,
+        uim::Resp::RegisterEvents { result } => process_response(&ctx, txn_id, result).await,
         uim::Resp::GetCardStatus {
             result,
             card_status,
         } => {
-            process_response(ctx, txn_id, result).await?;
+            process_response(&ctx, txn_id, result).await?;
             match card_status {
-                Some(cs) => process_card_status(ctx, &dev, cs).await,
+                Some(cs) => process_card_status(&ctx, dev, cs).await,
                 None => Err(ActionError::Other(String::from(
                     "No QMI extended card status found",
                 ))),
             }
         }
         uim::Resp::VerifyPin { result, .. } => {
-            process_response(ctx, txn_id, result).await?;
-            ctx.action(Action::QmiReloadCardStatus).await
+            process_response(&ctx, txn_id, result).await?;
+            ctx.state().action(Action::QmiReloadCardStatus).await
         }
         uim::Resp::UnblockPin { result, .. } => {
-            process_response(ctx, txn_id, result).await?;
-            ctx.action(Action::QmiReloadCardStatus).await
+            process_response(&ctx, txn_id, result).await?;
+            ctx.state().action(Action::QmiReloadCardStatus).await
         }
         uim::Resp::ChangeProvisioningSession { result } => {
-            process_response(ctx, txn_id, result).await
+            process_response(&ctx, txn_id, result).await
         }
     }
 }
 
-async fn process_uim_ind(
-    ctx: &StateContext,
-    dev: DeviceID,
-    data: &[u8],
-) -> Result<(), ActionError> {
+async fn process_uim_ind(ctx: BoxDevice, dev: DeviceID, data: &[u8]) -> Result<(), ActionError> {
     let (_txn_id, msg) = uim::Ind::from_bytes(data)?;
     debug!("The message is an indication: {:#?}", msg);
     match msg {
         uim::Ind::CardStatus { card_status } => match card_status {
-            Some(cs) => process_card_status(ctx, &dev, cs).await,
+            Some(cs) => process_card_status(&ctx, dev, cs).await,
             None => Err(ActionError::Other(String::from(
                 "No QMI extended card status found",
             ))),
@@ -403,7 +376,7 @@ async fn process_uim_ind(
 }
 
 async fn process_call_status(
-    ctx: &StateContext,
+    ctx: &BoxDevice,
     slot: &SlotID,
     ci: Vec<voice::CallInfo>,
     rpn: Option<Vec<voice::CallNumberInfo>>,
@@ -448,17 +421,18 @@ async fn process_call_status(
         .try_for_each(|(call, status)| async move {
             match status {
                 Some((new_number, direction, state)) => {
-                    ctx.update_call(call, move |CallStatus { number, .. }| CallStatus {
-                        number: match new_number {
-                            Some(n) => n,
-                            None => number.clone(),
-                        },
-                        direction,
-                        state,
-                    })
-                    .await
+                    ctx.state()
+                        .update_call(call, move |CallStatus { number, .. }| CallStatus {
+                            number: match new_number {
+                                Some(n) => n,
+                                None => number.clone(),
+                            },
+                            direction,
+                            state,
+                        })
+                        .await
                 }
-                None => ctx.remove_call(call).await,
+                None => ctx.state().remove_call(call).await,
             }
         })
         .await?;
@@ -466,23 +440,23 @@ async fn process_call_status(
 }
 
 async fn process_voice_resp(
-    ctx: &StateContext,
+    ctx: BoxDevice,
     _dev: DeviceID,
     txn_id: u16,
     msg: voice::Resp,
 ) -> Result<(), ActionError> {
     debug!("The message is a response: {:#?}", msg);
     match msg {
-        voice::Resp::RegisterIndications { result } => process_response(ctx, txn_id, result).await,
-        voice::Resp::DialCall { result, .. } => process_response(ctx, txn_id, result).await,
-        voice::Resp::EndCall { result, .. } => process_response(ctx, txn_id, result).await,
-        voice::Resp::AnswerCall { result, .. } => process_response(ctx, txn_id, result).await,
-        voice::Resp::BindSubscription { result } => process_response(ctx, txn_id, result).await,
+        voice::Resp::RegisterIndications { result } => process_response(&ctx, txn_id, result).await,
+        voice::Resp::DialCall { result, .. } => process_response(&ctx, txn_id, result).await,
+        voice::Resp::EndCall { result, .. } => process_response(&ctx, txn_id, result).await,
+        voice::Resp::AnswerCall { result, .. } => process_response(&ctx, txn_id, result).await,
+        voice::Resp::BindSubscription { result } => process_response(&ctx, txn_id, result).await,
     }
 }
 
 async fn process_voice_ind(
-    ctx: &StateContext,
+    ctx: BoxDevice,
     dev: DeviceID,
     cid: Client,
     data: &[u8],
@@ -496,10 +470,10 @@ async fn process_voice_ind(
         } => match call_info {
             Some(ci) => {
                 process_call_status(
-                    ctx,
+                    &ctx,
                     &SlotID {
-                        device: dev.clone(),
-                        slot: slot_from_client(ctx, cid).await?,
+                        device: dev,
+                        slot: slot_from_client(&ctx, cid).await?,
                     },
                     ci,
                     remote_party_number,
@@ -537,7 +511,7 @@ fn build_ipv6_net(n: wds::Ipv6Net) -> Option<Ipv6Net> {
 }
 
 async fn process_wds_resp(
-    ctx: &StateContext,
+    ctx: BoxDevice,
     dev: DeviceID,
     cid: Client,
     txn_id: u16,
@@ -545,14 +519,14 @@ async fn process_wds_resp(
 ) -> Result<(), ActionError> {
     debug!("The message is a response: {:#?}", msg);
     match msg {
-        wds::Resp::RegisterIndications { result } => process_response(ctx, txn_id, result).await,
-        wds::Resp::StartNetwork { result, .. } => process_response(ctx, txn_id, result).await,
+        wds::Resp::RegisterIndications { result } => process_response(&ctx, txn_id, result).await,
+        wds::Resp::StartNetwork { result, .. } => process_response(&ctx, txn_id, result).await,
         wds::Resp::GetProfileList {
             result,
             profile_list,
             ..
         } => {
-            process_response(ctx, txn_id, result).await?;
+            process_response(&ctx, txn_id, result).await?;
             let subs = match cid {
                 Client::Subs(s) => s,
                 Client::Net(s, _) => s,
@@ -564,26 +538,28 @@ async fn process_wds_resp(
             stream::iter(profiles)
                 .map(Ok)
                 .try_for_each(|profile| {
-                    ctx.action(Action::QmiReloadNetwork(subs, profile.id.index))
+                    ctx.state()
+                        .action(Action::QmiReloadNetwork(subs, profile.id.index))
                 })
                 .await
         }
         wds::Resp::GetProfileSettings {
             result, apn_name, ..
         } => {
-            process_response(ctx, txn_id, result).await?;
-            let (_, net_id, _) = unwrap_network_client(ctx, dev, cid).await?;
-            ctx.update_net(net_id, |net| DataNetworkStatus {
-                apn: match apn_name {
-                    Some(qmi::Unprefixed(name)) => name,
-                    None => net.apn.clone(),
-                },
-                state_ipv4: net.state_ipv4.clone(),
-                state_ipv6: net.state_ipv6.clone(),
-                config_ipv4: net.config_ipv4.clone(),
-                config_ipv6: net.config_ipv6.clone(),
-            })
-            .await
+            process_response(&ctx, txn_id, result).await?;
+            let (_, net_id, _) = unwrap_network_client(&ctx, dev, cid).await?;
+            ctx.state()
+                .update_net(net_id, |net| DataNetworkStatus {
+                    apn: match apn_name {
+                        Some(qmi::Unprefixed(name)) => name,
+                        None => net.apn.clone(),
+                    },
+                    state_ipv4: net.state_ipv4.clone(),
+                    state_ipv6: net.state_ipv6.clone(),
+                    config_ipv4: net.config_ipv4.clone(),
+                    config_ipv6: net.config_ipv6.clone(),
+                })
+                .await
         }
         wds::Resp::GetCurrentSettings {
             result,
@@ -593,8 +569,8 @@ async fn process_wds_resp(
             ipv6_addr,
             ipv6_gateway,
         } => {
-            process_response(ctx, txn_id, result).await?;
-            let (net_id, ipv4, ipv6) = match unwrap_network_client(ctx, dev, cid).await? {
+            process_response(&ctx, txn_id, result).await?;
+            let (net_id, ipv4, ipv6) = match unwrap_network_client(&ctx, dev, cid).await? {
                 (wds::IpFamily::Ipv4, net, _port) => (
                     net,
                     Some(DataConfigIpv4 {
@@ -617,24 +593,25 @@ async fn process_wds_resp(
                     }),
                 ),
             };
-            ctx.update_net(net_id, |net| DataNetworkStatus {
-                apn: net.apn.clone(),
-                state_ipv4: net.state_ipv4.clone(),
-                state_ipv6: net.state_ipv6.clone(),
-                config_ipv4: match ipv4 {
-                    Some(new_conf) => new_conf,
-                    None => net.config_ipv4.clone(),
-                },
-                config_ipv6: match ipv6 {
-                    Some(new_conf) => new_conf,
-                    None => net.config_ipv6.clone(),
-                },
-            })
-            .await
+            ctx.state()
+                .update_net(net_id, |net| DataNetworkStatus {
+                    apn: net.apn.clone(),
+                    state_ipv4: net.state_ipv4.clone(),
+                    state_ipv6: net.state_ipv6.clone(),
+                    config_ipv4: match ipv4 {
+                        Some(new_conf) => new_conf,
+                        None => net.config_ipv4.clone(),
+                    },
+                    config_ipv6: match ipv6 {
+                        Some(new_conf) => new_conf,
+                        None => net.config_ipv6.clone(),
+                    },
+                })
+                .await
         }
-        wds::Resp::SetIpFamily { result } => process_response(ctx, txn_id, result).await,
-        wds::Resp::BindMuxDataPort { result } => process_response(ctx, txn_id, result).await,
-        wds::Resp::BindSubscription { result } => process_response(ctx, txn_id, result).await,
+        wds::Resp::SetIpFamily { result } => process_response(&ctx, txn_id, result).await,
+        wds::Resp::BindMuxDataPort { result } => process_response(&ctx, txn_id, result).await,
+        wds::Resp::BindSubscription { result } => process_response(&ctx, txn_id, result).await,
     }
 }
 
@@ -649,7 +626,7 @@ fn network_state_from_status(st: wds::ConnectionStatusUpdate) -> DataNetworkStat
 }
 
 async fn process_wds_ind(
-    ctx: &StateContext,
+    ctx: BoxDevice,
     dev: DeviceID,
     cid: Client,
     data: &[u8],
@@ -660,31 +637,35 @@ async fn process_wds_ind(
         status: Some(st), ..
     } = msg
     {
-        match unwrap_network_client(ctx, dev, cid).await? {
+        match unwrap_network_client(&ctx, dev, cid).await? {
             (wds::IpFamily::Ipv4, id, _) => {
-                ctx.update_net(id, move |net| DataNetworkStatus {
-                    state_ipv4: network_state_from_status(st),
-                    ..net.clone()
-                })
-                .await?
+                ctx.state()
+                    .update_net(id, move |net| DataNetworkStatus {
+                        state_ipv4: network_state_from_status(st),
+                        ..net.clone()
+                    })
+                    .await?
             }
             (wds::IpFamily::Ipv6, id, _) => {
-                ctx.update_net(id, move |net| DataNetworkStatus {
-                    state_ipv6: network_state_from_status(st),
-                    ..net.clone()
-                })
-                .await?
+                ctx.state()
+                    .update_net(id, move |net| DataNetworkStatus {
+                        state_ipv6: network_state_from_status(st),
+                        ..net.clone()
+                    })
+                    .await?
             }
         }
     }
     match cid {
-        Client::Net(_, _) | Client::Net6(_, _) => ctx.action(Action::QmiReloadIpConfig(cid)).await,
+        Client::Net(_, _) | Client::Net6(_, _) => {
+            ctx.state().action(Action::QmiReloadIpConfig(cid)).await
+        }
         _ => Ok(()),
     }
 }
 
 async fn process_dms_msg(
-    ctx: &StateContext,
+    ctx: BoxDevice,
     dev: DeviceID,
     _cid: Client,
     data: &[u8],
@@ -697,7 +678,7 @@ async fn process_dms_msg(
 }
 
 async fn process_dpm_msg(
-    ctx: &StateContext,
+    ctx: BoxDevice,
     dev: DeviceID,
     _cid: Client,
     data: &[u8],
@@ -710,7 +691,7 @@ async fn process_dpm_msg(
 }
 
 async fn process_nas_msg(
-    ctx: &StateContext,
+    ctx: BoxDevice,
     dev: DeviceID,
     cid: Client,
     data: &[u8],
@@ -723,7 +704,7 @@ async fn process_nas_msg(
 }
 
 async fn process_uim_msg(
-    ctx: &StateContext,
+    ctx: BoxDevice,
     dev: DeviceID,
     _cid: Client,
     data: &[u8],
@@ -736,7 +717,7 @@ async fn process_uim_msg(
 }
 
 async fn process_voice_msg(
-    ctx: &StateContext,
+    ctx: BoxDevice,
     dev: DeviceID,
     cid: Client,
     data: &[u8],
@@ -749,7 +730,7 @@ async fn process_voice_msg(
 }
 
 async fn process_wds_msg(
-    ctx: &StateContext,
+    ctx: BoxDevice,
     dev: DeviceID,
     cid: Client,
     data: &[u8],
@@ -761,8 +742,8 @@ async fn process_wds_msg(
     }
 }
 
-pub async fn process_msg(
-    ctx: &StateContext,
+pub(super) async fn process_msg(
+    ctx: BoxDevice,
     dev: DeviceID,
     cid: Client,
     service: QmiService,
@@ -868,29 +849,25 @@ fn deactivate_provisioning_session(index: u8) -> Result<uim::Req, qmi::Error> {
 }
 
 async fn transaction(
-    d: &impl QmiDevice,
-    ctx: &StateContext,
+    ctx: &BoxDevice,
     cid: Client,
     service: QmiService,
-    msg: impl QmiMessage + std::fmt::Debug,
+    msg: impl QmiMessage + Send + std::fmt::Debug + 'static,
 ) -> Result<(), ActionError> {
     debug!("({:?}) request: {:#?}", cid, msg);
     let txn_id = ctx
-        .with(|mut state| {
-            let txn_id = state.qmi.txn_id;
-            state.qmi.txn_id += 1;
-            (state, txn_id.0)
+        .state()
+        .with(|state| {
+            let txn_id = state.txn_id;
+            state.txn_id += 1;
+            txn_id.0
         })
         .await?;
-    d.send_msg(ctx, cid, service, msg.to_bytes(txn_id)?).await?;
-    ctx.wait(txn_id as u32).await
+    ctx.send_msg(cid, service, msg.to_bytes(txn_id)?).await?;
+    ctx.state().wait(txn_id as u32).await
 }
 
-async fn start_network(
-    d: &impl QmiDevice,
-    ctx: &StateContext,
-    cid: Client,
-) -> Result<(), ActionError> {
+async fn start_network(ctx: &BoxDevice, cid: Client) -> Result<(), ActionError> {
     let (subs_index, family, net_id) = match cid {
         Client::Net(subs, net_id) => (subs, wds::IpFamily::Ipv4, net_id),
         Client::Net6(subs, net_id) => (subs, wds::IpFamily::Ipv6, net_id),
@@ -903,14 +880,11 @@ async fn start_network(
         _ => Err(ActionError::NotMapped),
     }?;
     let port = ctx
-        .with(move |state| {
-            let port = state.qmi.ports.get(&(subs_index, net_id)).copied();
-            (state, port)
-        })
+        .state()
+        .with(move |state| state.ports.get(&(subs_index, net_id)).copied())
         .await?
         .ok_or(ActionError::NotMapped)?;
     transaction(
-        d,
         ctx,
         cid,
         QmiService::WDS,
@@ -923,7 +897,6 @@ async fn start_network(
     // This only works on platforms with bam-dmux.
     // TODO: support QMAP for use on newer platforms
     transaction(
-        d,
         ctx,
         Client::Subs(0),
         QmiService::DPM,
@@ -942,7 +915,6 @@ async fn start_network(
     )
     .await?;
     transaction(
-        d,
         ctx,
         cid,
         QmiService::WDS,
@@ -956,7 +928,6 @@ async fn start_network(
     )
     .await?;
     transaction(
-        d,
         ctx,
         cid,
         QmiService::WDS,
@@ -966,7 +937,6 @@ async fn start_network(
     )
     .await?;
     transaction(
-        d,
         ctx,
         cid,
         QmiService::WDS,
@@ -976,7 +946,6 @@ async fn start_network(
     )
     .await?;
     transaction(
-        d,
         ctx,
         cid,
         QmiService::WDS,
@@ -987,16 +956,12 @@ async fn start_network(
     .await
 }
 
-pub async fn action(
-    d: &impl QmiDevice,
-    ctx: &StateContext,
-    act: Action,
-) -> Result<(), ActionError> {
+pub(super) async fn action(ctx: BoxDevice, _dev: DeviceID, act: Action) -> Result<(), ActionError> {
+    let ctx = &ctx;
     match act {
         Action::QmiInitService(service) => match service {
             QmiService::DMS => {
                 transaction(
-                    d,
                     ctx,
                     Client::Subs(0),
                     QmiService::DMS,
@@ -1028,12 +993,11 @@ pub async fn action(
                 // The order here is important.
                 // 1. Initialize client 1.
                 let msg2 = msg.clone();
-                transaction(d, ctx, Client::Subs(0), QmiService::NAS, msg).await?;
+                transaction(ctx, Client::Subs(0), QmiService::NAS, msg).await?;
 
                 // 2. Try binding the primary subscription.
                 //    If this fails, we use the primary client as-is.
                 transaction(
-                    d,
                     ctx,
                     Client::Subs(0),
                     QmiService::NAS,
@@ -1046,7 +1010,6 @@ pub async fn action(
                 // 3. Try binding the secondary subscription to client 2.
                 //    If this fails, the secondary client will **not** be used.
                 match transaction(
-                    d,
                     ctx,
                     Client::Subs(1),
                     QmiService::NAS,
@@ -1058,19 +1021,18 @@ pub async fn action(
                 {
                     Ok(_) => (),
                     Err(e) => {
-                        d.close(Client::Subs(1)).await;
+                        ctx.close(Client::Subs(1)).await;
                         info!("Secondary subscription unsupported: {e}");
                         return Ok(());
                     }
                 }
                 // 4. If this succeeds, initialize client 2.
                 let msg3 = msg2.clone();
-                transaction(d, ctx, Client::Subs(1), QmiService::NAS, msg2).await?;
+                transaction(ctx, Client::Subs(1), QmiService::NAS, msg2).await?;
 
                 // 5. Do the same with client 3 and the tertiary subscription.
                 //    If this fails, the tertiary client will **not** be used.
                 match transaction(
-                    d,
                     ctx,
                     Client::Subs(2),
                     QmiService::NAS,
@@ -1082,16 +1044,15 @@ pub async fn action(
                 {
                     Ok(_) => (),
                     Err(e) => {
-                        d.close(Client::Subs(2)).await;
+                        ctx.close(Client::Subs(2)).await;
                         info!("Tertiary subscription unsupported: {e}");
                         return Ok(());
                     }
                 }
-                transaction(d, ctx, Client::Subs(2), QmiService::NAS, msg3).await
+                transaction(ctx, Client::Subs(2), QmiService::NAS, msg3).await
             }
             QmiService::UIM => {
                 transaction(
-                    d,
                     ctx,
                     Client::Subs(0),
                     QmiService::UIM,
@@ -1099,7 +1060,6 @@ pub async fn action(
                 )
                 .await?;
                 transaction(
-                    d,
                     ctx,
                     Client::Subs(0),
                     QmiService::UIM,
@@ -1127,9 +1087,8 @@ pub async fn action(
                 };
                 // See comments above for NAS.
                 let msg2 = msg.clone();
-                transaction(d, ctx, Client::Subs(0), QmiService::Voice, msg).await?;
+                transaction(ctx, Client::Subs(0), QmiService::Voice, msg).await?;
                 transaction(
-                    d,
                     ctx,
                     Client::Subs(0),
                     QmiService::Voice,
@@ -1139,7 +1098,6 @@ pub async fn action(
                 )
                 .await?;
                 match transaction(
-                    d,
                     ctx,
                     Client::Subs(1),
                     QmiService::Voice,
@@ -1151,15 +1109,14 @@ pub async fn action(
                 {
                     Ok(_) => (),
                     Err(e) => {
-                        d.close(Client::Subs(1)).await;
+                        ctx.close(Client::Subs(1)).await;
                         info!("Secondary subscription unsupported: {e}");
                         return Ok(());
                     }
                 }
                 let msg3 = msg2.clone();
-                transaction(d, ctx, Client::Subs(1), QmiService::Voice, msg2).await?;
+                transaction(ctx, Client::Subs(1), QmiService::Voice, msg2).await?;
                 match transaction(
-                    d,
                     ctx,
                     Client::Subs(2),
                     QmiService::Voice,
@@ -1171,12 +1128,12 @@ pub async fn action(
                 {
                     Ok(_) => (),
                     Err(e) => {
-                        d.close(Client::Subs(2)).await;
+                        ctx.close(Client::Subs(2)).await;
                         info!("Tertiary subscription unsupported: {e}");
                         return Ok(());
                     }
                 }
-                transaction(d, ctx, Client::Subs(2), QmiService::Voice, msg3).await
+                transaction(ctx, Client::Subs(2), QmiService::Voice, msg3).await
             }
             QmiService::WDS => {
                 let msg = wds::Req::GetProfileList {
@@ -1184,9 +1141,8 @@ pub async fn action(
                 };
                 // See comments above for NAS.
                 let msg2 = msg.clone();
-                transaction(d, ctx, Client::Subs(0), QmiService::WDS, msg).await?;
+                transaction(ctx, Client::Subs(0), QmiService::WDS, msg).await?;
                 transaction(
-                    d,
                     ctx,
                     Client::Subs(0),
                     QmiService::WDS,
@@ -1196,7 +1152,6 @@ pub async fn action(
                 )
                 .await?;
                 match transaction(
-                    d,
                     ctx,
                     Client::Subs(1),
                     QmiService::WDS,
@@ -1208,15 +1163,14 @@ pub async fn action(
                 {
                     Ok(_) => (),
                     Err(e) => {
-                        d.close(Client::Subs(1)).await;
+                        ctx.close(Client::Subs(1)).await;
                         info!("Secondary subscription unsupported: {e}");
                         return Ok(());
                     }
                 }
                 let msg3 = msg2.clone();
-                transaction(d, ctx, Client::Subs(1), QmiService::WDS, msg2).await?;
+                transaction(ctx, Client::Subs(1), QmiService::WDS, msg2).await?;
                 match transaction(
-                    d,
                     ctx,
                     Client::Subs(2),
                     QmiService::WDS,
@@ -1228,18 +1182,17 @@ pub async fn action(
                 {
                     Ok(_) => (),
                     Err(e) => {
-                        d.close(Client::Subs(2)).await;
+                        ctx.close(Client::Subs(2)).await;
                         info!("Tertiary subscription unsupported: {e}");
                         return Ok(());
                     }
                 }
-                transaction(d, ctx, Client::Subs(2), QmiService::WDS, msg3).await
+                transaction(ctx, Client::Subs(2), QmiService::WDS, msg3).await
             }
             _ => Ok(()),
         },
         Action::QmiReloadCardStatus => {
             transaction(
-                d,
                 ctx,
                 Client::Subs(0),
                 QmiService::UIM,
@@ -1249,21 +1202,7 @@ pub async fn action(
         }
         Action::QmiReloadNetwork(subs, net_id) => {
             let cid = Client::Net(subs, net_id);
-            let cid6 = Client::Net6(subs, net_id);
-            let new_handle = ctx
-                .with(move |mut state| {
-                    // TODO: non-QRTR device types
-                    let res = state
-                        .qrtr
-                        .handle
-                        .alloc_client(cid)
-                        .and_then(|_| state.qrtr.handle.alloc_client(cid6))
-                        .map(|_| state.qrtr.handle.clone());
-                    (state, res)
-                })
-                .await??;
             transaction(
-                &new_handle,
                 ctx,
                 cid,
                 QmiService::WDS,
@@ -1278,7 +1217,6 @@ pub async fn action(
         }
         Action::QmiReloadIpConfig(cid) => {
             transaction(
-                d,
                 ctx,
                 cid,
                 QmiService::WDS,
@@ -1291,15 +1229,14 @@ pub async fn action(
         Action::ActivateCard(this_slot) => {
             let this_slot_id = this_slot.slot;
             let updates: Vec<(u8, u8, Vec<u8>)> = ctx
+                .state()
                 .with(move |state| {
                     let nsessions: u8 = state
-                        .qmi
                         .session_slots
                         .len()
                         .try_into()
                         .expect("too many QMI sessions");
-                    let updates = state
-                        .qmi
+                    state
                         .session_slots
                         .iter()
                         .flatten()
@@ -1308,20 +1245,17 @@ pub async fn action(
                         .chain([(&this_slot_id, 0)])
                         .filter_map(|(slot_id, index)| {
                             state
-                                .qmi
                                 .aids
                                 .get(slot_id)
                                 .map(|aid| (index, *slot_id, aid.to_vec()))
                         })
-                        .collect();
-                    (state, updates)
+                        .collect()
                 })
                 .await?;
             stream::iter(updates)
                 .map(Ok)
                 .try_for_each(|(index, slot_id, aid)| async move {
                     transaction(
-                        d,
                         ctx,
                         Client::Subs(0),
                         QmiService::UIM,
@@ -1334,15 +1268,13 @@ pub async fn action(
         Action::DeactivateCard(slot) => {
             let slot_id = slot.slot;
             let index = ctx
-                .with(move |state| {
-                    let index = state.qmi.slot_sessions[slot_id as usize];
-                    (state, index)
-                })
-                .await?;
+                .state()
+                .with(move |state| state.slot_sessions.get(slot_id as usize).copied())
+                .await?
+                .flatten();
             match index {
                 Some(index) => {
                     transaction(
-                        d,
                         ctx,
                         Client::Subs(0),
                         QmiService::UIM,
@@ -1359,7 +1291,6 @@ pub async fn action(
             code,
         } => {
             transaction(
-                d,
                 ctx,
                 Client::Subs(0),
                 QmiService::UIM,
@@ -1374,7 +1305,6 @@ pub async fn action(
             new_code,
         } => {
             transaction(
-                d,
                 ctx,
                 Client::Subs(0),
                 QmiService::UIM,
@@ -1384,7 +1314,6 @@ pub async fn action(
         }
         Action::Dial { slot, number } => {
             transaction(
-                d,
                 ctx,
                 slot_to_client(ctx, slot.slot).await?,
                 QmiService::Voice,
@@ -1398,7 +1327,6 @@ pub async fn action(
         Action::Accept(call) => {
             let call_id: u8 = call.call;
             transaction(
-                d,
                 ctx,
                 slot_to_client(ctx, call.slot.slot).await?,
                 QmiService::Voice,
@@ -1409,7 +1337,6 @@ pub async fn action(
         Action::Hangup(call) => {
             let call_id: u8 = call.call;
             transaction(
-                d,
                 ctx,
                 slot_to_client(ctx, call.slot.slot).await?,
                 QmiService::Voice,
@@ -1420,11 +1347,10 @@ pub async fn action(
         Action::StartNetwork(net) => {
             let net_id: u8 = net.network;
             let subs = ctx
-                .with(move |state| {
-                    let index = state.qmi.slot_sessions[net.slot.slot as usize];
-                    (state, index)
-                })
+                .state()
+                .with(move |state| state.slot_sessions.get(net.slot.slot as usize).copied())
                 .await?
+                .flatten()
                 .ok_or(ActionError::NotMapped)?;
             let bind_subs = match subs {
                 0 => Ok(Subscription::Primary),
@@ -1433,7 +1359,6 @@ pub async fn action(
                 _ => Err(ActionError::NotMapped),
             }?;
             transaction(
-                d,
                 ctx,
                 Client::Subs(0),
                 QmiService::NAS,
@@ -1443,10 +1368,30 @@ pub async fn action(
             )
             .await?;
             let (r1, r2) = tokio::join!(
-                start_network(d, ctx, Client::Net(subs, net_id)),
-                start_network(d, ctx, Client::Net6(subs, net_id)),
+                start_network(ctx, Client::Net(subs, net_id)),
+                start_network(ctx, Client::Net6(subs, net_id)),
             );
-            r1.or(r2) // if only one IP family fails, ignore the error
+            match &r1 {
+                Ok(_) => (),
+                Err(e) => info!("IPv4 network unavailable: {e}"),
+            }
+            match &r2 {
+                Ok(_) => (),
+                Err(e) => info!("IPv6 network unavailable: {e}"),
+            }
+            r1.or(r2) // one IP family is enough for a successful connection
+        }
+        Action::StopNetwork(net) => {
+            let net_id: u8 = net.network;
+            let subs = ctx
+                .state()
+                .with(move |state| state.slot_sessions.get(net.slot.slot as usize).copied())
+                .await?
+                .flatten()
+                .ok_or(ActionError::NotMapped)?;
+            ctx.close(Client::Net(subs, net_id)).await;
+            ctx.close(Client::Net6(subs, net_id)).await;
+            Ok(())
         }
         _ => {
             debug!("action not implemented: {:?}", act);
