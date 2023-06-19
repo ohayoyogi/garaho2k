@@ -1,5 +1,6 @@
 use crate::devices::{
-    Action, ActionError, CallID, CallStatus, DataNetworkID, DataNetworkStatus, SlotID, SlotStatus,
+    Action, ActionError, CallID, CallStatus, DataNetworkID, DataNetworkStatus, PortID,
+    SlotID, SlotStatus,
 };
 use futures::channel::{mpsc, oneshot};
 use futures::stream::StreamExt;
@@ -9,7 +10,7 @@ use std::marker::PhantomData;
 
 pub type ResultSender = futures::channel::oneshot::Sender<Result<(), ActionError>>;
 
-pub enum DBusEvent {
+pub enum Event {
     UpdateSlot(
         SlotID,
         Box<dyn FnOnce(&SlotStatus) -> SlotStatus + Send>,
@@ -27,9 +28,13 @@ pub enum DBusEvent {
         ResultSender,
     ),
     RemoveNet(DataNetworkID, ResultSender),
+    NetPort(
+        PortID,
+        String,
+    ),
 }
 
-pub enum Event<S> {
+pub enum Message<S> {
     Wait(u32, ResultSender),
     Complete(u32, Result<(), ActionError>),
     Access(Box<dyn Visitor<S> + Send>),
@@ -62,9 +67,9 @@ where
 }
 
 pub struct StateContext<S> {
-    sender: mpsc::UnboundedSender<Event<S>>,
+    sender: mpsc::UnboundedSender<Message<S>>,
     action_sender: mpsc::UnboundedSender<(Action, Option<ResultSender>)>,
-    dbus_sender: mpsc::UnboundedSender<DBusEvent>,
+    event_sender: mpsc::UnboundedSender<Event>,
 }
 
 impl<S> Clone for StateContext<S> {
@@ -72,7 +77,7 @@ impl<S> Clone for StateContext<S> {
         StateContext {
             sender: self.sender.clone(),
             action_sender: self.action_sender.clone(),
-            dbus_sender: self.dbus_sender.clone(),
+            event_sender: self.event_sender.clone(),
         }
     }
 }
@@ -97,7 +102,7 @@ impl<S: Send + 'static> StateContext<S> {
 
     pub async fn wait(&self, token: u32) -> Result<(), ActionError> {
         let (tx, rx) = oneshot::channel::<Result<(), ActionError>>();
-        let result = self.sender.clone().unbounded_send(Event::Wait(token, tx));
+        let result = self.sender.clone().unbounded_send(Message::Wait(token, tx));
         match result {
             Ok(_) => match rx.await {
                 Ok(r) => r,
@@ -118,7 +123,7 @@ impl<S: Send + 'static> StateContext<S> {
     ) -> Result<(), ActionError> {
         self.sender
             .clone()
-            .unbounded_send(Event::Complete(token, result))
+            .unbounded_send(Message::Complete(token, result))
             .map_err(|e| ActionError::Other(format!("failed to send completion: {e}")))
     }
 
@@ -133,7 +138,7 @@ impl<S: Send + 'static> StateContext<S> {
         let result = self
             .sender
             .clone()
-            .unbounded_send(Event::Access(Box::new(StateVisitor {
+            .unbounded_send(Message::Access(Box::new(StateVisitor {
                 sender: tx,
                 handler,
                 phantom: PhantomData,
@@ -154,9 +159,9 @@ impl<S: Send + 'static> StateContext<S> {
     ) -> Result<(), ActionError> {
         let (tx, rx) = oneshot::channel::<Result<(), ActionError>>();
         let result = self
-            .dbus_sender
+            .event_sender
             .clone()
-            .unbounded_send(DBusEvent::UpdateSlot(id, Box::new(handler), tx));
+            .unbounded_send(Event::UpdateSlot(id, Box::new(handler), tx));
         match result {
             Ok(_) => match rx.await {
                 Ok(r) => r,
@@ -177,9 +182,9 @@ impl<S: Send + 'static> StateContext<S> {
     ) -> Result<(), ActionError> {
         let (tx, rx) = oneshot::channel::<Result<(), ActionError>>();
         let result = self
-            .dbus_sender
+            .event_sender
             .clone()
-            .unbounded_send(DBusEvent::UpdateCall(id, Box::new(handler), tx));
+            .unbounded_send(Event::UpdateCall(id, Box::new(handler), tx));
         match result {
             Ok(_) => match rx.await {
                 Ok(r) => r,
@@ -196,9 +201,9 @@ impl<S: Send + 'static> StateContext<S> {
     pub async fn remove_call(&self, id: CallID) -> Result<(), ActionError> {
         let (tx, rx) = oneshot::channel::<Result<(), ActionError>>();
         let result = self
-            .dbus_sender
+            .event_sender
             .clone()
-            .unbounded_send(DBusEvent::RemoveCall(id, tx));
+            .unbounded_send(Event::RemoveCall(id, tx));
         match result {
             Ok(_) => match rx.await {
                 Ok(r) => r,
@@ -219,9 +224,9 @@ impl<S: Send + 'static> StateContext<S> {
     ) -> Result<(), ActionError> {
         let (tx, rx) = oneshot::channel::<Result<(), ActionError>>();
         let result = self
-            .dbus_sender
+            .event_sender
             .clone()
-            .unbounded_send(DBusEvent::UpdateNet(id, Box::new(handler), tx));
+            .unbounded_send(Event::UpdateNet(id, Box::new(handler), tx));
         match result {
             Ok(_) => match rx.await {
                 Ok(r) => r,
@@ -238,9 +243,9 @@ impl<S: Send + 'static> StateContext<S> {
     pub async fn remove_net(&self, id: DataNetworkID) -> Result<(), ActionError> {
         let (tx, rx) = oneshot::channel::<Result<(), ActionError>>();
         let result = self
-            .dbus_sender
+            .event_sender
             .clone()
-            .unbounded_send(DBusEvent::RemoveNet(id, tx));
+            .unbounded_send(Event::RemoveNet(id, tx));
         match result {
             Ok(_) => match rx.await {
                 Ok(r) => r,
@@ -258,24 +263,24 @@ impl<S: Send + 'static> StateContext<S> {
 pub fn spawn_context<S: Send + 'static>(
     mut state: S,
     action_sender: mpsc::UnboundedSender<(Action, Option<ResultSender>)>,
-    dbus_sender: mpsc::UnboundedSender<DBusEvent>,
+    event_sender: mpsc::UnboundedSender<Event>,
 ) -> StateContext<S> {
-    let (sender, receiver) = mpsc::unbounded::<Event<S>>();
+    let (sender, receiver) = mpsc::unbounded::<Message<S>>();
     let ctx = StateContext {
         sender,
         action_sender,
-        dbus_sender,
+        event_sender,
     };
     tokio::spawn(async move {
         let mut stream = Box::pin(receiver);
         let mut waiting = HashMap::<u32, ResultSender>::new();
         while let Some(ev) = stream.next().await {
             match ev {
-                Event::Wait(token, tx) => {
+                Message::Wait(token, tx) => {
                     debug!("waiting for {token}");
                     waiting.insert(token, tx);
                 }
-                Event::Complete(token, result) => match waiting.remove(&token) {
+                Message::Complete(token, result) => match waiting.remove(&token) {
                     Some(tx) => {
                         debug!("{token} completed");
                         match tx.send(result) {
@@ -285,18 +290,18 @@ pub fn spawn_context<S: Send + 'static>(
                     }
                     None => error!("got unexpected completion {token}"),
                 },
-                Event::Access(visitor) => {
-                    trace!("Event::Access");
+                Message::Access(visitor) => {
+                    trace!("state access");
                     match visitor.visit(&mut state) {
                         Ok(_) => (),
                         Err(e) => error!("failed to process state access: {e}"),
                     }
                 }
-                Event::Stop => break,
+                Message::Stop => break,
             }
-            trace!("Finished processing event");
+            trace!("Finished processing message");
         }
-        trace!("Event loop exited");
+        trace!("message loop exited");
     });
     ctx
 }

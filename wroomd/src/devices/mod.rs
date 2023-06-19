@@ -1,10 +1,12 @@
 use futures::future::BoxFuture;
 use ipnet::{Ipv4Net, Ipv6Net};
+use std::collections::HashMap;
 use std::error::Error;
 use std::fmt::{self, Display};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 pub mod qmi;
+pub mod udev;
 pub mod util;
 
 use self::qmi::services::QmiService;
@@ -20,6 +22,18 @@ impl Display for DeviceID {
             DeviceID::QRTR => f.write_str("qrtr"),
         }
     }
+}
+
+#[derive(Debug, Hash, Clone, Copy, Eq, PartialEq)]
+pub enum PortIndex {
+    Single,
+    Mux(u8),
+}
+
+#[derive(Debug, Hash, Clone, Copy, Eq, PartialEq)]
+pub struct PortID {
+    pub device: DeviceID,
+    pub port: PortIndex,
 }
 
 #[derive(Debug, Hash, Clone, Eq, PartialEq)]
@@ -224,6 +238,8 @@ impl Display for DataNetworkState {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DataConfigIpv4 {
+    pub ifname: Option<String>,
+    pub port: Option<PortID>,
     pub addr: Option<Ipv4Net>,
     pub gateway: Option<Ipv4Addr>,
     pub dns: Option<Ipv4Addr>,
@@ -231,6 +247,8 @@ pub struct DataConfigIpv4 {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DataConfigIpv6 {
+    pub ifname: Option<String>,
+    pub port: Option<PortID>,
     pub addr: Option<Ipv6Net>,
     pub gateway: Option<Ipv6Addr>,
     pub dns: Option<Ipv6Addr>,
@@ -243,6 +261,28 @@ pub struct DataNetworkStatus {
     pub state_ipv6: DataNetworkState,
     pub config_ipv4: DataConfigIpv4,
     pub config_ipv6: DataConfigIpv6,
+}
+
+impl DataNetworkStatus {
+    pub fn resolve_ports(self, ports: &HashMap<PortID, String>) -> Self {
+        DataNetworkStatus {
+            config_ipv4: DataConfigIpv4 {
+                ifname: match &self.config_ipv4.port {
+                    Some(port) => ports.get(port).cloned(),
+                    None => None,
+                },
+                ..self.config_ipv4
+            },
+            config_ipv6: DataConfigIpv6 {
+                ifname: match &self.config_ipv6.port {
+                    Some(port) => ports.get(port).cloned(),
+                    None => None,
+                },
+                ..self.config_ipv6
+            },
+            ..self
+        }
+    }
 }
 
 #[derive(Debug)]

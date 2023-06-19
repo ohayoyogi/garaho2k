@@ -1,4 +1,3 @@
-use log::warn;
 use std::error::Error;
 use std::future::pending;
 use zbus::ConnectionBuilder;
@@ -16,8 +15,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .await?;
 
     wroomd::state::track_state(conn).await;
-
-    warn!("Device tracker exited!");
 
     pending::<()>().await;
 

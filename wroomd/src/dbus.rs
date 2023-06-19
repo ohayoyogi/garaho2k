@@ -1,7 +1,7 @@
 use crate::context::StateContext;
 use crate::devices::{
     Action, CallID, CallStatus, CardStatus, CodeKind, DataConfigIpv4, DataConfigIpv6,
-    DataNetworkID, DataNetworkStatus, SlotID, SlotStatus,
+    DataNetworkID, DataNetworkStatus, PortID, SlotID, SlotStatus,
 };
 use log::{debug, info};
 use std::collections::HashMap;
@@ -411,8 +411,9 @@ impl Network {
     }
     #[dbus_interface(property)]
     fn ipv4(&self) -> HashMap<String, String> {
-        let DataConfigIpv4 { addr, gateway, dns } = self.status.config_ipv4;
+        let DataConfigIpv4 { ifname, addr, gateway, dns, .. } = &self.status.config_ipv4;
         [
+            ("Interface", ifname.clone()),
             ("Address", addr.map(|n| n.to_string())),
             ("Gateway", gateway.map(|a| a.to_string())),
             ("DNS", dns.map(|a| a.to_string())),
@@ -423,8 +424,9 @@ impl Network {
     }
     #[dbus_interface(property)]
     fn ipv6(&self) -> HashMap<String, String> {
-        let DataConfigIpv6 { addr, gateway, dns } = self.status.config_ipv6;
+        let DataConfigIpv6 { ifname, addr, gateway, dns, .. } = &self.status.config_ipv6;
         [
+            ("Interface", ifname.clone()),
             ("Address", addr.map(|n| n.to_string())),
             ("Gateway", gateway.map(|a| a.to_string())),
             ("DNS", dns.map(|a| a.to_string())),
@@ -439,6 +441,7 @@ pub async fn update_net(
     conn: &Connection,
     ctx: &StateContext<()>,
     id: &DataNetworkID,
+    ports: &HashMap<PortID, String>,
     update: impl FnOnce(&DataNetworkStatus) -> DataNetworkStatus,
 ) -> zbus::Result<()> {
     let path = fmt_path(id);
@@ -473,7 +476,7 @@ pub async fn update_net(
                 ipv6_changed = true;
             }
 
-            iface.status = new;
+            iface.status = new.resolve_ports(ports);
             if apn_changed {
                 iface.apn_changed(sc).await?;
             }

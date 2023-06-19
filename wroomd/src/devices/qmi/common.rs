@@ -4,7 +4,7 @@ use crate::devices::util::{gsm8_decode, ucs2le_decode};
 use crate::devices::{
     Action, ActionError, CallID, CallState, CallStatus, CardStatus, Code, CodeKind, DataConfigIpv4,
     DataConfigIpv6, DataNetworkID, DataNetworkState, DataNetworkStatus, DeviceID, Direction, Lock,
-    NetworkState, NetworkStatus, SlotID, SlotStatus,
+    NetworkState, NetworkStatus, PortID, PortIndex, SlotID, SlotStatus,
 };
 use futures::stream::{self, StreamExt, TryStreamExt};
 use ipnet::{Ipv4Net, Ipv6Net};
@@ -547,7 +547,27 @@ async fn process_wds_resp(
             result, apn_name, ..
         } => {
             process_response(&ctx, txn_id, result).await?;
-            let (_, net_id, _) = unwrap_network_client(&ctx, dev, cid).await?;
+            let (_, net_id, port) = unwrap_network_client(&ctx, dev, cid).await?;
+            // This only works on platforms with bam-dmux.
+            // TODO: support QMAP for use on newer platforms
+            transaction(
+                &ctx,
+                Client::Subs(0), // the client doesn't matter here
+                QmiService::DPM,
+                dpm::Req::OpenPort {
+                    control_ports: None,
+                    hardware_data_ports: Some(vec![dpm::HardwareDataPort {
+                        ep_id: EpId {
+                            ty: EpType::BamDmux,
+                            iface: port as u32,
+                        },
+                        rx_ep: port as u32,
+                        tx_ep: port as u32,
+                    }]),
+                    software_data_ports: None,
+                },
+            )
+            .await?;
             ctx.state()
                 .update_net(net_id, |net| DataNetworkStatus {
                     apn: match apn_name {
@@ -571,9 +591,14 @@ async fn process_wds_resp(
         } => {
             process_response(&ctx, txn_id, result).await?;
             let (net_id, ipv4, ipv6) = match unwrap_network_client(&ctx, dev, cid).await? {
-                (wds::IpFamily::Ipv4, net, _port) => (
+                (wds::IpFamily::Ipv4, net, port) => (
                     net,
                     Some(DataConfigIpv4 {
+                        ifname: None,
+                        port: Some(PortID {
+                            device: dev,
+                            port: PortIndex::Mux(port),
+                        }),
                         addr: match (ip_addr, ip_netmask) {
                             (Some(a), Some(m)) => build_ipv4_net(a, m),
                             _ => None,
@@ -583,10 +608,15 @@ async fn process_wds_resp(
                     }),
                     None,
                 ),
-                (wds::IpFamily::Ipv6, net, _port) => (
+                (wds::IpFamily::Ipv6, net, port) => (
                     net,
                     None,
                     Some(DataConfigIpv6 {
+                        ifname: None,
+                        port: Some(PortID {
+                            device: dev,
+                            port: PortIndex::Mux(port),
+                        }),
                         addr: ipv6_addr.and_then(build_ipv6_net),
                         gateway: ipv6_gateway.map(|n| n.addr).map(build_ipv6_addr),
                         dns: None,
@@ -896,24 +926,6 @@ async fn start_network(ctx: &BoxDevice, cid: Client) -> Result<(), ActionError> 
     .await?;
     // This only works on platforms with bam-dmux.
     // TODO: support QMAP for use on newer platforms
-    transaction(
-        ctx,
-        Client::Subs(0),
-        QmiService::DPM,
-        dpm::Req::OpenPort {
-            control_ports: None,
-            hardware_data_ports: Some(vec![dpm::HardwareDataPort {
-                ep_id: EpId {
-                    ty: EpType::BamDmux,
-                    iface: port as u32,
-                },
-                rx_ep: port as u32,
-                tx_ep: port as u32,
-            }]),
-            software_data_ports: None,
-        },
-    )
-    .await?;
     transaction(
         ctx,
         cid,

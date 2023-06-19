@@ -1,6 +1,6 @@
 use super::services::QmiService;
 use super::{Client, QmiDevice};
-use crate::context::{spawn_context, DBusEvent, ResultSender, StateContext};
+use crate::context::{spawn_context, Event, ResultSender, StateContext};
 use crate::devices::{Action, ActionError, DeviceHandle, DeviceID};
 use futures::channel::mpsc;
 use futures::future::BoxFuture;
@@ -191,7 +191,7 @@ impl QrtrBundle {
     pub fn new(
         id: DeviceID,
         action_sender: mpsc::UnboundedSender<(Action, Option<ResultSender>)>,
-        dbus_sender: mpsc::UnboundedSender<DBusEvent>,
+        dbus_sender: mpsc::UnboundedSender<Event>,
     ) -> Self {
         QrtrBundle(
             spawn_context(
