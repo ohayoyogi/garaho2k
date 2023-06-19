@@ -3,10 +3,10 @@ build-alpine-armv7:
   stage: build
   script:
     - apk add git rustup lld build-base
-    - mkdir -p /sysroot/etc/apk /sysroot/usr/share/apk
+    - mkdir -p /sysroot/etc/apk
     - cp -r /etc/apk/keys /etc/apk/repositories /sysroot/etc/apk/
     - cp /usr/share/apk/keys/armv7/* /sysroot/etc/apk/keys/
-    - apk add --root /sysroot --initdb --arch armv7 eudev-dev
+    - apk add --root /sysroot --initdb --arch armv7 eudev-dev --no-scripts
     - rustup-init -y
     - source /root/.cargo/env
     - export CARGO_BUILD_TARGET=armv7-unknown-linux-musleabihf
