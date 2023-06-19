@@ -3,10 +3,15 @@ build-alpine-armv7:
   stage: build
   script:
     - apk add git rustup lld build-base
+    - mkdir -p /sysroot/etc/apk /sysroot/usr/share/apk
+    - cp -r /etc/apk/keys /etc/apk/repositories /sysroot/etc/apk/
+    - cp /usr/share/apk/keys/armv7/* /sysroot/etc/apk/keys/
+    - apk add --root /sysroot --initdb --arch armv7 eudev-dev
     - rustup-init -y
     - source /root/.cargo/env
     - export CARGO_BUILD_TARGET=armv7-unknown-linux-musleabihf
     - export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=lld
+    - export TARGET_PKG_CONFIG_SYSROOT_DIR=/sysroot
     - rustup target add $CARGO_BUILD_TARGET
     - cargo build --release
   artifacts:
