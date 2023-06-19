@@ -33,13 +33,25 @@ After reloading the D-Bus configuration and starting wroomd, you can get more in
 # gdbus introspect -y -d de.abscue.obp.Wroomd -o /de/abscue/obp/Wroomd
 ```
 
-Here are some example actions:
-
+### SIM unlocking
 ```console
 # gdbus call -y -d de.abscue.obp.Wroomd -o /de/abscue/obp/Wroomd/qrtr/0 -m de.abscue.obp.Wroomd.Slot.Activate # important on DSDS devices - makes the slot primary
 # gdbus call -y -d de.abscue.obp.Wroomd -o /de/abscue/obp/Wroomd/qrtr/0 -m de.abscue.obp.Wroomd.Slot.Unlock "pin1" "1234"
+```
+
+### Mobile data network
+```console
 # gdbus call -y -d de.abscue.obp.Wroomd -o /de/abscue/obp/Wroomd/qrtr/0/net/1 -m de.abscue.obp.Wroomd.Network.Start
 # gdbus introspect -y -d de.abscue.obp.Wroomd -o /de/abscue/obp/Wroomd/qrtr/0/net/1 -p # shows the IP configuration
+# ip l set <interface_name> up arp on
+# ip a add <ip_address> dev <interface_name> # Note: DHCP will also work with most providers.
+# ip r add default via <gateway> dev <interface_name>
+# # IPv6 should work out of the box, but if it doesn't:
+# ip -6 a add <ipv6_address> dev <interface_name>
+```
+
+### Voice calls
+```console
 # gdbus call -y -d de.abscue.obp.Wroomd -o /de/abscue/obp/Wroomd/qrtr/0 -m de.abscue.obp.Wroomd.Slot.Dial "+123456789"
 # gdbus introspect -y -d de.abscue.obp.Wroomd -o /de/abscue/obp/Wroomd/qrtr/0/call -p -r # shows the current call status
 # gdbus call -y -d de.abscue.obp.Wroomd -o /de/abscue/obp/Wroomd/qrtr/0/call/1 -m de.abscue.obp.Wroomd.Call.Hangup
