@@ -10,7 +10,7 @@ build-alpine-armv7:
     - rustup-init -y
     - source /root/.cargo/env
     - export CARGO_BUILD_TARGET=armv7-unknown-linux-musleabihf
-    - export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=lld
+    - export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=clang
     - export TARGET_PKG_CONFIG_SYSROOT_DIR=/sysroot
     - export TARGET_PKG_CONFIG_LIBDIR=/sysroot/usr/lib
     - export TARGET_PKG_CONFIG_PATH=/sysroot/usr/lib/pkgconfig
