@@ -164,6 +164,10 @@ impl Slot {
         self.status.network.state.to_string()
     }
     #[dbus_interface(property)]
+    fn network_technology(&self) -> String {
+        self.status.network.technology.to_string()
+    }
+    #[dbus_interface(property)]
     fn network_operator(&self) -> String {
         self.status.network.operator.clone()
     }
@@ -195,6 +199,7 @@ pub async fn update_slot(
             let mut codes_changed = false;
             let mut signal_changed = false;
             let mut network_state_changed = false;
+            let mut network_technology_changed = false;
             let mut network_operator_changed = false;
             let mut roaming_changed = false;
 
@@ -217,6 +222,9 @@ pub async fn update_slot(
             }
             if new.network.state != iface.status.network.state {
                 network_state_changed = true;
+            }
+            if new.network.technology != iface.status.network.technology {
+                network_technology_changed = true;
             }
             if new.network.operator != iface.status.network.operator {
                 network_operator_changed = true;
@@ -243,6 +251,9 @@ pub async fn update_slot(
             }
             if network_state_changed {
                 iface.network_state_changed(sc).await?;
+            }
+            if network_technology_changed {
+                iface.network_technology_changed(sc).await?;
             }
             if network_operator_changed {
                 iface.network_operator_changed(sc).await?;

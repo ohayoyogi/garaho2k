@@ -4,7 +4,7 @@ use crate::devices::util::{gsm8_decode, ucs2le_decode};
 use crate::devices::{
     Action, ActionError, CallID, CallState, CallStatus, CardStatus, Code, CodeKind, DataConfigIpv4,
     DataConfigIpv6, DataNetworkID, DataNetworkState, DataNetworkStatus, DeviceID, Direction, Lock,
-    NetworkState, NetworkStatus, PortID, PortIndex, SlotID, SlotStatus,
+    NetworkState, NetworkStatus, NetworkTechnology, PortID, PortIndex, SlotID, SlotStatus,
 };
 use futures::stream::{self, StreamExt, TryStreamExt};
 use ipnet::{Ipv4Net, Ipv6Net};
@@ -151,12 +151,14 @@ async fn process_nas_ind(
         nas::Ind::ServingSystem {
             serving_system,
             roaming_indicator,
+            data_service_cap,
             ..
         } => {
             let ss = serving_system.ok_or(ActionError::Other(String::from(
                 "QMI ServingSystem indication missing serving system",
             )))?;
             use nas::AttachState as AS;
+            use nas::DataCapability as DC;
             use nas::RegistrationState as RS;
             let new_state = match ss.cs_attach {
                 AS::Unknown | AS::Detached => NetworkState::Unavailable,
@@ -173,6 +175,24 @@ async fn process_nas_ind(
                     network: NetworkStatus {
                         signal: network.signal,
                         state: new_state,
+                        technology: match data_service_cap {
+                            Some(caps) => match caps.get(0) {
+                                Some(cap) => match cap {
+                                    DC::GPRS => NetworkTechnology::GPRS,
+                                    DC::EDGE => NetworkTechnology::EDGE,
+                                    DC::HSDPA => NetworkTechnology::HSDPA,
+                                    DC::HSUPA => NetworkTechnology::HSUPA,
+                                    DC::WCDMA => NetworkTechnology::UMTS,
+                                    DC::GSM => NetworkTechnology::GSM,
+                                    DC::LTE => NetworkTechnology::LTE,
+                                    DC::HSDPAPlus => NetworkTechnology::HSPAPlus,
+                                    DC::DCHSDPAPlus => NetworkTechnology::HSPAPlus,
+                                    _ => NetworkTechnology::None,
+                                },
+                                _ => NetworkTechnology::None,
+                            },
+                            _ => network.technology.clone(),
+                        },
                         operator: network.operator.clone(),
                         roaming: match roaming_indicator {
                             Some(ind) => match ind {
@@ -199,6 +219,7 @@ async fn process_nas_ind(
                     network: NetworkStatus {
                         signal: network.signal,
                         state: network.state.clone(),
+                        technology: network.technology.clone(),
                         operator: name,
                         roaming: network.roaming,
                     },

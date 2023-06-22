@@ -148,10 +148,42 @@ impl Display for NetworkState {
     }
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum NetworkTechnology {
+    #[default]
+    None,
+    GPRS,
+    EDGE,
+    UMTS,
+    HSDPA,
+    HSUPA,
+    GSM,
+    LTE,
+    HSPAPlus,
+}
+
+impl Display for NetworkTechnology {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let s = match self {
+            NetworkTechnology::None => "none",
+            NetworkTechnology::GPRS => "gprs",
+            NetworkTechnology::EDGE => "edge",
+            NetworkTechnology::UMTS => "umts",
+            NetworkTechnology::HSDPA => "hsdpa",
+            NetworkTechnology::HSUPA => "hsupa",
+            NetworkTechnology::GSM => "gsm",
+            NetworkTechnology::LTE => "lte",
+            NetworkTechnology::HSPAPlus => "hspa+",
+        };
+        f.write_str(s)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct NetworkStatus {
     pub signal: u8,
     pub state: NetworkState,
+    pub technology: NetworkTechnology,
     pub operator: String,
     pub roaming: bool,
 }
