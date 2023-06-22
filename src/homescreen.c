@@ -561,6 +561,27 @@ static void handle_clock_update(GnomeWallClock *clock,
 	if(hs->wnd) bRequestFrame(hs->wnd);
 }
 
+static char *get_slot_label (unsigned int i, WroomdDBusWroomdSlot *slot)
+{
+  const char *status_str = NULL;
+  if (wroomd_dbus_wroomd_slot_get_card_present (slot)) {
+    const char *lock = wroomd_dbus_wroomd_slot_get_lock (slot);
+    if (0 == strcmp (lock, "none")) {
+      const char *state = wroomd_dbus_wroomd_slot_get_network_state (slot);
+      if (0 == strcmp(state, "registered")) {
+        status_str = wroomd_dbus_wroomd_slot_get_network_operator (slot);
+      } else {
+        status_str = state;
+      }
+    } else {
+      status_str = "locked";
+    }
+  } else {
+    status_str = "not inserted";
+  }
+  return g_strdup_printf ("SIM %u: %s", i, status_str);
+}
+
 static void handle_slots(BshCellularManager    *cm,
                          GParamSpec            *pspec,
                          struct bsh_homescreen *hs)
@@ -575,28 +596,12 @@ static void handle_slots(BshCellularManager    *cm,
   bDestroyBoxChildren (hs->cellular_info);
 
   for (i = 0; i < slots->len; i++) {
-    BshSIMSlot      *slot = g_ptr_array_index (slots, i);
-    const char      *status_str = NULL;
-    g_autofree char *label = NULL;
-    bBox            *box;
+    WroomdDBusWroomdSlot *slot = g_ptr_array_index (slots, i);
+    g_autofree char      *label = NULL;
+    bBox                 *box;
 
     bAddBox (hs->cellular_info, box = bCreateBox ("shell homescreen cellular slot"));
-    if (wroomd_dbus_wroomd_slot_get_card_present (slot->object)) {
-      const char *lock = wroomd_dbus_wroomd_slot_get_lock (slot->object);
-      if (0 == strcmp (lock, "none")) {
-        const char *state = wroomd_dbus_wroomd_slot_get_network_state (slot->object);
-        if (0 == strcmp(state, "registered")) {
-          status_str = wroomd_dbus_wroomd_slot_get_network_operator (slot->object);
-        } else {
-          status_str = state;
-        }
-      } else {
-        status_str = "locked";
-      }
-    } else {
-      status_str = "not inserted";
-    }
-    label = g_strdup_printf ("SIM %u: %s", i + 1, status_str);
+    label = get_slot_label (i + 1, slot);
     bAddContent (box, bCreateText (label));
   }
 
