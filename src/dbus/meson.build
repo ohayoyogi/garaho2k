@@ -22,3 +22,9 @@ generated_dbus_sources += gnome.gdbus_codegen('gnome-session-client-private-dbus
                                               'org.gnome.SessionManager.ClientPrivate.xml',
                                               interface_prefix: 'org.gnome.SessionManager',
                                               namespace: 'BshSessionClientPrivateDBus')
+
+generated_dbus_sources += gnome.gdbus_codegen('wroomd-dbus',
+                                              'de.abscue.obp.Wroomd.xml',
+                                              object_manager: true,
+                                              interface_prefix: 'de.abscue.obp',
+                                              namespace: 'WroomdDBus')

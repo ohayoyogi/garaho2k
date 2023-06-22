@@ -76,13 +76,21 @@
 	[set font_name ["Open Sans"]]
 }
 [style shell homescreen clock]{
-	.[margin [50] [0] [0] [0]]
+	.[margin [0] [0] [0] [0]]
 	.[align at center]
 	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
 	.[font-size [45]]
 	.[font-weight [700]]
 }
+[style shell homescreen cellular]{
+	.[margin [25] [0] [0] [10]]
+	.[height [30]]
+	.[align at start]
+	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+}
 [build shell homescreen]{
+	[box ["shell homescreen cellular"]]
+	[put [#\n 1] endbox]
 	[box ["shell homescreen clock"]]
 	[put [#\n 0] endbox]
 }

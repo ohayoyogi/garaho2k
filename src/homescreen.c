@@ -22,6 +22,7 @@
 #define GNOME_DESKTOP_USE_UNSTABLE_API
 #include <libgnome-desktop/gnome-wall-clock.h>
 #include <bananui/bananui.h>
+#include "cellular/manager.h"
 #include "shell.h"
 #include "settings.h"
 #include "layerwindow.h"
@@ -57,7 +58,7 @@ struct bsh_homescreen {
 	enum bsh_homescreen_state state;
 	bWindow *wnd;
 	bCard *home_card, *overview_card, *apps_card, *animated;
-	bBox *overview_hints;
+	bBox *overview_hints, *cellular_info;
 	bContent *app_title;
 	GList *pages;
 	struct app_list_app *selected;
@@ -560,6 +561,49 @@ static void handle_clock_update(GnomeWallClock *clock,
 	if(hs->wnd) bRequestFrame(hs->wnd);
 }
 
+static void handle_slots(BshCellularManager    *cm,
+                         GParamSpec            *pspec,
+                         struct bsh_homescreen *hs)
+{
+  g_autoptr(GPtrArray) slots = bsh_cellular_manager_get_sim_slots (cm);
+  unsigned int         i;
+
+  g_debug ("Slots updated");
+  if (!hs->cellular_info)
+    return;
+
+  bDestroyBoxChildren (hs->cellular_info);
+
+  for (i = 0; i < slots->len; i++) {
+    BshSIMSlot      *slot = g_ptr_array_index (slots, i);
+    const char      *status_str = NULL;
+    g_autofree char *label = NULL;
+    bBox            *box;
+
+    bAddBox (hs->cellular_info, box = bCreateBox ("shell homescreen cellular slot"));
+    if (wroomd_dbus_wroomd_slot_get_card_present (slot->object)) {
+      const char *lock = wroomd_dbus_wroomd_slot_get_lock (slot->object);
+      if (0 == strcmp (lock, "none")) {
+        const char *state = wroomd_dbus_wroomd_slot_get_network_state (slot->object);
+        if (0 == strcmp(state, "registered")) {
+          status_str = wroomd_dbus_wroomd_slot_get_network_operator (slot->object);
+        } else {
+          status_str = state;
+        }
+      } else {
+        status_str = "locked";
+      }
+    } else {
+      status_str = "not inserted";
+    }
+    label = g_strdup_printf ("SIM %u: %s", i + 1, status_str);
+    bAddContent (box, bCreateText (label));
+  }
+
+  if (hs->wnd)
+    bRequestFrame (hs->wnd);
+}
+
 static void overview_add_hint(struct bsh_homescreen *hs, const char *sym,
 		const char *label)
 {
@@ -580,11 +624,15 @@ static void overview_add_hint(struct bsh_homescreen *hs, const char *sym,
 struct bsh_homescreen *create_homescreen(struct bsh_shell *shell,
 		struct wl_output *output)
 {
-	bBox *home_boxes[1] = { 0 }, *apps_boxes[1] = { 0 };
+	BshCellularManager *cm = bsh_cellular_manager_get_default();
+	bBox *home_boxes[2] = { 0 }, *apps_boxes[1] = { 0 };
 	struct bsh_homescreen *hs = g_new0(struct bsh_homescreen, 1);
 
 	hs->shell = shell;
 	hs->output = output;
+
+	g_signal_connect(cm, "notify::slots", G_CALLBACK(handle_slots), hs);
+	handle_slots(cm, NULL, hs);
 
 	hs->wall_clock = gnome_wall_clock_new();
 	g_object_set(hs->wall_clock, "time-only", TRUE, NULL);
@@ -593,7 +641,7 @@ struct bsh_homescreen *create_homescreen(struct bsh_shell *shell,
 
 	hs->home_card = bBuildCard(bDefaultTheme(NULL),
 				   "shell homescreen",
-				   1,
+				   2,
 				   home_boxes);
 	if (!hs->home_card)
 		g_error("Failed to build home card");
@@ -601,6 +649,7 @@ struct bsh_homescreen *create_homescreen(struct bsh_shell *shell,
 		bAddContent(home_boxes[0],
 			    hs->clock = bCreateText(
 				    gnome_wall_clock_get_clock(hs->wall_clock)));
+	hs->cellular_info = home_boxes[1];
 
 	hs->overview_card = bBuildCard(bDefaultTheme(NULL),
 				       "shell overview",

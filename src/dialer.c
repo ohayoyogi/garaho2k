@@ -212,10 +212,10 @@ place_call (const char *number)
 
   for (i = 0; i < slots->len; i++) {
     BshSIMSlot *slot = g_ptr_array_index (slots, i);
-    if (slot->imsi)
-      g_debug ("SIM%u: %s", slot->index, slot->imsi);
-    else
-      g_debug ("SIM%u: empty", slot->index);
+    g_debug (
+      "Slot %u: %sinserted",
+      i,
+      wroomd_dbus_wroomd_slot_get_card_present (slot->object) ? "" : "not ");
   }
 
   g_debug ("Total SIM slots: %u", i);

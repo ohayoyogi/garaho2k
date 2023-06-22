@@ -45,7 +45,6 @@ shell_deps = [
   gobject,
   libm,
   librt,
-  mm_glib,
   wl_client,
   xkbcommon,
 ]

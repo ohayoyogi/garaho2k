@@ -17,7 +17,7 @@
  */
 #pragma once
 
-#include <glib-object.h>
+#include "dbus/wroomd-dbus.h"
 
 G_BEGIN_DECLS
 
@@ -25,14 +25,9 @@ G_BEGIN_DECLS
 
 G_DECLARE_FINAL_TYPE (BshCellularManager, bsh_cellular_manager, BSH, CELLULAR_MANAGER, GObject)
 
-typedef struct _BshSIMIdentifier BshSIMIdentifier;
-
 typedef struct _BshSIMSlot {
-  unsigned int  index;
-  char         *imsi;
+  WroomdDBusWroomdSlot *object;
 } BshSIMSlot;
 
 BshCellularManager *bsh_cellular_manager_get_default (void);
 GPtrArray          *bsh_cellular_manager_get_sim_slots (BshCellularManager *self);
-int                 bsh_cellular_manager_create_call (BshCellularManager *self,
-                                                      unsigned int sim_index);

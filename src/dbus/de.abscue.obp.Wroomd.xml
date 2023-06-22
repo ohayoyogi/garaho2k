@@ -1,0 +1,15 @@
+<node>
+  <interface name="de.abscue.obp.Wroomd">
+    <property name="Version" type="s" access="read" />
+  </interface>
+  <interface name="de.abscue.obp.Wroomd.Slot">
+    <property name="CardPresent" type="b" access="read" />
+    <property name="Codes" type="a(s(buu))" access="read" />
+    <property name="Lock" type="s" access="read" />
+    <property name="NetworkOperator" type="s" access="read" />
+    <property name="NetworkState" type="s" access="read" />
+    <property name="Priority" type="u" access="read" />
+    <property name="Roaming" type="b" access="read" />
+    <property name="Signal" type="u" access="read" />
+  </interface>
+</node>
