@@ -1005,10 +1005,12 @@ static void renderBox_recursive(cairo_t *cr, bBox *box, int indent,
 			{
 				if(box->computed.horizontal)
 					yoffset = box->computed.height -
-						tmp->box->computed.height;
+						tmp->box->computed.height -
+						tmp->box->computed.style.mgn_b;
 				else
 					xoffset = box->computed.width -
-						tmp->box->computed.width;
+						tmp->box->computed.width -
+						tmp->box->computed.style.mgn_r;
 				if(tmp->box->computed.style.alignment ==
 						B_ALIGN_CENTER)
 				{
