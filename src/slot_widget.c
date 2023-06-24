@@ -307,16 +307,23 @@ box_destroy_cb (void *param, void *data)
 }
 
 
-int
+static gboolean
+emit_click (gpointer data)
+{
+  g_signal_emit (G_OBJECT(data), signals[SIGNAL_CLICKED], 0);
+  return G_SOURCE_REMOVE;
+}
+
+static int
 box_click_cb (void *param, void *data)
 {
   BshSlotWidget *self = data;
-  g_signal_emit (G_OBJECT(self), signals[SIGNAL_CLICKED], 0);
+  g_idle_add (emit_click, self);
   return 1;
 }
 
 
-void
+static void
 slot_activated_cb (WroomdDBusWroomdSlot *slot,
                    GAsyncResult         *res,
                    BshSlotWidget        *self)
@@ -334,7 +341,7 @@ slot_activated_cb (WroomdDBusWroomdSlot *slot,
 }
 
 
-void
+static void
 slot_deactivated_cb (WroomdDBusWroomdSlot *slot,
                      GAsyncResult         *res,
                      BshSlotWidget        *self)
@@ -352,7 +359,7 @@ slot_deactivated_cb (WroomdDBusWroomdSlot *slot,
 }
 
 
-int
+static int
 box_skright_cb (void *param, void *data)
 {
   BshSlotWidget *self = data;
@@ -382,7 +389,7 @@ box_skright_cb (void *param, void *data)
 }
 
 
-int
+static int
 box_focus_cb (void *param, void *data)
 {
   BshSlotWidget *self = data;
@@ -393,7 +400,7 @@ box_focus_cb (void *param, void *data)
 }
 
 
-int
+static int
 box_unfocus_cb (void *param, void *data)
 {
   BshSlotWidget *self = data;
