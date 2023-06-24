@@ -90,7 +90,7 @@ get_pin_text (WroomdDBusWroomdSlot *slot)
   const char   *lock, *message;
   char         *code_name = NULL;
   gboolean      verified = FALSE;
-  unsigned int  retries = 0, puk_retries = 0;
+  unsigned int  *retries = NULL, pin_retries = 0, puk_retries = 0;
   GVariant     *codes;
   GVariantIter  iter;
 
@@ -102,8 +102,15 @@ get_pin_text (WroomdDBusWroomdSlot *slot)
   lock = wroomd_dbus_wroomd_slot_get_lock (slot);
   if (0 == strcmp (lock, "none"))
     return NULL;
-  if (0 == strcmp (lock, "blocked"))
+  if (0 == strcmp (lock, "pin")) {
+    retries = &pin_retries;
+    message = "PIN required";
+  } else if (0 == strcmp (lock, "puk")) {
+    retries = &puk_retries;
+    message = "PUK required";
+  } else if (0 == strcmp (lock, "blocked")) {
     return g_strdup ("Blocked");
+  }
 
   codes = wroomd_dbus_wroomd_slot_get_codes (slot);
   g_variant_iter_init (&iter, codes);
@@ -111,21 +118,15 @@ get_pin_text (WroomdDBusWroomdSlot *slot)
                        "(s(buu))",
                        &code_name,
                        &verified,
-                       &retries,
+                       &pin_retries,
                        &puk_retries);
-  if (0 == strcmp (lock, "pin")) {
-    message = "PIN required";
-  } else if (0 == strcmp (lock, "puk")) {
-    message = "PUK required";
-    retries = puk_retries;
-  }
 
-  g_debug ("%s for %s, %u retries", message, code_name, retries);
+  g_debug ("%s for %s, %u retries", message, code_name, *retries);
   g_free (code_name);
   if (verified)
     g_warning ("PIN is verified but still locked");
 
-  return g_strdup_printf ("%s (%u retries)", message, retries);
+  return g_strdup_printf ("%s (%u retries)", message, *retries);
 }
 
 
