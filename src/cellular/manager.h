@@ -27,3 +27,4 @@ G_DECLARE_FINAL_TYPE (BshCellularManager, bsh_cellular_manager, BSH, CELLULAR_MA
 
 BshCellularManager *bsh_cellular_manager_get_default (void);
 GPtrArray          *bsh_cellular_manager_get_sim_slots (BshCellularManager *self);
+gboolean            bsh_cellular_manager_is_modem_locked (BshCellularManager *self);

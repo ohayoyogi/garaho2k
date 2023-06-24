@@ -81,13 +81,32 @@ bsh_cellular_manager_set_property (GObject      *object,
 
 
 static void
+slot_activated_cb (WroomdDBusWroomdSlot *slot,
+                   GAsyncResult         *res,
+                   void                 *userdata)
+{
+  g_autoptr(GError) error = NULL;
+  if (!wroomd_dbus_wroomd_slot_call_activate_finish (slot, res, &error)) {
+    g_warning ("Error activating slot: %s", error->message);
+  } else {
+    g_debug ("Successfully activated slot");
+  }
+}
+
+
+static void
 interface_added_cb (BshCellularManager *self,
                     GDBusObject        *object,
                     GDBusInterface     *iface)
 {
   const char *path = g_dbus_object_get_object_path (object);
   if (WROOMD_DBUS_IS_WROOMD_SLOT(iface)) {
-    g_debug ("Found slot at %s", path);
+    g_debug ("Found slot at %s, activating...", path);
+    wroomd_dbus_wroomd_slot_call_activate (
+      WROOMD_DBUS_WROOMD_SLOT(iface),
+      NULL,
+      (GAsyncReadyCallback) slot_activated_cb,
+      NULL);
     g_hash_table_insert (self->slots, g_strdup (path), g_object_ref (iface));
     g_object_notify_by_pspec (G_OBJECT(self),
                               props[BSH_CELLULAR_MANAGER_PROP_SLOTS]);
@@ -152,18 +171,6 @@ add_objects (BshCellularManager *self)
 
 
 static void
-properties_changed_cb (BshCellularManager *self)
-{
-  /*
-   * Notify whenever a slot property updates.
-   * This is not really efficient, but seems to be much simpler than
-   * keeping track of individual slots and their listeners.
-   */
-  g_object_notify_by_pspec (G_OBJECT(self),
-                            props[BSH_CELLULAR_MANAGER_PROP_SLOTS]);
-}
-
-static void
 object_manager_cb (GDBusConnection    *connection,
                    GAsyncResult       *res,
                    BshCellularManager *self)
@@ -184,9 +191,6 @@ object_manager_cb (GDBusConnection    *connection,
   g_signal_connect_swapped (self->object_manager,
                             "interface-removed",
                             G_CALLBACK (interface_removed_cb), self);
-  g_signal_connect_swapped (self->object_manager,
-                            "interface-proxy-properties-changed",
-                            G_CALLBACK (properties_changed_cb), self);
   g_signal_connect_swapped (self->object_manager,
                             "object-added",
                             G_CALLBACK (object_added_cb), self);
@@ -222,11 +226,6 @@ bsh_cellular_manager_constructed (GObject *object)
   BshCellularManager *self = BSH_CELLULAR_MANAGER (object);
 
   G_OBJECT_CLASS (bsh_cellular_manager_parent_class)->constructed (object);
-
-  self->slots = g_hash_table_new_full (g_str_hash,
-                                       g_str_equal,
-                                       g_free,
-                                       g_object_unref);
 
   wroomd_dbus_object_manager_client_new_for_bus (
     G_BUS_TYPE_SYSTEM,
@@ -283,6 +282,10 @@ bsh_cellular_manager_class_init (BshCellularManagerClass *klass)
 static void
 bsh_cellular_manager_init (BshCellularManager *self)
 {
+  self->slots = g_hash_table_new_full (g_str_hash,
+                                       g_str_equal,
+                                       g_free,
+                                       g_object_unref);
 }
 
 
@@ -314,6 +317,7 @@ compare_slot_paths (gconstpointer a, gconstpointer b)
   return strcmp(path_a, path_b);
 }
 
+
 GPtrArray *
 bsh_cellular_manager_get_sim_slots (BshCellularManager *self)
 {
@@ -331,3 +335,21 @@ bsh_cellular_manager_get_sim_slots (BshCellularManager *self)
 
   return slots;
 }
+
+
+gboolean
+bsh_cellular_manager_is_modem_locked (BshCellularManager *self)
+{
+  GHashTableIter slot_iter;
+  void *path;
+  void *slot;
+
+  g_hash_table_iter_init (&slot_iter, self->slots);
+  while (g_hash_table_iter_next (&slot_iter, &path, &slot)) {
+    if (0 != strcmp ("none", wroomd_dbus_wroomd_slot_get_lock (slot)))
+      return TRUE;
+  }
+
+  return FALSE;
+}
+

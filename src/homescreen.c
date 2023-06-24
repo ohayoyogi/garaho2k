@@ -23,6 +23,8 @@
 #include <libgnome-desktop/gnome-wall-clock.h>
 #include <bananui/bananui.h>
 #include "cellular/manager.h"
+#include "slot_dialog.h"
+#include "slot_widget.h"
 #include "shell.h"
 #include "settings.h"
 #include "layerwindow.h"
@@ -52,7 +54,7 @@ struct app_list_page {
 };
 
 struct bsh_homescreen {
-	bool active, ws_active;
+	bool active, ws_active, showed_slot_dialog;
 	struct bsh_shell *shell;
 	struct wl_output *output;
 	enum bsh_homescreen_state state;
@@ -64,6 +66,7 @@ struct bsh_homescreen {
 	struct app_list_app *selected;
 	GAppInfoMonitor *monitor;
 	GnomeWallClock *wall_clock;
+	unsigned long slot_handler;
 	bContent *clock;
 };
 
@@ -561,35 +564,30 @@ static void handle_clock_update(GnomeWallClock *clock,
 	if(hs->wnd) bRequestFrame(hs->wnd);
 }
 
-static char *get_slot_label (unsigned int i, WroomdDBusWroomdSlot *slot)
+static void
+refresh (struct bsh_homescreen *hs)
 {
-  const char *status_str = NULL;
-  if (wroomd_dbus_wroomd_slot_get_card_present (slot)) {
-    const char *lock = wroomd_dbus_wroomd_slot_get_lock (slot);
-    if (0 == strcmp (lock, "none")) {
-      const char *state = wroomd_dbus_wroomd_slot_get_network_state (slot);
-      if (0 == strcmp(state, "registered")) {
-        status_str = wroomd_dbus_wroomd_slot_get_network_operator (slot);
-      } else {
-        status_str = state;
-      }
-    } else {
-      status_str = "locked";
-    }
-  } else {
-    status_str = "not inserted";
-  }
-  return g_strdup_printf ("SIM %u: %s", i, status_str);
+  if (hs->wnd)
+    bRequestFrame (hs->wnd);
 }
 
-static void handle_slots(BshCellularManager    *cm,
-                         GParamSpec            *pspec,
-                         struct bsh_homescreen *hs)
+static void
+handle_slots (BshCellularManager    *cm,
+              GParamSpec            *pspec,
+              struct bsh_homescreen *hs)
 {
   g_autoptr(GPtrArray) slots = bsh_cellular_manager_get_sim_slots (cm);
   unsigned int         i;
 
   g_debug ("Slots updated");
+
+  if (!hs->showed_slot_dialog && bsh_cellular_manager_is_modem_locked (cm)) {
+    BshSlotDialog *dlg = bsh_slot_dialog_new (hs->output, FALSE);
+    bsh_slot_dialog_show (dlg);
+    g_object_unref (dlg);
+    hs->showed_slot_dialog = true;
+  }
+
   if (!hs->cellular_info)
     return;
 
@@ -597,12 +595,12 @@ static void handle_slots(BshCellularManager    *cm,
 
   for (i = 0; i < slots->len; i++) {
     WroomdDBusWroomdSlot *slot = g_ptr_array_index (slots, i);
-    g_autofree char      *label = NULL;
-    bBox                 *box;
+    BshSlotWidget        *widget =
+      bsh_slot_widget_new (i + 1, slot, BSH_SLOT_WIDGET_FLAG_NONE);
 
-    bAddBox (hs->cellular_info, box = bCreateBox ("shell homescreen cellular slot"));
-    label = get_slot_label (i + 1, slot);
-    bAddContent (box, bCreateText (label));
+    g_signal_connect_swapped (widget, "updated", G_CALLBACK(refresh), hs);
+
+    bAddBox (hs->cellular_info, bsh_slot_widget_into_box (widget));
   }
 
   if (hs->wnd)
@@ -636,7 +634,8 @@ struct bsh_homescreen *create_homescreen(struct bsh_shell *shell,
 	hs->shell = shell;
 	hs->output = output;
 
-	g_signal_connect(cm, "notify::slots", G_CALLBACK(handle_slots), hs);
+	hs->slot_handler = g_signal_connect(cm, "notify::slots",
+			G_CALLBACK(handle_slots), hs);
 	handle_slots(cm, NULL, hs);
 
 	hs->wall_clock = gnome_wall_clock_new();
@@ -693,8 +692,10 @@ struct bsh_homescreen *create_homescreen(struct bsh_shell *shell,
 
 void destroy_homescreen(struct bsh_homescreen *hs)
 {
+	BshCellularManager *cm = bsh_cellular_manager_get_default();
 	g_clear_list(&hs->pages, destroy_page);
 	g_object_unref(hs->wall_clock);
+	g_signal_handler_disconnect(cm, hs->slot_handler);
 	homescreen_hide(hs);
 	bDestroyCard(hs->home_card);
 	bDestroyCard(hs->overview_card);

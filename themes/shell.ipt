@@ -53,6 +53,47 @@
 	[put [#\n 0] endbox]
 	[endbox]
 }
+[style shell slot error]{
+	.[font-weight [700]]
+	.[content-color		[0xFF] [0x00] [0x00] [0xFF]]
+}
+[build shell slot]{
+	[box ["shell slot label"]]
+	[put [#\n 0] endbox]
+}
+[style shell slot button]{
+	.[hfill]
+	.[padding [10] [10] [10] [10]]
+	[menu colors]
+}
+[style shell slot button :focus]{
+	[style shell slot button]
+	[focus colors]
+}
+[build shell slot button]{
+	[box ["shell slot label"]]
+	[put [#\n 0] endbox]
+	[box ["shell slot error"]]
+	[put [#\n 1] endbox]
+	[box ["shell slot pin"]]
+	[put [#\n 2] endbox]
+}
+[style shell slot dialog slots]{
+	.[hfill]
+	.[max-height [100]]
+	[default colors]
+}
+[style shell slot dialog]{
+	.[background-color	[0x00] [0x00] [0x00] [0x7F]]
+	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+	.[padding [0] [0] [30] [0]]
+}
+[build shell slot dialog]{
+	[box ["fill"]]
+	[endbox]
+	[box ["shell slot dialog slots"]]
+	[put [#\n 0] endbox]
+}
 [style shell top panel item]{
 	.[align at center]
 	.[margin [0] [2] [0] [2]]

@@ -6,6 +6,7 @@ subdir('settings')
 enum_headers = files(
   'bsh_wayland.h',
   'monitor/monitor.h',
+  'slot_widget.h',
 )
 
 enums = gnome.mkenums('enums',
@@ -25,6 +26,8 @@ shell_sources = files(
   'session_manager.c',
   'settings.c',
   'shell.c',
+  'slot_dialog.c',
+  'slot_widget.c',
   'top_panel.c',
   'util.c',
   'window_manager.c',

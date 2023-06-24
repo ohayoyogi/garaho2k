@@ -21,7 +21,7 @@
 #include "dialer.h"
 
 #include <bananui/bananui.h>
-#include "cellular/manager.h"
+#include "slot_dialog.h"
 #include "layerwindow.h"
 
 enum {
@@ -204,21 +204,33 @@ bsh_dialer_hide (BshDialer *self)
 
 
 static void
-place_call (const char *number)
+call_dialed_cb (WroomdDBusWroomdSlot *slot,
+                GAsyncResult         *res,
+                char                 *number)
 {
-  BshCellularManager   *cm = bsh_cellular_manager_get_default ();
-  g_autoptr(GPtrArray)  slots = bsh_cellular_manager_get_sim_slots (cm);
-  unsigned int          i;
-
-  for (i = 0; i < slots->len; i++) {
-    WroomdDBusWroomdSlot *slot = g_ptr_array_index (slots, i);
-    g_debug (
-      "Slot %u: %sinserted",
-      i,
-      wroomd_dbus_wroomd_slot_get_card_present (slot) ? "" : "not ");
+  g_autoptr(GError) error = NULL;
+  if (!wroomd_dbus_wroomd_slot_call_dial_finish (slot, res, &error)) {
+    g_warning ("Error dialing call: %s", error->message);
   }
+}
 
-  g_debug ("Total SIM slots: %u", i);
+
+static void
+place_call_with_slot (BshSlotDialog *dlg, WroomdDBusWroomdSlot *slot, void *data)
+{
+  char *number = data;
+  wroomd_dbus_wroomd_slot_call_dial (slot,
+                                     number,
+                                     NULL,
+                                     (GAsyncReadyCallback) call_dialed_cb,
+                                     number);
+}
+
+
+static void
+place_call (struct wl_output *output, const char *number)
+{
+  bsh_slot_select (output, place_call_with_slot, g_strdup(number));
 }
 
 
@@ -242,7 +254,7 @@ bsh_dialer_key (BshDialer *self, xkb_keysym_t key)
     self->number[i - 1] = '\0';
     self->content->cursor--;
   } else if (key == XKB_KEY_Return) {
-    place_call (self->number);
+    place_call (self->output, self->number);
     bsh_dialer_hide (self);
     return;
   } else {

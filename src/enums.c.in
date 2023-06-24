@@ -2,6 +2,7 @@
 
 #include "bsh_wayland.h"
 #include "monitor/monitor.h"
+#include "slot_widget.h"
 
 #include "enums.h"
 
