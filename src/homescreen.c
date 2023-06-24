@@ -634,14 +634,8 @@ struct bsh_homescreen *create_homescreen(struct bsh_shell *shell,
 	hs->shell = shell;
 	hs->output = output;
 
-	hs->slot_handler = g_signal_connect(cm, "notify::slots",
-			G_CALLBACK(handle_slots), hs);
-	handle_slots(cm, NULL, hs);
-
 	hs->wall_clock = gnome_wall_clock_new();
 	g_object_set(hs->wall_clock, "time-only", TRUE, NULL);
-	g_signal_connect(hs->wall_clock, "notify::clock",
-			G_CALLBACK(handle_clock_update), hs);
 
 	hs->home_card = bBuildCard(bDefaultTheme(NULL),
 				   "shell homescreen",
@@ -654,6 +648,12 @@ struct bsh_homescreen *create_homescreen(struct bsh_shell *shell,
 			    hs->clock = bCreateText(
 				    gnome_wall_clock_get_clock(hs->wall_clock)));
 	hs->cellular_info = home_boxes[1];
+
+	hs->slot_handler = g_signal_connect(cm, "notify::slots",
+			G_CALLBACK(handle_slots), hs);
+	handle_slots(cm, NULL, hs);
+	g_signal_connect(hs->wall_clock, "notify::clock",
+			G_CALLBACK(handle_clock_update), hs);
 
 	hs->overview_card = bBuildCard(bDefaultTheme(NULL),
 				       "shell overview",
