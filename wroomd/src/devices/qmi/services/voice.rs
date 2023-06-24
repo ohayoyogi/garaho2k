@@ -45,11 +45,12 @@ pub enum CallDirection {
 #[derive(Clone, Debug, QmiEnum)]
 #[repr(u8)]
 pub enum CallMode {
-    Unknown = 0,
+    None = 0,
     CDMA = 1,
     GSM = 2,
     UMTS = 3,
     LTE = 4,
+    Unknown = 6,
 }
 
 #[derive(Clone, Debug, QmiEnum)]
