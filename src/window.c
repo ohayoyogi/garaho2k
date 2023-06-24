@@ -589,8 +589,10 @@ void bDestroyWindow(bWindow *wnd)
 {
 	bEventHandler *destroy = wnd->destroy_guard;
 	g_debug("Destroy window %p", wnd);
-	if(wnd->private) wnd->ops->destroy(wnd);
-	g_source_remove(wnd->timeout_id);
+	if (wnd->private)
+		wnd->ops->destroy(wnd);
+	if (wnd->timeout_id)
+		g_source_remove(wnd->timeout_id);
 	bClearEvent(&wnd->keydown);
 	bClearEvent(&wnd->keyup);
 	bClearEvent(&wnd->fullscreenchange);
