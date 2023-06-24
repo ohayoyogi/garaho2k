@@ -108,7 +108,7 @@ get_pin_text (WroomdDBusWroomdSlot *slot)
   } else if (0 == strcmp (lock, "puk")) {
     retries = &puk_retries;
     message = "PUK required";
-  } else if (0 == strcmp (lock, "blocked")) {
+  } else {
     return g_strdup ("Blocked");
   }
 
