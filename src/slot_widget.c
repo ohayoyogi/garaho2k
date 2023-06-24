@@ -432,7 +432,8 @@ bsh_slot_widget_into_box (BshSlotWidget *self)
     self->error = NULL;
   if (self->boxes[2]) {
     g_autofree char *text = get_pin_text (self->slot);
-    bAddContent (self->boxes[2], self->pin = bCreateText (text));
+    bAddContent (self->boxes[2],
+                 self->pin = text ? bCreateText (text) : bCreateEmpty());
   } else {
     self->error = NULL;
   }
