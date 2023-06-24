@@ -102,6 +102,8 @@ get_pin_text (WroomdDBusWroomdSlot *slot)
   lock = wroomd_dbus_wroomd_slot_get_lock (slot);
   if (0 == strcmp (lock, "none"))
     return NULL;
+  if (0 == strcmp (lock, "blocked"))
+    return g_strdup ("Blocked");
 
   codes = wroomd_dbus_wroomd_slot_get_codes (slot);
   g_variant_iter_init (&iter, codes);
@@ -116,8 +118,6 @@ get_pin_text (WroomdDBusWroomdSlot *slot)
   } else if (0 == strcmp (lock, "puk")) {
     message = "PUK required";
     retries = puk_retries;
-  } else {
-    message = "Blocked";
   }
 
   g_debug ("%s for %s, %u retries", message, code_name, retries);
