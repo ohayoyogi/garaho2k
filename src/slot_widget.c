@@ -48,10 +48,13 @@ struct _BshSlotWidget {
   gboolean              focused;
   bBox                 *widget;
   /* following pointers are invalid if widget is NULL */
-  bBox                 *boxes[3];
+  bBox                 *boxes[4];
   bContent             *label;
   bContent             *error;
-  bContent             *pin;
+  bContent             *pin_prompt;
+  bBox                 *pin_input;
+  unsigned int          pin_length;
+  char                  pin[9];
 };
 
 G_DEFINE_TYPE (BshSlotWidget, bsh_slot_widget, G_TYPE_OBJECT)
@@ -156,13 +159,25 @@ bsh_slot_widget_get_property (GObject *object,
 
 
 static void
+setup_pin_input (BshSlotWidget *self)
+{
+  if (0 == strcmp (wroomd_dbus_wroomd_slot_get_lock (self->slot), "pin")) {
+    if (self->pin_input)
+      return;
+    bAddBox (self->boxes[3], self->pin_input = bCreateBox ("shell slot pin input"));
+  } else if (self->pin_input) {
+    self->pin_input = 0;
+    bDestroyBoxChildren (self->boxes[3]);
+  }
+}
+
+
+static void
 properties_changed_cb (WroomdDBusWroomdSlot *slot,
                        GVariant             *changed,
                        GStrv                 invalidated,
                        BshSlotWidget        *self)
 {
-  gboolean updated = FALSE;
-
   g_debug ("Slot properties changed");
 
   if (!self->widget)
@@ -171,20 +186,20 @@ properties_changed_cb (WroomdDBusWroomdSlot *slot,
   if (self->label) {
     g_autofree char *label = get_slot_label (self->index, self->slot);
     bSetText (self->label, label);
-    updated = TRUE;
   }
 
-  if (self->pin) {
+  if (self->pin_prompt) {
     g_autofree char *text = get_pin_text (self->slot);
     if (text)
-      bSetText (self->pin, text);
+      bSetText (self->pin_prompt, text);
     else
-      bClearContent (self->pin);
-    updated = TRUE;
+      bClearContent (self->pin_prompt);
   }
 
-  if (updated)
-    g_signal_emit (G_OBJECT(self), signals[SIGNAL_UPDATED], 0);
+  if (self->boxes[3])
+    setup_pin_input (self);
+
+  g_signal_emit (G_OBJECT(self), signals[SIGNAL_UPDATED], 0);
 }
 
 
@@ -324,6 +339,24 @@ box_click_cb (void *param, void *data)
 
 
 static void
+slot_unlocked_cb (WroomdDBusWroomdSlot *slot,
+                  GAsyncResult         *res,
+                  BshSlotWidget        *self)
+{
+  g_autoptr(GError) error = NULL;
+  if (!wroomd_dbus_wroomd_slot_call_unlock_finish (slot, res, &error)) {
+    g_warning ("Error unlocking slot: %s", error->message);
+    if (self->error) {
+      bSetText (self->error, "Failed to unlock!");
+      g_signal_emit (G_OBJECT(self), signals[SIGNAL_UPDATED], 0);
+    }
+  } else {
+    g_debug ("Successfully unlocked slot");
+  }
+}
+
+
+static void
 slot_activated_cb (WroomdDBusWroomdSlot *slot,
                    GAsyncResult         *res,
                    BshSlotWidget        *self)
@@ -372,18 +405,93 @@ box_skright_cb (void *param, void *data)
     g_signal_emit (G_OBJECT(self), signals[SIGNAL_UPDATED], 0);
   }
 
-  if (wroomd_dbus_wroomd_slot_get_priority (self->slot) == 0)
+  if (self->pin_input && self->pin_length >= 4) {
+    char         *code_name = NULL;
+    gboolean      verified = FALSE;
+    unsigned int  pin_retries = 0, puk_retries = 0;
+    GVariant     *codes;
+    GVariantIter  iter;
+
+    codes = wroomd_dbus_wroomd_slot_get_codes (self->slot);
+    g_variant_iter_init (&iter, codes);
+    g_variant_iter_next (&iter,
+                         "(s(buu))",
+                         &code_name,
+                         &verified,
+                         &pin_retries,
+                         &puk_retries);
+    if (verified)
+      g_warning ("PIN is verified but still locked");
+    wroomd_dbus_wroomd_slot_call_unlock (
+      self->slot,
+      code_name,
+      self->pin,
+      NULL,
+      (GAsyncReadyCallback) slot_unlocked_cb,
+      self);
+    g_free (code_name);
+  } else if (wroomd_dbus_wroomd_slot_get_priority (self->slot) == 0) {
     wroomd_dbus_wroomd_slot_call_activate (
       self->slot,
       NULL,
       (GAsyncReadyCallback) slot_activated_cb,
       self);
-  else
+  } else {
     wroomd_dbus_wroomd_slot_call_deactivate (
       self->slot,
       NULL,
       (GAsyncReadyCallback) slot_deactivated_cb,
       self);
+  }
+
+  return 1;
+}
+
+
+static void
+update_pin_input (BshSlotWidget *self)
+{
+  unsigned int i;
+
+  bDestroyBoxChildren (self->pin_input);
+  for (i = 0; i < self->pin_length; i++) {
+    bAddBox (self->pin_input,
+             bBuildBox (bDefaultTheme (NULL), "shell slot pin digit", 0, NULL));
+  }
+  g_signal_emit (G_OBJECT(self), signals[SIGNAL_UPDATED], 0);
+}
+
+
+static int
+pin_input_key_cb (void *param, void *data)
+{
+  bKeyEvent *ev = param;
+  BshSlotWidget *self = data;
+  char digit = '\0';
+
+  switch (ev->sym) {
+  case XKB_KEY_0: digit = '0'; break;
+  case XKB_KEY_1: digit = '1'; break;
+  case XKB_KEY_2: digit = '2'; break;
+  case XKB_KEY_3: digit = '3'; break;
+  case XKB_KEY_4: digit = '4'; break;
+  case XKB_KEY_5: digit = '5'; break;
+  case XKB_KEY_6: digit = '6'; break;
+  case XKB_KEY_7: digit = '7'; break;
+  case XKB_KEY_8: digit = '8'; break;
+  case XKB_KEY_9: digit = '9'; break;
+  case BANANUI_KEY_Back:
+    if (self->pin_input && self->pin_length > 0) {
+      self->pin[--self->pin_length] = '\0';
+      update_pin_input (self);
+      return 0;
+    }
+  }
+
+  if (self->pin_input && digit && self->pin_length < 8) {
+    self->pin[self->pin_length++] = digit;
+    update_pin_input (self);
+  }
 
   return 1;
 }
@@ -392,9 +500,11 @@ box_skright_cb (void *param, void *data)
 static int
 box_focus_cb (void *param, void *data)
 {
+  bFocusEvent *ev = param;
   BshSlotWidget *self = data;
   self->focused = TRUE;
   bBindStyle (self->widget, "shell slot button :focus");
+  bRegisterEventHandler (&ev->wnd->keydown, pin_input_key_cb, self);
   g_signal_emit (G_OBJECT(self), signals[SIGNAL_UPDATED], 0);
   return 1;
 }
@@ -403,7 +513,9 @@ box_focus_cb (void *param, void *data)
 static int
 box_unfocus_cb (void *param, void *data)
 {
+  bFocusEvent *ev = param;
   BshSlotWidget *self = data;
+  bUnregisterEventHandler (&ev->wnd->keydown, pin_input_key_cb, self);
   self->focused = FALSE;
   bBindStyle (self->widget, "shell slot button");
   return 1;
@@ -418,7 +530,7 @@ bsh_slot_widget_into_box (BshSlotWidget *self)
   self->widget = bBuildBox (
     bDefaultTheme (NULL),
     (self->flags & BSH_SLOT_WIDGET_FLAG_IS_BUTTON) ? "shell slot button" : "shell slot",
-    3,
+    4,
     self->boxes);
   if (self->boxes[0]) {
     g_autofree char *label = get_slot_label (self->index, self->slot);
@@ -433,10 +545,13 @@ bsh_slot_widget_into_box (BshSlotWidget *self)
   if (self->boxes[2]) {
     g_autofree char *text = get_pin_text (self->slot);
     bAddContent (self->boxes[2],
-                 self->pin = text ? bCreateText (text) : bCreateEmpty());
+                 self->pin_prompt = text ? bCreateText (text) : bCreateEmpty());
   } else {
     self->error = NULL;
   }
+
+  if (self->boxes[3])
+    setup_pin_input (self);
 
   if (self->flags & BSH_SLOT_WIDGET_FLAG_IS_BUTTON) {
     self->widget->focusable = 1;
@@ -462,11 +577,10 @@ bsh_slot_widget_get_action (BshSlotWidget *self)
     return "";
 
   if (wroomd_dbus_wroomd_slot_get_priority (self->slot) != 0) {
-    const char *lock = wroomd_dbus_wroomd_slot_get_lock (self->slot);
-    if (0 == strcmp (lock, "none")) {
-      return "Disable";
-    } else {
+    if (self->pin_input && self->pin_length >= 4) {
       return "Unlock";
+    } else {
+      return "Disable";
     }
   }
   return "Enable";

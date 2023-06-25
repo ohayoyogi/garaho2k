@@ -61,6 +61,26 @@
 	[box ["shell slot label"]]
 	[put [#\n 0] endbox]
 }
+[style shell slot pin digit]{
+	.[margin [0] [2] [0] [2]]
+	.[align at center]
+	.[width [6]]
+	.[height [6]]
+	.[corner-radius [3]]
+	.[background-color	[0x00] [0x00] [0x00] [0xFF]]
+}
+[build shell slot pin digit]{
+}
+[style shell slot pin input]{
+	.[flow ltr]
+	.[padding [0] [5] [0] [5]]
+	.[hfill]
+	.[height [30]]
+	[input colors]
+}
+[style shell slot pin input container]{
+	.[hfill]
+}
 [style shell slot button]{
 	.[hfill]
 	.[padding [10] [10] [10] [10]]
@@ -77,6 +97,8 @@
 	[put [#\n 1] endbox]
 	[box ["shell slot pin"]]
 	[put [#\n 2] endbox]
+	[box ["shell slot pin input container"]]
+	[put [#\n 3] endbox]
 }
 [style shell slot dialog slots]{
 	.[hfill]

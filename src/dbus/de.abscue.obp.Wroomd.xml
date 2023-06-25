@@ -16,5 +16,14 @@
     <method name="Dial">
       <arg name="number" direction="in" type="s" />
     </method>
+    <method name="Unblock">
+      <arg name="code_kind" direction="in" type="s" />
+      <arg name="puk" direction="in" type="s" />
+      <arg name="new_code" direction="in" type="s" />
+    </method>
+    <method name="Unlock">
+      <arg name="code_kind" direction="in" type="s" />
+      <arg name="code" direction="in" type="s" />
+    </method>
   </interface>
 </node>
