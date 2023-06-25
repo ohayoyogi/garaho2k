@@ -46,6 +46,7 @@ struct _BshSlotWidget {
   WroomdDBusWroomdSlot *slot;
   BshSlotWidgetFlags    flags;
   gboolean              focused;
+  bWindow              *wnd;
   bBox                 *widget;
   /* following pointers are invalid if widget is NULL */
   bBox                 *boxes[4];
@@ -134,6 +135,67 @@ get_pin_text (WroomdDBusWroomdSlot *slot)
 
 
 static void
+update_pin_input (BshSlotWidget *self)
+{
+  unsigned int i;
+
+  bDestroyBoxChildren (self->pin_input);
+  for (i = 0; i < self->pin_length; i++) {
+    bAddBox (self->pin_input,
+             bBuildBox (bDefaultTheme (NULL), "shell slot pin digit", 0, NULL));
+  }
+  g_signal_emit (G_OBJECT(self), signals[SIGNAL_UPDATED], 0);
+}
+
+
+static int
+pin_input_key_cb (void *param, void *data)
+{
+  bKeyEvent *ev = param;
+  BshSlotWidget *self = data;
+  char digit = '\0';
+
+  switch (ev->sym) {
+  case XKB_KEY_0: digit = '0'; break;
+  case XKB_KEY_1: digit = '1'; break;
+  case XKB_KEY_2: digit = '2'; break;
+  case XKB_KEY_3: digit = '3'; break;
+  case XKB_KEY_4: digit = '4'; break;
+  case XKB_KEY_5: digit = '5'; break;
+  case XKB_KEY_6: digit = '6'; break;
+  case XKB_KEY_7: digit = '7'; break;
+  case XKB_KEY_8: digit = '8'; break;
+  case XKB_KEY_9: digit = '9'; break;
+  case BANANUI_KEY_Back:
+    if (self->pin_input && self->pin_length > 0) {
+      self->pin[--self->pin_length] = '\0';
+      update_pin_input (self);
+      return 0;
+    }
+  }
+
+  if (self->pin_input && digit && self->pin_length < 8) {
+    self->pin[self->pin_length++] = digit;
+    update_pin_input (self);
+  }
+
+  return 1;
+}
+
+
+static void
+bsh_slot_widget_dispose (GObject *object)
+{
+  BshSlotWidget *self = BSH_SLOT_WIDGET (object);
+
+  if (self->wnd)
+    bUnregisterEventHandler (&self->wnd->keydown, pin_input_key_cb, self);
+
+  G_OBJECT_CLASS (bsh_slot_widget_parent_class)->dispose (object);
+}
+
+
+static void
 bsh_slot_widget_get_property (GObject *object,
                               guint property_id,
                               GValue *value,
@@ -166,7 +228,7 @@ setup_pin_input (BshSlotWidget *self)
       return;
     bAddBox (self->boxes[3], self->pin_input = bCreateBox ("shell slot pin input"));
   } else if (self->pin_input) {
-    self->pin_input = 0;
+    self->pin_input = NULL;
     bDestroyBoxChildren (self->boxes[3]);
   }
 }
@@ -238,6 +300,7 @@ bsh_slot_widget_class_init (BshSlotWidgetClass *klass)
 {
   GObjectClass *object_class = G_OBJECT_CLASS (klass);
 
+  object_class->dispose = bsh_slot_widget_dispose;
   object_class->get_property = bsh_slot_widget_get_property;
   object_class->set_property = bsh_slot_widget_set_property;
 
@@ -294,8 +357,6 @@ bsh_slot_widget_class_init (BshSlotWidgetClass *klass)
 static void
 bsh_slot_widget_init (BshSlotWidget *self)
 {
-  self->flags = BSH_SLOT_WIDGET_FLAG_NONE;
-  self->index = 1;
 }
 
 
@@ -448,55 +509,6 @@ box_skright_cb (void *param, void *data)
 }
 
 
-static void
-update_pin_input (BshSlotWidget *self)
-{
-  unsigned int i;
-
-  bDestroyBoxChildren (self->pin_input);
-  for (i = 0; i < self->pin_length; i++) {
-    bAddBox (self->pin_input,
-             bBuildBox (bDefaultTheme (NULL), "shell slot pin digit", 0, NULL));
-  }
-  g_signal_emit (G_OBJECT(self), signals[SIGNAL_UPDATED], 0);
-}
-
-
-static int
-pin_input_key_cb (void *param, void *data)
-{
-  bKeyEvent *ev = param;
-  BshSlotWidget *self = data;
-  char digit = '\0';
-
-  switch (ev->sym) {
-  case XKB_KEY_0: digit = '0'; break;
-  case XKB_KEY_1: digit = '1'; break;
-  case XKB_KEY_2: digit = '2'; break;
-  case XKB_KEY_3: digit = '3'; break;
-  case XKB_KEY_4: digit = '4'; break;
-  case XKB_KEY_5: digit = '5'; break;
-  case XKB_KEY_6: digit = '6'; break;
-  case XKB_KEY_7: digit = '7'; break;
-  case XKB_KEY_8: digit = '8'; break;
-  case XKB_KEY_9: digit = '9'; break;
-  case BANANUI_KEY_Back:
-    if (self->pin_input && self->pin_length > 0) {
-      self->pin[--self->pin_length] = '\0';
-      update_pin_input (self);
-      return 0;
-    }
-  }
-
-  if (self->pin_input && digit && self->pin_length < 8) {
-    self->pin[self->pin_length++] = digit;
-    update_pin_input (self);
-  }
-
-  return 1;
-}
-
-
 static int
 box_focus_cb (void *param, void *data)
 {
@@ -504,7 +516,8 @@ box_focus_cb (void *param, void *data)
   BshSlotWidget *self = data;
   self->focused = TRUE;
   bBindStyle (self->widget, "shell slot button :focus");
-  bRegisterEventHandler (&ev->wnd->keydown, pin_input_key_cb, self);
+  self->wnd = ev->wnd;
+  bRegisterEventHandler (&self->wnd->keydown, pin_input_key_cb, self);
   g_signal_emit (G_OBJECT(self), signals[SIGNAL_UPDATED], 0);
   return 1;
 }
@@ -515,7 +528,9 @@ box_unfocus_cb (void *param, void *data)
 {
   bFocusEvent *ev = param;
   BshSlotWidget *self = data;
-  bUnregisterEventHandler (&ev->wnd->keydown, pin_input_key_cb, self);
+  if (ev->wnd != self->wnd)
+    return 1;
+  bUnregisterEventHandler (&self->wnd->keydown, pin_input_key_cb, self);
   self->focused = FALSE;
   bBindStyle (self->widget, "shell slot button");
   return 1;

@@ -155,6 +155,10 @@ bsh_slot_dialog_updated_slots_cb (BshCellularManager *cm,
     bAddBox (self->box, bsh_slot_widget_into_box (widget));
   }
 
+  if (i == 0) {
+    bAddContent (self->box, bCreateText ("No slots"));
+  }
+
   if (self->wnd)
     bRequestFrame (self->wnd);
 }
@@ -165,6 +169,8 @@ bsh_slot_dialog_constructed (GObject *object)
 {
   BshSlotDialog *self = BSH_SLOT_DIALOG (object);
   BshCellularManager *cm = bsh_cellular_manager_get_default ();
+
+  G_OBJECT_CLASS (bsh_slot_dialog_parent_class)->constructed (object);
 
   g_signal_connect_object (cm,
                            "notify::slots",
