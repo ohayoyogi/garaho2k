@@ -17,14 +17,16 @@
  */
 #pragma once
 
+#include <bananui/keys.h>
+
 #include "dbus/wroomd-dbus.h"
 
 G_BEGIN_DECLS
 
-#define BSH_TYPE_CELLULAR_MANAGER bsh_cellular_manager_get_type()
+#define BSH_TYPE_CALL bsh_call_get_type()
 
-G_DECLARE_FINAL_TYPE (BshCellularManager, bsh_cellular_manager, BSH, CELLULAR_MANAGER, GObject)
+G_DECLARE_FINAL_TYPE (BshCall, bsh_call, BSH, CALL, GObject)
 
-BshCellularManager *bsh_cellular_manager_get_default (void);
-GPtrArray          *bsh_cellular_manager_get_sim_slots (BshCellularManager *self);
-gboolean            bsh_cellular_manager_is_modem_locked (BshCellularManager *self);
+BshCall *bsh_call_new (WroomdDBusWroomdCall *call);
+
+G_END_DECLS

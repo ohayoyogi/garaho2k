@@ -38,3 +38,5 @@ BshSlotWidget        *bsh_slot_widget_new        (unsigned int index,
 const char           *bsh_slot_widget_get_action (BshSlotWidget *widget);
 WroomdDBusWroomdSlot *bsh_slot_widget_get_slot   (BshSlotWidget *widget);
 bBox                 *bsh_slot_widget_into_box   (BshSlotWidget *widget);
+
+G_END_DECLS

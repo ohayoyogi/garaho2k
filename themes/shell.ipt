@@ -116,6 +116,37 @@
 	[box ["shell slot dialog slots"]]
 	[put [#\n 0] endbox]
 }
+[style shell call head]{
+	.[padding [30] [0] [0] [0]]
+	.[vfill]
+	.[hfill]
+	.[background-color	[0x00] [0x7F] [0x00] [0xFF]]
+	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+}
+[style shell call type]{
+	.[align at center]
+}
+[style shell call phone number]{
+	.[padding [5] [5] [5] [5]]
+	.[font-size [20]]
+}
+[style shell call state]{
+	.[padding [5] [5] [5] [5]]
+}
+[style shell call]{
+	.[padding [0] [0] [30] [0]]
+	[default colors]
+}
+[build shell call]{
+	[box ["shell call head"]]
+	[box ["shell call type"]]
+	[put [#\n 0] endbox]
+	[endbox]
+	[box ["shell call phone number"]]
+	[put [#\n 1] endbox]
+	[box ["shell call state"]]
+	[put [#\n 2] endbox]
+}
 [style shell top panel item]{
 	.[align at center]
 	.[margin [0] [2] [0] [2]]

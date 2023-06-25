@@ -2,10 +2,6 @@
  * This file is part of bananui-shell.
  * Copyright (C) 2023 The OpenBananaProject contributors
  *
- * with parts taken from
- * https://gitlab.gnome.org/GNOME/calls/-/blob/main/plugins/provider/mm/calls-mm-provider.c
- * Copyright (C) 2018 Purism SPC
- *
  * bananui is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
  * the Free Software Foundation, either version 3 of the License, or
@@ -22,7 +18,8 @@
 
 #define G_LOG_DOMAIN "bsh-cellular-manager"
 
-#include "manager.h"
+#include "call.h"
+#include "cellular_manager.h"
 
 #define WROOMD_SERVICE "de.abscue.obp.Wroomd"
 #define WROOMD_MANAGER_PATH "/de/abscue/obp/Wroomd"
@@ -39,7 +36,7 @@ struct _BshCellularManager {
 
   unsigned int        watch_id;
   GDBusObjectManager *object_manager;
-  GHashTable         *slots;
+  GHashTable         *slots, *calls;
 };
 
 G_DEFINE_TYPE (BshCellularManager, bsh_cellular_manager, G_TYPE_OBJECT)
@@ -110,6 +107,11 @@ interface_added_cb (BshCellularManager *self,
     g_hash_table_insert (self->slots, g_strdup (path), g_object_ref (iface));
     g_object_notify_by_pspec (G_OBJECT(self),
                               props[BSH_CELLULAR_MANAGER_PROP_SLOTS]);
+  } else if (WROOMD_DBUS_IS_WROOMD_CALL(iface)) {
+    g_debug ("Found call at %s", path);
+    g_hash_table_insert (self->calls,
+                         g_strdup (path),
+                         bsh_call_new (WROOMD_DBUS_WROOMD_CALL(iface)));
   }
 }
 
@@ -126,6 +128,9 @@ interface_removed_cb (BshCellularManager *self,
       g_object_notify_by_pspec (G_OBJECT(self),
                                 props[BSH_CELLULAR_MANAGER_PROP_SLOTS]);
     }
+  } else if (WROOMD_DBUS_IS_WROOMD_CALL(iface)) {
+    g_debug ("Removed call at %s", path);
+    g_hash_table_remove (self->calls, path);
   }
 }
 
@@ -153,6 +158,7 @@ object_removed_cb (BshCellularManager *self,
     g_object_notify_by_pspec (G_OBJECT(self),
                               props[BSH_CELLULAR_MANAGER_PROP_SLOTS]);
   }
+  g_hash_table_remove (self->calls, path);
 }
 
 
@@ -283,6 +289,10 @@ static void
 bsh_cellular_manager_init (BshCellularManager *self)
 {
   self->slots = g_hash_table_new_full (g_str_hash,
+                                       g_str_equal,
+                                       g_free,
+                                       g_object_unref);
+  self->calls = g_hash_table_new_full (g_str_hash,
                                        g_str_equal,
                                        g_free,
                                        g_object_unref);

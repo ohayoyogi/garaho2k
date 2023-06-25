@@ -21,7 +21,7 @@
 #include "slot_dialog.h"
 
 #include <bananui/bananui.h>
-#include "cellular/manager.h"
+#include "cellular_manager.h"
 #include "slot_widget.h"
 #include "layerwindow.h"
 

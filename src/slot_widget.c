@@ -278,7 +278,7 @@ bsh_slot_widget_set_property (GObject *object,
     self->index = g_value_get_uint (value);
     break;
   case BSH_SLOT_WIDGET_PROP_SLOT:
-    self->slot = g_value_get_object (value);
+    g_set_object (&self->slot, g_value_get_object (value));
     g_signal_connect_object (self->slot,
                              "g-properties-changed",
                              G_CALLBACK(properties_changed_cb),

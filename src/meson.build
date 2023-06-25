@@ -1,4 +1,3 @@
-subdir('cellular')
 subdir('dbus')
 subdir('monitor')
 subdir('settings')
@@ -17,6 +16,8 @@ enums = gnome.mkenums('enums',
 
 shell_sources = files(
   'bsh_wayland.c',
+  'call.c',
+  'cellular_manager.c',
   'dialer.c',
   'homescreen.c',
   'input_method.c',
@@ -33,7 +34,6 @@ shell_sources = files(
   'window_manager.c',
 ) + [
   enums,
-  cellular_sources,
   generated_dbus_sources,
   monitor_sources,
   wl_proto_sources,

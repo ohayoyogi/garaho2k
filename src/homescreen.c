@@ -22,7 +22,7 @@
 #define GNOME_DESKTOP_USE_UNSTABLE_API
 #include <libgnome-desktop/gnome-wall-clock.h>
 #include <bananui/bananui.h>
-#include "cellular/manager.h"
+#include "cellular_manager.h"
 #include "slot_dialog.h"
 #include "slot_widget.h"
 #include "shell.h"

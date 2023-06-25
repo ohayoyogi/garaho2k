@@ -36,3 +36,5 @@ void           bsh_slot_select      (struct wl_output *output,
                                      BshSlotCallback   cb,
                                      void             *userdata);
 void           bsh_slot_dialog_show_if_needed (struct wl_output *output);
+
+G_END_DECLS
