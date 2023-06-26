@@ -32,11 +32,13 @@ typedef enum {
   BSH_SLOT_WIDGET_FLAG_IS_BUTTON = 1 << 0,
 } BshSlotWidgetFlags;
 
-BshSlotWidget        *bsh_slot_widget_new        (unsigned int index,
-                                                  WroomdDBusWroomdSlot *slot,
-                                                  BshSlotWidgetFlags flags);
-const char           *bsh_slot_widget_get_action (BshSlotWidget *widget);
-WroomdDBusWroomdSlot *bsh_slot_widget_get_slot   (BshSlotWidget *widget);
-bBox                 *bsh_slot_widget_into_box   (BshSlotWidget *widget);
+BshSlotWidget        *bsh_slot_widget_new           (unsigned int index,
+                                                     WroomdDBusWroomdSlot *slot,
+                                                     BshSlotWidgetFlags flags);
+const char           *bsh_slot_widget_get_action    (BshSlotWidget *widget);
+gboolean              bsh_slot_widget_is_selectable (BshSlotWidget *widget);
+gboolean              bsh_slot_widget_is_unlocked   (BshSlotWidget *widget);
+WroomdDBusWroomdSlot *bsh_slot_widget_get_slot      (BshSlotWidget *widget);
+bBox                 *bsh_slot_widget_into_box      (BshSlotWidget *widget);
 
 G_END_DECLS

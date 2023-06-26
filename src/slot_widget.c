@@ -602,6 +602,26 @@ bsh_slot_widget_get_action (BshSlotWidget *self)
 }
 
 
+gboolean
+bsh_slot_widget_is_unlocked (BshSlotWidget *self)
+{
+  return 0 == strcmp (wroomd_dbus_wroomd_slot_get_lock (self->slot), "none");
+}
+
+
+gboolean
+bsh_slot_widget_is_selectable (BshSlotWidget *self)
+{
+  if (!wroomd_dbus_wroomd_slot_get_card_present (self->slot))
+    return FALSE;
+
+  if (wroomd_dbus_wroomd_slot_get_priority (self->slot) == 0)
+    return FALSE;
+
+  return bsh_slot_widget_is_unlocked (self);
+}
+
+
 WroomdDBusWroomdSlot *
 bsh_slot_widget_get_slot (BshSlotWidget *self)
 {

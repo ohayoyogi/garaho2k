@@ -44,6 +44,7 @@ struct _BshSlotDialog {
 
   struct wl_output *output;
   gboolean          select;
+  gboolean          no_slots;
   bWindow          *wnd;
   bCard            *card;
   bSoftkeyPanel    *sk;
@@ -102,8 +103,14 @@ bsh_slot_dialog_widget_updated_cb (BshSlotWidget *widget,
                                    BshSlotDialog *self)
 {
   if (self->wnd) {
-    bSetSoftkeyText (self->sk, NULL, NULL, bsh_slot_widget_get_action (widget));
-    bRequestFrame (self->wnd);
+    const char *action = bsh_slot_widget_get_action (widget);
+    if (action) { /* widget is currently selected */
+      gboolean is_clickable = self->select ?
+        bsh_slot_widget_is_selectable (widget) :
+        bsh_slot_widget_is_unlocked (widget);
+      bSetSoftkeyText (self->sk, NULL, is_clickable ? "OK" : "", action);
+      bRequestFrame (self->wnd);
+    }
   }
 }
 
@@ -112,13 +119,20 @@ static void
 bsh_slot_dialog_widget_clicked_cb (BshSlotWidget *widget,
                                    BshSlotDialog *self)
 {
-  if (!self->select)
+  gboolean is_clickable = self->select ?
+    bsh_slot_widget_is_selectable (widget) :
+    bsh_slot_widget_is_unlocked (widget);
+
+  if (!is_clickable)
     return;
 
-  g_signal_emit (G_OBJECT(self),
-                 signals[SIGNAL_SELECTED],
-                 0,
-                 bsh_slot_widget_get_slot (widget));
+  if (self->select) {
+    g_signal_emit (G_OBJECT(self),
+                   signals[SIGNAL_SELECTED],
+                   0,
+                   bsh_slot_widget_get_slot (widget));
+  }
+
   bsh_slot_dialog_hide (self);
 }
 
@@ -157,6 +171,10 @@ bsh_slot_dialog_updated_slots_cb (BshCellularManager *cm,
 
   if (i == 0) {
     bAddContent (self->box, bCreateText ("No slots"));
+    bSetSoftkeyText (self->sk, "", "OK", "");
+    self->no_slots = TRUE;
+  } else {
+    self->no_slots = FALSE;
   }
 
   if (self->wnd)
@@ -247,7 +265,9 @@ slot_dialog_handle_key (void *param, void *data)
   BshSlotDialog *self = data;
   bKeyEvent *ev = param;
 
-  if (ev->sym == BANANUI_KEY_Back || ev->sym == BANANUI_KEY_EndCall)
+  if (ev->sym == BANANUI_KEY_Back ||
+      ev->sym == BANANUI_KEY_EndCall ||
+      (ev->sym == XKB_KEY_Return && self->no_slots))
     bsh_slot_dialog_hide (self);
 
   return 0;
