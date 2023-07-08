@@ -34,6 +34,17 @@ static void inp_report_state(bInputWidget *inp)
 			inp->text, inp->cursor, inp->cursor);
 }
 
+static void inp_delete_text(bInputWidget *inp, int new_cursor, unsigned int after)
+{
+	int i, textlen = strlen(inp->text);
+	for(i = new_cursor; i < textlen; i++){
+		inp->text[i] = inp->text[i + after + inp->cursor - new_cursor];
+	}
+	inp->cursor = new_cursor;
+	inp->curx = -1; /* invalidate horizontal offset */
+	inp_report_state(inp);
+}
+
 static void inp_update(bInputWidget *inp)
 {
 	int text_size = strlen(inp->text), preedit_size = 0;
@@ -42,7 +53,7 @@ static void inp_update(bInputWidget *inp)
 	if(inp->preedit){
 		preedit_size = strlen(inp->preedit);
 	}
-	displayed_text = g_malloc((preedit_size + text_size + 1) * sizeof(char));
+	displayed_text = g_try_malloc((preedit_size + text_size + 1) * sizeof(char));
 	if(displayed_text){
 		int i = text_size + 1;
 		/* Insert preedit string into displayed text at cursor position */
@@ -188,18 +199,11 @@ static int inp_handle_keydown(void *param, void *data)
 		(B_INPUT_FLAG_MULTILINE | B_INPUT_FLAG_MULTILINE_WRAP);
 	/* inp_navigate_* returns -1 when there is nowhere to navigate */
 	if(ev->sym == XKB_KEY_BackSpace){
-		int i, textlen = strlen(inp->text);
 		int new_cursor = inp_navigate_prev(inp->text, inp->cursor);
 		g_debug("Delete -> %d", new_cursor);
-		if(new_cursor < 0){
+		if (new_cursor < 0)
 			return 1;
-		}
-		for(i = new_cursor; i < textlen; i++){
-			inp->text[i] = inp->text[i + inp->cursor - new_cursor];
-		}
-		inp->cursor = new_cursor;
-		inp->curx = -1; /* invalidate horizontal offset */
-		inp_report_state(inp);
+		inp_delete_text(inp, new_cursor, 0);
 		inp_update(inp);
 		return 0;
 	}
@@ -265,10 +269,15 @@ static int inp_handle_update(void *param, void *data)
 	g_assert(inp->wnd);
 
 	g_debug("IME update");
-	if(ev->commit_string){
-		inp_insert_text(inp, ev->commit_string);
+	if (ev->delete_before || ev->delete_after) {
+		int new_cursor = inp->cursor - ev->delete_before;
+		if (new_cursor < 0)
+			new_cursor = 0;
+		inp_delete_text(inp, new_cursor, ev->delete_after);
 	}
-	if(ev->preedit){
+	if (ev->commit_string)
+		inp_insert_text(inp, ev->commit_string);
+	if (ev->preedit) {
 		g_debug("- preedit: %s\n", ev->preedit);
 		inp->preedit = g_strdup(ev->preedit);
 	}
