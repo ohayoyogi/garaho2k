@@ -198,6 +198,7 @@ bsh_dialer_hide (BshDialer *self)
 {
   self->number[0] = '\0';
   self->content->cursor = 0;
+  self->was_star = FALSE;
   bSetText (self->content, "");
   g_clear_pointer (&self->wnd, bDestroyWindow);
 }
