@@ -32,15 +32,15 @@ brightness_changed_cb (GDBusProxy *proxy,
                        gpointer    user_data)
 {
   struct bsh_setting_brightness *data = user_data;
-  int value;
+  unsigned int value;
   gboolean ret;
 
   ret = g_variant_lookup (changed_props,
                           "Brightness",
-                          "i", &value);
+                          "u", &value);
   g_return_if_fail (ret);
-  if (value < 0 || value > 100)
-    value = 100.0;
+  if (value > 100)
+    value = 100;
   data->slider_fill_style.items.min_width = value;
   if (*data->wnd) {
     bRequestFrame (*data->wnd);
@@ -55,7 +55,7 @@ brightness_init_cb (GObject                       *source_object,
 {
   g_autoptr(GError) err = NULL;
   GVariant *var;
-  int value;
+  unsigned int value;
 
   data->brightness_proxy = g_dbus_proxy_new_finish (res, &err);
   if (data->brightness_proxy == NULL) {
@@ -68,8 +68,10 @@ brightness_init_cb (GObject                       *source_object,
   var = g_dbus_proxy_get_cached_property (data->brightness_proxy,
                                           "Brightness");
   if (var) {
-    g_variant_get (var, "i", &value);
+    g_variant_get (var, "u", &value);
     data->setting_brightness = TRUE;
+    if (value > 100)
+      value = 100;
     data->slider_fill_style.items.min_width = value;
     if (*data->wnd) {
       bRequestFrame (*data->wnd);
@@ -122,9 +124,9 @@ brightness_set (struct bsh_setting_brightness *data, int brightness)
                      "org.freedesktop.DBus.Properties.Set",
                      g_variant_new (
                          "(ssv)",
-                         "org.gnome.SettingsDaemon.Power.Screen",
+                         "de.abscue.obp.Bananui.Backlight",
                          "Brightness",
-                         g_variant_new ("i", brightness)),
+                         g_variant_new ("u", brightness)),
                      G_DBUS_CALL_FLAGS_NONE,
                      2000,
                      NULL,
@@ -143,7 +145,7 @@ brightness_decrease (struct bsh_setting_brightness *data)
 
   data->setting_brightness = TRUE;
   g_dbus_proxy_call (data->brightness_proxy,
-                     "org.gnome.SettingsDaemon.Power.Screen.StepDown",
+                     "de.abscue.obp.Bananui.Backlight.Decrease",
 		     NULL,
                      G_DBUS_CALL_FLAGS_NONE,
                      2000,
@@ -163,7 +165,7 @@ brightness_increase (struct bsh_setting_brightness *data)
 
   data->setting_brightness = TRUE;
   g_dbus_proxy_call (data->brightness_proxy,
-                     "org.gnome.SettingsDaemon.Power.Screen.StepUp",
+                     "de.abscue.obp.Bananui.Backlight.Increase",
 		     NULL,
                      G_DBUS_CALL_FLAGS_NONE,
                      2000,
@@ -179,7 +181,7 @@ brightness_add (bWindow                       **wnd,
 {
   g_autoptr(GError) err = NULL;
   g_autoptr(GDBusConnection) session_con = NULL;
-  GCancellable *gsd_power_cancel;
+  GCancellable *cancel;
 
   data->wnd = wnd;
   data->brightness = 100;
@@ -206,14 +208,14 @@ brightness_add (bWindow                       **wnd,
     return;
   }
 
-  gsd_power_cancel = g_cancellable_new ();
+  cancel = g_cancellable_new ();
   g_dbus_proxy_new (session_con,
                     G_DBUS_PROXY_FLAGS_NONE,
                     NULL,
-                    "org.gnome.SettingsDaemon.Power",
-                    "/org/gnome/SettingsDaemon/Power",
-                    "org.gnome.SettingsDaemon.Power.Screen",
-                    gsd_power_cancel,
+                    "de.abscue.obp.Bananui.Power",
+                    "/de/abscue/obp/Bananui/Backlight/display",
+                    "de.abscue.obp.Bananui.Backlight",
+                    cancel,
                     (GAsyncReadyCallback)brightness_init_cb,
                     data);
 }

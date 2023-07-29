@@ -1,4 +1,0 @@
-[Unit]
-@gsd_wants@
-
-Requires=de.abscue.obp.Bananui.Shell.target

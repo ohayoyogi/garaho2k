@@ -20,9 +20,6 @@
 #include <stdio.h>
 #include <gio/gio.h>
 #include <bananui/bananui.h>
-#ifdef SYSTEMD
-#include <systemd/sd-daemon.h>
-#endif
 #include "bsh_wayland.h"
 #include "shell.h"
 #include "top_panel.h"
@@ -45,15 +42,6 @@ notify_ready (struct bsh_shell *shell)
 {
   BshWayland *wl = bsh_wayland_get_default ();
   struct phosh_private *pp = bsh_wayland_get_phosh_private (wl);
-
-  bsh_session_manager_register (shell->session_manager,
-                                BANANUI_SHELL_APP_ID,
-                                g_getenv ("DESKTOP_AUTOSTART_ID"));
-  g_unsetenv ("DESKTOP_AUTOSTART_ID");
-
-#ifdef SYSTEMD
-  sd_notify (0, "READY=1");
-#endif
 
   /* notify compositor that we're ready */
  if (pp)
@@ -167,9 +155,6 @@ static void app_activate(GApplication *app, struct bsh_shell *shell)
 
 	initialize_ui(shell);
 
-	shell->session_manager = bsh_session_manager_new();
-	if(!shell->session_manager)
-		g_error("Failed to initialize session manager");
 	shell->launch_context = bsh_launch_context_new(shell);
 	if(!shell->launch_context)
 		g_error("Failed to initialize launch context");

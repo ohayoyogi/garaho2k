@@ -23,10 +23,6 @@ cc = meson.get_compiler('c')
 
 bananui = dependency('bananui2')
 cairo = dependency('cairo')
-if get_option('systemd')
-  libsystemd = dependency('libsystemd')
-  add_project_arguments('-DSYSTEMD', language: 'c')
-endif
 gio = dependency('gio-2.0')
 gnome_desktop = dependency('gnome-desktop-3.0')
 gobject = dependency('gobject-2.0')
@@ -42,16 +38,9 @@ wl_protocol_dir = wl_protocols.get_variable(pkgconfig: 'pkgdatadir')
 prefix = get_option('prefix')
 bindir = join_paths(prefix, get_option('bindir'))
 datadir = join_paths(prefix, get_option('datadir'))
-if prefix.contains('.local')
-  systemddir = join_paths(prefix, 'share/systemd')
-else
-  systemddir = join_paths(prefix, 'lib/systemd')
-endif
-systemduserdir = join_paths(systemddir, 'user')
 libexecdir = join_paths(prefix, get_option('libexecdir'))
 pkgdatadir = join_paths(datadir, 'bananui')
 desktopdir = join_paths(datadir, 'applications')
-gnomesessiondir = join_paths(datadir, 'gnome-session')
 waylandsessiondir = join_paths(datadir, 'wayland-sessions')
 
 gnome = import('gnome')

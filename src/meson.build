@@ -24,7 +24,6 @@ shell_sources = files(
   'launch_context.c',
   'layerwindow.c',
   'monitor_manager.c',
-  'session_manager.c',
   'settings.c',
   'shell.c',
   'slot_dialog.c',
@@ -51,10 +50,6 @@ shell_deps = [
   wl_client,
   xkbcommon,
 ]
-
-if get_option('systemd')
-  shell_deps += libsystemd
-endif
 
 executable(
   'bananui-shell',
