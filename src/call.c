@@ -178,7 +178,7 @@ call_handle_key (void *param, void *data)
     }
   }
 
-  if (ev->sym == BANANUI_KEY_EndCall) {
+  if (ev->sym == BANANUI_KEY_EndCall || ev->sym == BANANUI_KEY_Back) {
     wroomd_dbus_wroomd_call_call_hangup (
       self->call,
       NULL,
