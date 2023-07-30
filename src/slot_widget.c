@@ -21,11 +21,11 @@
 #include "slot_widget.h"
 
 #include <bananui/bananui.h>
+#include "cellular_manager.h"
 #include "enums.h"
 
 enum {
   BSH_SLOT_WIDGET_PROP_0,
-  BSH_SLOT_WIDGET_PROP_INDEX,
   BSH_SLOT_WIDGET_PROP_SLOT,
   BSH_SLOT_WIDGET_PROP_FLAGS,
   BSH_SLOT_WIDGET_PROP_LAST_PROP,
@@ -42,10 +42,8 @@ static unsigned int signals[N_SIGNALS];
 struct _BshSlotWidget {
   GObject parent;
 
-  unsigned int          index;
   WroomdDBusWroomdSlot *slot;
   BshSlotWidgetFlags    flags;
-  gboolean              focused;
   bWindow              *wnd;
   bBox                 *widget;
   /* following pointers are invalid if widget is NULL */
@@ -62,9 +60,11 @@ G_DEFINE_TYPE (BshSlotWidget, bsh_slot_widget, G_TYPE_OBJECT)
 
 
 static char *
-get_slot_label (unsigned int i, WroomdDBusWroomdSlot *slot)
+get_slot_label (WroomdDBusWroomdSlot *slot)
 {
-  const char *status_str = NULL;
+  BshCellularManager *cm         = bsh_cellular_manager_get_default ();
+  const char         *status_str = NULL;
+
   if (wroomd_dbus_wroomd_slot_get_card_present (slot)) {
     if (wroomd_dbus_wroomd_slot_get_priority (slot) != 0) {
       const char *lock = wroomd_dbus_wroomd_slot_get_lock (slot);
@@ -84,7 +84,10 @@ get_slot_label (unsigned int i, WroomdDBusWroomdSlot *slot)
   } else {
     status_str = "not inserted";
   }
-  return g_strdup_printf ("SIM %u: %s", i, status_str);
+
+  return g_strdup_printf ("%s: %s",
+                          bsh_cellular_manager_get_slot_name (cm, slot),
+                          status_str);
 }
 
 
@@ -204,9 +207,6 @@ bsh_slot_widget_get_property (GObject *object,
   BshSlotWidget *self = BSH_SLOT_WIDGET (object);
 
   switch (property_id) {
-  case BSH_SLOT_WIDGET_PROP_INDEX:
-    g_value_set_uint (value, self->index);
-    break;
   case BSH_SLOT_WIDGET_PROP_SLOT:
     g_value_set_object (value, self->slot);
     break;
@@ -246,7 +246,7 @@ properties_changed_cb (WroomdDBusWroomdSlot *slot,
     return;
 
   if (self->label) {
-    g_autofree char *label = get_slot_label (self->index, self->slot);
+    g_autofree char *label = get_slot_label (self->slot);
     bSetText (self->label, label);
   }
 
@@ -274,9 +274,6 @@ bsh_slot_widget_set_property (GObject *object,
   BshSlotWidget *self = BSH_SLOT_WIDGET (object);
 
   switch (property_id) {
-  case BSH_SLOT_WIDGET_PROP_INDEX:
-    self->index = g_value_get_uint (value);
-    break;
   case BSH_SLOT_WIDGET_PROP_SLOT:
     g_set_object (&self->slot, g_value_get_object (value));
     g_signal_connect_object (self->slot,
@@ -303,15 +300,6 @@ bsh_slot_widget_class_init (BshSlotWidgetClass *klass)
   object_class->dispose = bsh_slot_widget_dispose;
   object_class->get_property = bsh_slot_widget_get_property;
   object_class->set_property = bsh_slot_widget_set_property;
-
-  props[BSH_SLOT_WIDGET_PROP_INDEX] =
-    g_param_spec_uint ("index",
-                       "Index",
-                       "The number of the SIM slot, starting with 1",
-                       1,
-		       UINT_MAX,
-		       1,
-                       G_PARAM_CONSTRUCT_ONLY | G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 
   props[BSH_SLOT_WIDGET_PROP_SLOT] =
     g_param_spec_object ("slot",
@@ -361,12 +349,10 @@ bsh_slot_widget_init (BshSlotWidget *self)
 
 
 BshSlotWidget *
-bsh_slot_widget_new (unsigned int index,
-                     WroomdDBusWroomdSlot *slot,
+bsh_slot_widget_new (WroomdDBusWroomdSlot *slot,
                      BshSlotWidgetFlags flags)
 {
   return g_object_new (BSH_TYPE_SLOT_WIDGET,
-                       "index", index,
                        "slot", slot,
                        "flags", flags,
                        NULL);
@@ -377,6 +363,7 @@ static int
 box_destroy_cb (void *param, void *data)
 {
   BshSlotWidget *widget = BSH_SLOT_WIDGET(data);
+  widget->wnd = NULL;
   widget->widget = NULL;
   g_object_unref (widget);
   return 1;
@@ -514,7 +501,6 @@ box_focus_cb (void *param, void *data)
 {
   bFocusEvent *ev = param;
   BshSlotWidget *self = data;
-  self->focused = TRUE;
   bBindStyle (self->widget, "shell slot button :focus");
   self->wnd = ev->wnd;
   bRegisterEventHandler (&self->wnd->keydown, pin_input_key_cb, self);
@@ -531,7 +517,7 @@ box_unfocus_cb (void *param, void *data)
   if (ev->wnd != self->wnd)
     return 1;
   bUnregisterEventHandler (&self->wnd->keydown, pin_input_key_cb, self);
-  self->focused = FALSE;
+  self->wnd = NULL;
   bBindStyle (self->widget, "shell slot button");
   return 1;
 }
@@ -548,7 +534,7 @@ bsh_slot_widget_into_box (BshSlotWidget *self)
     4,
     self->boxes);
   if (self->boxes[0]) {
-    g_autofree char *label = get_slot_label (self->index, self->slot);
+    g_autofree char *label = get_slot_label (self->slot);
     bAddContent (self->boxes[0], self->label = bCreateText (label));
   } else {
     self->label = NULL;
@@ -585,7 +571,7 @@ bsh_slot_widget_into_box (BshSlotWidget *self)
 const char *
 bsh_slot_widget_get_action (BshSlotWidget *self)
 {
-  if (!self->focused)
+  if (!self->wnd)
     return NULL;
 
   if (!wroomd_dbus_wroomd_slot_get_card_present (self->slot))

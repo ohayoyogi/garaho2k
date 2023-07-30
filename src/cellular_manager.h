@@ -25,8 +25,10 @@ G_BEGIN_DECLS
 
 G_DECLARE_FINAL_TYPE (BshCellularManager, bsh_cellular_manager, BSH, CELLULAR_MANAGER, GObject)
 
-BshCellularManager *bsh_cellular_manager_get_default (void);
-GPtrArray          *bsh_cellular_manager_get_sim_slots (BshCellularManager *self);
-gboolean            bsh_cellular_manager_is_modem_locked (BshCellularManager *self);
+BshCellularManager *bsh_cellular_manager_get_default     (void);
+GPtrArray          *bsh_cellular_manager_get_sim_slots   (BshCellularManager   *self);
+const char         *bsh_cellular_manager_get_slot_name   (BshCellularManager   *self,
+                                                          WroomdDBusWroomdSlot *slot);
+gboolean            bsh_cellular_manager_is_modem_locked (BshCellularManager   *self);
 
 G_END_DECLS

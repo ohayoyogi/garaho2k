@@ -596,7 +596,7 @@ handle_slots (BshCellularManager    *cm,
   for (i = 0; i < slots->len; i++) {
     WroomdDBusWroomdSlot *slot = g_ptr_array_index (slots, i);
     BshSlotWidget        *widget =
-      bsh_slot_widget_new (i + 1, slot, BSH_SLOT_WIDGET_FLAG_NONE);
+      bsh_slot_widget_new (slot, BSH_SLOT_WIDGET_FLAG_NONE);
 
     g_signal_connect_swapped (widget, "updated", G_CALLBACK(refresh), hs);
 

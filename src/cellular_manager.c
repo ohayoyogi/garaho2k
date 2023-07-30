@@ -20,9 +20,7 @@
 
 #include "call.h"
 #include "cellular_manager.h"
-
-#define WROOMD_SERVICE "de.abscue.obp.Wroomd"
-#define WROOMD_MANAGER_PATH "/de/abscue/obp/Wroomd"
+#include "dbus/modem-dbus.h"
 
 enum {
   BSH_CELLULAR_MANAGER_PROP_0,
@@ -35,8 +33,8 @@ struct _BshCellularManager {
   GObject parent;
 
   unsigned int        watch_id;
-  GDBusObjectManager *object_manager;
-  GHashTable         *slots, *calls;
+  GDBusObjectManager *object_manager, *config_object_manager;
+  GHashTable         *slots, *calls, *slot_config;
 };
 
 G_DEFINE_TYPE (BshCellularManager, bsh_cellular_manager, G_TYPE_OBJECT)
@@ -62,48 +60,13 @@ bsh_cellular_manager_get_property (GObject    *object,
 
 
 static void
-bsh_cellular_manager_set_property (GObject      *object,
-                                   guint         property_id,
-                                   const GValue *value,
-                                   GParamSpec   *pspec)
-{
-  BshCellularManager *self = BSH_CELLULAR_MANAGER (object);
-
-  switch (property_id) {
-  default:
-    G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
-    break;
-  }
-}
-
-
-static void
-slot_activated_cb (WroomdDBusWroomdSlot *slot,
-                   GAsyncResult         *res,
-                   void                 *userdata)
-{
-  g_autoptr(GError) error = NULL;
-  if (!wroomd_dbus_wroomd_slot_call_activate_finish (slot, res, &error)) {
-    g_warning ("Error activating slot: %s", error->message);
-  } else {
-    g_debug ("Successfully activated slot");
-  }
-}
-
-
-static void
-interface_added_cb (BshCellularManager *self,
-                    GDBusObject        *object,
-                    GDBusInterface     *iface)
+wroomd_interface_added_cb (BshCellularManager *self,
+                           GDBusObject        *object,
+                           GDBusInterface     *iface)
 {
   const char *path = g_dbus_object_get_object_path (object);
   if (WROOMD_DBUS_IS_WROOMD_SLOT(iface)) {
-    g_debug ("Found slot at %s, activating...", path);
-    wroomd_dbus_wroomd_slot_call_activate (
-      WROOMD_DBUS_WROOMD_SLOT(iface),
-      NULL,
-      (GAsyncReadyCallback) slot_activated_cb,
-      NULL);
+    g_debug ("Found slot at %s", path);
     g_hash_table_insert (self->slots, g_strdup (path), g_object_ref (iface));
     g_object_notify_by_pspec (G_OBJECT(self),
                               props[BSH_CELLULAR_MANAGER_PROP_SLOTS]);
@@ -117,9 +80,9 @@ interface_added_cb (BshCellularManager *self,
 
 
 static void
-interface_removed_cb (BshCellularManager *self,
-                      GDBusObject        *object,
-                      GDBusInterface     *iface)
+wroomd_interface_removed_cb (BshCellularManager *self,
+                             GDBusObject        *object,
+                             GDBusInterface     *iface)
 {
   const char *path = g_dbus_object_get_object_path (object);
   if (WROOMD_DBUS_IS_WROOMD_SLOT(iface)) {
@@ -136,21 +99,21 @@ interface_removed_cb (BshCellularManager *self,
 
 
 static void
-object_added_cb (BshCellularManager *self,
-                 GDBusObject        *object)
+wroomd_object_added_cb (BshCellularManager *self,
+                        GDBusObject        *object)
 {
   GList *ifaces, *iface;
 
   ifaces = g_dbus_object_get_interfaces (object);
   for (iface = ifaces; iface; iface = iface->next) {
-    interface_added_cb (self, object, G_DBUS_INTERFACE(iface->data));
+    wroomd_interface_added_cb (self, object, G_DBUS_INTERFACE(iface->data));
   }
 }
 
 
 static void
-object_removed_cb (BshCellularManager *self,
-                   GDBusObject        *object)
+wroomd_object_removed_cb (BshCellularManager *self,
+                          GDBusObject        *object)
 {
   const char *path = g_dbus_object_get_object_path (object);
   g_debug ("Object %s removed", path);
@@ -163,13 +126,13 @@ object_removed_cb (BshCellularManager *self,
 
 
 static void
-add_objects (BshCellularManager *self)
+add_wroomd_objects (BshCellularManager *self)
 {
   GList *objects, *object;
 
   objects = g_dbus_object_manager_get_objects (self->object_manager);
   for (object = objects; object; object = object->next) {
-    object_added_cb (self, G_DBUS_OBJECT (object->data));
+    wroomd_object_added_cb (self, G_DBUS_OBJECT (object->data));
   }
 
   g_list_free_full (objects, g_object_unref);
@@ -177,9 +140,9 @@ add_objects (BshCellularManager *self)
 
 
 static void
-object_manager_cb (GDBusConnection    *connection,
-                   GAsyncResult       *res,
-                   BshCellularManager *self)
+wroomd_object_manager_cb (GDBusConnection    *connection,
+                          GAsyncResult       *res,
+                          BshCellularManager *self)
 {
   g_autoptr(GError) error = NULL;
 
@@ -193,36 +156,115 @@ object_manager_cb (GDBusConnection    *connection,
 
   g_signal_connect_swapped (self->object_manager,
                             "interface-added",
-                            G_CALLBACK (interface_added_cb), self);
+                            G_CALLBACK (wroomd_interface_added_cb), self);
   g_signal_connect_swapped (self->object_manager,
                             "interface-removed",
-                            G_CALLBACK (interface_removed_cb), self);
+                            G_CALLBACK (wroomd_interface_removed_cb), self);
   g_signal_connect_swapped (self->object_manager,
                             "object-added",
-                            G_CALLBACK (object_added_cb), self);
+                            G_CALLBACK (wroomd_object_added_cb), self);
   g_signal_connect_swapped (self->object_manager,
                             "object-removed",
-                            G_CALLBACK (object_removed_cb), self);
+                            G_CALLBACK (wroomd_object_removed_cb), self);
 
-  add_objects (self);
+  add_wroomd_objects (self);
 }
 
 
 static void
-wroomd_manager_cb (GDBusConnection    *connection,
-                   GAsyncResult       *res,
-                   BshCellularManager *self)
+name_changed_cb (BshCellularManager *self)
 {
-  g_autoptr(GError)           error = NULL;
-  g_autoptr(WroomdDBusWroomd) wroomd;
+  g_object_notify_by_pspec (G_OBJECT(self),
+                            props[BSH_CELLULAR_MANAGER_PROP_SLOTS]);
+}
 
-  wroomd = wroomd_dbus_wroomd_proxy_new_for_bus_finish (res, &error);
-  if (!wroomd) {
-    g_warning ("Error creating wroomd manager proxy: %s", error->message);
+
+static void
+config_object_added_cb (BshCellularManager *self,
+                        GDBusObject        *object)
+{
+  GDBusInterface *interface;
+  const char     *path = g_dbus_object_get_object_path (object);
+
+  interface = g_dbus_object_get_interface (object, "de.abscue.obp.Bananui.SIMSlot");
+  if (BMODEM_DBUS_IS_SIMSLOT(interface)) {
+    BModemDBusSIMSlot *slot        = BMODEM_DBUS_SIMSLOT(interface);
+    const char        *wroomd_path = bmodem_dbus_simslot_get_wroomd_path (slot);
+
+    g_debug ("Found configuration for %s at %s", wroomd_path, path);
+    g_hash_table_insert (self->slot_config,
+		    	 g_strdup (wroomd_path),
+			 g_object_ref (interface));
+    g_object_notify_by_pspec (G_OBJECT(self),
+                              props[BSH_CELLULAR_MANAGER_PROP_SLOTS]);
+    g_signal_connect_object (slot,
+                             "notify::name",
+                             G_CALLBACK(name_changed_cb),
+                             G_OBJECT(self),
+                             G_CONNECT_SWAPPED);
+  }
+}
+
+
+static void
+config_object_removed_cb (BshCellularManager *self,
+                          GDBusObject        *object)
+{
+  GDBusInterface *interface;
+  const char     *path = g_dbus_object_get_object_path (object);
+
+  interface = g_dbus_object_get_interface (object, "de.abscue.obp.Bananui.SIMSlot");
+  if (BMODEM_DBUS_IS_SIMSLOT(interface)) {
+    BModemDBusSIMSlot *slot        = BMODEM_DBUS_SIMSLOT(interface);
+    const char        *wroomd_path = bmodem_dbus_simslot_get_wroomd_path (slot);
+
+    g_debug ("Configuration for %s at %s removed", wroomd_path, path);
+    /* wroomd_path is not expected to change */
+    g_hash_table_remove (self->slot_config, wroomd_path);
+    g_object_notify_by_pspec (G_OBJECT(self),
+                              props[BSH_CELLULAR_MANAGER_PROP_SLOTS]);
+  }
+}
+
+
+static void
+add_config_objects (BshCellularManager *self)
+{
+  GList *objects, *object;
+
+  objects = g_dbus_object_manager_get_objects (self->config_object_manager);
+  for (object = objects; object; object = object->next) {
+    config_object_added_cb (self, G_DBUS_OBJECT (object->data));
+  }
+
+  g_list_free_full (objects, g_object_unref);
+}
+
+
+static void
+config_object_manager_cb (GDBusConnection    *connection,
+                          GAsyncResult       *res,
+                          BshCellularManager *self)
+{
+  g_autoptr(GError) error = NULL;
+
+  self->config_object_manager =
+    bmodem_dbus_object_manager_client_new_for_bus_finish (res, &error);
+  if (!self->config_object_manager) {
+    g_warning ("Error creating object manager client: %s", error->message);
     return;
   }
 
-  g_debug ("wroomd version: %s", wroomd_dbus_wroomd_get_version (wroomd));
+  g_debug ("Got configuration object manager");
+
+  g_signal_connect_swapped (self->config_object_manager,
+                            "object-added",
+                            G_CALLBACK (config_object_added_cb), self);
+  g_signal_connect_swapped (self->config_object_manager,
+                            "object-removed",
+                            G_CALLBACK (config_object_removed_cb), self);
+
+  add_config_objects (self);
 }
 
 
@@ -236,19 +278,19 @@ bsh_cellular_manager_constructed (GObject *object)
   wroomd_dbus_object_manager_client_new_for_bus (
     G_BUS_TYPE_SYSTEM,
     G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_NONE,
-    WROOMD_SERVICE,
-    WROOMD_MANAGER_PATH,
+    "de.abscue.obp.Wroomd",
+    "/de/abscue/obp/Wroomd",
     NULL,
-    (GAsyncReadyCallback) object_manager_cb,
+    (GAsyncReadyCallback) wroomd_object_manager_cb,
     self);
 
-  wroomd_dbus_wroomd_proxy_new_for_bus (
-    G_BUS_TYPE_SYSTEM,
-    G_DBUS_PROXY_FLAGS_NONE,
-    WROOMD_SERVICE,
-    WROOMD_MANAGER_PATH,
+  bmodem_dbus_object_manager_client_new_for_bus (
+    G_BUS_TYPE_SESSION,
+    G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_NONE,
+    "de.abscue.obp.Bananui.Modem",
+    "/de/abscue/obp/Bananui/SIMSlot",
     NULL,
-    (GAsyncReadyCallback) wroomd_manager_cb,
+    (GAsyncReadyCallback) config_object_manager_cb,
     self);
 }
 
@@ -274,7 +316,6 @@ bsh_cellular_manager_class_init (BshCellularManagerClass *klass)
   object_class->dispose = bsh_cellular_manager_dispose;
 
   object_class->get_property = bsh_cellular_manager_get_property;
-  object_class->set_property = bsh_cellular_manager_set_property;
 
   props[BSH_CELLULAR_MANAGER_PROP_SLOTS] =
     g_param_spec_boxed ("slots", NULL, NULL,
@@ -296,6 +337,10 @@ bsh_cellular_manager_init (BshCellularManager *self)
                                        g_str_equal,
                                        g_free,
                                        g_object_unref);
+  self->slot_config = g_hash_table_new_full (g_str_hash,
+                                             g_str_equal,
+                                             g_free,
+                                             g_object_unref);
 }
 
 
@@ -312,19 +357,27 @@ bsh_cellular_manager_get_default (void)
 }
 
 
-static int
-compare_slot_paths (gconstpointer a, gconstpointer b)
+const char *
+bsh_cellular_manager_get_slot_name (BshCellularManager   *self,
+                                    WroomdDBusWroomdSlot *slot)
 {
-  WroomdDBusWroomdSlot *const *slot_a = a, *const *slot_b = b;
-  const char           *path_a =
-    g_dbus_object_get_object_path (
-      g_dbus_interface_get_object (
-        G_DBUS_INTERFACE(*slot_a)));
-  const char           *path_b =
-    g_dbus_object_get_object_path (
-      g_dbus_interface_get_object (
-        G_DBUS_INTERFACE(*slot_b)));
-  return strcmp(path_a, path_b);
+  GDBusObject       *obj  = g_dbus_interface_get_object (G_DBUS_INTERFACE(slot));
+  const char        *path = g_dbus_object_get_object_path (obj);
+  BModemDBusSIMSlot *conf = g_hash_table_lookup (self->slot_config, path);
+
+  return conf ? bmodem_dbus_simslot_get_name (conf) : path;
+}
+
+static int
+compare_slot_paths (gconstpointer a, gconstpointer b, gpointer user_data)
+{
+  BshCellularManager   *self          = user_data;
+  WroomdDBusWroomdSlot *const *slot_a = a;
+  WroomdDBusWroomdSlot *const *slot_b = b;
+
+  return strcmp (
+    bsh_cellular_manager_get_slot_name (self, *slot_a),
+    bsh_cellular_manager_get_slot_name (self, *slot_b));
 }
 
 
@@ -341,7 +394,7 @@ bsh_cellular_manager_get_sim_slots (BshCellularManager *self)
     g_ptr_array_add (slots, slot);
   }
 
-  g_ptr_array_sort (slots, compare_slot_paths);
+  g_ptr_array_sort_with_data (slots, compare_slot_paths, self);
 
   return slots;
 }

@@ -23,6 +23,12 @@ generated_dbus_sources += gnome.gdbus_codegen('gnome-session-client-private-dbus
                                               interface_prefix: 'org.gnome.SessionManager',
                                               namespace: 'BshSessionClientPrivateDBus')
 
+generated_dbus_sources += gnome.gdbus_codegen('modem-dbus',
+                                              'de.abscue.obp.Bananui.Modem.xml',
+                                              object_manager: true,
+                                              interface_prefix: 'de.abscue.obp.Bananui',
+                                              namespace: 'BModemDBus')
+
 generated_dbus_sources += gnome.gdbus_codegen('wroomd-dbus',
                                               'de.abscue.obp.Wroomd.xml',
                                               object_manager: true,
