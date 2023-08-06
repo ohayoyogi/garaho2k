@@ -99,8 +99,8 @@ bsh_slot_dialog_set_property (GObject *object,
 
 
 static void
-bsh_slot_dialog_widget_updated_cb (BshSlotWidget *widget,
-                                   BshSlotDialog *self)
+bsh_slot_dialog_widget_updated_cb (BshSlotDialog *self,
+                                   BshSlotWidget *widget)
 {
   if (self->wnd) {
     const char *action = bsh_slot_widget_get_action (widget);
@@ -116,8 +116,8 @@ bsh_slot_dialog_widget_updated_cb (BshSlotWidget *widget,
 
 
 static void
-bsh_slot_dialog_widget_clicked_cb (BshSlotWidget *widget,
-                                   BshSlotDialog *self)
+bsh_slot_dialog_widget_clicked_cb (BshSlotDialog *self,
+                                   BshSlotWidget *widget)
 {
   gboolean is_clickable = self->select ?
     bsh_slot_widget_is_selectable (widget) :
@@ -156,15 +156,15 @@ bsh_slot_dialog_updated_slots_cb (BshCellularManager *cm,
     BshSlotWidget        *widget =
       bsh_slot_widget_new (slot, BSH_SLOT_WIDGET_FLAG_IS_BUTTON);
 
-    g_signal_connect (widget,
-                      "updated",
-                      G_CALLBACK(bsh_slot_dialog_widget_updated_cb),
-                      self);
+    g_signal_connect_swapped (widget,
+                              "updated",
+                              G_CALLBACK(bsh_slot_dialog_widget_updated_cb),
+                              self);
 
-    g_signal_connect (widget,
-                      "clicked",
-                      G_CALLBACK(bsh_slot_dialog_widget_clicked_cb),
-                      self);
+    g_signal_connect_swapped (widget,
+                              "clicked",
+                              G_CALLBACK(bsh_slot_dialog_widget_clicked_cb),
+                              self);
 
     bAddBox (self->box, bsh_slot_widget_into_box (widget));
   }
@@ -201,11 +201,24 @@ bsh_slot_dialog_constructed (GObject *object)
 
 
 static void
+bsh_slot_dialog_dispose (GObject *object)
+{
+  BshSlotDialog *self = BSH_SLOT_DIALOG (object);
+
+  bDestroyCard (self->card);
+  bDestroySoftkeyPanel (self->sk);
+
+  G_OBJECT_CLASS (bsh_slot_dialog_parent_class)->dispose (object);
+}
+
+
+static void
 bsh_slot_dialog_class_init (BshSlotDialogClass *klass)
 {
   GObjectClass *object_class = G_OBJECT_CLASS (klass);
 
   object_class->constructed = bsh_slot_dialog_constructed;
+  object_class->dispose = bsh_slot_dialog_dispose;
 
   object_class->get_property = bsh_slot_dialog_get_property;
   object_class->set_property = bsh_slot_dialog_set_property;
