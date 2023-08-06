@@ -92,6 +92,7 @@ bsh_dialer_dispose (GObject *object)
 
   g_clear_pointer (&self->number, g_free);
   g_clear_pointer (&self->wnd, bDestroyWindow);
+  g_clear_pointer (&self->card, bDestroyCard);
 
   G_OBJECT_CLASS (bsh_dialer_parent_class)->dispose (object);
 }

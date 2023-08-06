@@ -107,6 +107,7 @@ bsh_call_dispose (GObject *object)
   BshCall *self = BSH_CALL (object);
 
   g_clear_pointer (&self->wnd, bDestroyWindow);
+  g_clear_pointer (&self->card, bDestroyCard);
 
   G_OBJECT_CLASS (bsh_call_parent_class)->dispose (object);
 }
