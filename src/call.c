@@ -21,6 +21,7 @@
 #include "call.h"
 
 #include <bananui/bananui.h>
+#include "call_counter.h"
 #include "slot_dialog.h"
 #include "layerwindow.h"
 
@@ -106,6 +107,7 @@ bsh_call_dispose (GObject *object)
 {
   BshCall *self = BSH_CALL (object);
 
+  callcounter_decrease ();
   g_clear_pointer (&self->wnd, bDestroyWindow);
   g_clear_pointer (&self->card, bDestroyCard);
 
@@ -232,6 +234,8 @@ bsh_call_init (BshCall *self)
     bRegisterEventHandler (&self->wnd->redraw, call_render, self);
     bRequestFrame (self->wnd);
   }
+
+  callcounter_increase ();
 }
 
 
