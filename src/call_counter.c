@@ -33,7 +33,7 @@ audio_cb (gboolean success, GError *error, gpointer data)
 static void
 call_mode_enable (void)
 {
-  if (call_audio_init (NULL))
+  if (call_audio_is_inited ())
     call_audio_select_mode_async (CALL_AUDIO_MODE_CALL, audio_cb, NULL);
 }
 
@@ -41,7 +41,7 @@ call_mode_enable (void)
 static void
 call_mode_disable (void)
 {
-  if (call_audio_init (NULL))
+  if (call_audio_is_inited ())
     call_audio_select_mode_async (CALL_AUDIO_MODE_DEFAULT, audio_cb, NULL);
 }
 

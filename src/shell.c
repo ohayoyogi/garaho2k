@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <gio/gio.h>
 #include <bananui/bananui.h>
+#include <libcallaudio.h>
 #include "bsh_wayland.h"
 #include "shell.h"
 #include "top_panel.h"
@@ -172,6 +173,8 @@ static void app_activate(GApplication *app, struct bsh_shell *shell)
 int main(int argc, char **argv)
 {
 	struct bsh_shell shell = {};
+
+	call_audio_init (NULL);
 
 	bDefaultTheme(bLoadScript("themes/shell.ipt"));
 
