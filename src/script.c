@@ -101,6 +101,8 @@ static const IgelBuiltinFunction *funcs[] = {
 	&(IgelBuiltinFunction){ "^", "box []", ' ' },
 	&(IgelBuiltinFunction){ "", "endbox", ' ' },
 	&(IgelBuiltinFunction){ "n", "put [] endbox", ' ' },
+	&(IgelBuiltinFunction){ "^Z", "icon [] []", ' ' },
+	&(IgelBuiltinFunction){ "^", "text []", ' ' },
 	&(IgelBuiltinFunction){ "", "width", 'R' },
 	&(IgelBuiltinFunction){ "", "height", 'R' },
 	&(IgelBuiltinFunction){ "", "save", ' ' },
@@ -186,6 +188,37 @@ static void do_put_box(IgelVM *vm, size_t fp, void *data)
 			g_warning("Cannot end top level box");
 	} else if (script->box) {
 		g_warning("Put [%d] out of range", ref);
+	} else {
+		g_warning("No box is being built, cannot put box");
+	}
+}
+
+static void do_icon(IgelVM *vm, size_t fp, void *data)
+{
+	bScript *script = data;
+	const char *name = igvm_get_string(vm, fp + 8);
+	int32_t size = igvm_get32(vm, fp + 12);
+
+	if (script->box) {
+		g_debug("Icon: %s %d", name, size);
+		if (!name)
+			return;
+		bAddContent(script->box, bCreateIcon(name, size));
+	} else {
+		g_warning("No box is being built, cannot put box");
+	}
+}
+
+static void do_text(IgelVM *vm, size_t fp, void *data)
+{
+	bScript *script = data;
+	const char *text = igvm_get_string(vm, fp + 8);
+
+	if (script->box) {
+		g_debug("Text: %s", text);
+		if (!text)
+			return;
+		bAddContent(script->box, bCreateText(text));
 	} else {
 		g_warning("No box is being built, cannot put box");
 	}
@@ -426,6 +459,8 @@ static const IgelVMBuiltinFunction vm_funcs[N_FUNCS] = {
 	do_start_box,
 	do_end_box,
 	do_put_box,
+	do_icon,
+	do_text,
 	do_get_width,
 	do_get_height,
 	do_save,
