@@ -234,4 +234,25 @@ int bSetIcon(bContent *cont, const char *name, int size);
 void bDestroyBoxRecursive(bBox *box);
 void bDestroyBoxChildren(bBox *box);
 
+static inline int _bBoxRefNull(void *param, void *data)
+{
+	bBox **dest = data;
+	*dest = NULL;
+	return 1;
+}
+
+static inline void bBoxRef(bBox **dest, bBox *box)
+{
+	*dest = box;
+	bRegisterEventHandler(&box->destroy, _bBoxRefNull, dest);
+}
+
+static inline void bBoxUnref(bBox **dest)
+{
+	if (*dest) {
+		bUnregisterEventHandler(&(*dest)->destroy, _bBoxRefNull, dest);
+		*dest = NULL;
+	}
+}
+
 #endif
