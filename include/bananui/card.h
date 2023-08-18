@@ -36,7 +36,7 @@ typedef struct bsCard {
 	bBox *box, *focus, *saved_focus;
 	int has_focus, scrolled_to_focus;
 	bStyleSpec style;
-	bEventHandler *prerender, *postrender;
+	bEventHandler *keydown, *keyup, *prerender, *postrender;
 	bCardAnimationXY scale, translate, scroll;
 	bCardAnimation rotate, opacity;
 	double maxsx, maxsy;

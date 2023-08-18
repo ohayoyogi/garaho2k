@@ -270,7 +270,11 @@ static int handle_keydown(void *param, void *data)
 	double offset;
 
 	/* This happens if the card hasn't been rendered yet */
-	if(!card->focus) return 1;
+	if (!card->focus)
+		return 1;
+
+	if (!bTriggerEvent(card->keydown, ev))
+		return 0;
 
 	switch(ev->sym){
 		case XKB_KEY_Up:
@@ -388,10 +392,18 @@ static int handle_keydown(void *param, void *data)
 	return 0;
 }
 
+static int handle_keyup(void *param, void *data)
+{
+	bCard *card = data;
+
+	return bTriggerEvent(card->keyup, param);
+}
+
 void bFocusCard(bWindow *wnd, bCard *card)
 {
 	bBox *focus = card->focus;
 	bRegisterEventHandler(&wnd->keydown, handle_keydown, card);
+	bRegisterEventHandler(&wnd->keyup, handle_keyup, card);
 	card->has_focus = 1;
 	card->focus = NULL;
 	bFocusBox(wnd, card, focus);
@@ -401,6 +413,7 @@ void bUnfocusCard(bWindow *wnd, bCard *card)
 {
 	bBox *focus = card->focus;
 	bUnregisterEventHandler(&wnd->keydown, handle_keydown, card);
+	bUnregisterEventHandler(&wnd->keyup, handle_keyup, card);
 	bFocusBox(wnd, card, NULL);
 	card->has_focus = 0;
 	card->focus = focus;
@@ -513,6 +526,8 @@ void bRenderCard(bWindow *wnd, bCard *card)
 void bDestroyCard(bCard *card)
 {
 	bDestroyBoxRecursive(card->box);
+	bClearEvent(&card->keydown);
+	bClearEvent(&card->keyup);
 	bClearEvent(&card->prerender);
 	bClearEvent(&card->postrender);
 }
