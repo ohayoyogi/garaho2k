@@ -1,16 +1,15 @@
-pages:
+build-docs:
   variables:
     GIT_SUBMODULE_STRATEGY: recursive
   image: "alpine:edge"
-  stage: deploy
+  stage: build
   script:
     - apk add build-base librsvg-dev libxkbcommon-dev meson pango-dev wayland-dev wayland-protocols
     - meson setup _build -Dgtk_doc=true
     - ninja -C _build bananui-doc
-    - mv _build/docs/html public
   artifacts:
     paths:
-      - public
+      - _build/docs/html
   interruptible: true
 
 build-bullseye:
@@ -101,3 +100,11 @@ publish-bookworm-armhf:
       - $BANANIAN_PUBLISH_TOKEN != null
   except:
     - branches
+
+pages:
+  image: "alpine:edge"
+  stage: deploy
+  script:
+    - mv _build/docs/html public
+  dependencies:
+    - build-docs
