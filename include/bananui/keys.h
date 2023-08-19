@@ -20,6 +20,16 @@
 
 #include <xkbcommon/xkbcommon.h>
 
+/**
+ * SECTION:keys
+ * @title: Keys
+ * @short_description: Keysym definitions for feature phones
+ *
+ * Bananui defines some useful keysym aliases for keys found on feature
+ * phones. Some of them are named more appropriately than their XKB_KEY_
+ * counterparts.
+ */
+
 #ifndef XKB_KEY_XF86PickupPhone
 #define XKB_KEY_XF86PickupPhone 0x100811bd
 #endif

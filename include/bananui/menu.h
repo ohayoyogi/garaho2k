@@ -22,6 +22,23 @@
 #include <bananui/card.h>
 #include <bananui/softkey.h>
 
+/**
+ * SECTION:menu
+ * @title: Menu
+ * @short_description: API for creating menu-based UIs
+ *
+ * This is a high-level API for creating a menu hierarchy with a stack
+ * of views. A menu is defined by using the #B_MENU_ITEMS macro followed
+ * by the #B_DEFINE_MENU macro.
+ *
+ * A #bMenu object can be created with #bCreateMenuView and represents
+ * the entire menu-based UI of an application.
+ *
+ * For an example that uses this API, see
+ * <https://git.abscue.de/obp/bananui/bananui/-/blob/main/examples/menu.c>.
+ */
+
+
 typedef enum beMenuTransition {
 	B_MENU_TRANSITION_NONE = 0,
 	B_MENU_TRANSITION_FADE = 1,
@@ -68,10 +85,10 @@ typedef struct bsMenuDef {
 	const char *title;
 } bMenuDef;
 
-int bOpenMenuPrivate(bMenu *m, bMenuDef *def, bMenuTransition transition);
+int _bOpenMenuPrivate(bMenu *m, bMenuDef *def, bMenuTransition transition);
 
 static inline int bOpenMenuHandlerWrapper(bMenu *m, void *arg) {
-	bOpenMenuPrivate(m, arg, B_MENU_TRANSITION_FADE_SLIDE);
+	_bOpenMenuPrivate(m, arg, B_MENU_TRANSITION_FADE_SLIDE);
 	/*
 	 * This is an event handler. bOpenMenuPrivate manipulates events,
 	 * so event processing has to be stopped here.
@@ -104,6 +121,6 @@ static inline int bOpenMenuHandlerWrapper(bMenu *m, void *arg) {
 	static void _shortname ## __bMenu_init__(bMenu *m) \
 
 #define B_OPEN_MENU(_m, _shortname, _transition) \
-	bOpenMenuPrivate((_m), &_shortname ## __bMenu__, (_transition))
+	_bOpenMenuPrivate((_m), &_shortname ## __bMenu__, (_transition))
 
 #endif

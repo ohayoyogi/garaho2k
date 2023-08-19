@@ -75,5 +75,8 @@ protocol_sources = [
 
 subdir('include')
 subdir('src')
+if get_option('gtk_doc')
+  subdir('docs')
+endif
 subdir('examples')
 subdir('themes')

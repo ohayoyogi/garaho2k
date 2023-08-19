@@ -22,21 +22,39 @@
 #include <bananui/widget.h>
 #include <bananui/window.h>
 
+/**
+ * SECTION:card
+ * @title: bCard
+ * @short_description: Group of widgets with transformations and navigation
+ *
+ * A #bCard is a wrapper around a box which simplifies rendering and
+ * navigation. It lets the user scroll and move between widgets and also
+ * provides an API for animated transformations.
+ */
+
 typedef struct bsCardAnmationXY {
+	/*< private >*/
 	double from[2], to[2], duration;
 	struct timespec time;
 } bCardAnimationXY;
 
 typedef struct bsCardAnmation {
+	/*< private >*/
 	double from, to, duration;
 	struct timespec time;
 } bCardAnimation;
 
 typedef struct bsCard {
-	bBox *box, *focus, *saved_focus;
-	int has_focus, scrolled_to_focus;
+	bBox *box;
+	bBox *focus;
 	bStyleSpec style;
-	bEventHandler *keydown, *keyup, *prerender, *postrender;
+	bEventHandler *keydown;
+	bEventHandler *keyup;
+	bEventHandler *prerender;
+	bEventHandler *postrender;
+	/*< private >*/
+	bBox *saved_focus;
+	int has_focus, scrolled_to_focus;
 	bCardAnimationXY scale, translate, scroll;
 	bCardAnimation rotate, opacity;
 	double maxsx, maxsy;

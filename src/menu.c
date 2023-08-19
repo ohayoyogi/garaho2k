@@ -87,7 +87,7 @@ static int handle_click(void *param, void *data)
 	return mc->e->click_handler(mc->m, mc->e->arg);
 }
 
-int bOpenMenuPrivate(bMenu *m, bMenuDef *def, bMenuTransition transition)
+int _bOpenMenuPrivate(bMenu *m, bMenuDef *def, bMenuTransition transition)
 {
 	unsigned int i;
 	bBox *headerbox = NULL;

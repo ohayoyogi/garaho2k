@@ -1,3 +1,17 @@
+pages:
+  variables:
+    GIT_SUBMODULE_STRATEGY: recursive
+  image: "alpine:edge"
+  stage: deploy
+  script:
+    - apk add build-base librsvg-dev libxkbcommon-dev meson pango-dev wayland-dev wayland-protocols
+    - meson setup _build -Dgtk_doc=true
+    - ninja -C _build bananui-doc
+    - mv _build/docs/html public
+  artifacts:
+    paths:
+      - public
+  interruptible: true
 
 build-bullseye:
   variables:

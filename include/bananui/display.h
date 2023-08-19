@@ -18,6 +18,15 @@
 #ifndef _BANANUI_DISPLAY_H_
 #define _BANANUI_DISPLAY_H_
 
+/**
+ * SECTION:display
+ * @title: bDisplay
+ * @short_description: Display server connection management
+ *
+ * A #bDisplay represents a connection to a display server, usually
+ * a Wayland compositor.
+ */
+
 struct wl_display;
 
 typedef struct bsDisplay {

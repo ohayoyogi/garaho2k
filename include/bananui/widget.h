@@ -22,6 +22,15 @@
 #include <bananui/utils.h>
 #include <bananui/script.h>
 
+/**
+ * SECTION:widget
+ * @title: Widgets
+ * @short_description: Base widget types
+ *
+ * The most important widget type is #bBox. Boxes can be nested and can
+ * also contain #bContent widgets (which can represent text, icons and images).
+ */
+
 /*=================== Enums ===================*/
 typedef enum beAlignment {
 	B_ALIGN_START,
@@ -171,20 +180,6 @@ typedef struct bsBox {
 		*skleft, *destroy;
 	struct bsWidgetListItem *self;
 } bBox;
-
-void bGetBackgroundColor(bBox *box, double *r, double *g, double *b, double *a);
-void bGetContentColor(bBox *box, double *r, double *g, double *b, double *a);
-void bGetContentWarnColor(bBox *box, double *r, double *g, double *b, double *a);
-void bGetContentErrorColor(bBox *box, double *r, double *g, double *b, double *a);
-void bGetContentSuccessColor(bBox *box, double *r, double *g, double *b, double *a);
-
-bAlignment bGetAlignment(bBox *box);
-bAlignment bGetContentAlignment(bBox *box);
-bFlowDirection bGetFlowDirection(bBox *box);
-const char *bGetFontName(bBox *box);
-double bGetFontSize(bBox *box);
-bFontStyle bGetFontStyle(bBox *box);
-double bGetFontWeight(bBox *box);
 
 typedef struct bsContent {
 	double imgscale, svgwidth, svgheight, xoffset, yoffset;

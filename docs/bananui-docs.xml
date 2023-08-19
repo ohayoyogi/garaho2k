@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<!DOCTYPE book PUBLIC "-//OASIS//DTD DocBook XML V4.3//EN"
+               "http://www.oasis-open.org/docbook/xml/4.3/docbookx.dtd"
+[
+  <!ENTITY % local.common.attrib "xmlns:xi  CDATA  #FIXED 'http://www.w3.org/2003/XInclude'">
+  <!ENTITY version SYSTEM "version.xml">
+]>
+<book id="bananui">
+  <bookinfo>
+    <title>Bananui Reference Manual</title>
+  </bookinfo>
+  <chapter>
+    <title>Window management</title>
+    <xi:include href="xml/window.xml"/>
+    <xi:include href="xml/display.xml"/>
+  </chapter>
+  <chapter>
+    <title>Widgets</title>
+    <xi:include href="xml/widget.xml"/>
+    <xi:include href="xml/button.xml"/>
+    <xi:include href="xml/input.xml"/>
+  </chapter>
+  <chapter>
+    <title>Views and cards</title>
+    <xi:include href="xml/card.xml"/>
+    <xi:include href="xml/menu.xml"/>
+  </chapter>
+  <chapter>
+    <title>Additional APIs</title>
+    <xi:include href="xml/input_method.xml"/>
+    <xi:include href="xml/utils.xml"/>
+    <xi:include href="xml/keys.xml"/>
+  </chapter>
+</book>

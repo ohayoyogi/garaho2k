@@ -21,9 +21,27 @@
 #include <bananui/widget.h>
 #include <bananui/window.h>
 
-/*== INPUT BOXES ==*/
+/**
+ * SECTION:input
+ * @title: Input
+ * @short_description: Widget for entering text
+ *
+ * A #bInputWidget lets the user enter text using the system input method.
+ * The input method is automatically obtained from the window when the
+ * input widget is focused.
+ *
+ * The keyboard is currently only used for navigation and can't be used
+ * to enter text directly. The bananui-shell implements an input method
+ * usable on feature phones.
+ *
+ * Usage of #bInputWidget is designed to be similar to #bButtonWidget.
+ */
+
+
 typedef struct bsInputWidget {
 	bBox *box;
+
+	/*< private >*/
 	char *text, *preedit;
 	int bufsize;
 	bEventHandler *change;

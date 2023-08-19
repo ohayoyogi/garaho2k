@@ -20,6 +20,19 @@
 
 #include <bananui/utils.h>
 
+/**
+ * SECTION:input_method
+ * @title: bInputMethod
+ * @short_description: Direct access to the system input method
+ *
+ * #bInputMethod is a wrapper around the system input method.
+ * The current default implementation uses Wayland's zwp_text_input_v3
+ * protocol. This API is only useful for applications that intend to
+ * use a different input method protocol or implement their own text
+ * input widgets.
+ */
+
+
 struct wl_display;
 struct zwp_text_input_v3;
 

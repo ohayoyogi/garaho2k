@@ -21,14 +21,41 @@
 #include <bananui/widget.h>
 #include <bananui/utils.h>
 
-/*== BUTTONS ==*/
+/**
+ * SECTION:button
+ * @title: Button
+ * @short_description: Focusable and clickable widget with text and icons
+ *
+ * The #bButtonWidget can be used to show simple pushbuttons, menu items,
+ * checkboxes, radio buttons and other clickable button-like items. The
+ * look of the button is determined by the style.
+ */
+
+/**
+ * bButtonFunc:
+ * @B_BUTTON_FUNC_PUSHBUTTON: normal button, state ignored
+ * @B_BUTTON_FUNC_CHECKBOX: button state controls checkbox icon
+ * @B_BUTTON_FUNC_RADIO: button state controls radio button icon
+ *
+ * Specifies the function of the button's state.
+ */
 typedef enum beButtonFunc {
 	B_BUTTON_FUNC_PUSHBUTTON,
 	B_BUTTON_FUNC_CHECKBOX,
 	B_BUTTON_FUNC_RADIO
 } bButtonFunc;
+
+
+/**
+ * bButtonWidget:
+ * @box: the box widget containing this button. When destroyed, this structure is also destroyed.
+ *
+ * Contains the button's data and sub-widgets.
+ */
 typedef struct bsButtonWidget {
 	bBox *box;
+
+	/*< private >*/
 	bContent *icon;
 	bContent *text;
 	bContent *subtitle;

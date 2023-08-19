@@ -20,25 +20,97 @@
 
 #include <cairo.h>
 
-#define auto_surface_get_height(_surf) \
-		cairo_image_surface_get_height(_surf)
-#define auto_surface_get_width(_surf) \
-		cairo_image_surface_get_width(_surf)
+/**
+ * SECTION:utils
+ * @title: Event utilities
+ * @short_description: Utilities related to event handling
+ *
+ * Events are defined as #bEventHandler pointers in a struct.
+ * Callbacks are executed in reverse order (register last, run first).
+ */
 
+/**
+ * bEventCallback:
+ * @param: event-specific data.
+ * @userdata: the user data passed with #bRegisterEventHandler.
+ *
+ * Type definition for a function passed to #bRegisterEventHandler.
+ * This type of function is called when an event is triggered.
+ *
+ * Returns: 1 if event processing should continue, 0 to prevent other handlers from executing.
+ */
 typedef int (*bEventCallback)(void *param, void *userdata);
 
+/**
+ * bEventHandler:
+ *
+ * List of event #bEventCallback functions.
+ */
 typedef struct bsEventHandler {
+	/*< private >*/
 	bEventCallback cb;
 	void *userdata;
 	struct bsEventHandler *next;
 } bEventHandler;
 
+/**
+ * bClearEvent:
+ * @list: pointer to an event.
+ * 
+ * Removes all handlers registered on this event. This is needed to free
+ * all associated resources.
+ */
 void bClearEvent(bEventHandler **list);
+
+/**
+ * bRegisterEventHandler:
+ * @list: pointer to an event
+ * @cb: the callback to register
+ * @userdata: data to pass to the callback
+ *
+ * Adds an event callback to the beginning of the list.
+ */
 void bRegisterEventHandler(bEventHandler **list,
 		bEventCallback cb, void *userdata);
+
+/**
+ * bUnregisterEventHandler:
+ * @list: pointer to an event
+ * @cb: the callback to unregister
+ * @userdata: data to pass to the callback
+ *
+ * Removes an event handler from a list. Both @cb and @userdata must
+ * match the values used when calling #bRegisterEventHandler.
+ */
 void bUnregisterEventHandler(bEventHandler **list,
 		bEventCallback cb, void *userdata);
+
+/**
+ * bTriggerEvent:
+ * @list: an event. Note that this only has one `*`.
+ * @param: the event-specific data to pass to all callbacks.
+ *
+ * Calls all the registered callbacks in reverse order.
+ *
+ * Returns: 0 if a callback aborted processing by returning 0, else 1
+ */
 int bTriggerEvent(bEventHandler *list, void *param);
+
+/**
+ * bTriggerEventSafe:
+ * @list: an event. Note that this only has one `*`.
+ * @destroy: event triggered when the target object is destroyed.
+ * @param: the event-specific data to pass to all callbacks.
+ *
+ * Calls all the registered callbacks in reverse order, aborting with
+ * a longjmp() call when @destroy is triggered.
+ *
+ * This often leads to bugs, so instead of destroying objects directly
+ * from an event callback, register an idle callback with GLib that
+ * destroys the object.
+ *
+ * Returns: 0 if a aborted by @destroy or a callback returning 0, else 1
+ */
 int bTriggerEventSafe(bEventHandler *list, bEventHandler **destroy,
 		void *param);
 
