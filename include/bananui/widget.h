@@ -125,6 +125,7 @@ typedef struct bsComputedLayout {
 	unsigned int width_stretches, height_stretches;
 	int horizontal;
 	bStyle style;
+	unsigned int token;
 } bComputedLayout;
 
 typedef struct bsStyleSpec {
@@ -164,7 +165,7 @@ typedef struct bsBox {
 
 	bStyleSpec *style, *custom_style;
 
-	unsigned int focusable, clip;
+	unsigned int focusable : 1;
 
 	bEventHandler *focusin, *focusout, *click, *skright,
 		*skleft, *destroy;
@@ -218,6 +219,9 @@ int bAddFill(bBox *box);
 
 bBox *bCreateBox(const char *style_name);
 void bBindStyle(bBox *box, const char *style_name);
+
+void bInvalidate(bBox *box);
+void bInvalidateWithChildren(bBox *box);
 
 bContent *bCreateEmpty(void);
 bContent *bCreateText(const char *txt);

@@ -37,22 +37,55 @@ struct bsRsvgHandleWrapper {
 
 static bScript *default_theme = NULL;
 static GHashTable *style_cache = NULL;
+static unsigned int global_token = UINT_MAX;
 
 bScript *bDefaultTheme(bScript *theme)
 {
 	bScript *old_theme = default_theme;
-	if (theme)
+	if (theme) {
+		global_token--;
 		default_theme = theme;
-	else if (!default_theme)
+	} else if (!default_theme) {
+		global_token--;
 		default_theme = bLoadScript("themes/default.ipt");
+	}
 	if (!default_theme)
 		g_error("Failed to load default theme!!!");
 	return theme ? old_theme : default_theme;
 }
 
+static void invalidateChildren(bBox *box)
+{
+	bWidgetListItem *tmp;
+	for (tmp = box->children.first; tmp; tmp = tmp->next) {
+		if (tmp->type == B_WIDGET_TYPE_BOX) {
+			tmp->box->computed.token++;
+			invalidateChildren(tmp->box);
+		}
+	}
+}
+
+void bInvalidate(bBox *box)
+{
+	while (box && box->self) {
+		box->computed.token++;
+		box = box->self->owner;
+	}
+	box->computed.token++;
+}
+
+void bInvalidateWithChildren(bBox *box)
+{
+	bInvalidate(box);
+	invalidateChildren(box);
+}
+
 void bBindStyle(bBox *box, const char *style_name)
 {
 	bStyleSpec *style;
+
+	bInvalidateWithChildren(box);
+
 	if (style_cache) {
 		style = g_hash_table_lookup(style_cache, style_name);
 		if (style) {
@@ -119,6 +152,7 @@ int bAddBox(bBox *box, bBox *child)
 	else box->children.first = tmp;
 	box->children.last = tmp;
 	child->self = tmp;
+	bInvalidate(box);
 	return 0;
 }
 
@@ -137,6 +171,7 @@ int bInsertBox(bBox *box, bBox *before)
 	else tmp->owner->children.first = tmp;
 	tmp->next->prev = tmp;
 	box->self = tmp;
+	bInvalidate(tmp->owner);
 	return 0;
 }
 
@@ -155,6 +190,7 @@ int bAddContent(bBox *box, bContent *cont)
 	else box->children.first = tmp;
 	box->children.last = tmp;
 	cont->self = tmp;
+	bInvalidate(box);
 	return 0;
 }
 
@@ -713,6 +749,9 @@ static void resetLayout(bBox *box)
 	bWidgetListItem *tmp;
 	int i;
 
+	if (box->computed.token == global_token)
+		return;
+
 #define SET_STYLE(_prop, _parent_inherit, _default) \
 	if (box->custom_style && box->custom_style->override_ ## _prop) { \
 		box->computed.style._prop = box->custom_style->items._prop; \
@@ -829,6 +868,8 @@ static void resetLayout(bBox *box)
 			tmp->cont->width = tmp->cont->height = -1;
 		}
 	}
+
+	box->computed.token = global_token;
 }
 
 static void renderContent(cairo_t *cr, bBox *box, int indent,
@@ -1178,6 +1219,8 @@ int bSetText(bContent *cont, const char *txt)
 	freeCont(cont);
 	cont->type = B_CONTENT_TYPE_TEXT;
 	cont->text = tmp;
+	if (cont->self)
+		bInvalidate(cont->self->owner);
 	return 0;
 }
 
@@ -1199,6 +1242,8 @@ int bSetImagePath(bContent *cont, const char *filename)
 	cairo_surface_t *tmp;
 	size_t filenamelen;
 	filenamelen = strlen(filename);
+	if (cont->self)
+		bInvalidate(cont->self->owner);
 	if(stringEndsWith(filename, ".svg", filenamelen)){
 		RsvgHandle *hd;
 		freeCont(cont);
@@ -1473,6 +1518,8 @@ static char *getIconFilename(const char *name, int size)
 int bSetIcon(bContent *cont, const char *name, int size)
 {
 	double width, height;
+	if (cont->self)
+		bInvalidate(cont->self->owner);
 	if (name[0] != '/') {
 		char *filename = getIconFilename(name, size);
 		if (!filename)
@@ -1572,6 +1619,7 @@ void bDestroyBoxRecursive(bBox *box)
 	bClearEvent(&box->skleft);
 	bClearEvent(&box->skright);
 	if(box->self){
+		bInvalidate(box->self->owner);
 		/* remove from parent */
 		if(box->self->next)
 			box->self->next->prev = box->self->prev;
