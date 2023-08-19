@@ -43,6 +43,7 @@ brightness_changed_cb (GDBusProxy *proxy,
     value = 100;
   data->slider_fill_style.items.min_width = value;
   if (*data->wnd) {
+    bInvalidateWithChildren (data->box);
     bRequestFrame (*data->wnd);
   }
 }
@@ -74,6 +75,7 @@ brightness_init_cb (GObject                       *source_object,
       value = 100;
     data->slider_fill_style.items.min_width = value;
     if (*data->wnd) {
+      bInvalidateWithChildren (data->box);
       bRequestFrame (*data->wnd);
     }
     data->setting_brightness = FALSE;
