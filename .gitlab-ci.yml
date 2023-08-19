@@ -4,7 +4,7 @@ build-docs:
   image: "alpine:edge"
   stage: build
   script:
-    - apk add build-base librsvg-dev libxkbcommon-dev meson pango-dev wayland-dev wayland-protocols
+    - apk add build-base gtk-doc librsvg-dev libxkbcommon-dev meson pango-dev wayland-dev wayland-protocols
     - meson setup _build -Dgtk_doc=true
     - ninja -C _build bananui-doc
   artifacts:
