@@ -20,13 +20,51 @@
 #include <bananui/widget.h>
 #include <bananui/card.h>
 
+/**
+ * SECTION:softkey
+ * @title: bSoftkeyPanel
+ * @short_description: Card for displaying software key labels
+ *
+ * The #bSoftkeyPanel displays three labels at the bottom of the screen,
+ * designed to match the general-purpose buttons of a phone.
+ */
+
+/**
+ * bSoftkeyPanel:
+ * @card: the card (for use with #bRenderCard).
+ *
+ * This structure contains the card used for displaying softkey labels.
+ */
 typedef struct bsSoftkeyPanel {
 	bCard *card;
+	/*< private >*/
 	bContent *lcont, *ccont, *rcont;
 } bSoftkeyPanel;
 
+/**
+ * bCreateSoftkeyPanel:
+ * 
+ * Returns: a newly created #bSoftkeyPanel, or %NULL if there was an error
+ */
 bSoftkeyPanel *bCreateSoftkeyPanel(void);
+
+/**
+ * bDestroySoftkeyPanel:
+ * @sk: a #bSoftkeyPanel.
+ *
+ * Free all resources associated with a #bSoftkeyPanel.
+ */
 void bDestroySoftkeyPanel(bSoftkeyPanel *sk);
+
+/**
+ * bSetSoftkeyText:
+ * @sk: a #bSoftkeyPanel.
+ * @l: label for the left software key, or %NULL to leave it unchanged.
+ * @c: label for the center/OK key, or %NULL to leave it unchanged.
+ * @r: label for the right software key, or %NULL to leave it unchanged.
+ *
+ * Change the labels displayed on the panel.
+ */
 void bSetSoftkeyText(bSoftkeyPanel *sk,
 	const char *l, const char *c, const char *r);
 

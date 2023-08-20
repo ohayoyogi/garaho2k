@@ -24,7 +24,7 @@
 
 /**
  * SECTION:menu
- * @title: Menu
+ * @title: bMenu
  * @short_description: API for creating menu-based UIs
  *
  * This is a high-level API for creating a menu hierarchy with a stack

@@ -98,7 +98,7 @@ typedef struct bsWindowOps {
  * bKeyEvent:
  * @wnd: the window that this event was triggered on.
  * @keycode: the XKB keycode, equal to the Linux keycode + 8.
- * @sym: the XKB keysym, see #bananui-keys and <https://github.com/xkbcommon/libxkbcommon/blob/master/include/xkbcommon/xkbcommon-keysyms.h>. 
+ * @sym: the XKB keysym, see #bananui-Keys and <https://github.com/xkbcommon/libxkbcommon/blob/master/include/xkbcommon/xkbcommon-keysyms.h>. 
  * @is_repeat: whether this is a key repeat event.
  * @seqnum: the index of the keysym, needed because a keycode may generate multiple keysyms.
  */
@@ -135,7 +135,7 @@ bWindow *bCreateWindow2(const char *title, const char *app_id,
  * @title: the user-visible title of the window.
  * @app_id: a string sent to the compositor to identify the app. This is usually the same as the base name of the app's desktop file.
  *
- * Creates a simple, ordinary window.
+ * Create a simple, ordinary window.
  *
  * Returns: A newly created #bWindow, or %NULL if there was an error.
  */
@@ -146,7 +146,7 @@ bWindow *bCreateWindow(const char *title, const char *app_id);
  * @title: the user-visible title of the window.
  * @app_id: a string sent to the compositor to identify the app. This is usually the same as the base name of the app's desktop file.
  *
- * Creates a fullscreen window.
+ * Create a fullscreen window.
  *
  * Returns: A newly created #bWindow, or %NULL if there was an error.
  */
@@ -159,7 +159,7 @@ bWindow *bCreateFullscreenWindow(const char *title, const char *app_id);
  * @width: width of the window, or -1 to use the default width.
  * @height: height of the window, or -1 to use the default height.
  *
- * Creates a window with a specific size.
+ * Create a window with a specific size.
  *
  * Returns: A newly created #bWindow, or %NULL if there was an error.
  */

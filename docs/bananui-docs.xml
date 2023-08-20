@@ -24,6 +24,11 @@
     <title>Views and cards</title>
     <xi:include href="xml/card.xml"/>
     <xi:include href="xml/menu.xml"/>
+    <xi:include href="xml/softkey.xml"/>
+  </chapter>
+  <chapter>
+    <title>Scripting</title>
+    <xi:include href="xml/script.xml"/>
   </chapter>
   <chapter>
     <title>Additional APIs</title>

@@ -44,7 +44,7 @@ typedef int (*bEventCallback)(void *param, void *userdata);
 /**
  * bEventHandler:
  *
- * List of event #bEventCallback functions.
+ * List of #bEventCallback functions.
  */
 typedef struct bsEventHandler {
 	/*< private >*/
@@ -90,7 +90,7 @@ void bUnregisterEventHandler(bEventHandler **list,
  * @list: an event. Note that this only has one `*`.
  * @param: the event-specific data to pass to all callbacks.
  *
- * Calls all the registered callbacks in reverse order.
+ * Call all registered callbacks in reverse order.
  *
  * Returns: 0 if a callback aborted processing by returning 0, else 1
  */
@@ -102,7 +102,7 @@ int bTriggerEvent(bEventHandler *list, void *param);
  * @destroy: event triggered when the target object is destroyed.
  * @param: the event-specific data to pass to all callbacks.
  *
- * Calls all the registered callbacks in reverse order, aborting with
+ * Call all registered callbacks in reverse order, aborting with
  * a longjmp() call when @destroy is triggered.
  *
  * This often leads to bugs, so instead of destroying objects directly
