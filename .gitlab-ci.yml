@@ -108,3 +108,6 @@ pages:
     - mv _build/docs/html public
   dependencies:
     - build-docs
+  artifacts:
+    paths:
+      - public
