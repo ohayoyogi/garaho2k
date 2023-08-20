@@ -36,7 +36,7 @@ This library is still unreleased. The API is unstable and may break.
 It will only become stable once the first release comes out. This may take a while.
 
 ## Documentation
-coming soon
+The (WIP) documentation is available at <https://obp.abscue.de/bananui/bananui>.
 
 ## Contributing
 Contributions are welcome. For a list of contributors, see <https://git.abscue.de/obp/bananui/bananui/-/graphs/main>.
