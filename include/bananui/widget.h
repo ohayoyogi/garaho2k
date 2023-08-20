@@ -560,6 +560,7 @@ int bGetLastLine(bContent *cont);
 /**
  * bSetText:
  * @cont: a #bContent object.
+ * @txt: text content.
  *
  * Makes @cont contain the specified text.
  *

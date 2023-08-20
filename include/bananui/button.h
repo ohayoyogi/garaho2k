@@ -48,7 +48,7 @@ typedef enum beButtonFunc {
 
 /**
  * bButtonWidget:
- * @box: the box widget containing this button. When destroyed, this structure is also destroyed.
+ * @box: the box widget containing the button. When destroyed, this structure is also destroyed.
  *
  * Contains the button's data and sub-widgets.
  */
@@ -69,12 +69,66 @@ typedef struct bsButtonWidget {
 	bBox *subbox, *subbox2, *iconbox;
 } bButtonWidget;
 
+/**
+ * bCreateButtonWidget:
+ * @text: text to be shown on the button.
+ * @style_name: style to be used for the button.
+ * @func: type of the button, describes how its state affects the icon.
+ *
+ * Typical styles are:
+ *  - "pushbutton" for %B_BUTTON_FUNC_PUSHBUTTON as a standalone button
+ *  - "menubutton" for %B_BUTTON_FUNC_PUSHBUTTON in a list of options
+ *  - "checkbox" for %B_BUTTON_FUNC_CHECKBOX
+ *  - "radiobutton" for %B_BUTTON_FUNC_RADIO
+ *
+ * Returns: a newly allocated #bButtonWidget or %NULL on error
+ */
 bButtonWidget *bCreateButtonWidget(const char *text,
 				   const char *style_name,
 				   bButtonFunc func);
+
+/**
+ * bSetButtonState:
+ * @btn: a #bButtonWidget.
+ * @state: 1 -> "checked", 0 -> "unchecked"
+ *
+ * Change the state of the button. This has no effect for
+ * %B_BUTTON_FUNC_PUSHBUTTON buttons.
+ */
 void bSetButtonState(bButtonWidget *btn, int state);
+
+/**
+ * bSetButtonText:
+ * @btn: a #bButtonWidget.
+ * @text: text to be shown on the button.
+ *
+ * Change the text displayed on the button.
+ */
 void bSetButtonText(bButtonWidget *btn, const char *text);
+
+/**
+ * bSetButtonSubtitle:
+ * @btn: a #bButtonWidget.
+ * @text: additional text to be shown on the button.
+ *
+ * Change the subtitle displayed on the button. This usually describes
+ * what the button does or the indicates the state of the setting controlled
+ * by the button.
+ *
+ * Not all button styles display the subtitle.
+ */
 void bSetButtonSubtitle(bButtonWidget *btn, const char *subtitle);
+
+/**
+ * bSetButtonIcon:
+ * @btn: a #bButtonWidget.
+ * @icon: system icon to be shown on the button.
+ * @size: size of the icon in pixels.
+ *
+ * Change the icon displayed on the button.
+ *
+ * Not all button styles display an icon.
+ */
 void bSetButtonIcon(bButtonWidget *btn, const char *icon, int size);
 
 #endif

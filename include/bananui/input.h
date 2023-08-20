@@ -38,6 +38,12 @@
  */
 
 
+/**
+ * bInputWidget:
+ * @box: the box widget containing the input. When destroyed, this structure is also destroyed.
+ *
+ * Contains the input's data and sub-widgets.
+ */
 typedef struct bsInputWidget {
 	bBox *box;
 
@@ -59,11 +65,40 @@ typedef struct bsInputWidget {
 	bContent *cont;
 } bInputWidget;
 
+/**
+ * bCreateInputWidget:
+ * @style_name: style to be used for the input.
+ * @mode: #bInputMode indicating the type of data to be entered.
+ * @flags: #bInputFlags modifying the behavior of the input.
+ *
+ * Typical styles are:
+ *  - "input" for a single-line text input
+ *  - "multiline-input" for %B_INPUT_FLAG_MULTILINE
+ *  - "wrap-input" for %B_INPUT_FLAG_MULTILINE_WRAP
+ *
+ * Returns: a newly allocated #bInputWidget or %NULL on error
+ */
 bInputWidget *bCreateInputWidget(const char *style_name,
 				 bInputMode mode,
 				 bInputFlags flags);
 
+/**
+ * bGetInputText:
+ * @inp: a #bInputWidget.
+ *
+ * Returns: a copy of the text entered by the user, to be freed with g_free()
+ */
 char *bGetInputText(bInputWidget *inp);
+
+/**
+ * bSetInputText:
+ * @inp: a #bInputWidget.
+ * @text: text to be set.
+ *
+ * Replaces the text entered by the user in @inp with @text.
+ *
+ * Returns: -1 on error, 0 on success
+ */
 int bSetInputText(bInputWidget *inp, const char *text);
 
 #endif
