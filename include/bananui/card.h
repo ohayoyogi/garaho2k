@@ -105,6 +105,10 @@ typedef struct bsFocusEvent {
  * bCreateCard:
  * @style_name: style to use for the card's root box.
  *
+ * Cards that contain normal pages with content usually use the "top" style.
+ * The "top" style defines reasonable background and foreground colors and
+ * leaves space at the bottom for a #bSoftkeyPanel.
+ *
  * Returns: a newly allocated #bCard with the specified style, or %NULL on error
  */
 bCard *bCreateCard(const char *style_name);

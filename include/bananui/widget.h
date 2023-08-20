@@ -450,6 +450,18 @@ int bAddFill(bBox *box);
  * bCreateBox:
  * @style_name: style to use for the box.
  *
+ * Creates a box with the style loaded from the default theme.
+ *
+ * <ulink url="https://git.abscue.de/obp/bananui/bananui/-/blob/main/themes/common.ipt">themes/common.ipt</ulink>
+ * defines some very simple styles:
+ *  - "fill" - a box that expands in all directions
+ *  - "ltr" - a box with the %B_LTR flow direction
+ *  - "limit-width" - a box with the width limited to the maximum available space
+ *
+ * The default theme also provides a "top" style for a top-level box containing
+ * a page with content. The "top" style usually defines reasonable background
+ * and foreground colors and leaves space at the bottom for a #bSoftkeyPanel.
+ *
  * Returns: an empty, newly allocated box with the specified style.
  */
 bBox *bCreateBox(const char *style_name);
