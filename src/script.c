@@ -577,17 +577,15 @@ static FILE *find_script(const char *name, void *userdata)
 	stream = fopen(path, "r");
 
 	if (!stream) {
-		g_free(path);
-
 		datadirs = g_get_system_data_dirs();
 		for (; *datadirs; datadirs++) {
+			g_free(path);
 			path = g_strdup_printf("%s/bananui/scripts/%s",
 					*datadirs, name);
 			g_debug("Looking for script at %s", path);
 			stream = fopen(path, "r");
 			if (stream)
 				break;
-			g_free(path);
 		}
 	}
 
