@@ -401,22 +401,33 @@ static int handle_keyup(void *param, void *data)
 
 void bFocusCard(bWindow *wnd, bCard *card)
 {
-	bBox *focus = card->focus;
 	bRegisterEventHandler(&wnd->keydown, handle_keydown, card);
 	bRegisterEventHandler(&wnd->keyup, handle_keyup, card);
 	card->has_focus = 1;
-	card->focus = NULL;
-	bFocusBox(wnd, card, focus);
+	if (card->focus && card->focus->focusable) {
+		bFocusEvent ev = {
+			.wnd = wnd,
+			.card = card,
+			.box = card->focus,
+		};
+		card->scrolled_to_focus = 0;
+		bTriggerEvent(card->focus->focusin, &ev);
+	}
 }
 
 void bUnfocusCard(bWindow *wnd, bCard *card)
 {
-	bBox *focus = card->focus;
 	bUnregisterEventHandler(&wnd->keydown, handle_keydown, card);
 	bUnregisterEventHandler(&wnd->keyup, handle_keyup, card);
-	bFocusBox(wnd, card, NULL);
+	if (card->focus && card->focus->focusable) {
+		bFocusEvent ev = {
+			.wnd = wnd,
+			.card = card,
+			.box = card->focus,
+		};
+		bTriggerEvent(card->focus->focusout, &ev);
+	}
 	card->has_focus = 0;
-	card->focus = focus;
 }
 
 void bRenderCard(bWindow *wnd, bCard *card)
