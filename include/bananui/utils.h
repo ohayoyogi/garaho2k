@@ -81,6 +81,12 @@ void bRegisterEventHandler(bEventHandler **list,
  *
  * Removes an event handler from a list. Both @cb and @userdata must
  * match the values used when calling #bRegisterEventHandler.
+ *
+ * If this function is called from an event handler, it may only be used
+ * to delete that event handler and event handlers that have run before
+ * that handler. Deleting handlers that have not executed during an event
+ * is unsafe unless they are entirely unrelated to the event currently being
+ * processed.
  */
 void bUnregisterEventHandler(bEventHandler **list,
 		bEventCallback cb, void *userdata);

@@ -56,10 +56,13 @@ void bUnregisterEventHandler(bEventHandler **list, bEventCallback cb,
 
 int bTriggerEvent(bEventHandler *list, void *param)
 {
-	for(; list; list = list->next){
-		if(!list->cb(param, list->userdata)){
+	bEventHandler *tmp;
+	while (list) {
+		tmp = list->next;
+		if (!list->cb(param, list->userdata)) {
 			return 0;
 		}
+		list = tmp;
 	}
 	return 1;
 }
