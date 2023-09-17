@@ -80,7 +80,7 @@ static int destroy_guard(void *param, void *data)
 int bTriggerEventSafe(bEventHandler *list_, bEventHandler **destroy,
 		void *param)
 {
-	bEventHandler *list;
+	bEventHandler *tmp, *list;
 	int ret;
 	jmp_buf jb;
 
@@ -94,11 +94,13 @@ int bTriggerEventSafe(bEventHandler *list_, bEventHandler **destroy,
 	list = list_;
 
 	bRegisterEventHandler(destroy, destroy_guard, &jb);
-	for(; list; list = list->next){
+	while (list) {
+		tmp = list->next;
 		if(!list->cb(param, list->userdata)){
 			ret = 0;
 			break;
 		}
+		list = tmp;
 	}
 	bUnregisterEventHandler(destroy, destroy_guard, &jb);
 	return ret;
