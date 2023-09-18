@@ -25,6 +25,8 @@ shell_sources = files(
   'launch_context.c',
   'layerwindow.c',
   'monitor_manager.c',
+  'notification.c',
+  'notification_manager.c',
   'settings.c',
   'shell.c',
   'slot_dialog.c',

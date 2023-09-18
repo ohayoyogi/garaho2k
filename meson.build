@@ -15,6 +15,7 @@ c_arguments = [
   '-Wno-unused-parameter',
   '-Wno-error=unused-variable',
   '-Wno-error=unused-function',
+  '-DBSH_VERSION="' + meson.project_version() + '"',
 ]
 
 add_project_arguments(c_arguments, language: 'c')

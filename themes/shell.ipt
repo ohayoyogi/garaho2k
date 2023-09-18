@@ -28,6 +28,7 @@
 	.[padding [30] [0] [0] [0]]
 	.[background-color	[0x00] [0x00] [0x00] [0xFF]]
 	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+	[default font]
 }
 [style shell dialer phone number]{
 	.[align at center]
@@ -46,6 +47,7 @@
 [style shell dialer]{
 	.[background-color	[0x00] [0x00] [0x00] [0x7F]]
 	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+	[default font]
 }
 [build shell dialer]{
 	[box ["shell dialer phone number field"]]
@@ -109,6 +111,7 @@
 	.[background-color	[0x00] [0x00] [0x00] [0x7F]]
 	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
 	.[padding [0] [0] [30] [0]]
+	[default font]
 }
 [build shell slot dialog]{
 	[box ["fill"]]
@@ -135,6 +138,7 @@
 }
 [style shell call]{
 	.[padding [0] [0] [30] [0]]
+	[default font]
 	[default colors]
 }
 [build shell call]{
@@ -154,6 +158,7 @@
 [style shell top panel]{
 	.[flow ltr]
 	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+	[default font]
 }
 [build shell top panel]{
 	[box ["shell top panel item"]] ; input method icon
@@ -167,7 +172,7 @@
 }
 [style shell homescreen]{
 	.[flow down]
-	[set font_name ["Open Sans"]]
+	[default font]
 }
 [style shell homescreen clock]{
 	.[margin [0] [0] [0] [0]]
@@ -198,6 +203,7 @@
 	.[padding [31] [0] [0] [0]]
 	.[font-size [19]]
 	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+	[default font]
 }
 [style shell applist title]{
 	.[hfill]
@@ -252,5 +258,40 @@
 	[box ["shell applist app sub"]]
 		[box ["shell applist app icon"]]
 		[put [#\n 0] endbox]
+	[endbox]
+}
+[style shell notification popup]{
+	.[hfill]
+	.[vfill]
+	.[flow ltr]
+	[default font]
+	[menu colors]
+}
+[style shell notification icon]{
+	.[align at center]
+	.[margin [5]]
+}
+[style shell notification text]{
+	.[hfill]
+	.[flow down]
+	.[align at center]
+	.[margin [5]]
+}
+[style shell notification summary]{
+	.[align at start]
+	.[font-size [17]]
+}
+[style shell notification body]{
+	.[align at start]
+	.[font-size [14]]
+}
+[build shell notification popup]{
+	[box ["shell notification icon"]]
+	[put [#\n 0] endbox]
+	[box ["shell notification text"]]
+		[box ["shell notification summary"]]
+		[put [#\n 1] endbox]
+		[box ["shell notification body"]]
+		[put [#\n 2] endbox]
 	[endbox]
 }

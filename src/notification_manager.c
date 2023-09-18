@@ -1,0 +1,193 @@
+/*
+ * This file is part of bananui-shell.
+ * Copyright (C) 2023 The OpenBananaProject contributors
+ *
+ * bananui is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * bananui is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with bananui.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+#define G_LOG_DOMAIN "bsh-notification-manager"
+
+#include "notification_manager.h"
+#include "notification.h"
+
+typedef struct _BshNotificationManager
+{
+  BshNotifyDBusNotificationsSkeleton parent;
+
+  int dbus_name_id;
+  unsigned int last_id;
+  GHashTable *notifications;
+} BshNotificationManager;
+
+static void notify_iface_init (BshNotifyDBusNotificationsIface *iface);
+G_DEFINE_TYPE_WITH_CODE (BshNotificationManager,
+                         bsh_notification_manager,
+                         BSH_NOTIFY_DBUS_TYPE_NOTIFICATIONS_SKELETON,
+                         G_IMPLEMENT_INTERFACE (
+                           BSH_NOTIFY_DBUS_TYPE_NOTIFICATIONS,
+                           notify_iface_init));
+
+
+static gboolean
+handle_close_notification (BshNotifyDBusNotifications *skeleton,
+                           GDBusMethodInvocation      *invocation,
+                           unsigned int                id)
+{
+  BshNotificationManager *self = BSH_NOTIFICATION_MANAGER(skeleton);
+
+  g_hash_table_remove (self->notifications, GUINT_TO_POINTER(id));
+
+  bsh_notify_dbus_notifications_complete_close_notification (skeleton, invocation);
+
+  return TRUE;
+}
+
+
+static gboolean
+handle_get_capabilities (BshNotifyDBusNotifications *skeleton,
+                         GDBusMethodInvocation      *invocation)
+{
+  return FALSE;
+}
+
+
+static gboolean
+handle_get_server_information (BshNotifyDBusNotifications *skeleton,
+                               GDBusMethodInvocation      *invocation)
+{
+  bsh_notify_dbus_notifications_complete_get_server_information (
+    skeleton, invocation, "Bananui Shell Notification Manager", "Bananui",
+    BSH_VERSION, "1.2");
+  return TRUE;
+}
+
+
+static gboolean
+handle_notify (BshNotifyDBusNotifications *skeleton,
+               GDBusMethodInvocation      *invocation,
+               const char                 *app_name,
+               unsigned int                replaces_id,
+               const char                 *app_icon,
+               const char                 *summary,
+               const char                 *body,
+               const char *const          *actions,
+               GVariant                   *hints,
+               int                         expire_timeout)
+{
+  BshNotificationManager *self = BSH_NOTIFICATION_MANAGER(skeleton);
+  BshNotification        *notification = NULL;
+  unsigned int            id;
+
+  if (replaces_id) {
+    id = replaces_id;
+    notification = g_hash_table_lookup (self->notifications, GUINT_TO_POINTER (id));
+  }
+
+  if (!notification) {
+    id = ++self->last_id;
+    notification = bsh_notification_new ();
+    g_hash_table_insert (self->notifications, GUINT_TO_POINTER(id), notification);
+  }
+
+  bsh_notification_set (notification, summary, body, app_icon);
+
+  bsh_notify_dbus_notifications_complete_notify (skeleton, invocation, id);
+
+  return TRUE;
+}
+
+
+static void
+notify_iface_init (BshNotifyDBusNotificationsIface *iface)
+{
+  iface->handle_close_notification = handle_close_notification;
+  iface->handle_get_capabilities = handle_get_capabilities;
+  iface->handle_get_server_information = handle_get_server_information;
+  iface->handle_notify = handle_notify;
+}
+
+
+static void
+on_bus_acquired (GDBusConnection *connection,
+                 const char      *name,
+                 gpointer         user_data)
+{
+  BshNotificationManager *self = user_data;
+
+  g_dbus_interface_skeleton_export (G_DBUS_INTERFACE_SKELETON (self),
+                                    connection,
+                                    "/org/freedesktop/Notifications",
+                                    NULL);
+}
+
+
+static void
+on_name_acquired (GDBusConnection *connection,
+                  const char      *name,
+                  gpointer         user_data)
+{
+  g_debug ("Acquired name %s", name);
+}
+
+
+static void
+on_name_lost (GDBusConnection *connection,
+              const char      *name,
+              gpointer         user_data)
+{
+  g_debug ("Lost or failed to acquire name %s", name);
+}
+
+
+static void
+bsh_notification_manager_constructed (GObject *object)
+{
+  BshNotificationManager *self = BSH_NOTIFICATION_MANAGER (object);
+
+  G_OBJECT_CLASS (bsh_notification_manager_parent_class)->constructed (object);
+
+  self->dbus_name_id = g_bus_own_name (G_BUS_TYPE_SESSION,
+                                       "org.freedesktop.Notifications",
+                                       G_BUS_NAME_OWNER_FLAGS_ALLOW_REPLACEMENT |
+                                       G_BUS_NAME_OWNER_FLAGS_REPLACE,
+                                       on_bus_acquired,
+                                       on_name_acquired,
+                                       on_name_lost,
+                                       self,
+                                       NULL);
+}
+
+
+static void
+bsh_notification_manager_class_init (BshNotificationManagerClass *klass)
+{
+  G_OBJECT_CLASS (klass)->constructed = bsh_notification_manager_constructed;
+}
+
+
+static void
+bsh_notification_manager_init (BshNotificationManager *self)
+{
+  self->notifications = g_hash_table_new_full (g_direct_hash,
+                                               g_direct_equal,
+                                               NULL,
+                                               g_object_unref);
+}
+
+
+BshNotificationManager *
+bsh_notification_manager_new (void)
+{
+  return g_object_new (BSH_TYPE_NOTIFICATION_MANAGER, NULL);
+}

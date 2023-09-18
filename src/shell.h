@@ -23,6 +23,7 @@
 #include "dialer.h"
 #include "monitor_manager.h"
 #include "monitor/monitor.h"
+#include "notification_manager.h"
 
 struct bsh_shell {
 	int activated;
@@ -40,6 +41,7 @@ struct bsh_shell {
 	BshDialer *dialer;
 	BshMonitor *primary_monitor;
 	BshMonitorManager *monitor_manager;
+	BshNotificationManager *notification_manager;
 	GAppLaunchContext *launch_context;
 };
 

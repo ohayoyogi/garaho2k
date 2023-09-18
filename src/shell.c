@@ -165,6 +165,9 @@ static void app_activate(GApplication *app, struct bsh_shell *shell)
 	shell->input_method = create_input_method(shell);
 	if(!shell->input_method)
 		g_error("Failed to initialize input method");
+	shell->notification_manager = bsh_notification_manager_new();
+	if(!shell->notification_manager)
+		g_error("Failed to initialize notification manager");
 
 	homescreen_show(shell->homescreen);
 	notify_ready(shell);
