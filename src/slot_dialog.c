@@ -109,6 +109,7 @@ bsh_slot_dialog_widget_updated_cb (BshSlotDialog *self,
         bsh_slot_widget_is_selectable (widget) :
         bsh_slot_widget_is_unlocked (widget);
       bSetSoftkeyText (self->sk, NULL, is_clickable ? "OK" : "", action);
+      bInvalidateWithChildren(self->card->box);
       bRequestFrame (self->wnd);
     }
   }

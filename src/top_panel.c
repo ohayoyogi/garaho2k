@@ -73,6 +73,7 @@ void set_top_panel_input_method_status(struct bsh_top_panel *p, const char *stat
 		if (p->im_status)
 			bClearContent(p->im_status);
 	}
+	bInvalidateWithChildren(p->card->box);
 	bRequestFrame(p->wnd);
 }
 
@@ -81,6 +82,7 @@ static void handle_clock_update(GnomeWallClock *clock,
 {
 	if (p->clock)
 		bSetText(p->clock, gnome_wall_clock_get_clock(clock));
+	bInvalidateWithChildren(p->card->box);
 	bRequestFrame(p->wnd);
 }
 
