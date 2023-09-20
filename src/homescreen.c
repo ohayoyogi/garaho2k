@@ -37,6 +37,7 @@
 enum bsh_homescreen_state {
 	HOMESCREEN_HOME,
 	HOMESCREEN_OVERVIEW,
+	HOMESCREEN_WINDOWLIST,
 	HOMESCREEN_APPS
 };
 
@@ -54,7 +55,7 @@ struct app_list_page {
 };
 
 struct bsh_homescreen {
-	bool active, ws_active, showed_slot_dialog;
+	bool active, showed_slot_dialog;
 	struct bsh_shell *shell;
 	struct wl_output *output;
 	enum bsh_homescreen_state state;
@@ -94,6 +95,8 @@ static int homescreen_render(void *param, void *data)
 		case HOMESCREEN_OVERVIEW:
 			bRenderCard(hs->wnd, hs->overview_card);
 			break;
+		case HOMESCREEN_WINDOWLIST:
+			break;
 		case HOMESCREEN_APPS:
 			bRenderCard(hs->wnd, hs->apps_card);
 			if(hs->selected){
@@ -109,10 +112,9 @@ static int homescreen_render(void *param, void *data)
 
 static void window_switcher_start(struct bsh_homescreen *hs)
 {
-	if(hs->ws_active) return;
-	hs->ws_active = true;
-	bAddContent(hs->overview_card->box,
-		bCreateText("Window switcher not implemented!"));
+	hs->state = HOMESCREEN_WINDOWLIST;
+	bTranslateCard(hs->overview_card, -240, 0, 0.2);
+	hs->animated = hs->overview_card;
 	bRequestFrame(hs->wnd);
 }
 
@@ -314,7 +316,29 @@ static int homescreen_handle_key(void *param, void *data)
 			bRequestFrame(hs->wnd);
 		}
 	}
-	else if(hs->state == HOMESCREEN_OVERVIEW){
+	else if (hs->state == HOMESCREEN_WINDOWLIST) {
+		if(ev->sym == XKB_KEY_Up){
+			window_manager_close(hs->shell->window_manager);
+		} else if (ev->sym == XKB_KEY_Right) {
+			window_manager_go_next(hs->shell->window_manager);
+		} else if(ev->sym == XKB_KEY_Left) {
+			window_manager_go_prev(hs->shell->window_manager);
+		} else if (ev->sym == XKB_KEY_Down) {
+			homescreen_show(hs);
+		} else if (ev->sym == XKB_KEY_Return) {
+			if (window_manager_has_window(hs->shell->window_manager)) {
+				bTranslateCard(hs->home_card, 0, 0, 0);
+				bFadeCard(hs->home_card, 1, 0);
+				hs->state = HOMESCREEN_HOME;
+				homescreen_hide(hs);
+			}
+		} else if (ev->sym == BANANUI_KEY_Back || ev->sym == BANANUI_KEY_EndCall) {
+			bTranslateCard(hs->overview_card, 0, 0, 0.2);
+			hs->state = HOMESCREEN_OVERVIEW;
+			bRequestFrame(hs->wnd);
+		}
+	}
+	else if (hs->state == HOMESCREEN_OVERVIEW) {
 		if(ev->sym == XKB_KEY_Up){
 			/*
 			 * When overview is triggered from homescreen,
@@ -414,22 +438,28 @@ static int homescreen_open(struct bsh_homescreen *hs)
 void homescreen_show(struct bsh_homescreen *hs)
 {
 	settings_hide_now(hs->shell->settings);
-	if(hs->wnd && hs->state != HOMESCREEN_OVERVIEW) return;
-	
-	g_debug("Opening homescreen");
-	hs->active = true;
 
-	if(homescreen_open(hs) < 0) return;
-
-	if(hs->state == HOMESCREEN_OVERVIEW){
+	switch (hs->state) {
+	case HOMESCREEN_OVERVIEW:
 		bFadeCard(hs->overview_card, 0, 0.2);
+		/* fallthrough */
+	case HOMESCREEN_WINDOWLIST:
 		bTranslateCard(hs->home_card, 0, hs->wnd->height, 0);
 		bTranslateCard(hs->home_card, 0, 0, 0.2);
 		bFadeCard(hs->home_card, 1, 0.2);
 
 		hs->animated = hs->overview_card;
 		hs->state = HOMESCREEN_HOME;
+		break;
+	default:
+		if(hs->wnd) return;
+		break;
 	}
+	
+	g_debug("Opening homescreen");
+	hs->active = true;
+
+	if(homescreen_open(hs) < 0) return;
 
 	bRequestFrame(hs->wnd);
 }
@@ -444,6 +474,7 @@ void homescreen_show_overview(struct bsh_homescreen *hs)
 	if(homescreen_open(hs) < 0) return;
 
 	hs->state = HOMESCREEN_OVERVIEW;
+	bTranslateCard(hs->overview_card, 0, 0, 0);
 	bFadeCard(hs->overview_card, 0, 0);
 	bFadeCard(hs->overview_card, 1, 0.15);
 
@@ -662,7 +693,7 @@ struct bsh_homescreen *create_homescreen(struct bsh_shell *shell,
 	if (!hs->overview_card)
 		g_error("Failed to build overview card");
 	overview_add_hint(hs, "@go-up-symbolic", "Settings");
-	overview_add_hint(hs, "@go-next-symbolic", "Open apps");
+	overview_add_hint(hs, "@go-next-symbolic", "See open apps");
 	overview_add_hint(hs, "@go-down-symbolic", "Home");
 
 	hs->apps_card = bBuildCard(bDefaultTheme(NULL),

@@ -25,6 +25,10 @@ struct bsh_window_manager;
 
 int window_manager_open_app(struct bsh_window_manager *wm,
 		GAppInfo *app);
+void window_manager_go_next(struct bsh_window_manager *wm);
+void window_manager_go_prev(struct bsh_window_manager *wm);
+void window_manager_close(struct bsh_window_manager *wm);
+gboolean window_manager_has_window(struct bsh_window_manager *wm);
 struct bsh_window_manager *create_window_manager(struct bsh_shell *shell);
 
 #endif

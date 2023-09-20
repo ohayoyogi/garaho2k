@@ -176,6 +176,68 @@ int window_manager_open_app(struct bsh_window_manager *wm,
 	return 0;
 }
 
+void window_manager_go_prev(struct bsh_window_manager *wm)
+{
+	BshWayland *wl = bsh_wayland_get_default();
+	struct wm_toplevel *toplevel;
+	GList *tl;
+
+	for (tl = wm->toplevels; tl; tl = tl->next) {
+		if (!tl->next) {
+			toplevel = tl->data;
+			zwlr_foreign_toplevel_handle_v1_activate(
+				toplevel->handle,
+				bsh_wayland_get_wl_seat(wl));
+			wm->toplevels = g_list_remove_link(
+				wm->toplevels,
+				toplevel->link);
+			wm->toplevels = g_list_concat(
+				toplevel->link,
+				wm->toplevels);
+			break;
+		}
+	}
+}
+
+void window_manager_go_next(struct bsh_window_manager *wm)
+{
+	BshWayland *wl = bsh_wayland_get_default();
+	struct wm_toplevel *toplevel;
+
+	if (!wm->toplevels || !wm->toplevels->next)
+		return;
+
+	toplevel = wm->toplevels->next->data;
+	zwlr_foreign_toplevel_handle_v1_activate(
+		toplevel->handle,
+		bsh_wayland_get_wl_seat(wl));
+	wm->toplevels = g_list_remove_link(
+		wm->toplevels,
+		toplevel->link);
+	wm->toplevels = g_list_concat(
+		toplevel->link,
+		wm->toplevels);
+}
+
+void window_manager_close(struct bsh_window_manager *wm)
+{
+	struct wm_toplevel *toplevel;
+
+	if (!wm->toplevels)
+		return;
+
+	toplevel = wm->toplevels->data;
+	zwlr_foreign_toplevel_handle_v1_close(toplevel->handle);
+}
+
+gboolean window_manager_has_window(struct bsh_window_manager *wm)
+{
+	if (!wm->toplevels)
+		return FALSE;
+
+	return TRUE;
+}
+
 struct bsh_window_manager *create_window_manager(struct bsh_shell *shell)
 {
 	BshWayland *wl = bsh_wayland_get_default();
