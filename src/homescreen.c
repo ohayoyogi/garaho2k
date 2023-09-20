@@ -80,7 +80,7 @@ static inline bCard *get_selected_card(struct bsh_homescreen *hs)
 static int homescreen_render(void *param, void *data)
 {
 	struct bsh_homescreen *hs = data;
-	if(hs->active){
+	if (hs->active && hs->state != HOMESCREEN_WINDOWLIST) {
 		/* TODO show a real wallpaper */
 		cairo_set_source_rgb(hs->wnd->renderer, 0.2, 0.2, 0.2);
 		cairo_paint(hs->wnd->renderer);
@@ -110,10 +110,12 @@ static int homescreen_render(void *param, void *data)
 	return 1;
 }
 
+static int homescreen_open(struct bsh_homescreen *hs);
+
 static void window_switcher_start(struct bsh_homescreen *hs)
 {
 	hs->state = HOMESCREEN_WINDOWLIST;
-	bTranslateCard(hs->overview_card, -240, 0, 0.2);
+	bTranslateCard(hs->overview_card, -hs->wnd->width, 0, 0.2);
 	hs->animated = hs->overview_card;
 	bRequestFrame(hs->wnd);
 }
@@ -357,7 +359,7 @@ static int homescreen_handle_key(void *param, void *data)
 			homescreen_show(hs);
 		}
 		else if(ev->sym == XKB_KEY_Right){
-			window_switcher_start(hs);
+			g_idle_add_once((GSourceOnceFunc)window_switcher_start, hs);
 		}
 		else if(ev->sym == BANANUI_KEY_Back || ev->sym == BANANUI_KEY_EndCall){
 			if(hs->active){
@@ -438,6 +440,11 @@ static int homescreen_open(struct bsh_homescreen *hs)
 void homescreen_show(struct bsh_homescreen *hs)
 {
 	settings_hide_now(hs->shell->settings);
+	
+	g_debug("Opening homescreen");
+	hs->active = true;
+
+	if(homescreen_open(hs) < 0) return;
 
 	switch (hs->state) {
 	case HOMESCREEN_OVERVIEW:
@@ -452,14 +459,8 @@ void homescreen_show(struct bsh_homescreen *hs)
 		hs->state = HOMESCREEN_HOME;
 		break;
 	default:
-		if(hs->wnd) return;
 		break;
 	}
-	
-	g_debug("Opening homescreen");
-	hs->active = true;
-
-	if(homescreen_open(hs) < 0) return;
 
 	bRequestFrame(hs->wnd);
 }

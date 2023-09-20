@@ -207,16 +207,20 @@ void window_manager_go_next(struct bsh_window_manager *wm)
 	if (!wm->toplevels || !wm->toplevels->next)
 		return;
 
-	toplevel = wm->toplevels->next->data;
-	zwlr_foreign_toplevel_handle_v1_activate(
-		toplevel->handle,
-		bsh_wayland_get_wl_seat(wl));
+	toplevel = wm->toplevels->data;
 	wm->toplevels = g_list_remove_link(
 		wm->toplevels,
 		toplevel->link);
+	wm->toplevels = g_list_reverse(wm->toplevels);
 	wm->toplevels = g_list_concat(
 		toplevel->link,
 		wm->toplevels);
+	wm->toplevels = g_list_reverse(wm->toplevels);
+
+	toplevel = wm->toplevels->data;
+	zwlr_foreign_toplevel_handle_v1_activate(
+		toplevel->handle,
+		bsh_wayland_get_wl_seat(wl));
 }
 
 void window_manager_close(struct bsh_window_manager *wm)
