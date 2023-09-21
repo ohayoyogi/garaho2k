@@ -42,6 +42,7 @@ void bSetSoftkeyText(bSoftkeyPanel *sk,
 	if(l) bSetText(sk->lcont, l);
 	if(c) bSetText(sk->ccont, c);
 	if(r) bSetText(sk->rcont, r);
+	bInvalidateWithChildren(sk->card->box);
 }
 
 void bDestroySoftkeyPanel(bSoftkeyPanel *sk)
