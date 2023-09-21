@@ -23,6 +23,13 @@
 #include <bananui/bananui.h>
 #include "layerwindow.h"
 
+enum {
+  PROP_0,
+  PROP_URGENT,
+  N_PROPS,
+};
+static GParamSpec *props[N_PROPS];
+
 typedef struct _BshNotification
 {
   GObject parent;
@@ -33,6 +40,7 @@ typedef struct _BshNotification
   bContent *popup_summary;
   bContent *popup_body;
   unsigned int timeout;
+  gboolean urgent;
 } BshNotification;
 
 G_DEFINE_TYPE (BshNotification, bsh_notification, G_TYPE_OBJECT);
@@ -73,6 +81,18 @@ fadeout_popup (gpointer data)
 }
 
 
+static int
+handle_key (void *param, void *data)
+{
+  BshNotification *self = data;
+
+  g_idle_add_once (fadeout_popup, self);
+  bUnregisterEventHandler (&self->wnd->keyup, handle_key, self);
+
+  return 0;
+}
+
+
 static void
 bsh_notification_constructed (GObject *object)
 {
@@ -80,12 +100,14 @@ bsh_notification_constructed (GObject *object)
   bBox *boxes[3] = { 0 };
 
   self->wnd = bCreateLayerWindow ("bananui-shell notification",
-                                  NULL, 0, 60, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY,
+                                  NULL, 0, self->urgent ? 0 : 60,
+				  ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY,
                                   -30, 0, 0, 0,
                                   ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
                                   ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
-                                  ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT,
-                                  0, 0);
+                                  ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT |
+				  ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM,
+                                  0, self->urgent);
   self->card = bBuildCard (bDefaultTheme (NULL),
                            "shell notification popup",
                            3,
@@ -102,10 +124,16 @@ bsh_notification_constructed (GObject *object)
     bAddContent (boxes[1], self->popup_summary = bCreateEmpty ());
   if (boxes[2])
     bAddContent (boxes[2], self->popup_body = bCreateEmpty ());
-
   bRegisterEventHandler(&self->wnd->redraw, render_notification, self);
 
-  self->timeout = g_timeout_add_once (4000, fadeout_popup, self);
+
+  if (self->urgent) {
+    self->timeout = 0xdead;
+    bRegisterEventHandler (&self->wnd->keyup, handle_key, self);
+    bFocusCard (self->wnd, self->card);
+  } else {
+    self->timeout = g_timeout_add_once (4000, fadeout_popup, self);
+  }
 }
 
 
@@ -122,10 +150,41 @@ bsh_notification_dispose (GObject *object)
 
 
 static void
+bsh_notification_set_property (GObject *object,
+                               guint property_id,
+                               const GValue *value,
+                               GParamSpec *pspec)
+{
+  BshNotification *self = BSH_NOTIFICATION (object);
+
+  switch (property_id) {
+  case PROP_URGENT:
+    self->urgent = g_value_get_boolean (value);
+    break;
+  default:
+    G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+    break;
+  }
+}
+
+
+static void
 bsh_notification_class_init (BshNotificationClass *klass)
 {
-  G_OBJECT_CLASS (klass)->constructed = bsh_notification_constructed;
-  G_OBJECT_CLASS (klass)->dispose = bsh_notification_dispose;
+  GObjectClass *object_class = G_OBJECT_CLASS (klass);
+
+  object_class->constructed = bsh_notification_constructed;
+  object_class->set_property = bsh_notification_set_property;
+  object_class->dispose = bsh_notification_dispose;
+
+  props[PROP_URGENT] =
+    g_param_spec_boolean ("urgent",
+                          "Urgent",
+                          "Whether the popup is urgent",
+			  FALSE,
+                          G_PARAM_CONSTRUCT_ONLY | G_PARAM_WRITABLE | G_PARAM_STATIC_STRINGS);
+
+  g_object_class_install_properties (object_class, N_PROPS, props);
 }
 
 
@@ -136,9 +195,9 @@ bsh_notification_init (BshNotification *self)
 
 
 BshNotification *
-bsh_notification_new (void)
+bsh_notification_new (gboolean urgent)
 {
-  return g_object_new (BSH_TYPE_NOTIFICATION, NULL);
+  return g_object_new (BSH_TYPE_NOTIFICATION, "urgent", urgent, NULL);
 }
 
 

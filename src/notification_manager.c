@@ -95,8 +95,29 @@ handle_notify (BshNotifyDBusNotifications *skeleton,
   }
 
   if (!notification) {
+    GVariant *item;
+    GVariantIter iter;
+    gboolean urgent = FALSE;
+
+    g_variant_iter_init (&iter, hints);
+    while ((item = g_variant_iter_next_value (&iter))) {
+      g_autofree char *key = NULL;
+      g_autoptr(GVariant) value = NULL;
+
+      g_variant_get (item, "{sv}", &key, &value);
+
+      if (strcmp (key, "urgency") == 0) {
+        if (g_variant_is_of_type (value, G_VARIANT_TYPE_BYTE) &&
+            (g_variant_get_byte(value) == 2)) {
+          urgent = TRUE;
+        }
+      }
+
+      g_variant_unref (item);
+    }
+
     id = ++self->last_id;
-    notification = bsh_notification_new ();
+    notification = bsh_notification_new (urgent);
     g_hash_table_insert (self->notifications, GUINT_TO_POINTER(id), notification);
   }
 

@@ -25,7 +25,7 @@ G_BEGIN_DECLS
 G_DECLARE_FINAL_TYPE (BshNotification, bsh_notification,
                       BSH, NOTIFICATION, GObject)
 
-BshNotification *bsh_notification_new (void);
+BshNotification *bsh_notification_new (gboolean urgent);
 void             bsh_notification_set (BshNotification *self,
                                        const char *summary,
                                        const char *body,
