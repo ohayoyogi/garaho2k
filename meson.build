@@ -21,7 +21,7 @@ cc = meson.get_compiler('c')
 
 bananui = dependency('bananui2')
 glib = dependency('glib-2.0')
-libalarmwakeup = cc.find_library('alarmwakeup')
+libalarmwakeup = dependency('libalarmwakeup')
 libnotify = dependency('libnotify')
 
 prefix = get_option('prefix')
