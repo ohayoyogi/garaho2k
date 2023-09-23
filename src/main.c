@@ -386,7 +386,7 @@ int main(int argc, char * const *argv)
 
 	if (argc >= 3 && 0 == strcmp(argv[1], "--trigger-alarm")) {
 		NotifyNotification *notification;
-		GError *err;
+		GError *err = NULL;
 		struct alarmwakeup_buf alarm = { .label = "bananui" };
 		char time[9];
 		char ch;
