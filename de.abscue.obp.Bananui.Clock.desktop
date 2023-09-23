@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Clock
+Exec=bananui-clock
+Icon=alarm-symbolic
+Terminal=false
+Type=Application

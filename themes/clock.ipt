@@ -1,0 +1,25 @@
+;< "themes/default.ipt"
+[style timeselect text]{
+	.[align at center]
+	.[font-size [21]]
+}
+[style timeselect :focus]{
+	[common style menubutton :focus]
+}
+[style timeselect]{
+	[common style menubutton]
+}
+[build timeselect]{
+	[box ["button content"]]
+		[box ["button text"]]
+		[put [#\n 1] endbox]
+	[endbox]
+	[box ["timeselect text"]]
+	[icon ["go-previous-symbolic"] [#16]]
+	[endbox]
+	[box ["timeselect text"]]
+	[put [#\n 2] endbox]
+	[box ["timeselect text"]]
+	[icon ["go-next-symbolic"] [#16]]
+	[endbox]
+}
