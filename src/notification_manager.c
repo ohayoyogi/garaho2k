@@ -86,9 +86,9 @@ static const char *
 find_event (const char *category)
 {
   if (strcmp (category, "email.arrived") == 0)
-    return "message-missed-email";
+    return "message-new-email";
   else if (strcmp (category, "im.received") == 0)
-    return "message-missed-instant";
+    return "message-new-instant";
   else if (strcmp (category, "x-bananui.alarm") == 0)
     return "alarm-clock-elapsed";
 
