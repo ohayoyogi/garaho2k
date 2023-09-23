@@ -46,5 +46,7 @@ struct bsh_shell {
 };
 
 void bsh_shell_set_primary_monitor (struct bsh_shell *shell, BshMonitor *monitor);
+void bsh_shell_wake (struct bsh_shell *shell);
+void bsh_shell_sleep (struct bsh_shell *shell);
 
 #endif

@@ -17,10 +17,13 @@
  */
 #define G_LOG_DOMAIN "bsh-shell"
 
+#define LIBFEEDBACK_USE_UNSTABLE_API
+
 #include <stdio.h>
 #include <gio/gio.h>
 #include <bananui/bananui.h>
 #include <libcallaudio.h>
+#include <libfeedback.h>
 #include "bsh_wayland.h"
 #include "shell.h"
 #include "top_panel.h"
@@ -127,6 +130,20 @@ bsh_shell_set_primary_monitor (struct bsh_shell *shell, BshMonitor *monitor)
   }
 }
 
+void
+bsh_shell_wake (struct bsh_shell *shell)
+{
+  bsh_monitor_set_power_save_mode (shell->primary_monitor,
+                                   BSH_MONITOR_POWER_SAVE_MODE_ON);
+}
+
+void
+bsh_shell_sleep (struct bsh_shell *shell)
+{
+  bsh_monitor_set_power_save_mode (shell->primary_monitor,
+                                   BSH_MONITOR_POWER_SAVE_MODE_OFF);
+}
+
 static void app_activate(GApplication *app, struct bsh_shell *shell)
 {
 	if(shell->activated){
@@ -165,7 +182,7 @@ static void app_activate(GApplication *app, struct bsh_shell *shell)
 	shell->input_method = create_input_method(shell);
 	if(!shell->input_method)
 		g_error("Failed to initialize input method");
-	shell->notification_manager = bsh_notification_manager_new();
+	shell->notification_manager = bsh_notification_manager_new(shell);
 	if(!shell->notification_manager)
 		g_error("Failed to initialize notification manager");
 
@@ -177,6 +194,7 @@ int main(int argc, char **argv)
 {
 	struct bsh_shell shell = {};
 
+	lfb_init ("de.abscue.obp.Bananui.Shell", NULL);
 	call_audio_init (NULL);
 
 	bDefaultTheme(bLoadScript("themes/shell.ipt"));

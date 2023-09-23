@@ -18,14 +18,18 @@
 
 #define G_LOG_DOMAIN "bsh-notification"
 
+#define LIBFEEDBACK_USE_UNSTABLE_API
+
 #include "notification.h"
 
 #include <bananui/bananui.h>
+#include <libfeedback.h>
 #include "layerwindow.h"
 
 enum {
   PROP_0,
   PROP_URGENT,
+  PROP_EVENT,
   N_PROPS,
 };
 static GParamSpec *props[N_PROPS];
@@ -41,6 +45,8 @@ typedef struct _BshNotification
   bContent *popup_body;
   unsigned int timeout;
   gboolean urgent;
+  char *event;
+  LfbEvent *fb;
 } BshNotification;
 
 G_DEFINE_TYPE (BshNotification, bsh_notification, G_TYPE_OBJECT);
@@ -86,6 +92,8 @@ handle_key (void *param, void *data)
 {
   BshNotification *self = data;
 
+  if (self->fb)
+    lfb_event_end_feedback_async (self->fb, NULL, NULL, NULL);
   g_idle_add_once (fadeout_popup, self);
   bUnregisterEventHandler (&self->wnd->keyup, handle_key, self);
 
@@ -98,6 +106,13 @@ bsh_notification_constructed (GObject *object)
 {
   BshNotification *self = BSH_NOTIFICATION(object);
   bBox *boxes[3] = { 0 };
+
+  if (self->event) {
+    self->fb = lfb_event_new (self->event);
+    /* repeat if urgent, play once if not */
+    lfb_event_set_timeout (self->fb, self->urgent ? 0 : -1);
+    lfb_event_trigger_feedback_async (self->fb, NULL, NULL, NULL);
+  }
 
   self->wnd = bCreateLayerWindow ("bananui-shell notification",
                                   NULL, 0, self->urgent ? 0 : 60,
@@ -142,6 +157,8 @@ bsh_notification_dispose (GObject *object)
 {
   BshNotification *self = BSH_NOTIFICATION(object);
 
+  g_free (self->event);
+
   if (self->timeout)
     g_source_remove (self->timeout);
 
@@ -160,6 +177,9 @@ bsh_notification_set_property (GObject *object,
   switch (property_id) {
   case PROP_URGENT:
     self->urgent = g_value_get_boolean (value);
+    break;
+  case PROP_EVENT:
+    self->event = g_value_dup_string (value);
     break;
   default:
     G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
@@ -184,6 +204,13 @@ bsh_notification_class_init (BshNotificationClass *klass)
 			  FALSE,
                           G_PARAM_CONSTRUCT_ONLY | G_PARAM_WRITABLE | G_PARAM_STATIC_STRINGS);
 
+  props[PROP_EVENT] =
+    g_param_spec_string ("event",
+                         "feedbackd event name",
+                         "Name of event to trigger for this nofitication",
+                         NULL,
+                         G_PARAM_CONSTRUCT_ONLY | G_PARAM_WRITABLE | G_PARAM_STATIC_STRINGS);
+
   g_object_class_install_properties (object_class, N_PROPS, props);
 }
 
@@ -195,9 +222,12 @@ bsh_notification_init (BshNotification *self)
 
 
 BshNotification *
-bsh_notification_new (gboolean urgent)
+bsh_notification_new (const char *event, gboolean urgent)
 {
-  return g_object_new (BSH_TYPE_NOTIFICATION, "urgent", urgent, NULL);
+  return g_object_new (BSH_TYPE_NOTIFICATION,
+                       "event", event,
+                       "urgent", urgent,
+                       NULL);
 }
 
 

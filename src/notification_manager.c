@@ -20,6 +20,14 @@
 
 #include "notification_manager.h"
 #include "notification.h"
+#include "shell.h"
+
+enum {
+  PROP_0,
+  PROP_SHELL,
+  N_PROPS,
+};
+static GParamSpec *props[N_PROPS];
 
 typedef struct _BshNotificationManager
 {
@@ -28,6 +36,7 @@ typedef struct _BshNotificationManager
   int dbus_name_id;
   unsigned int last_id;
   GHashTable *notifications;
+  struct bsh_shell *shell;
 } BshNotificationManager;
 
 static void notify_iface_init (BshNotifyDBusNotificationsIface *iface);
@@ -73,6 +82,20 @@ handle_get_server_information (BshNotifyDBusNotifications *skeleton,
 }
 
 
+static const char *
+find_event (const char *category)
+{
+  if (strcmp (category, "email.arrived") == 0)
+    return "message-missed-email";
+  else if (strcmp (category, "im.received") == 0)
+    return "message-missed-instant";
+  else if (strcmp (category, "x-bananui.alarm") == 0)
+    return "alarm-clock-elapsed";
+
+  return NULL;
+}
+
+
 static gboolean
 handle_notify (BshNotifyDBusNotifications *skeleton,
                GDBusMethodInvocation      *invocation,
@@ -97,6 +120,7 @@ handle_notify (BshNotifyDBusNotifications *skeleton,
   if (!notification) {
     GVariant *item;
     GVariantIter iter;
+    const char *event = NULL;
     gboolean urgent = FALSE;
 
     g_variant_iter_init (&iter, hints);
@@ -108,8 +132,12 @@ handle_notify (BshNotifyDBusNotifications *skeleton,
 
       if (strcmp (key, "urgency") == 0) {
         if (g_variant_is_of_type (value, G_VARIANT_TYPE_BYTE) &&
-            (g_variant_get_byte(value) == 2)) {
+            (g_variant_get_byte (value) == 2)) {
           urgent = TRUE;
+        }
+      } else if (strcmp (key, "category") == 0) {
+        if (g_variant_is_of_type (value, G_VARIANT_TYPE_STRING)) {
+          event = find_event (g_variant_get_string (value, NULL));
         }
       }
 
@@ -117,8 +145,10 @@ handle_notify (BshNotifyDBusNotifications *skeleton,
     }
 
     id = ++self->last_id;
-    notification = bsh_notification_new (urgent);
+    notification = bsh_notification_new (event ?: "message-missed-notification",
+                                         urgent);
     g_hash_table_insert (self->notifications, GUINT_TO_POINTER(id), notification);
+    bsh_shell_wake (self->shell);
   }
 
   bsh_notification_set (notification, summary, body, app_icon);
@@ -191,9 +221,39 @@ bsh_notification_manager_constructed (GObject *object)
 
 
 static void
+bsh_notification_manager_set_property (GObject *object,
+                                       guint property_id,
+                                       const GValue *value,
+                                       GParamSpec *pspec)
+{
+  BshNotificationManager *self = BSH_NOTIFICATION_MANAGER (object);
+
+  switch (property_id) {
+  case PROP_SHELL:
+    self->shell = g_value_get_pointer (value);
+    break;
+  default:
+    G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+    break;
+  }
+}
+
+
+static void
 bsh_notification_manager_class_init (BshNotificationManagerClass *klass)
 {
-  G_OBJECT_CLASS (klass)->constructed = bsh_notification_manager_constructed;
+  GObjectClass *object_class = G_OBJECT_CLASS (klass);
+
+  object_class->constructed = bsh_notification_manager_constructed;
+  object_class->set_property = bsh_notification_manager_set_property;
+
+  props[PROP_SHELL] =
+    g_param_spec_pointer ("shell",
+                          "Bananui shell",
+                          "The Bananui shell instance",
+                          G_PARAM_WRITABLE | G_PARAM_STATIC_STRINGS);
+
+  g_object_class_install_properties(object_class, N_PROPS, props);
 }
 
 
@@ -208,7 +268,9 @@ bsh_notification_manager_init (BshNotificationManager *self)
 
 
 BshNotificationManager *
-bsh_notification_manager_new (void)
+bsh_notification_manager_new (struct bsh_shell *shell)
 {
-  return g_object_new (BSH_TYPE_NOTIFICATION_MANAGER, NULL);
+  return g_object_new (BSH_TYPE_NOTIFICATION_MANAGER,
+                       "shell", shell,
+                       NULL);
 }

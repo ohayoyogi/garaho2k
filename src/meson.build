@@ -49,6 +49,7 @@ shell_deps = [
   gnome_desktop,
   gobject,
   libcallaudio,
+  libfeedback,
   libm,
   librt,
   wl_client,
