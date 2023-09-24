@@ -11,6 +11,7 @@ if ! command -v pulseaudio >/dev/null; then
 	superctl start wireplumber
 fi
 
+superctl start alarmwakeup
 superctl start bananui-settings-modem
 superctl start bananui-settings-power
 superctl start bananui-shell
