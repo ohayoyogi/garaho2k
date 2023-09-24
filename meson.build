@@ -45,6 +45,7 @@ libexecdir = join_paths(prefix, get_option('libexecdir'))
 pkgdatadir = join_paths(datadir, 'bananui')
 desktopdir = join_paths(datadir, 'applications')
 waylandsessiondir = join_paths(datadir, 'wayland-sessions')
+superdservicesdir = join_paths(datadir, 'superd/services')
 
 gnome = import('gnome')
 

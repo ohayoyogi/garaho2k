@@ -1,0 +1,7 @@
+[Unit]
+Description=Bananui Shell
+
+[Service]
+Type=simple
+ExecStart=@libexecdir@/bananui-shell
+Restart=always

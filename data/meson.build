@@ -4,6 +4,19 @@ conf.set('libexecdir', libexecdir)
 conf.set('pkgdatadir', pkgdatadir)
 conf.set('version', meson.project_version())
 conf.set('compositor', get_option('compositor'))
+if get_option('superd')
+  conf.set('session', 'superd')
+
+  configure_file(
+    input: 'bananui-shell.service.in',
+    output: 'bananui-shell.service',
+    install_dir: superdservicesdir,
+    configuration: conf,
+    install: true
+  )
+else
+  conf.set('session', join_paths(libexecdir, 'bananui-shell'))
+endif
 
 configure_file(
   input: 'bananui-session.in',
