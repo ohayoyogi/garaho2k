@@ -44,6 +44,7 @@ typedef struct _BshShell
 	BshMonitorManager *monitor_manager;
 	BshNotificationManager *notification_manager;
 	GAppLaunchContext *launch_context;
+	GDBusProxy *flip_manager;
 } BshShell;
 
 void bsh_shell_set_primary_monitor (BshShell *shell, BshMonitor *monitor);

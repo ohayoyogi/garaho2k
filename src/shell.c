@@ -133,6 +133,7 @@ bsh_shell_set_primary_monitor (BshShell *shell, BshMonitor *monitor)
 void
 bsh_shell_wake (BshShell *shell)
 {
+  g_debug ("Resuming shell...");
   bsh_monitor_set_power_save_mode (shell->primary_monitor,
                                    BSH_MONITOR_POWER_SAVE_MODE_ON);
 }
@@ -140,6 +141,7 @@ bsh_shell_wake (BshShell *shell)
 void
 bsh_shell_sleep (BshShell *shell)
 {
+  g_debug ("Suspending shell...");
   bsh_monitor_set_power_save_mode (shell->primary_monitor,
                                    BSH_MONITOR_POWER_SAVE_MODE_OFF);
 }
@@ -190,6 +192,57 @@ static void app_activate(GApplication *app, BshShell *shell)
 	notify_ready(shell);
 }
 
+static void
+flip_state_changed_cb (GDBusProxy *proxy,
+                       GVariant   *changed_props,
+                       GVariant   *invalidated_props,
+                       BshShell   *shell)
+{
+  g_autofree char *state = NULL;
+
+  if (!g_variant_lookup (changed_props, "State", "s", &state))
+    return;
+
+  if (strcmp (state, "closed") == 0)
+    bsh_shell_sleep (shell);
+  else
+    bsh_shell_wake (shell);
+}
+
+static void
+flip_manager_init_cb (GObject      *object,
+                      GAsyncResult *res,
+                      BshShell     *shell)
+{
+  g_autoptr(GError) err = NULL;
+
+  shell->flip_manager = g_dbus_proxy_new_finish (res, &err);
+  if (shell->flip_manager == NULL) {
+    g_warning ("Could not connect to flip manager service: %s",
+               err->message);
+    return;
+  }
+
+  g_signal_connect (shell->flip_manager,
+                    "g-properties-changed",
+                    G_CALLBACK(flip_state_changed_cb),
+                    shell);
+}
+
+static void
+watch_flip_manager (BshShell *shell)
+{
+  g_dbus_proxy_new_for_bus (G_BUS_TYPE_SESSION,
+                            G_DBUS_PROXY_FLAGS_NONE,
+                            NULL,
+                            "de.abscue.obp.Bananui.Power",
+                            "/de/abscue/obp/Bananui/Switch/flip",
+                            "de.abscue.obp.Bananui.Switch",
+                            NULL,
+                            (GAsyncReadyCallback)flip_manager_init_cb,
+                            shell);
+}
+
 static BshShell *default_shell = NULL;
 
 BshShell *
@@ -208,6 +261,8 @@ int main(int argc, char **argv)
 	call_audio_init (NULL);
 
 	bDefaultTheme(bLoadScript("themes/shell.ipt"));
+
+	watch_flip_manager(&shell);
 
 	shell.app = g_application_new(BANANUI_SHELL_APP_ID,
 			G_APPLICATION_DEFAULT_FLAGS);
