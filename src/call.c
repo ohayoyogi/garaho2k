@@ -18,9 +18,12 @@
 
 #define G_LOG_DOMAIN "bsh-call"
 
+#define LIBFEEDBACK_USE_UNSTABLE_API
+
 #include "call.h"
 
 #include <bananui/bananui.h>
+#include <libfeedback.h>
 #include "call_counter.h"
 #include "slot_dialog.h"
 #include "layerwindow.h"
@@ -39,6 +42,7 @@ struct _BshCall {
   bWindow              *wnd;
   bCard                *card;
   bContent             *type, *number, *state;
+  LfbEvent             *fb;
 };
 
 G_DEFINE_TYPE (BshCall, bsh_call, G_TYPE_OBJECT)
@@ -69,10 +73,24 @@ properties_changed_cb (WroomdDBusWroomdCall *call,
                        GStrv                 invalidated,
                        BshCall              *self)
 {
+  const char *state = wroomd_dbus_wroomd_call_get_state (self->call);
+  const char *direction = wroomd_dbus_wroomd_call_get_direction (self->call);
+
   if (self->number)
     bSetText (self->number, wroomd_dbus_wroomd_call_get_number (self->call));
   if (self->state)
-    bSetText (self->state, wroomd_dbus_wroomd_call_get_state (self->call));
+    bSetText (self->state, state);
+
+  if (0 == strcmp (state, "ringing") && 0 == strcmp (direction, "incoming") &&
+      !self->fb) {
+    self->fb = lfb_event_new ("phone-incoming-call");
+    lfb_event_set_timeout (self->fb, 0);
+    lfb_event_trigger_feedback_async (self->fb, NULL, NULL, NULL);
+  } else if (self->fb) {
+    lfb_event_end_feedback_async (self->fb, NULL, NULL, NULL);
+    g_object_unref (self->fb);
+  }
+
   bRequestFrame (self->wnd);
 }
 
