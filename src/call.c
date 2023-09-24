@@ -25,6 +25,7 @@
 #include <bananui/bananui.h>
 #include <libfeedback.h>
 #include "call_counter.h"
+#include "shell.h"
 #include "slot_dialog.h"
 #include "layerwindow.h"
 
@@ -254,6 +255,7 @@ bsh_call_init (BshCall *self)
   }
 
   callcounter_increase ();
+  bsh_shell_wake (bsh_shell_get_default ());
 }
 
 
