@@ -25,8 +25,7 @@ struct bsh_settings;
 void settings_show(struct bsh_settings *settings);
 void settings_hide_now(struct bsh_settings *settings);
 void settings_hide(struct bsh_settings *settings);
-struct bsh_settings *create_settings(struct bsh_shell *shell,
-		struct wl_output *output);
+struct bsh_settings *create_settings(struct wl_output *output);
 void destroy_settings(struct bsh_settings *settings);
 
 #endif

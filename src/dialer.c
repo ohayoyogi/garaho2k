@@ -34,7 +34,6 @@ static GParamSpec *props[BSH_DIALER_PROP_LAST_PROP];
 struct _BshDialer {
   GObject parent;
 
-  struct bsh_shell *shell;
   struct wl_output *output;
   bWindow *wnd;
   bCard *card;

@@ -34,7 +34,6 @@ struct wm_toplevel {
 };
 
 struct bsh_window_manager {
-	struct bsh_shell *shell;
 	GList *toplevels;
 };
 
@@ -97,9 +96,11 @@ static void handle_toplevel_done(void *data,
 static void handle_toplevel_closed(void *data,
 		struct zwlr_foreign_toplevel_handle_v1 *handle)
 {
+	BshShell *shell = bsh_shell_get_default();
 	BshWayland *wl = bsh_wayland_get_default();
 	struct wm_toplevel *toplevel = data;
 	struct bsh_window_manager *wm = toplevel->wm;
+
 	wm->toplevels = g_list_delete_link(wm->toplevels, toplevel->link);
 	zwlr_foreign_toplevel_handle_v1_destroy(handle);
 	if(toplevel->activated){
@@ -117,7 +118,7 @@ static void handle_toplevel_closed(void *data,
 		}
 		if(!tl){
 			g_debug("Could not find toplevel with same app_id");
-			homescreen_show(wm->shell->homescreen);
+			homescreen_show(shell->homescreen);
 		}
 	}
 	g_free(toplevel->app_id);
@@ -242,13 +243,14 @@ gboolean window_manager_has_window(struct bsh_window_manager *wm)
 	return TRUE;
 }
 
-struct bsh_window_manager *create_window_manager(struct bsh_shell *shell)
+struct bsh_window_manager *create_window_manager(void)
 {
 	BshWayland *wl = bsh_wayland_get_default();
 	struct bsh_window_manager *wm = g_malloc0(sizeof(struct bsh_window_manager));
-	wm->shell = shell;
+
 	zwlr_foreign_toplevel_manager_v1_add_listener(
 			bsh_wayland_get_zwlr_foreign_toplevel_manager_v1(wl),
 			&foreign_toplevel_manager_listener, wm);
+
 	return wm;
 }

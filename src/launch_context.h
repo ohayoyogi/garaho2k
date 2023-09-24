@@ -26,6 +26,6 @@ struct bsh_shell;
 
 G_DECLARE_FINAL_TYPE(BshLaunchContext, bsh_launch_context, BSH, LAUNCH_CONTEXT, GAppLaunchContext);
 
-GAppLaunchContext *bsh_launch_context_new(struct bsh_shell *shell);
+GAppLaunchContext *bsh_launch_context_new(void);
 
 #endif

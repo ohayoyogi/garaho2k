@@ -28,7 +28,6 @@
 #include "input_method.h"
 
 struct bsh_input_method {
-	struct bsh_shell *shell;
 	struct zwp_input_method_v2 *input_method;
 	struct zwp_input_method_keyboard_grab_v2 *grab;
 	struct zwp_virtual_keyboard_v1 *virtual_keyboard;
@@ -119,9 +118,11 @@ static void im_load_keymap(struct bsh_input_method *im)
 
 static void im_commit(struct bsh_input_method *im)
 {
+	BshShell *shell = bsh_shell_get_default();
+
 	g_debug("im_commit");
 	zwp_input_method_v2_commit(im->input_method, im->serial);
-	wl_display_flush(im->shell->disp);
+	wl_display_flush(shell->disp);
 }
 
 static void im_commit_text(struct bsh_input_method *im, const char *text)
@@ -186,16 +187,20 @@ static void im_update_preedit(struct bsh_input_method *im, const char *chars)
 
 static gboolean vp_move_handler(gpointer user_data)
 {
+	BshShell *shell = bsh_shell_get_default();
 	struct bsh_input_method *im = user_data;
+
 	if (!im->virtual_pointer)
 		return G_SOURCE_REMOVE;
+
 	zwlr_virtual_pointer_v1_motion(im->virtual_pointer,
 				       im->move_timestamp,
 				       im->move_x * 1000,
 				       im->move_y * 1000);
 	zwlr_virtual_pointer_v1_frame(im->virtual_pointer);
-	wl_display_flush(im->shell->disp);
+	wl_display_flush(shell->disp);
 	im->move_timestamp += 50;
+
 	return G_SOURCE_CONTINUE;
 }
 
@@ -225,14 +230,17 @@ static void vp_move_y(struct bsh_input_method *im, uint32_t time, int d)
 
 static void vp_button(struct bsh_input_method *im, uint32_t time, uint32_t code, int pressed)
 {
+	BshShell *shell = bsh_shell_get_default();
+
 	if (!im->virtual_pointer)
 		return;
+
 	zwlr_virtual_pointer_v1_button(im->virtual_pointer,
 				       time, code, pressed
 				       ? WL_POINTER_BUTTON_STATE_PRESSED
 				       : WL_POINTER_BUTTON_STATE_RELEASED);
 	zwlr_virtual_pointer_v1_frame(im->virtual_pointer);
-	wl_display_flush(im->shell->disp);
+	wl_display_flush(shell->disp);
 }
 
 static void vp_enable(struct bsh_input_method *im)
@@ -253,9 +261,11 @@ static void vp_disable(struct bsh_input_method *im)
 static int im_handle_key(struct bsh_input_method *im, uint32_t time,
 			 uint32_t keycode, bool down)
 {
+	BshShell *shell = bsh_shell_get_default();
 	uint32_t required_flags = 0;
 	const char *action = g_hash_table_lookup(
 		im->keys, GINT_TO_POINTER(keycode | (down ? 0 : RELEASE_KEY)));
+
 	if (!action)
 		return 0;
 
@@ -391,11 +401,11 @@ static int im_handle_key(struct bsh_input_method *im, uint32_t time,
 		} else if (*action == '/') {
 			action++;
 			if (*action == 'o')
-				homescreen_show_overview(im->shell->homescreen);
+				homescreen_show_overview(shell->homescreen);
 			else if (*action == 'h')
-				homescreen_show(im->shell->homescreen);
+				homescreen_show(shell->homescreen);
 			else if (*action == 's')
-				settings_show(im->shell->settings);
+				settings_show(shell->settings);
 			else
 				g_warning("Invalid operator /%c", *action);
 		} else if (*action == 'X') {
@@ -468,9 +478,11 @@ static void keyboard_handle_key(void *data,
 		struct zwp_input_method_keyboard_grab_v2 *grab,
 		uint32_t serial, uint32_t time, uint32_t key, uint32_t down)
 {
+	BshShell *shell = bsh_shell_get_default();
 	struct bsh_input_method *im = data;
 	uint32_t old_flags = im->next_state;
 	bool ret = im_handle_key(im, time, key, down);
+
 	if(old_flags != im->next_state){
 		g_debug("key updated state");
 		if(im->next_state & IM_FLAG_VIRTUAL_POINTER)
@@ -478,7 +490,7 @@ static void keyboard_handle_key(void *data,
 		else
 			vp_disable(im);
 		if(im->next_state & IM_FLAG_EDITING){
-			set_top_panel_input_method_status(im->shell->top_panel,
+			set_top_panel_input_method_status(shell->top_panel,
 					get_mode_string(im));
 		}
 	}
@@ -494,7 +506,7 @@ static void keyboard_handle_key(void *data,
 
 	zwp_virtual_keyboard_v1_key(im->virtual_keyboard, time, key, down);
 	/* Key events should arrive immediately */
-	wl_display_flush(im->shell->disp);
+	wl_display_flush(shell->disp);
 }
 
 static void keyboard_handle_modifiers(void *data,
@@ -522,25 +534,30 @@ static const struct zwp_input_method_keyboard_grab_v2_listener keyboard_grab_lis
 
 static void handle_activate(void *data, struct zwp_input_method_v2 *input_method)
 {
+	BshShell *shell = bsh_shell_get_default();
 	struct bsh_input_method *im = data;
+
 	g_debug("activate");
 	im->next_state = IM_FLAG_EDITING | IM_FLAG_AUTOCAPITALIZE;
-	set_top_panel_input_method_status(im->shell->top_panel, get_mode_string(im));
+	set_top_panel_input_method_status(shell->top_panel, get_mode_string(im));
 }
 
 static void handle_deactivate(void *data, struct zwp_input_method_v2 *input_method)
 {
+	BshShell *shell = bsh_shell_get_default();
 	struct bsh_input_method *im = data;
+
 	g_debug("deactivate");
 	im->current_state = im->next_state = 0;
 	im->current_char = im->current_chars = NULL;
-	set_top_panel_input_method_status(im->shell->top_panel, NULL);
+	set_top_panel_input_method_status(shell->top_panel, NULL);
 }
 
 static void handle_surrounding_text(void *data,
 		struct zwp_input_method_v2 *input_method, const char *text,
 		uint32_t cursor, uint32_t anchor)
 {
+	BshShell *shell = bsh_shell_get_default();
 	char *prev;
 	struct bsh_input_method *im = data;
 
@@ -582,7 +599,7 @@ static void handle_surrounding_text(void *data,
 				im->next_state |= IM_FLAG_CAPITALIZE;
 			}
 		}
-		set_top_panel_input_method_status(im->shell->top_panel,
+		set_top_panel_input_method_status(shell->top_panel,
 				get_mode_string(im));
 	}
 }
@@ -620,11 +637,11 @@ static const struct zwp_input_method_v2_listener input_method_listener = {
 	.unavailable = handle_unavailable
 };
 
-struct bsh_input_method *create_input_method(struct bsh_shell *shell)
+struct bsh_input_method *create_input_method(void)
 {
 	BshWayland *wl = bsh_wayland_get_default();
 	struct bsh_input_method *im = g_new0(struct bsh_input_method, 1);
-	im->shell = shell;
+
 	im->input_method = zwp_input_method_manager_v2_get_input_method(
 			bsh_wayland_get_zwp_input_method_manager_v2(wl),
 			bsh_wayland_get_wl_seat(wl));

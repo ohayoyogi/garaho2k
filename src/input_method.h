@@ -18,9 +18,8 @@
 #ifndef _INPUT_METHOD_H_
 #define _INPUT_METHOD_H_
 
-struct bsh_shell;
 struct bsh_input_method;
 
-struct bsh_input_method *create_input_method(struct bsh_shell *shell);
+struct bsh_input_method *create_input_method(void);
 
 #endif

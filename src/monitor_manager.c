@@ -46,7 +46,6 @@ typedef enum BshMonitorMAnagerLayoutMode {
 
 enum {
   PROP_0,
-  PROP_SHELL,
   PROP_N_MONITORS,
   PROP_LAST_PROP
 };
@@ -65,8 +64,6 @@ static void bsh_monitor_manager_display_config_init (
 typedef struct _BshMonitorManager
 {
   BshDBusDisplayConfigSkeleton parent;
-
-  struct bsh_shell *shell;
 
   GPtrArray *monitors;   /* Currently known monitors */
   GPtrArray *heads;      /* Currently known heads */
@@ -178,6 +175,7 @@ static gboolean
 bsh_monitor_manager_handle_get_resources (BshDBusDisplayConfig   *skeleton,
                                           GDBusMethodInvocation  *invocation)
 {
+  BshShell *shell = bsh_shell_get_default ();
   BshMonitorManager *self = BSH_MONITOR_MANAGER (skeleton);
   GVariantBuilder crtc_builder, output_builder, mode_builder;
   BshHead *primary_head;
@@ -191,13 +189,13 @@ bsh_monitor_manager_handle_get_resources (BshDBusDisplayConfig   *skeleton,
     return TRUE;
   }
 
-  if (!self->shell || !self->shell->primary_monitor) {
+  if (!shell->primary_monitor) {
     g_dbus_method_invocation_return_error (invocation, G_DBUS_ERROR,
                                            G_DBUS_ERROR_ACCESS_DENIED,
                                            "No primary monitor found");
     return TRUE;
   }
-  primary_head = bsh_monitor_manager_get_head_from_monitor (self, self->shell->primary_monitor);
+  primary_head = bsh_monitor_manager_get_head_from_monitor (self, shell->primary_monitor);
   if (!primary_head) {
     g_dbus_method_invocation_return_error (invocation, G_DBUS_ERROR,
                                            G_DBUS_ERROR_ACCESS_DENIED,
@@ -483,19 +481,20 @@ static gboolean
 bsh_monitor_manager_handle_get_current_state (BshDBusDisplayConfig   *skeleton,
                                               GDBusMethodInvocation  *invocation)
 {
+  BshShell *shell = bsh_shell_get_default ();
   BshMonitorManager *self = BSH_MONITOR_MANAGER (skeleton);
   GVariantBuilder monitors_builder, logical_monitors_builder, properties_builder;
   BshHead *primary_head;
 
   g_debug ("DBus call %s", __func__);
 
-  if (!self->shell || !self->shell->primary_monitor) {
+  if (!shell->primary_monitor) {
     g_dbus_method_invocation_return_error (invocation, G_DBUS_ERROR,
                                            G_DBUS_ERROR_ACCESS_DENIED,
                                            "No primary monitor found");
     return TRUE;
   }
-  primary_head = bsh_monitor_manager_get_head_from_monitor (self, self->shell->primary_monitor);
+  primary_head = bsh_monitor_manager_get_head_from_monitor (self, shell->primary_monitor);
   if (!primary_head) {
     g_dbus_method_invocation_return_error (invocation, G_DBUS_ERROR,
                                            G_DBUS_ERROR_ACCESS_DENIED,
@@ -779,6 +778,7 @@ bsh_monitor_manager_handle_apply_monitors_config (BshDBusDisplayConfig   *skelet
                                                   GVariant               *logical_monitor_configs_variant,
                                                   GVariant               *properties_variant)
 {
+  BshShell *shell = bsh_shell_get_default ();
   BshMonitorManager *self = BSH_MONITOR_MANAGER (skeleton);
   GVariantIter logical_monitor_configs_iter;
   GError *err = NULL;
@@ -877,9 +877,9 @@ bsh_monitor_manager_handle_apply_monitors_config (BshDBusDisplayConfig   *skelet
     primary_monitor = bsh_monitor_manager_find_monitor (self, primary_head->name);
     /* If the primary monitor is in the list of enabled heads we can assign it right away */
     if (primary_monitor) {
-      if (primary_monitor != self->shell->primary_monitor) {
+      if (primary_monitor != shell->primary_monitor) {
         g_debug ("New primary monitor is %s", primary_monitor->name);
-        bsh_shell_set_primary_monitor (self->shell, primary_monitor);
+        bsh_shell_set_primary_monitor (shell, primary_monitor);
       }
     } else {
       /* Delay primary monitor reconfiguration in case the correspdonding head
@@ -1042,6 +1042,8 @@ on_monitor_n_gamma_entries_changed (BshMonitorManager *self)
 static void
 on_monitor_configured (BshMonitorManager *self, BshMonitor *monitor)
 {
+  BshShell *shell = bsh_shell_get_default ();
+
   g_return_if_fail (BSH_IS_MONITOR_MANAGER (self));
   g_return_if_fail (BSH_IS_MONITOR (monitor));
 
@@ -1057,7 +1059,7 @@ on_monitor_configured (BshMonitorManager *self, BshMonitor *monitor)
     primary_monitor = bsh_monitor_manager_find_monitor (self, self->pending_primary->name);
     if (primary_monitor == monitor) {
       g_warning ("New primary monitor %s", primary_monitor->name);
-      bsh_shell_set_primary_monitor (self->shell, primary_monitor);
+      bsh_shell_set_primary_monitor (shell, primary_monitor);
       self->pending_primary = NULL;
     }
   }
@@ -1258,25 +1260,6 @@ bsh_monitor_manager_finalize (GObject *object)
  */
 
 static void
-bsh_monitor_manager_set_property (GObject      *object,
-                                  guint         property_id,
-                                  const GValue *value,
-                                  GParamSpec   *pspec)
-{
-  BshMonitorManager *self = BSH_MONITOR_MANAGER (object);
-
-  switch (property_id) {
-  case PROP_SHELL:
-    self->shell = g_value_get_pointer (value);
-    break;
-  default:
-    G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
-    break;
-  }
-}
-
-
-static void
 bsh_monitor_manager_get_property (GObject    *object,
                                   guint       property_id,
                                   GValue     *value,
@@ -1285,9 +1268,6 @@ bsh_monitor_manager_get_property (GObject    *object,
   BshMonitorManager *self = BSH_MONITOR_MANAGER (object);
 
   switch (property_id) {
-  case PROP_SHELL:
-    g_value_set_pointer (value, self->shell);
-    break;
   case PROP_N_MONITORS:
     g_value_set_int (value, self->monitors->len);
     break;
@@ -1360,14 +1340,6 @@ bsh_monitor_manager_class_init (BshMonitorManagerClass *klass)
   object_class->dispose = bsh_monitor_manager_dispose;
   object_class->finalize = bsh_monitor_manager_finalize;
   object_class->get_property = bsh_monitor_manager_get_property;
-  object_class->set_property = bsh_monitor_manager_set_property;
-
-  props[PROP_SHELL] =
-    g_param_spec_pointer ("shell",
-                          "Shell",
-                          "The Bananui shell instance",
-                          G_PARAM_READWRITE |
-                          G_PARAM_STATIC_STRINGS);
 
   props[PROP_N_MONITORS] =
     g_param_spec_int ("n-monitors",
@@ -1420,11 +1392,9 @@ bsh_monitor_manager_init (BshMonitorManager *self)
 
 
 BshMonitorManager *
-bsh_monitor_manager_new (struct bsh_shell *shell)
+bsh_monitor_manager_new (void)
 {
-  return g_object_new (BSH_TYPE_MONITOR_MANAGER,
-                       "shell", shell,
-                       NULL);
+  return g_object_new (BSH_TYPE_MONITOR_MANAGER, NULL);
 }
 
 

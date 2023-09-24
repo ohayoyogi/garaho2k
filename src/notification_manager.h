@@ -25,8 +25,6 @@ G_BEGIN_DECLS
 G_DECLARE_FINAL_TYPE (BshNotificationManager, bsh_notification_manager,
                       BSH, NOTIFICATION_MANAGER, BshNotifyDBusNotificationsSkeleton)
 
-struct bsh_shell;
-
-BshNotificationManager *bsh_notification_manager_new (struct bsh_shell *shell);
+BshNotificationManager *bsh_notification_manager_new (void);
 
 G_END_DECLS

@@ -56,7 +56,6 @@ struct app_list_page {
 
 struct bsh_homescreen {
 	bool active, showed_slot_dialog;
-	struct bsh_shell *shell;
 	struct wl_output *output;
 	enum bsh_homescreen_state state;
 	bWindow *wnd;
@@ -255,13 +254,15 @@ found:
 
 static void handle_launch(struct bsh_homescreen *hs)
 {
+	BshShell *shell = bsh_shell_get_default();
 	struct app_list_app *app = hs->selected;
-	if(!window_manager_open_app(hs->shell->window_manager, app->app_info)){
+
+	if(!window_manager_open_app(shell->window_manager, app->app_info)){
 		GError *error = NULL;
 		g_desktop_app_info_launch_uris_as_manager(
 				G_DESKTOP_APP_INFO(app->app_info),
 				NULL,
-				hs->shell->launch_context,
+				shell->launch_context,
 				G_SPAWN_SEARCH_PATH,
 				NULL, NULL, NULL, NULL,
 				&error);
@@ -275,8 +276,10 @@ static void handle_launch(struct bsh_homescreen *hs)
 
 static int homescreen_handle_key(void *param, void *data)
 {
+	BshShell *shell = bsh_shell_get_default();
 	struct bsh_homescreen *hs = data;
 	bKeyEvent *ev = param;
+
 	if(hs->state == HOMESCREEN_HOME){
 		if (ev->sym == XKB_KEY_1 ||
 			ev->sym == XKB_KEY_2 ||
@@ -291,11 +294,11 @@ static int homescreen_handle_key(void *param, void *data)
 			ev->sym == XKB_KEY_0 ||
 			ev->sym == BANANUI_KEY_Pound)
 		{
-			bsh_dialer_show(hs->shell->dialer);
-			bsh_dialer_key(hs->shell->dialer, ev->sym);
+			bsh_dialer_show(shell->dialer);
+			bsh_dialer_key(shell->dialer, ev->sym);
 		}
 		else if(ev->sym == XKB_KEY_Up){
-			settings_show(hs->shell->settings);
+			settings_show(shell->settings);
 		}
 		else if(ev->sym == XKB_KEY_Down ||
 				ev->sym == XKB_KEY_Return)
@@ -320,15 +323,15 @@ static int homescreen_handle_key(void *param, void *data)
 	}
 	else if (hs->state == HOMESCREEN_WINDOWLIST) {
 		if(ev->sym == XKB_KEY_Up){
-			window_manager_close(hs->shell->window_manager);
+			window_manager_close(shell->window_manager);
 		} else if (ev->sym == XKB_KEY_Right) {
-			window_manager_go_next(hs->shell->window_manager);
+			window_manager_go_next(shell->window_manager);
 		} else if(ev->sym == XKB_KEY_Left) {
-			window_manager_go_prev(hs->shell->window_manager);
+			window_manager_go_prev(shell->window_manager);
 		} else if (ev->sym == XKB_KEY_Down) {
 			homescreen_show(hs);
 		} else if (ev->sym == XKB_KEY_Return) {
-			if (window_manager_has_window(hs->shell->window_manager)) {
+			if (window_manager_has_window(shell->window_manager)) {
 				bTranslateCard(hs->home_card, 0, 0, 0);
 				bFadeCard(hs->home_card, 1, 0);
 				hs->state = HOMESCREEN_HOME;
@@ -350,7 +353,7 @@ static int homescreen_handle_key(void *param, void *data)
 			if(hs->active){
 				homescreen_show(hs);
 			}
-			settings_show(hs->shell->settings);
+			settings_show(shell->settings);
 			if(!hs->active) {
 				homescreen_hide(hs);
 			}
@@ -439,7 +442,9 @@ static int homescreen_open(struct bsh_homescreen *hs)
 
 void homescreen_show(struct bsh_homescreen *hs)
 {
-	settings_hide_now(hs->shell->settings);
+	BshShell *shell = bsh_shell_get_default();
+
+	settings_hide_now(shell->settings);
 	
 	g_debug("Opening homescreen");
 	hs->active = true;
@@ -467,7 +472,9 @@ void homescreen_show(struct bsh_homescreen *hs)
 
 void homescreen_show_overview(struct bsh_homescreen *hs)
 {
-	settings_hide_now(hs->shell->settings);
+	BshShell *shell = bsh_shell_get_default();
+
+	settings_hide_now(shell->settings);
 	if(hs->wnd && hs->state == HOMESCREEN_OVERVIEW) return;
 
 	g_debug("Opening overview");
@@ -656,14 +663,12 @@ static void overview_add_hint(struct bsh_homescreen *hs, const char *sym,
 	bAddContent(label_box, bCreateText(label));
 }
 
-struct bsh_homescreen *create_homescreen(struct bsh_shell *shell,
-		struct wl_output *output)
+struct bsh_homescreen *create_homescreen(struct wl_output *output)
 {
 	BshCellularManager *cm = bsh_cellular_manager_get_default();
 	bBox *home_boxes[2] = { 0 }, *apps_boxes[1] = { 0 };
 	struct bsh_homescreen *hs = g_new0(struct bsh_homescreen, 1);
 
-	hs->shell = shell;
 	hs->output = output;
 
 	hs->wall_clock = gnome_wall_clock_new();

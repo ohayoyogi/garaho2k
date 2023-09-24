@@ -25,8 +25,7 @@ struct wl_output;
 void homescreen_show(struct bsh_homescreen *hs);
 void homescreen_show_overview(struct bsh_homescreen *hs);
 void homescreen_hide(struct bsh_homescreen *hs);
-struct bsh_homescreen *create_homescreen(struct bsh_shell *shell,
-		struct wl_output *output);
+struct bsh_homescreen *create_homescreen(struct wl_output *output);
 void destroy_homescreen(struct bsh_homescreen *hs);
 
 #endif

@@ -25,7 +25,8 @@
 #include "monitor/monitor.h"
 #include "notification_manager.h"
 
-struct bsh_shell {
+typedef struct _BshShell
+{
 	int activated;
 	GApplication *app;
 	struct wl_display *disp;
@@ -43,10 +44,11 @@ struct bsh_shell {
 	BshMonitorManager *monitor_manager;
 	BshNotificationManager *notification_manager;
 	GAppLaunchContext *launch_context;
-};
+} BshShell;
 
-void bsh_shell_set_primary_monitor (struct bsh_shell *shell, BshMonitor *monitor);
-void bsh_shell_wake (struct bsh_shell *shell);
-void bsh_shell_sleep (struct bsh_shell *shell);
+void bsh_shell_set_primary_monitor (BshShell *shell, BshMonitor *monitor);
+void bsh_shell_wake (BshShell *shell);
+void bsh_shell_sleep (BshShell *shell);
+BshShell *bsh_shell_get_default (void);
 
 #endif

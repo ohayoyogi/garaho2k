@@ -36,13 +36,13 @@
 #define BANANUI_SHELL_APP_ID "de.abscue.obp.Bananui.Shell"
 
 static gint app_command_line(GApplication *self, GVariantDict *options,
-		struct bsh_shell *shell)
+		BshShell *shell)
 {
 	return -1;
 }
 
 static void
-notify_ready (struct bsh_shell *shell)
+notify_ready (BshShell *shell)
 {
   BshWayland *wl = bsh_wayland_get_default ();
   struct phosh_private *pp = bsh_wayland_get_phosh_private (wl);
@@ -53,7 +53,7 @@ notify_ready (struct bsh_shell *shell)
 }
 
 static void
-initialize_ui (struct bsh_shell *shell)
+initialize_ui (BshShell *shell)
 {
   if (shell->dialer)
     g_object_unref (shell->dialer);
@@ -67,19 +67,19 @@ initialize_ui (struct bsh_shell *shell)
   shell->dialer = bsh_dialer_new (shell->primary_monitor->wl_output);
   if (!shell->dialer)
     g_error ("Failed to initialize dialer");
-  shell->top_panel = create_top_panel (shell, shell->primary_monitor->wl_output, 30);
+  shell->top_panel = create_top_panel (shell->primary_monitor->wl_output, 30);
   if (!shell->top_panel)
     g_error ("Failed to initialize top panel");
-  shell->homescreen = create_homescreen (shell, shell->primary_monitor->wl_output);
+  shell->homescreen = create_homescreen (shell->primary_monitor->wl_output);
   if (!shell->homescreen)
     g_error ("Failed to initialize homescreen");
-  shell->settings = create_settings (shell, shell->primary_monitor->wl_output);
+  shell->settings = create_settings (shell->primary_monitor->wl_output);
   if (!shell->settings)
     g_error ("Failed to initialize settings");
 }
 
 static void
-find_new_primary_monitor (struct bsh_shell *shell)
+find_new_primary_monitor (BshShell *shell)
 {
   int i, num = bsh_monitor_manager_get_num_monitors (shell->monitor_manager);
 
@@ -103,13 +103,13 @@ find_new_primary_monitor (struct bsh_shell *shell)
 }
 
 static void
-on_monitor_added (struct bsh_shell *shell, BshMonitor *monitor)
+on_monitor_added (BshShell *shell, BshMonitor *monitor)
 {
   g_debug ("Monitor added (%s)", monitor->name);
 }
 
 static void
-on_monitor_removed (struct bsh_shell *shell, BshMonitor *monitor)
+on_monitor_removed (BshShell *shell, BshMonitor *monitor)
 {
   if (shell->primary_monitor == monitor) {
     g_debug ("Primary monitor removed (%s)", monitor->name);
@@ -121,7 +121,7 @@ on_monitor_removed (struct bsh_shell *shell, BshMonitor *monitor)
 }
 
 void
-bsh_shell_set_primary_monitor (struct bsh_shell *shell, BshMonitor *monitor)
+bsh_shell_set_primary_monitor (BshShell *shell, BshMonitor *monitor)
 {
   if (shell->primary_monitor != monitor) {
     g_debug ("Setting primary monitor (%s)", monitor->name);
@@ -131,20 +131,20 @@ bsh_shell_set_primary_monitor (struct bsh_shell *shell, BshMonitor *monitor)
 }
 
 void
-bsh_shell_wake (struct bsh_shell *shell)
+bsh_shell_wake (BshShell *shell)
 {
   bsh_monitor_set_power_save_mode (shell->primary_monitor,
                                    BSH_MONITOR_POWER_SAVE_MODE_ON);
 }
 
 void
-bsh_shell_sleep (struct bsh_shell *shell)
+bsh_shell_sleep (BshShell *shell)
 {
   bsh_monitor_set_power_save_mode (shell->primary_monitor,
                                    BSH_MONITOR_POWER_SAVE_MODE_OFF);
 }
 
-static void app_activate(GApplication *app, struct bsh_shell *shell)
+static void app_activate(GApplication *app, BshShell *shell)
 {
 	if(shell->activated){
 		return;
@@ -156,7 +156,7 @@ static void app_activate(GApplication *app, struct bsh_shell *shell)
 	if(!shell->disp)
 		g_error("Failed to get wayland display");
 
-	shell->monitor_manager = bsh_monitor_manager_new(shell);
+	shell->monitor_manager = bsh_monitor_manager_new();
 	if(!shell->monitor_manager)
 		g_error("Failed to initialize monitor manager");
 
@@ -173,16 +173,16 @@ static void app_activate(GApplication *app, struct bsh_shell *shell)
 
 	initialize_ui(shell);
 
-	shell->launch_context = bsh_launch_context_new(shell);
+	shell->launch_context = bsh_launch_context_new();
 	if(!shell->launch_context)
 		g_error("Failed to initialize launch context");
-	shell->window_manager = create_window_manager(shell);
+	shell->window_manager = create_window_manager();
 	if(!shell->window_manager)
 		g_error("Failed to initialize window manager");
-	shell->input_method = create_input_method(shell);
+	shell->input_method = create_input_method();
 	if(!shell->input_method)
 		g_error("Failed to initialize input method");
-	shell->notification_manager = bsh_notification_manager_new(shell);
+	shell->notification_manager = bsh_notification_manager_new();
 	if(!shell->notification_manager)
 		g_error("Failed to initialize notification manager");
 
@@ -190,9 +190,19 @@ static void app_activate(GApplication *app, struct bsh_shell *shell)
 	notify_ready(shell);
 }
 
+static BshShell *default_shell = NULL;
+
+BshShell *
+bsh_shell_get_default (void)
+{
+  return default_shell;
+}
+
 int main(int argc, char **argv)
 {
-	struct bsh_shell shell = {};
+	BshShell shell = {};
+
+	default_shell = &shell;
 
 	lfb_init ("de.abscue.obp.Bananui.Shell", NULL);
 	call_audio_init (NULL);

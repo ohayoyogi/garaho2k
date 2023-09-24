@@ -25,7 +25,6 @@
 #include "settings/brightness.h"
 
 struct bsh_settings {
-	struct bsh_shell *shell;
 	struct wl_output *output;
 	bWindow *wnd;
 	bCard *card;
@@ -116,12 +115,10 @@ void settings_hide(struct bsh_settings *s)
 	bRequestFrame(s->wnd);
 }
 
-struct bsh_settings *create_settings(struct bsh_shell *shell,
-		struct wl_output *output)
+struct bsh_settings *create_settings(struct wl_output *output)
 {
 	bBox *close_box, *close_icon_box;
 	struct bsh_settings *s = g_malloc0(sizeof(struct bsh_settings));
-	s->shell = shell;
 	s->output = output;
 	s->card = bCreateCard("shell settings");
 

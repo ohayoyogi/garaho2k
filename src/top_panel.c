@@ -24,7 +24,6 @@
 #include "layerwindow.h"
 
 struct bsh_top_panel {
-	struct bsh_shell *shell;
 	bWindow *wnd;
 	bCard *card;
 	GnomeWallClock *wall_clock;
@@ -86,12 +85,11 @@ static void handle_clock_update(GnomeWallClock *clock,
 	bRequestFrame(p->wnd);
 }
 
-struct bsh_top_panel *create_top_panel(struct bsh_shell *shell,
-		struct wl_output *output, int height)
+struct bsh_top_panel *create_top_panel(struct wl_output *output, int height)
 {
 	bBox *boxes[3] = { 0 };
 	struct bsh_top_panel *p = g_malloc0(sizeof(struct bsh_top_panel));
-	p->shell = shell;
+
 	p->wnd = bCreateLayerWindow("bananui-shell top panel",
 			output, 0, height, ZWLR_LAYER_SHELL_V1_LAYER_TOP,
 			0, 0, 0, 0,

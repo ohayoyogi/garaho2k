@@ -21,8 +21,6 @@
 #include "bsh-display-dbus.h"
 #include "monitor/monitor.h"
 
-struct bsh_shell;
-
 /**
  * BshMonitorManagerConfigMethod:
  * @BSH_MONITOR_MANAGER_CONFIG_METHOD_VERIFY: verify the configuration
@@ -46,7 +44,7 @@ G_DECLARE_FINAL_TYPE(BshMonitorManager,
                      MONITOR_MANAGER,
                      BshDBusDisplayConfigSkeleton);
 
-BshMonitorManager *bsh_monitor_manager_new                       (struct bsh_shell *shell);
+BshMonitorManager *bsh_monitor_manager_new                       (void);
 BshMonitor        *bsh_monitor_manager_get_monitor               (BshMonitorManager *self,
                                                                   guint                num);
 guint              bsh_monitor_manager_get_num_monitors          (BshMonitorManager *self);

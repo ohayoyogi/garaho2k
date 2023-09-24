@@ -22,13 +22,6 @@
 #include "notification.h"
 #include "shell.h"
 
-enum {
-  PROP_0,
-  PROP_SHELL,
-  N_PROPS,
-};
-static GParamSpec *props[N_PROPS];
-
 typedef struct _BshNotificationManager
 {
   BshNotifyDBusNotificationsSkeleton parent;
@@ -36,7 +29,6 @@ typedef struct _BshNotificationManager
   int dbus_name_id;
   unsigned int last_id;
   GHashTable *notifications;
-  struct bsh_shell *shell;
 } BshNotificationManager;
 
 static void notify_iface_init (BshNotifyDBusNotificationsIface *iface);
@@ -109,6 +101,7 @@ handle_notify (BshNotifyDBusNotifications *skeleton,
                int                         expire_timeout)
 {
   BshNotificationManager *self = BSH_NOTIFICATION_MANAGER(skeleton);
+  BshShell               *shell = bsh_shell_get_default ();
   BshNotification        *notification = NULL;
   unsigned int            id;
 
@@ -148,7 +141,7 @@ handle_notify (BshNotifyDBusNotifications *skeleton,
     notification = bsh_notification_new (event ?: "message-missed-notification",
                                          urgent);
     g_hash_table_insert (self->notifications, GUINT_TO_POINTER(id), notification);
-    bsh_shell_wake (self->shell);
+    bsh_shell_wake (shell);
   }
 
   bsh_notification_set (notification, summary, body, app_icon);
@@ -221,39 +214,11 @@ bsh_notification_manager_constructed (GObject *object)
 
 
 static void
-bsh_notification_manager_set_property (GObject *object,
-                                       guint property_id,
-                                       const GValue *value,
-                                       GParamSpec *pspec)
-{
-  BshNotificationManager *self = BSH_NOTIFICATION_MANAGER (object);
-
-  switch (property_id) {
-  case PROP_SHELL:
-    self->shell = g_value_get_pointer (value);
-    break;
-  default:
-    G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
-    break;
-  }
-}
-
-
-static void
 bsh_notification_manager_class_init (BshNotificationManagerClass *klass)
 {
   GObjectClass *object_class = G_OBJECT_CLASS (klass);
 
   object_class->constructed = bsh_notification_manager_constructed;
-  object_class->set_property = bsh_notification_manager_set_property;
-
-  props[PROP_SHELL] =
-    g_param_spec_pointer ("shell",
-                          "Bananui shell",
-                          "The Bananui shell instance",
-                          G_PARAM_WRITABLE | G_PARAM_STATIC_STRINGS);
-
-  g_object_class_install_properties(object_class, N_PROPS, props);
 }
 
 
@@ -268,9 +233,7 @@ bsh_notification_manager_init (BshNotificationManager *self)
 
 
 BshNotificationManager *
-bsh_notification_manager_new (struct bsh_shell *shell)
+bsh_notification_manager_new (void)
 {
-  return g_object_new (BSH_TYPE_NOTIFICATION_MANAGER,
-                       "shell", shell,
-                       NULL);
+  return g_object_new (BSH_TYPE_NOTIFICATION_MANAGER, NULL);
 }
