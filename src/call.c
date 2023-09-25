@@ -191,22 +191,12 @@ call_handle_key (void *param, void *data)
 
   if (0 == strcmp (wroomd_dbus_wroomd_call_get_state (self->call), "ringing") &&
       0 == strcmp (wroomd_dbus_wroomd_call_get_direction (self->call), "incoming")) {
-    if (ev->sym == BANANUI_KEY_Call) {
-      wroomd_dbus_wroomd_call_call_accept (
-        self->call,
-        NULL,
-        (GAsyncReadyCallback) call_accept_cb,
-        self);
-    }
+    if (ev->sym == BANANUI_KEY_Call)
+      bsh_call_accept (self);
   }
 
-  if (ev->sym == BANANUI_KEY_EndCall || ev->sym == BANANUI_KEY_Back) {
-    wroomd_dbus_wroomd_call_call_hangup (
-      self->call,
-      NULL,
-      (GAsyncReadyCallback) call_hangup_cb,
-      self);
-  }
+  if (ev->sym == BANANUI_KEY_EndCall || ev->sym == BANANUI_KEY_Back)
+    bsh_call_hangup (self);
 
   return 0;
 }
@@ -256,6 +246,28 @@ bsh_call_init (BshCall *self)
 
   callcounter_increase ();
   bsh_shell_wake (bsh_shell_get_default ());
+}
+
+
+void
+bsh_call_accept (BshCall *self)
+{
+  wroomd_dbus_wroomd_call_call_accept (
+    self->call,
+    NULL,
+    (GAsyncReadyCallback) call_accept_cb,
+    self);
+}
+
+
+void
+bsh_call_hangup (BshCall *self)
+{
+  wroomd_dbus_wroomd_call_call_hangup (
+    self->call,
+    NULL,
+    (GAsyncReadyCallback) call_hangup_cb,
+    self);
 }
 
 

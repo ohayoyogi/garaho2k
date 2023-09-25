@@ -19,19 +19,20 @@
 
 #define LIBFEEDBACK_USE_UNSTABLE_API
 
-#include <stdio.h>
-#include <gio/gio.h>
+#include "shell.h"
+
 #include <bananui/bananui.h>
 #include <libcallaudio.h>
 #include <libfeedback.h>
+#include <stdio.h>
 #include "bsh_wayland.h"
-#include "shell.h"
-#include "top_panel.h"
+#include "cellular_manager.h"
 #include "homescreen.h"
-#include "settings.h"
-#include "launch_context.h"
-#include "window_manager.h"
 #include "input_method.h"
+#include "launch_context.h"
+#include "settings.h"
+#include "top_panel.h"
+#include "window_manager.h"
 
 #define BANANUI_SHELL_APP_ID "de.abscue.obp.Bananui.Shell"
 
@@ -205,10 +206,20 @@ flip_state_changed_cb (GDBusProxy *proxy,
   if (!g_variant_lookup (changed_props, "State", "s", &state))
     return;
 
-  if (strcmp (state, "closed") == 0)
+  if (strcmp (state, "closed") == 0) {
     bsh_shell_sleep (shell);
-  else
+    bsh_cellular_manager_hangup_calls (bsh_cellular_manager_get_default ());
+  } else {
     bsh_shell_wake (shell);
+    /*
+     * We should actually do
+     *
+     * bsh_cellular_manager_accept_calls (bsh_cellular_manager_get_default ());
+     *
+     * here but there is currently no way to see who's calling on flip phones
+     * so the user has to open the phone before deciding whether to answer.
+     */
+  }
 }
 
 static void

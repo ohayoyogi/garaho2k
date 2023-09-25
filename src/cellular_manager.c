@@ -416,3 +416,29 @@ bsh_cellular_manager_is_modem_locked (BshCellularManager *self)
   return FALSE;
 }
 
+
+void
+bsh_cellular_manager_hangup_calls (BshCellularManager *self)
+{
+  GHashTableIter iter;
+  void *path;
+  void *call;
+
+  g_hash_table_iter_init (&iter, self->calls);
+  while (g_hash_table_iter_next (&iter, &path, &call))
+    bsh_call_hangup (call);
+}
+
+
+void
+bsh_cellular_manager_accept_calls (BshCellularManager *self)
+{
+  GHashTableIter iter;
+  void *path;
+  void *call;
+
+  g_hash_table_iter_init (&iter, self->calls);
+  while (g_hash_table_iter_next (&iter, &path, &call))
+    bsh_call_accept (call);
+}
+
