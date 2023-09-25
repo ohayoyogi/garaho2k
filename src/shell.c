@@ -136,6 +136,7 @@ bsh_shell_wake (BshShell *shell)
   g_debug ("Resuming shell...");
   bsh_monitor_set_power_save_mode (shell->primary_monitor,
                                    BSH_MONITOR_POWER_SAVE_MODE_ON);
+  wl_display_flush (shell->disp);
 }
 
 void
@@ -144,6 +145,7 @@ bsh_shell_sleep (BshShell *shell)
   g_debug ("Suspending shell...");
   bsh_monitor_set_power_save_mode (shell->primary_monitor,
                                    BSH_MONITOR_POWER_SAVE_MODE_OFF);
+  wl_display_flush (shell->disp);
 }
 
 static void app_activate(GApplication *app, BshShell *shell)
