@@ -82,11 +82,15 @@ void bRegisterEventHandler(bEventHandler **list,
  * Removes an event handler from a list. Both @cb and @userdata must
  * match the values used when calling #bRegisterEventHandler.
  *
- * If this function is called from an event handler, it may only be used
- * to delete that event handler and event handlers that have run before
- * that handler. Deleting handlers that have not executed during an event
- * is unsafe unless they are entirely unrelated to the event currently being
- * processed.
+ * When called from an event handler, it is **unsafe** to unregister
+ * other handlers that are related to the same event but scheduled to
+ * run after the current handler. This is because #bTriggerEvent keeps
+ * a reference to the next handler to call and unregistering a handler
+ * does not update this reference.
+ *
+ * To avoid problems, users of this library should always register an
+ * idle callback with GLib for destroying objects or unregistering
+ * handlers other than the currently running handler.
  */
 void bUnregisterEventHandler(bEventHandler **list,
 		bEventCallback cb, void *userdata);
@@ -96,7 +100,7 @@ void bUnregisterEventHandler(bEventHandler **list,
  * @list: an event. Note that this only has one `*`.
  * @param: the event-specific data to pass to all callbacks.
  *
- * Call all registered callbacks in reverse order.
+ * Calls all registered callbacks in reverse order.
  *
  * Returns: 0 if a callback aborted processing by returning 0, else 1
  */
@@ -112,8 +116,8 @@ int bTriggerEvent(bEventHandler *list, void *param);
  * a longjmp() call when @destroy is triggered.
  *
  * This often leads to bugs, so instead of destroying objects directly
- * from an event callback, register an idle callback with GLib that
- * destroys the object.
+ * from an event callback, users of this library should register an idle
+ * callback with GLib for destroying objects.
  *
  * Returns: 0 if a aborted by @destroy or a callback returning 0, else 1
  */
