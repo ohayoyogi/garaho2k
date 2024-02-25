@@ -69,7 +69,7 @@ render_notification (void *param, void *data)
   BshNotification *self = data;
 
   bRenderCard (self->wnd, self->card);
-  if (!self->timeout && bAnimationComplete (self->card))
+  if (!self->urgent && !self->timeout && bAnimationComplete (self->card))
     self->timeout = g_idle_add_once (close_popup, self);
 
   return 1;
@@ -81,6 +81,7 @@ fadeout_popup (gpointer data)
 {
   BshNotification *self = data;
 
+  self->urgent = FALSE;
   self->timeout = 0;
   bFadeCard (self->card, 0, 0.2);
   bRequestFrame (self->wnd);
@@ -98,6 +99,17 @@ handle_key (void *param, void *data)
   bUnregisterEventHandler (&self->wnd->keyup, handle_key, self);
 
   return 0;
+}
+
+
+static void
+unblock_urgent (gpointer data)
+{
+  BshNotification *self = data;
+
+  self->timeout = 0;
+  bRegisterEventHandler (&self->wnd->keyup, handle_key, self);
+  bFocusCard (self->wnd, self->card);
 }
 
 
@@ -143,9 +155,7 @@ bsh_notification_constructed (GObject *object)
 
 
   if (self->urgent) {
-    self->timeout = 0xdead;
-    bRegisterEventHandler (&self->wnd->keyup, handle_key, self);
-    bFocusCard (self->wnd, self->card);
+    self->timeout = g_timeout_add_once (4000, unblock_urgent, self);
   } else {
     self->timeout = g_timeout_add_once (4000, fadeout_popup, self);
   }
