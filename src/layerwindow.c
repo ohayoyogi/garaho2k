@@ -254,8 +254,6 @@ static void layer_wnd_destroy(bWindow *wnd)
 		zwp_text_input_manager_v3_destroy(ww->reg.text_input);
 	if(ww->reg.seat) wl_seat_destroy(ww->reg.seat);
 	if(ww->reg.shm) wl_shm_destroy(ww->reg.shm);
-	if(ww->reg.layer_shell)
-		zwlr_layer_shell_v1_destroy(ww->reg.layer_shell);
 	if(ww->disp) wl_display_flush(ww->disp);
 	g_free(ww);
 	wnd->private = NULL;

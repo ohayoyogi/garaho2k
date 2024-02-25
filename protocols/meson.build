@@ -8,16 +8,15 @@ wayland_scanner = find_program('wayland-scanner')
 
 wl_protos = [
   [wl_protocol_dir, 'stable/xdg-shell/xdg-shell.xml'],
+  [wl_protocol_dir, 'staging/ext-idle-notify/ext-idle-notify-v1.xml'],
   [wl_protocol_dir, 'unstable/text-input/text-input-unstable-v3.xml'],
   [wl_protocol_dir, 'unstable/xdg-output/xdg-output-unstable-v1.xml'],
-  ['idle.xml'],
   ['input-method-unstable-v2.xml'],
   ['phoc-layer-shell-effects-unstable-v1.xml'],
   ['phosh-private.xml'],
   ['virtual-keyboard-unstable-v1.xml'],
   ['wlr-foreign-toplevel-management-unstable-v1.xml'],
   ['wlr-gamma-control-unstable-v1.xml'],
-  ['wlr-input-inhibitor-unstable-v1.xml'],
   ['wlr-layer-shell-unstable-v1.xml'],
   ['wlr-output-management-unstable-v1.xml'],
   ['wlr-output-power-management-unstable-v1.xml'],

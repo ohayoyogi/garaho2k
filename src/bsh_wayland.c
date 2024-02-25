@@ -35,7 +35,7 @@ static GParamSpec *props[BSH_WAYLAND_PROP_LAST_PROP];
 struct _BshWayland {
   GObject parent;
 
-  struct org_kde_kwin_idle *idle_manager;
+  struct ext_idle_notifier_v1 *ext_idle_notifier_v1;
   struct phosh_private *phosh_private;
   uint32_t phosh_private_version;
   struct zwp_input_method_manager_v2 *zwp_input_method_manager_v2;
@@ -47,7 +47,6 @@ struct _BshWayland {
   struct xdg_wm_base *xdg_wm_base;
   struct zwlr_foreign_toplevel_manager_v1 *zwlr_foreign_toplevel_manager_v1;
   struct zwlr_gamma_control_manager_v1 *zwlr_gamma_control_manager_v1;
-  struct zwlr_input_inhibit_manager_v1 *input_inhibit_manager;
   struct zwlr_layer_shell_v1 *layer_shell;
   struct zwlr_output_manager_v1 *zwlr_output_manager_v1;
   struct zwlr_output_power_manager_v1 *zwlr_output_power_manager_v1;
@@ -99,12 +98,6 @@ registry_handle_global (void *data,
     g_debug ("Got new output %p", output);
     g_hash_table_insert (self->wl_outputs, GINT_TO_POINTER (name), output);
     g_object_notify_by_pspec (G_OBJECT (self), props[BSH_WAYLAND_PROP_WL_OUTPUTS]);
-  } else if (!strcmp (interface, "org_kde_kwin_idle")) {
-    self->idle_manager = wl_registry_bind (
-      registry,
-      name,
-      &org_kde_kwin_idle_interface,
-      1);
   } else if (!strcmp(interface, "wl_seat")) {
     self->wl_seat = wl_registry_bind(
       registry, name, &wl_seat_interface,
@@ -112,12 +105,6 @@ registry_handle_global (void *data,
   } else if (!strcmp(interface, "wl_shm")) {
     self->wl_shm = wl_registry_bind(
       registry, name, &wl_shm_interface,
-      1);
-  } else if (!strcmp(interface, zwlr_input_inhibit_manager_v1_interface.name)) {
-    self->input_inhibit_manager = wl_registry_bind(
-      registry,
-      name,
-      &zwlr_input_inhibit_manager_v1_interface,
       1);
   } else if (!strcmp(interface, xdg_wm_base_interface.name)) {
     self->xdg_wm_base = wl_registry_bind(
@@ -179,6 +166,12 @@ registry_handle_global (void *data,
       name,
       &zwlr_virtual_pointer_manager_v1_interface,
       2);
+  } else if (!strcmp (interface, ext_idle_notifier_v1_interface.name)) {
+    self->ext_idle_notifier_v1 = wl_registry_bind (
+      registry,
+      name,
+      &ext_idle_notifier_v1_interface,
+      1);
   }
 }
 
@@ -283,19 +276,19 @@ bsh_wayland_constructed (GObject *object)
   /* Wait until we have been notified about the wayland globals we require */
   bsh_wayland_roundtrip (self);
   num_outputs = g_hash_table_size(self->wl_outputs);
-  if (!num_outputs || !self->layer_shell || !self->idle_manager ||
-      !self->input_inhibit_manager || !self->xdg_wm_base ||
+  if (!num_outputs || !self->layer_shell || !self->ext_idle_notifier_v1 ||
+      !self->xdg_wm_base ||
       !self->zxdg_output_manager_v1 ||
       !self->zphoc_layer_shell_effects_v1) {
     g_error ("Wayland compositor lacks needed globals\n"
              "outputs: %d, layer_shell: %p, idle_manager: %p, "
-             "inhibit: %p, xdg_wm: %p, "
+             "xdg_wm: %p, "
              "xdg_output: %p, wlr_output_manager: %p, "
              "wlr_foreign_toplevel_manager: %p, "
              "zphoc_layer_shell_effects_v1: %p"
              "\n",
-             num_outputs, self->layer_shell, self->idle_manager,
-             self->input_inhibit_manager, self->xdg_wm_base,
+             num_outputs, self->layer_shell, self->ext_idle_notifier_v1,
+             self->xdg_wm_base,
              self->zxdg_output_manager_v1,
              self->zwlr_output_manager_v1,
              self->zwlr_foreign_toplevel_manager_v1,
@@ -314,8 +307,7 @@ bsh_wayland_dispose (GObject *object)
 {
   BshWayland *self = BSH_WAYLAND (object);
 
-  g_clear_pointer (&self->idle_manager, org_kde_kwin_idle_destroy);
-  g_clear_pointer (&self->input_inhibit_manager, &zwlr_input_inhibit_manager_v1_destroy);
+  g_clear_pointer (&self->ext_idle_notifier_v1, ext_idle_notifier_v1_destroy);
   g_clear_pointer (&self->layer_shell, &zwlr_layer_shell_v1_destroy);
   g_clear_pointer (&self->phosh_private, phosh_private_destroy);
   g_clear_pointer (&self->registry, wl_registry_destroy);
@@ -433,21 +425,12 @@ bsh_wayland_get_xdg_wm_base (BshWayland *self)
 }
 
 
-struct zwlr_input_inhibit_manager_v1*
-bsh_wayland_get_zwlr_input_inhibit_manager_v1 (BshWayland *self)
+struct ext_idle_notifier_v1 *
+bsh_wayland_get_ext_idle_notifier_v1 (BshWayland *self)
 {
   g_return_val_if_fail (BSH_IS_WAYLAND (self), NULL);
 
-  return self->input_inhibit_manager;
-}
-
-
-struct org_kde_kwin_idle*
-bsh_wayland_get_org_kde_kwin_idle (BshWayland *self)
-{
-  g_return_val_if_fail (BSH_IS_WAYLAND (self), NULL);
-
-  return self->idle_manager;
+  return self->ext_idle_notifier_v1;
 }
 
 
