@@ -46,6 +46,7 @@ struct bsh_input_method {
 #define IM_FLAG(c) ((c >= 'a' && c <= 'z') ? 1 << (c - 'a') : 1 << (c - '0'))
 #define IM_FLAG_AUTOCAPITALIZE IM_FLAG('a')
 #define IM_FLAG_CAPITALIZE IM_FLAG('c')
+#define IM_FLAG_DISABLED IM_FLAG('d')
 #define IM_FLAG_NUMERIC IM_FLAG('n')
 #define IM_FLAG_EDITING IM_FLAG('t')
 #define IM_FLAG_PENDING_AFFECTS_CASE IM_FLAG('p')
@@ -77,19 +78,19 @@ static void im_load_keymap(struct bsh_input_method *im)
 	if(im->keys) g_hash_table_unref(im->keys);
 	im->keys = g_hash_table_new(g_direct_hash, g_direct_equal);
 
-	im_add_keymap_key(im, KEY_1, "tn_1\nt:.,!?1/_-*|&<>:;[]'\"@$=(){}~+-#%\\`");
-	im_add_keymap_key(im, KEY_2, "tn_2\ntu:ABC2\nt:abc2");
-	im_add_keymap_key(im, KEY_3, "tn_3\ntu:DEF3\nt:def3");
-	im_add_keymap_key(im, KEY_4, "tn_4\ntu:GHI4\nt:ghi4");
-	im_add_keymap_key(im, KEY_5, "z^v.\ntn_5\ntu:JKL5\nt:jkl5");
-	im_add_keymap_key(im, KEY_6, "tn_6\ntu:MNO6\nt:mno6");
-	im_add_keymap_key(im, KEY_7, "tn_7\ntu:PQRS7\nt:pqrs7");
-	im_add_keymap_key(im, KEY_8, "tn_8\ntu:TUV8\nt:tuv8");
-	im_add_keymap_key(im, KEY_9, "tn_9\ntu:WXYZ9\nt:wxyz9");
-	im_add_keymap_key(im, KEY_0, "tn_0\nt: 0");
+	im_add_keymap_key(im, KEY_1, "d;\ntz:()$%{|}[\\]+~#`\ntn_1\nt:.,!?1/_-*&@:=<>\"';");
+	im_add_keymap_key(im, KEY_2, "d;\ntn_2\ntu:ABC2\nt:abc2");
+	im_add_keymap_key(im, KEY_3, "d;\ntn_3\ntu:DEF3\nt:def3");
+	im_add_keymap_key(im, KEY_4, "d;\ntn_4\ntu:GHI4\nt:ghi4");
+	im_add_keymap_key(im, KEY_5, "d;\nz^v.\ntn_5\ntu:JKL5\nt:jkl5");
+	im_add_keymap_key(im, KEY_6, "d;\ntn_6\ntu:MNO6\nt:mno6");
+	im_add_keymap_key(im, KEY_7, "d;\ntn_7\ntu:PQRS7\nt:pqrs7");
+	im_add_keymap_key(im, KEY_8, "d;\ntn_8\ntu:TUV8\nt:tuv8");
+	im_add_keymap_key(im, KEY_9, "d;\ntn_9\ntu:WXYZ9\nt:wxyz9");
+	im_add_keymap_key(im, KEY_0, "d:\ntn_0\nt: 0");
 
 	/* Cycle: autocapitalize -> uppercase -> numeric -> lowercase */
-	im_add_keymap_key(im, KEY_NUMERIC_POUND, "ta-a+u;\ntu-u+n;\ntn-n;\nt+a;");
+	im_add_keymap_key(im, KEY_NUMERIC_POUND, "td-d;\nta-a+u;\ntu-u+n;\ntn-n;\nt+a;");
 
 	/* Shortcuts */
 	im_add_keymap_key(im, KEY_NUMERIC_STAR, "+z");
@@ -109,7 +110,8 @@ static void im_load_keymap(struct bsh_input_method *im)
 	/* Extra shortcuts for non-phone environments */
 	im_add_keymap_key(im, KEY_LEFTALT, "+z");
 	im_add_keymap_key(im, KEY_LEFTALT | RELEASE_KEY, "-z");
-	im_add_keymap_key(im, KEY_SPACE, "zta-a+u;\nztu-u+n;\nztn-n;\nzt+a;");
+	im_add_keymap_key(im, KEY_SPACE, "ztd-d;\nzt+d;");
+	im_add_keymap_key(im, KEY_RIGHTALT, "ztd-d;\nzta-a+u;\nztu-u+n;\nztn-n;\nzt+a;");
 	im_add_keymap_key(im, KEY_COMPOSE, "/o.");
 }
 
@@ -432,15 +434,16 @@ static int im_handle_key(struct bsh_input_method *im, uint32_t time,
 
 static const char *get_mode_string(struct bsh_input_method *im)
 {
-	if(im->next_state & IM_FLAG_AUTOCAPITALIZE){
-		if(im->next_state & IM_FLAG_CAPITALIZE)
+	if (im->next_state & IM_FLAG_DISABLED)
+		return "--";
+	if (im->next_state & IM_FLAG_AUTOCAPITALIZE) {
+		if (im->next_state & IM_FLAG_CAPITALIZE)
 			return "Ab^";
 		return "Ab";
-	}
-	else {
-		if(im->next_state & IM_FLAG_UPPERCASE)
+	} else {
+		if (im->next_state & IM_FLAG_UPPERCASE)
 			return "AB";
-		if(im->next_state & IM_FLAG_NUMERIC)
+		if (im->next_state & IM_FLAG_NUMERIC)
 			return "12";
 	}
 	return "ab";
