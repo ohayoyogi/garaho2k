@@ -1,5 +1,5 @@
 /*
- * Based on src/util.c from bsh
+ * Based on src/util.c from phosh
  *
  * Copyright (C) 2018 Purism SPC
  *

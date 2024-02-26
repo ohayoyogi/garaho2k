@@ -1,5 +1,5 @@
 project('bananui-shell', 'c',
-        version: '0.1.0',
+        version: '0.2.0',
         license: 'GPLv3+',
         meson_version: '>= 0.54.0',
         default_options: [
