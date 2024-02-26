@@ -36,9 +36,7 @@ struct bsh_input_method {
 	uint32_t serial;
 	uint32_t current_state, next_state;
 	uint32_t move_timestamp;
-	uint32_t bytes_before_cursor;
 	unsigned int move_timeout;
-	bool has_text;
 	int move_x, move_y;
 	GHashTable *keys;
 };
@@ -89,7 +87,6 @@ static void im_load_keymap(struct bsh_input_method *im)
 	im_add_keymap_key(im, KEY_8, "tn_8\ntu:TUV8\nt:tuv8");
 	im_add_keymap_key(im, KEY_9, "tn_9\ntu:WXYZ9\nt:wxyz9");
 	im_add_keymap_key(im, KEY_0, "tn_0\nt: 0");
-	im_add_keymap_key(im, KEY_BACKSPACE, "tD");
 
 	/* Cycle: autocapitalize -> uppercase -> numeric -> lowercase */
 	im_add_keymap_key(im, KEY_NUMERIC_POUND, "ta-a+u;\ntu-u+n;\ntn-n;\nt+a;");
@@ -340,23 +337,6 @@ static int im_handle_key(struct bsh_input_method *im, uint32_t time,
 			im_commit(im);
 			return 1;
 		}
-		/* delete (only valid when editing) (always stops) */
-		if (*action == 'D') {
-			if (!(im->next_state & IM_FLAG_EDITING))
-				g_warning("Cannot delete when input inactive");
-			if (im->current_char) {
-				im_remove_preedit(im);
-				im->current_char = im->current_chars = NULL;
-			} else if (im->bytes_before_cursor) {
-				zwp_input_method_v2_delete_surrounding_text(im->input_method,
-						im->bytes_before_cursor,
-						0);
-			} else {
-				return 0;
-			}
-			im_commit(im);
-			return 1;
-		}
 		/* stop and forward key */
 		if (*action == ';') {
 			return 0;
@@ -558,28 +538,26 @@ static void handle_surrounding_text(void *data,
 		uint32_t cursor, uint32_t anchor)
 {
 	BshShell *shell = bsh_shell_get_default();
-	char *prev;
 	struct bsh_input_method *im = data;
 
-	if (!(im->next_state & IM_FLAG_EDITING))
+	if(!(im->next_state & IM_FLAG_EDITING))
 		return;
-	if (!g_utf8_validate(text, 0, NULL)) {
+
+	if(!g_utf8_validate(text, 0, NULL)){
 		g_warning("Invalid UTF8 surrounding text");
 		return;
 	}
-	if (cursor > strlen(text)) {
+	if(cursor > strlen(text)){
 		g_warning("Invalid cursor");
 		return;
 	}
-
-	prev = g_utf8_find_prev_char(text, text + cursor);
-	im->bytes_before_cursor = prev ? (text + cursor - prev) : 0;
-
-	if (!(im->next_state & IM_FLAG_PENDING_AFFECTS_CASE)) {
-		if (cursor == 0) {
+	if(!(im->next_state & IM_FLAG_PENDING_AFFECTS_CASE))
+	{
+		if(cursor == 0){
 			g_debug("autoupper forced by cursor==0");
 			im->next_state |= IM_FLAG_CAPITALIZE;
-		} else {
+		}
+		else {
 			gunichar uch;
 			const char *ch = text + cursor - 1;
 			uch = g_utf8_get_char(ch);
