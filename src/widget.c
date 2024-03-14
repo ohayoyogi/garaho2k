@@ -84,6 +84,8 @@ void bBindStyle(bBox *box, const char *style_name)
 {
 	bStyleSpec *style;
 
+	g_debug("%p <- style [%s]", box, style_name);
+
 	bInvalidateWithChildren(box);
 
 	if (style_cache) {
@@ -642,15 +644,17 @@ static double box_compute_height(bBox *box, cairo_t *cr,
 		} \
 	} while(box->computed.dim##_stretches != old_num_stretches);
 
-#define BOX_COMPUTE_CHILD(dim, horz, dest) \
+#define BOX_COMPUTE_CHILD(dim, horz, dest, tag) \
 	if(min2 != 0 && max2 != 0){ \
 		box_compute_stretch_##dim(tmp->box, cr); \
 	} \
 	if(min2 < 0) min2 = stretch; \
 	if(max2 < 0) max2 = stretch; \
+	g_debug("[%p] " tag "/" #dim ": stretch: %f, free: %f", \
+			tmp->box, stretch, free); \
 	dest += tmp->box->computed.dim = box_compute_##dim( \
 			tmp->box, cr, min2, max2, \
-			min2 > 0 ? min2 : free); \
+			min2 > 0 ? min2 : stretch > 0 ? stretch : free); \
 	if(horz){ \
 		dest += tmp->box->computed.style.mgn_l; \
 		dest += tmp->box->computed.style.mgn_r; \
@@ -665,52 +669,55 @@ static double box_compute_height(bBox *box, cairo_t *cr,
 	double size = 0, stretch = 0; \
 	assert(max >= 0); \
 	assert(min >= 0); \
-	if(box->computed.dim > 0){ \
+	if (box->computed.dim > 0) { \
 		return box->computed.dim; \
 	} \
-	if(horz == box->computed.horizontal){ \
+	if (horz == box->computed.horizontal) { \
 		BOX_COMPUTE_REAL_STRETCH(dim, horz) \
 	} \
-	for(tmp = box->children.first; tmp; tmp = tmp->next){ \
-		if(tmp->type == B_WIDGET_TYPE_BOX){ \
+	if (horz) { \
+		free -= box->computed.style.pad_l; \
+		free -= box->computed.style.pad_r; \
+	} else { \
+		free -= box->computed.style.pad_t; \
+		free -= box->computed.style.pad_b; \
+	} \
+	for (tmp = box->children.first; tmp; tmp = tmp->next) { \
+		if (tmp->type == B_WIDGET_TYPE_BOX) { \
 			double min2 = tmp->box->computed.style.min_##dim; \
 			double max2 = tmp->box->computed.style.max_##dim; \
-			if(horz == box->computed.horizontal){ \
-				BOX_COMPUTE_CHILD(dim, horz, size) \
+			if (horz == box->computed.horizontal) { \
+				BOX_COMPUTE_CHILD(dim, horz, size, "flow") \
 			} \
 			else { \
 				double size2 = 0; \
 				stretch = free; \
-				if(horz){ \
-					stretch -= box->computed.style.pad_l; \
-					stretch -= box->computed.style.pad_r; \
+				if (horz) { \
 					stretch -= tmp->box->computed.style.mgn_l; \
 					stretch -= tmp->box->computed.style.mgn_r; \
 				} \
 				else { \
-					stretch -= box->computed.style.pad_t; \
-					stretch -= box->computed.style.pad_b; \
 					stretch -= tmp->box->computed.style.mgn_t; \
 					stretch -= tmp->box->computed.style.mgn_b; \
 				} \
-				if(stretch < 0) stretch = 0; \
-				BOX_COMPUTE_CHILD(dim, horz, size2) \
-				if(size2 > size) size = size2; \
+				if (stretch < 0) stretch = 0; \
+				BOX_COMPUTE_CHILD(dim, horz, size2, "side") \
+				if (size2 > size) size = size2; \
 			} \
 		} \
-		else if(tmp->type == B_WIDGET_TYPE_CONTENT){ \
+		else if (tmp->type == B_WIDGET_TYPE_CONTENT) { \
 			cont_compute_##dim(tmp->cont, cr); \
-			if(horz == box->computed.horizontal){ \
+			if (horz == box->computed.horizontal) { \
 				size += tmp->cont->dim; \
 			} \
 			else { \
-				if(tmp->cont->dim > size){ \
+				if (tmp->cont->dim > size) { \
 					size = tmp->cont->dim; \
 				} \
 			} \
 		} \
 	} \
-	if(horz){ \
+	if (horz) { \
 		size += box->computed.style.pad_l; \
 		size += box->computed.style.pad_r; \
 	} \
@@ -718,8 +725,8 @@ static double box_compute_height(bBox *box, cairo_t *cr,
 		size += box->computed.style.pad_t; \
 		size += box->computed.style.pad_b; \
 	} \
-	if(size < min) size = min; \
-	if(size > max && max > 0) size = max; \
+	if (size < min) size = min; \
+	if (size > max && max > 0) size = max; \
 	return size;
 
 static void box_compute_stretch_width(bBox *box, cairo_t *cr)
