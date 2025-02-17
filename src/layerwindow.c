@@ -32,6 +32,7 @@ struct registry_interfaces {
 	struct wl_compositor *comp;
 	struct wl_seat *seat;
 	struct wl_shm *shm;
+	enum wl_seat_capability capabilities;
 };
 
 typedef struct bsLayerWindow {
@@ -167,6 +168,21 @@ static const struct zwlr_layer_surface_v1_listener layer_surface_listener = {
 	.closed = layer_surface_handle_closed,
 };
 
+static void seat_handle_capabilities(void *data, struct wl_seat *seat, unsigned int capabilities)
+{
+	struct registry_interfaces *interfaces = data;
+	interfaces->capabilities = capabilities;
+}
+
+static void seat_handle_name(void *data, struct wl_seat *seat, const char *name)
+{
+}
+
+static const struct wl_seat_listener seat_listener = {
+	.capabilities = seat_handle_capabilities,
+	.name = seat_handle_name,
+};
+
 static void registry_handle_global(void *data, struct wl_registry *reg,
 	uint32_t name, const char *interface, uint32_t version)
 {
@@ -178,6 +194,7 @@ static void registry_handle_global(void *data, struct wl_registry *reg,
 	else if(strcmp(interface, "wl_seat") == 0){
 		interfaces->seat = wl_registry_bind(reg, name,
 			&wl_seat_interface, version);
+		wl_seat_add_listener(interfaces->seat, &seat_listener, interfaces);
 	}
 	else if(strcmp(interface, "zwlr_layer_shell_v1") == 0){
 		interfaces->layer_shell = wl_registry_bind(reg, name,
@@ -330,6 +347,7 @@ bWindow *bCreateLayerWindow(const char *namespace,
 	reg = wl_display_get_registry(ww->disp);
 	wl_registry_add_listener(reg, &listeners, &ww->reg);
 	wl_display_roundtrip(ww->disp);
+	wl_display_roundtrip(ww->disp);
 	wl_registry_destroy(reg);
 	if(!ww->reg.comp){
 		g_critical("No wl_compositor interface found.");
@@ -351,10 +369,12 @@ bWindow *bCreateLayerWindow(const char *namespace,
 		g_warning("No text input method.");
 	}
 
-	ww->keyboard = wl_seat_get_keyboard(ww->reg.seat);
-	if(ww->keyboard){
-		wl_keyboard_add_listener(ww->keyboard,
-			&keyboard_listener, wnd);
+	if(ww->reg.capabilities & WL_SEAT_CAPABILITY_KEYBOARD) {
+		ww->keyboard = wl_seat_get_keyboard(ww->reg.seat);
+		if(ww->keyboard){
+			wl_keyboard_add_listener(ww->keyboard,
+						 &keyboard_listener, wnd);
+		}
 	}
 
 	ww->wlsurf = wl_compositor_create_surface(ww->reg.comp);
