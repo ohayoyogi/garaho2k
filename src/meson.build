@@ -43,6 +43,7 @@ shell_sources = files(
 ]
 
 shell_deps = [
+  anthy,
   bananui,
   cairo,
   gio,
@@ -52,6 +53,7 @@ shell_deps = [
   libfeedback,
   libm,
   librt,
+  pangocairo,
   wl_client,
   xkbcommon,
 ]

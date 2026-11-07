@@ -259,6 +259,9 @@ static void layer_wnd_destroy(bWindow *wnd)
 				wnd->width);
 	if(ww->frame_callback) wl_callback_destroy(ww->frame_callback);
 	if(ww->keyboard) wl_keyboard_destroy(ww->keyboard);
+	if(wnd->xkbstate) xkb_state_unref(wnd->xkbstate);
+	if(ww->keymap) xkb_keymap_unref(ww->keymap);
+	if(ww->xkbctx) xkb_context_unref(ww->xkbctx);
 	if(wnd->renderer) cairo_destroy(wnd->renderer);
 	if(ww->surf) cairo_surface_destroy(ww->surf);
 	if(ww->buffer) wl_buffer_destroy(ww->buffer);
@@ -271,6 +274,13 @@ static void layer_wnd_destroy(bWindow *wnd)
 		zwp_text_input_manager_v3_destroy(ww->reg.text_input);
 	if(ww->reg.seat) wl_seat_destroy(ww->reg.seat);
 	if(ww->reg.shm) wl_shm_destroy(ww->reg.shm);
+	if(ww->reg.comp) wl_compositor_destroy(ww->reg.comp);
+	if(ww->reg.layer_shell){
+		if(wl_proxy_get_version((struct wl_proxy *)ww->reg.layer_shell) >= 3)
+			zwlr_layer_shell_v1_destroy(ww->reg.layer_shell);
+		else
+			wl_proxy_destroy((struct wl_proxy *)ww->reg.layer_shell);
+	}
 	if(ww->disp) wl_display_flush(ww->disp);
 	g_free(ww);
 	wnd->private = NULL;
@@ -330,6 +340,7 @@ bWindow *bCreateLayerWindow(const char *namespace,
 		g_critical("Failed to allocate memory for window");
 		goto destroy;
 	}
+	ww->shmfd = -1;
 	wnd->private = ww;
 
 	ww->disp = bGetWaylandDisplay(wnd->disp);
@@ -369,7 +380,7 @@ bWindow *bCreateLayerWindow(const char *namespace,
 		g_warning("No text input method.");
 	}
 
-	if(ww->reg.capabilities & WL_SEAT_CAPABILITY_KEYBOARD) {
+	if(keyboard_interactivity && (ww->reg.capabilities & WL_SEAT_CAPABILITY_KEYBOARD)) {
 		ww->keyboard = wl_seat_get_keyboard(ww->reg.seat);
 		if(ww->keyboard){
 			wl_keyboard_add_listener(ww->keyboard,
@@ -384,6 +395,8 @@ bWindow *bCreateLayerWindow(const char *namespace,
 			ww->reg.layer_shell, ww->wlsurf,
 			output, layer, namespace);
 	if(!ww->layersurf) goto destroy;
+	/* A single-edge panel must request its non-stretched dimension. */
+	zwlr_layer_surface_v1_set_size(ww->layersurf, MAX(w, 0), MAX(h, 0));
 	zwlr_layer_surface_v1_set_layer(ww->layersurf, layer);
 	zwlr_layer_surface_v1_set_margin(ww->layersurf,
 			margin_top, margin_right,
