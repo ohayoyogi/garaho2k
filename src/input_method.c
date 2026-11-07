@@ -30,6 +30,7 @@
 #include "top_panel.h"
 #include "homescreen.h"
 #include "input_method.h"
+#include "input_key_names.h"
 #include "layerwindow.h"
 
 struct im_kana_tap {
@@ -57,6 +58,8 @@ struct bsh_input_method {
 	struct xkb_context *xkb_context;
 	struct xkb_state *xkb_state;
 	GHashTable *pressed_keys;
+	bool post_keys[KEY_CNT];
+	char *post_key_hint;
 	GString *reading;
 	GArray *kana_taps;
 	uint32_t kana_key;
@@ -92,6 +95,91 @@ struct bsh_input_method {
 #define IM_FLAG_PENDING_AFFECTS_CASE IM_FLAG('p')
 #define IM_FLAG_UPPERCASE IM_FLAG('u')
 #define IM_FLAG_VIRTUAL_POINTER IM_FLAG('v')
+
+static bool im_parse_key_code(const char *name, unsigned int *code)
+{
+	if (g_ascii_isdigit(*name)) {
+		guint64 value;
+		if (g_ascii_string_to_unsigned(name, 10, 0, KEY_MAX, &value, NULL)) {
+			*code = value;
+			return true;
+		}
+	} else {
+		for (unsigned int i = 0; i < G_N_ELEMENTS(im_input_key_names); i++) {
+			if (g_str_equal(name, im_input_key_names[i].name)) {
+				*code = im_input_key_names[i].code;
+				return *code <= KEY_MAX;
+			}
+		}
+	}
+	return false;
+}
+
+static void im_add_post_key(struct bsh_input_method *im, unsigned int code)
+{
+	char *label = NULL;
+
+	im->post_keys[code] = true;
+	if (im->post_key_hint)
+		return;
+	if (code >= KEY_KBD_LCD_MENU1 && code <= KEY_KBD_LCD_MENU5)
+		label = g_strdup_printf("LCD%u", code - KEY_KBD_LCD_MENU1 + 1);
+	else {
+		for (unsigned int i = 0; i < G_N_ELEMENTS(im_input_key_names); i++) {
+			if (im_input_key_names[i].code == code && strlen(im_input_key_names[i].name) <= 12) {
+				label = g_strdup(im_input_key_names[i].name + 4);
+				break;
+			}
+		}
+	}
+	if (!label)
+		label = g_strdup_printf("K%u", code);
+	im->post_key_hint = g_strdup_printf("%s:後変換", label);
+	g_free(label);
+}
+
+static void im_load_config(struct bsh_input_method *im)
+{
+	char *user_path = g_build_filename(g_get_user_config_dir(), "bananui", "input-method.ini", NULL);
+	const char *paths[] = { user_path, "/etc/bananui/input-method.ini" };
+	char **names = NULL;
+
+	for (unsigned int i = 0; i < G_N_ELEMENTS(paths); i++) {
+		GKeyFile *file = g_key_file_new();
+		GError *error = NULL;
+
+		if (!g_key_file_load_from_file(file, paths[i], G_KEY_FILE_NONE, &error)) {
+			if (!g_error_matches(error, G_FILE_ERROR, G_FILE_ERROR_NOENT))
+				g_warning("Could not read %s: %s", paths[i], error->message);
+		} else {
+			names = g_key_file_get_string_list(file, "japanese", "post-conversion-key", NULL, &error);
+			if (error && !g_error_matches(error, G_KEY_FILE_ERROR, G_KEY_FILE_ERROR_KEY_NOT_FOUND) &&
+					!g_error_matches(error, G_KEY_FILE_ERROR, G_KEY_FILE_ERROR_GROUP_NOT_FOUND))
+				g_warning("Invalid post-conversion-key in %s: %s", paths[i], error->message);
+		}
+		g_clear_error(&error);
+		g_key_file_unref(file);
+		if (names)
+			break;
+	}
+	g_free(user_path);
+	if (!names) {
+		im_add_post_key(im, KEY_KBD_LCD_MENU2);
+		return;
+	}
+	for (unsigned int i = 0; names[i]; i++) {
+		unsigned int code;
+		char *name = g_strstrip(names[i]);
+
+		if (!*name)
+			continue;
+		if (im_parse_key_code(name, &code))
+			im_add_post_key(im, code);
+		else
+			g_warning("Invalid post-conversion-key '%s'; ignoring it", name);
+	}
+	g_strfreev(names);
+}
 
 static bool want_autolowercase(gunichar uch)
 {
@@ -482,17 +570,27 @@ static bool im_kana_load_candidates(struct bsh_input_method *im, int segment)
 	return true;
 }
 
-static void im_candidate_draw_text(bWindow *wnd, const char *text, int y, int size)
+static void im_candidate_draw_text(bWindow *wnd, const char *text, int y, int size,
+		const char *extra)
 {
 	PangoLayout *layout = pango_cairo_create_layout(wnd->renderer);
 	PangoFontDescription *font = pango_font_description_from_string("Noto Sans CJK JP");
 
 	pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
 	pango_layout_set_font_description(layout, font);
-	pango_layout_set_width(layout, MAX(1, wnd->width - 16) * PANGO_SCALE);
 	pango_layout_set_single_paragraph_mode(layout, TRUE);
-	pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
 	pango_layout_set_text(layout, text, -1);
+	if (extra) {
+		int width;
+		char *combined = g_strdup_printf("%s  %s", text, extra);
+		pango_layout_set_text(layout, combined, -1);
+		pango_layout_get_pixel_size(layout, &width, NULL);
+		if (width > wnd->width - 16)
+			pango_layout_set_text(layout, text, -1);
+		g_free(combined);
+	}
+	pango_layout_set_width(layout, MAX(1, wnd->width - 16) * PANGO_SCALE);
+	pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
 	cairo_move_to(wnd->renderer, 8, y);
 	pango_cairo_show_layout(wnd->renderer, layout);
 	pango_font_description_free(font);
@@ -514,7 +612,7 @@ static int im_candidates_render(void *param, void *data)
 		hint = im->prediction_active ? "↑↓ 予測  OK 確定  Back 戻る" : "↑ 予測を選択  ↓ 変換";
 	} else if (im->segment == im->segments->len) {
 		header = g_strdup_printf("全体 後変換  候補 %d/%u", selected + 1, im->candidates->len);
-		hint = "↑↓ 候補  ← 文節  OK 確定";
+		hint = im->segments->len ? "↑↓ 候補  ← 文節  OK 確定" : "↑↓ 候補  OK 確定";
 	} else {
 		header = g_strdup_printf("文節 %d/%u   候補 %d/%u",
 				im->segment + 1, im->segments->len, selected + 1, im->candidates->len);
@@ -524,7 +622,7 @@ static int im_candidates_render(void *param, void *data)
 	cairo_set_source_rgb(cr, 0.08, 0.08, 0.08);
 	cairo_paint(cr);
 	cairo_set_source_rgb(cr, 1, 1, 1);
-	im_candidate_draw_text(wnd, header, 0, 12);
+	im_candidate_draw_text(wnd, header, 0, 12, NULL);
 	g_free(header);
 	for (int row = 0; row < 3 && first + row < im->candidates->len; row++) {
 		int index = first + row;
@@ -537,11 +635,11 @@ static int im_candidates_render(void *param, void *data)
 			cairo_fill(cr);
 		}
 		cairo_set_source_rgb(cr, 1, 1, 1);
-		im_candidate_draw_text(wnd, text, y, 16);
+		im_candidate_draw_text(wnd, text, y, 16, NULL);
 		g_free(text);
 	}
 	cairo_set_source_rgb(cr, 0.8, 0.8, 0.8);
-	im_candidate_draw_text(wnd, hint, 94, 12);
+	im_candidate_draw_text(wnd, hint, 94, 12, im->reading->len ? im->post_key_hint : NULL);
 	return 1;
 }
 
@@ -595,6 +693,28 @@ static void im_kana_update(struct bsh_input_method *im)
 		bRequestFrame(im->candidate_window);
 	else if (!im->candidate_idle && !im->candidate_creating)
 		im->candidate_idle = g_idle_add(im_candidates_show, im);
+}
+
+static bool im_handle_post_key(struct bsh_input_method *im, uint32_t key, uint32_t action_key)
+{
+	if (!(im->next_state & IM_FLAG_EDITING) || !(im->next_state & IM_FLAG_KANA) ||
+			(im->next_state & IM_FLAG_DISABLED) || !im->reading->len)
+		return false;
+	if (!(key <= KEY_MAX && im->post_keys[key]) &&
+			!(action_key <= KEY_MAX && im->post_keys[action_key]))
+		return false;
+	im_kana_fix_pending(im);
+	if (im->segments && im->segment == im->segments->len) {
+		im->candidate_cursor = (im->candidate_cursor + 1) % im->candidates->len;
+	} else {
+		/* Retain the original reading and tap history, discarding engine choices.
+		 * An empty segment array denotes the standalone whole-reading list. */
+		im_kana_stop_conversion(im);
+		im->segments = g_ptr_array_new_with_free_func(g_free);
+		im->candidates = im_kana_post_candidates(im);
+	}
+	im_kana_update(im);
+	return true;
 }
 
 static bool im_anthy_ensure_context(struct bsh_input_method *im)
@@ -839,6 +959,8 @@ static bool im_handle_kana_key(struct bsh_input_method *im, uint32_t key, bool d
 			return true;
 		}
 		if (key == KEY_LEFT || key == KEY_RIGHT) {
+			if (!im->segments->len)
+				return true;
 			/* Multi-segment conversion has one extra, whole-reading list. */
 			int last = im->segments->len > 1 ? im->segments->len : im->segments->len - 1;
 			int segment = CLAMP(im->segment + (key == KEY_RIGHT ? 1 : -1),
@@ -1215,6 +1337,12 @@ static uint32_t im_keycode(struct bsh_input_method *im, uint32_t key)
 		return KEY_1 + sym - XKB_KEY_KP_1;
 	if (sym >= XKB_KEY_XF86Numeric1 && sym <= XKB_KEY_XF86Numeric9)
 		return KEY_1 + sym - XKB_KEY_XF86Numeric1;
+	if (sym >= XKB_KEY_F1 && sym <= XKB_KEY_F10)
+		return KEY_F1 + sym - XKB_KEY_F1;
+	if (sym == XKB_KEY_F11 || sym == XKB_KEY_F12)
+		return KEY_F11 + sym - XKB_KEY_F11;
+	if (sym >= XKB_KEY_F13 && sym <= XKB_KEY_F24)
+		return KEY_F13 + sym - XKB_KEY_F13;
 	switch (sym) {
 	case XKB_KEY_0:
 	case XKB_KEY_KP_0:
@@ -1240,6 +1368,10 @@ static uint32_t im_keycode(struct bsh_input_method *im, uint32_t key)
 		return KEY_LEFT;
 	case XKB_KEY_Right:
 		return KEY_RIGHT;
+	case BANANUI_KEY_SoftLeft:
+		return KEY_KBD_LCD_MENU1;
+	case BANANUI_KEY_SoftRight:
+		return KEY_KBD_LCD_MENU2;
 	default:
 		return key;
 	}
@@ -1275,7 +1407,8 @@ static void keyboard_handle_key(void *data,
 			im_commit_pending(im);
 			im_commit(im);
 		}
-		kana = im_handle_kana_key(im, action_key, down);
+		kana = (down && im_handle_post_key(im, key, action_key)) ||
+			im_handle_kana_key(im, action_key, down);
 		ret = kana || im_handle_key(im, time, action_key, down);
 		if (down)
 			g_hash_table_insert(im->pressed_keys, GUINT_TO_POINTER(key),
@@ -1455,6 +1588,7 @@ struct bsh_input_method *create_input_method(void)
 	im->kana_taps = g_array_new(FALSE, FALSE, sizeof(struct im_kana_tap));
 	im->pressed_keys = g_hash_table_new(g_direct_hash, g_direct_equal);
 	im->xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	im_load_config(im);
 	im->input_method = zwp_input_method_manager_v2_get_input_method(
 			bsh_wayland_get_zwp_input_method_manager_v2(wl),
 			bsh_wayland_get_wl_seat(wl));
