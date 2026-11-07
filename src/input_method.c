@@ -32,6 +32,16 @@
 #include "input_method.h"
 #include "layerwindow.h"
 
+struct im_kana_tap {
+	uint32_t key;
+	unsigned int count;
+};
+
+struct im_candidate {
+	char *text;
+	int anthy_index;
+};
+
 struct bsh_input_method {
 	struct zwp_input_method_v2 *input_method;
 	struct zwp_input_method_keyboard_grab_v2 *grab;
@@ -48,12 +58,15 @@ struct bsh_input_method {
 	struct xkb_state *xkb_state;
 	GHashTable *pressed_keys;
 	GString *reading;
+	GArray *kana_taps;
 	uint32_t kana_key;
 	unsigned int kana_index, kana_timeout;
 	anthy_context_t anthy;
 	bool anthy_initialized;
-	GPtrArray *segments, *candidates;
+	GPtrArray *segments, *candidates, *post_candidates;
 	int *selected, segment;
+	unsigned int candidate_cursor, post_cursor, prediction_timeout;
+	bool prediction_active;
 	bWindow *candidate_window;
 	unsigned int candidate_idle;
 	bool candidate_creating;
@@ -62,6 +75,8 @@ struct bsh_input_method {
 #define RELEASE_KEY (1U << 31)
 #define KANA_KEY (1 << 30)
 #define KANA_TIMEOUT_MS 1000
+#define PREDICTION_TIMEOUT_MS 300
+#define MAX_PREDICTIONS 20
 #define MAX_READING_BYTES 1024
 #define MAX_PREEDIT_BYTES 4000
 
@@ -229,16 +244,63 @@ static gboolean im_kana_timeout(gpointer data)
 	return G_SOURCE_REMOVE;
 }
 
-static void im_kana_stop_conversion(struct bsh_input_method *im)
+static void im_candidate_free(gpointer data)
+{
+	struct im_candidate *candidate = data;
+
+	g_free(candidate->text);
+	g_free(candidate);
+}
+
+/* Keep the engine's original index when duplicates are removed. */
+static void im_candidate_add(GPtrArray *list, char *text, int anthy_index)
+{
+	struct im_candidate *candidate;
+
+	for (unsigned int i = 0; i < list->len; i++) {
+		candidate = g_ptr_array_index(list, i);
+		if (g_str_equal(candidate->text, text)) {
+			g_free(text);
+			return;
+		}
+	}
+	candidate = g_new0(struct im_candidate, 1);
+	candidate->text = text;
+	candidate->anthy_index = anthy_index;
+	g_ptr_array_add(list, candidate);
+}
+
+static void im_candidates_hide(struct bsh_input_method *im)
 {
 	if (im->candidate_idle)
 		g_source_remove(im->candidate_idle);
 	im->candidate_idle = 0;
 	g_clear_pointer(&im->candidate_window, bDestroyWindow);
+}
+
+static void im_prediction_cancel(struct bsh_input_method *im)
+{
+	if (im->prediction_timeout)
+		g_source_remove(im->prediction_timeout);
+	im->prediction_timeout = 0;
+	im->prediction_active = false;
+	if (!im->segments) {
+		g_clear_pointer(&im->candidates, g_ptr_array_unref);
+		im_candidates_hide(im);
+	}
+}
+
+static void im_kana_stop_conversion(struct bsh_input_method *im)
+{
+	im_prediction_cancel(im);
+	im_candidates_hide(im);
 	g_clear_pointer(&im->candidates, g_ptr_array_unref);
 	g_clear_pointer(&im->segments, g_ptr_array_unref);
+	g_clear_pointer(&im->post_candidates, g_ptr_array_unref);
 	g_clear_pointer(&im->selected, g_free);
 	im->segment = 0;
+	im->candidate_cursor = 0;
+	im->post_cursor = 0;
 	if (im->anthy)
 		anthy_reset_context(im->anthy);
 }
@@ -248,13 +310,19 @@ static void im_kana_reset(struct bsh_input_method *im)
 	im_kana_fix_pending(im);
 	im_kana_stop_conversion(im);
 	g_string_truncate(im->reading, 0);
+	g_array_set_size(im->kana_taps, 0);
 }
 
 static char *im_kana_text(struct bsh_input_method *im, int *begin, int *end)
 {
 	GString *text = g_string_new(NULL);
 
-	if (im->segments) {
+	if (im->prediction_active || (im->segments && im->segment == im->segments->len)) {
+		struct im_candidate *candidate = g_ptr_array_index(im->candidates, im->candidate_cursor);
+		g_string_append(text, candidate->text);
+		*begin = 0;
+		*end = text->len;
+	} else if (im->segments) {
 		for (unsigned int i = 0; i < im->segments->len; i++) {
 			if (i == im->segment)
 				*begin = text->len;
@@ -292,25 +360,125 @@ static char *im_anthy_candidate(struct bsh_input_method *im, int segment, int ca
 	return text;
 }
 
+static char *im_katakana(const char *reading)
+{
+	GString *text = g_string_new(NULL);
+
+	for (const char *p = reading; *p; p = g_utf8_next_char(p)) {
+		gunichar ch = g_utf8_get_char(p);
+		if (ch >= 0x3041 && ch <= 0x3096)
+			ch += 0x60;
+		g_string_append_unichar(text, ch);
+	}
+	return g_string_free(text, FALSE);
+}
+
+static char *im_halfwidth_katakana(const char *katakana)
+{
+	/* Full-width equivalents of U+FF61 through U+FF9D, in that order. */
+	static const char *wide = "。「」、・ヲァィゥェォャュョッーアイウエオカキクケコ"
+		"サシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン";
+	char *decomposed = g_utf8_normalize(katakana, -1, G_NORMALIZE_NFD);
+	GString *text = g_string_new(NULL);
+
+	for (const char *p = decomposed; *p; p = g_utf8_next_char(p)) {
+		gunichar ch = g_utf8_get_char(p);
+		unsigned int index = 0;
+		if (ch == 0x3099)
+			ch = 0xff9e;
+		else if (ch == 0x309a)
+			ch = 0xff9f;
+		else {
+			/* These small kana have no small half-width equivalent. */
+			if (ch == 0x30f5) ch = 0x30ab;
+			if (ch == 0x30f6) ch = 0x30b1;
+			if (ch == 0x30ee) ch = 0x30ef;
+			for (const char *q = wide; *q; q = g_utf8_next_char(q), index++) {
+				if (g_utf8_get_char(q) == ch) {
+					ch = 0xff61 + index;
+					break;
+				}
+			}
+		}
+		g_string_append_unichar(text, ch);
+	}
+	g_free(decomposed);
+	return g_string_free(text, FALSE);
+}
+
+static GPtrArray *im_kana_post_candidates(struct bsh_input_method *im)
+{
+	GPtrArray *list = g_ptr_array_new_with_free_func(im_candidate_free);
+	GString *digits = g_string_new(NULL), *wide_digits = g_string_new(NULL);
+	GString *latin = g_string_new(NULL);
+	char *katakana = im_katakana(im->reading->str);
+
+	for (unsigned int i = 0; i < im->kana_taps->len; i++) {
+		struct im_kana_tap *tap = &g_array_index(im->kana_taps, struct im_kana_tap, i);
+		const char *action = g_hash_table_lookup(im->keys, GUINT_TO_POINTER(tap->key));
+		const char *chars = strstr(action, "\nt:") + 3;
+		unsigned int length = g_utf8_strlen(chars, strcspn(chars, "\n"));
+		int digit = tap->key == KEY_0 ? 0 : tap->key - KEY_1 + 1;
+
+		g_string_append_c(digits, '0' + digit);
+		g_string_append_unichar(wide_digits, 0xff10 + digit);
+		g_string_append_unichar(latin, g_utf8_get_char(g_utf8_offset_to_pointer(chars,
+				(tap->count - 1) % length)));
+	}
+	im_candidate_add(list, g_string_free(digits, FALSE), -1);
+	im_candidate_add(list, g_string_free(wide_digits, FALSE), -2);
+	im_candidate_add(list, g_strdup(latin->str), -3);
+	im_candidate_add(list, g_utf8_strup(latin->str, -1), -4);
+	g_string_free(latin, TRUE);
+	im_candidate_add(list, g_strdup(katakana), -5);
+	im_candidate_add(list, im_halfwidth_katakana(katakana), -6);
+	im_candidate_add(list, g_strdup(im->reading->str), -7);
+	g_free(katakana);
+	return list;
+}
+
 static bool im_kana_load_candidates(struct bsh_input_method *im, int segment)
 {
 	struct anthy_segment_stat stat;
 	GPtrArray *candidates;
+	unsigned int cursor = 0;
 
-	if (anthy_get_segment_stat(im->anthy, segment, &stat) < 0 || stat.nr_candidate <= 0)
-		return false;
-	candidates = g_ptr_array_new_with_free_func(g_free);
-	for (int i = 0; i < stat.nr_candidate; i++) {
-		char *text = im_anthy_candidate(im, segment, i);
-		if (!text) {
+	candidates = g_ptr_array_new_with_free_func(im_candidate_free);
+	if (segment < im->segments->len) {
+		if (anthy_get_segment_stat(im->anthy, segment, &stat) < 0 || stat.nr_candidate <= 0) {
 			g_ptr_array_unref(candidates);
 			return false;
 		}
-		g_ptr_array_add(candidates, text);
+		for (int i = 0; i < stat.nr_candidate; i++) {
+			char *text = im_anthy_candidate(im, segment, i);
+			if (!text) {
+				g_ptr_array_unref(candidates);
+				return false;
+			}
+			im_candidate_add(candidates, text, i);
+		}
+	}
+	if (im->segments->len == 1 || segment == im->segments->len) {
+		for (unsigned int i = 0; i < im->post_candidates->len; i++) {
+			struct im_candidate *candidate = g_ptr_array_index(im->post_candidates, i);
+			im_candidate_add(candidates, g_strdup(candidate->text), candidate->anthy_index);
+		}
+	}
+	if (im->segment == im->segments->len)
+		im->post_cursor = im->candidate_cursor;
+	if (segment == im->segments->len)
+		cursor = MIN(im->post_cursor, candidates->len - 1);
+	else {
+		for (unsigned int i = 0; i < candidates->len; i++) {
+			struct im_candidate *candidate = g_ptr_array_index(candidates, i);
+			if (candidate->anthy_index == im->selected[segment])
+				cursor = i;
+		}
 	}
 	g_clear_pointer(&im->candidates, g_ptr_array_unref);
 	im->candidates = candidates;
 	im->segment = segment;
+	im->candidate_cursor = cursor;
 	return true;
 }
 
@@ -336,10 +504,22 @@ static int im_candidates_render(void *param, void *data)
 	struct bsh_input_method *im = data;
 	bWindow *wnd = im->candidate_window;
 	cairo_t *cr = wnd->renderer;
-	int selected = im->selected[im->segment];
+	int selected = im->candidate_cursor;
 	int first = selected / 3 * 3;
-	char *header = g_strdup_printf("文節 %d/%u   候補 %d/%u",
-			im->segment + 1, im->segments->len, selected + 1, im->candidates->len);
+	const char *hint;
+	char *header;
+
+	if (!im->segments) {
+		header = g_strdup_printf("予測 %d/%u", selected + 1, im->candidates->len);
+		hint = im->prediction_active ? "↑↓ 予測  OK 確定  Back 戻る" : "↑ 予測を選択  ↓ 変換";
+	} else if (im->segment == im->segments->len) {
+		header = g_strdup_printf("全体 後変換  候補 %d/%u", selected + 1, im->candidates->len);
+		hint = "↑↓ 候補  ← 文節  OK 確定";
+	} else {
+		header = g_strdup_printf("文節 %d/%u   候補 %d/%u",
+				im->segment + 1, im->segments->len, selected + 1, im->candidates->len);
+		hint = im->segments->len > 1 ? "↑↓ 候補  ←→ 文節/全体" : "↑↓ 候補  OK 確定";
+	}
 
 	cairo_set_source_rgb(cr, 0.08, 0.08, 0.08);
 	cairo_paint(cr);
@@ -349,9 +529,9 @@ static int im_candidates_render(void *param, void *data)
 	for (int row = 0; row < 3 && first + row < im->candidates->len; row++) {
 		int index = first + row;
 		int y = 20 + row * 24;
-		char *text = g_strdup_printf("%d  %s", index + 1,
-				(char *) g_ptr_array_index(im->candidates, index));
-		if (index == selected) {
+		struct im_candidate *candidate = g_ptr_array_index(im->candidates, index);
+		char *text = g_strdup_printf("%d  %s", index + 1, candidate->text);
+		if (index == selected && (im->segments || im->prediction_active)) {
 			cairo_set_source_rgb(cr, 0.2, 0.35, 0.65);
 			cairo_rectangle(cr, 0, y, wnd->width, 24);
 			cairo_fill(cr);
@@ -361,7 +541,7 @@ static int im_candidates_render(void *param, void *data)
 		g_free(text);
 	}
 	cairo_set_source_rgb(cr, 0.8, 0.8, 0.8);
-	im_candidate_draw_text(wnd, "↑↓ 候補  ←→ 文節  OK 確定", 94, 12);
+	im_candidate_draw_text(wnd, hint, 94, 12);
 	return 1;
 }
 
@@ -384,7 +564,7 @@ static gboolean im_candidates_show(gpointer data)
 		g_warning("Could not create candidate window");
 		return G_SOURCE_REMOVE;
 	}
-	if (!im->segments) {
+	if (!im->candidates || !im->candidates->len) {
 		bDestroyWindow(wnd);
 		return G_SOURCE_REMOVE;
 	}
@@ -409,12 +589,84 @@ static void im_kana_update(struct bsh_input_method *im)
 	g_free(text);
 	im_commit(im);
 
-	if (!im->segments)
+	if (!im->candidates || !im->candidates->len)
 		return;
 	if (im->candidate_window)
 		bRequestFrame(im->candidate_window);
 	else if (!im->candidate_idle && !im->candidate_creating)
 		im->candidate_idle = g_idle_add(im_candidates_show, im);
+}
+
+static bool im_anthy_ensure_context(struct bsh_input_method *im)
+{
+	if (!im->anthy_initialized) {
+		if (anthy_init() < 0) {
+			g_warning("Could not initialize Anthy; kana input remains available");
+			return false;
+		}
+		im->anthy_initialized = true;
+	}
+	if (!im->anthy) {
+		im->anthy = anthy_create_context();
+		if (!im->anthy)
+			return false;
+		if (anthy_context_set_encoding(im->anthy, ANTHY_UTF8_ENCODING) < 0) {
+			anthy_release_context(im->anthy);
+			im->anthy = NULL;
+			return false;
+		}
+	}
+	return true;
+}
+
+static gboolean im_prediction_update(gpointer data)
+{
+	struct bsh_input_method *im = data;
+	struct anthy_prediction_stat stat;
+	GPtrArray *candidates;
+
+	im->prediction_timeout = 0;
+	if (!im->reading->len || im->segments || im->prediction_active ||
+			!(im->next_state & IM_FLAG_EDITING) || !(im->next_state & IM_FLAG_KANA) ||
+			(im->next_state & (IM_FLAG_DISABLED | IM_FLAG_VIRTUAL_POINTER | IM_FLAG('z'))))
+		return G_SOURCE_REMOVE;
+	if (!im_anthy_ensure_context(im) ||
+			anthy_set_prediction_string(im->anthy, im->reading->str) < 0 ||
+			anthy_get_prediction_stat(im->anthy, &stat) < 0)
+		return G_SOURCE_REMOVE;
+	candidates = g_ptr_array_new_with_free_func(im_candidate_free);
+	for (int i = 0; i < MIN(stat.nr_prediction, MAX_PREDICTIONS); i++) {
+		int length = anthy_get_prediction(im->anthy, i, NULL, 0);
+		char *text;
+
+		if (length <= 0 || length > MAX_PREEDIT_BYTES)
+			continue;
+		text = g_malloc0(length + 1);
+		if (anthy_get_prediction(im->anthy, i, text, length + 1) < 0 ||
+				!g_utf8_validate(text, -1, NULL)) {
+			g_free(text);
+			continue;
+		}
+		im_candidate_add(candidates, text, i);
+	}
+	if (!candidates->len) {
+		g_ptr_array_unref(candidates);
+		return G_SOURCE_REMOVE;
+	}
+	g_clear_pointer(&im->candidates, g_ptr_array_unref);
+	im->candidates = candidates;
+	im->candidate_cursor = 0;
+	im_kana_update(im);
+	return G_SOURCE_REMOVE;
+}
+
+static void im_kana_reading_changed(struct bsh_input_method *im)
+{
+	/* Do not let a stale prefix be selected or a pending query replace conversion. */
+	im_prediction_cancel(im);
+	if (im->reading->len)
+		im->prediction_timeout = g_timeout_add(PREDICTION_TIMEOUT_MS, im_prediction_update, im);
+	im_kana_update(im);
 }
 
 static void im_kana_commit(struct bsh_input_method *im)
@@ -428,9 +680,17 @@ static void im_kana_commit(struct bsh_input_method *im)
 	im_remove_preedit(im);
 	im_commit_text(im, text);
 	g_free(text);
-	if (im->segments) {
-		for (unsigned int i = 0; i < im->segments->len; i++)
-			anthy_commit_segment(im->anthy, i, im->selected[i]);
+	if (im->prediction_active) {
+		struct im_candidate *candidate = g_ptr_array_index(im->candidates, im->candidate_cursor);
+		if (anthy_commit_prediction(im->anthy, candidate->anthy_index) < 0)
+			g_warning("Could not learn committed prediction");
+	} else if (im->segments && im->segment < im->segments->len) {
+		/* Anthy 0.4 learns prediction history when the final segment is committed.
+		 * Generated whole-reading candidates have no corresponding engine index. */
+		for (unsigned int i = 0; i < im->segments->len; i++) {
+			if (im->selected[i] >= 0 && anthy_commit_segment(im->anthy, i, im->selected[i]) < 0)
+				g_warning("Could not learn committed segment %u", i);
+		}
 	}
 	im_kana_reset(im);
 	im_commit(im);
@@ -441,27 +701,14 @@ static void im_kana_convert(struct bsh_input_method *im)
 	struct anthy_conv_stat stat;
 
 	im_kana_fix_pending(im);
-	if (!im->anthy_initialized) {
-		if (anthy_init() < 0) {
-			g_warning("Could not initialize Anthy; kana input remains available");
-			return;
-		}
-		im->anthy_initialized = true;
-	}
-	if (!im->anthy) {
-		im->anthy = anthy_create_context();
-		if (!im->anthy)
-			goto failed;
-		if (anthy_context_set_encoding(im->anthy, ANTHY_UTF8_ENCODING) < 0) {
-			anthy_release_context(im->anthy);
-			im->anthy = NULL;
-			goto failed;
-		}
-	}
+	im_prediction_cancel(im);
+	if (!im_anthy_ensure_context(im))
+		goto failed;
 	if (anthy_set_string(im->anthy, im->reading->str) < 0 ||
 			anthy_get_stat(im->anthy, &stat) < 0 || stat.nr_segment <= 0)
 		goto failed;
 	im->segments = g_ptr_array_new_with_free_func(g_free);
+	im->post_candidates = im_kana_post_candidates(im);
 	im->selected = g_new0(int, stat.nr_segment);
 	for (int i = 0; i < stat.nr_segment; i++) {
 		char *text = im_anthy_candidate(im, i, 0);
@@ -485,6 +732,8 @@ static void im_kana_delete_last(struct bsh_input_method *im)
 			im->reading->str + im->reading->len);
 	if (last)
 		g_string_truncate(im->reading, last - im->reading->str);
+	if (last && im->kana_taps->len)
+		g_array_set_size(im->kana_taps, im->kana_taps->len - 1);
 }
 
 static void im_kana_variant(struct bsh_input_method *im)
@@ -512,7 +761,8 @@ static void im_kana_variant(struct bsh_input_method *im)
 				if (!*p)
 					p = variants[i];
 				g_debug("kana variant U+%04X -> U+%04X", ch, g_utf8_get_char(p));
-				im_kana_delete_last(im);
+				/* A variant changes the glyph, not the digit or tap count. */
+				g_string_truncate(im->reading, last - im->reading->str);
 				g_string_append_unichar(im->reading, g_utf8_get_char(p));
 				return;
 			}
@@ -545,7 +795,7 @@ static bool im_handle_kana_key(struct bsh_input_method *im, uint32_t key, bool d
 			if (im->segments)
 				im_kana_stop_conversion(im);
 			im_kana_variant(im);
-			im_kana_update(im);
+			im_kana_reading_changed(im);
 		}
 		return true;
 	}
@@ -555,27 +805,51 @@ static bool im_handle_kana_key(struct bsh_input_method *im, uint32_t key, bool d
 		im_kana_commit(im);
 		return false;
 	}
+	if (im->prediction_active) {
+		if (key == KEY_UP || key == KEY_DOWN) {
+			im->candidate_cursor = (im->candidate_cursor + im->candidates->len +
+					(key == KEY_DOWN ? 1 : -1)) % im->candidates->len;
+			im_kana_update(im);
+			return true;
+		}
+		if (key == KEY_BACKSPACE || key == KEY_LEFT || key == KEY_RIGHT) {
+			im->prediction_active = false;
+			im_kana_update(im);
+			return true;
+		}
+		if (digit < 0) {
+			im_kana_commit(im);
+			return key == KEY_ENTER;
+		}
+		/* A digit edits the original reading, without accepting the prediction. */
+		im->prediction_active = false;
+	}
 	if (im->segments) {
 		if (key == KEY_UP || key == KEY_DOWN) {
-			int *selected = &im->selected[im->segment];
-			*selected = (*selected + im->candidates->len + (key == KEY_DOWN ? 1 : -1)) %
-				im->candidates->len;
-			g_free(g_ptr_array_index(im->segments, im->segment));
-			g_ptr_array_index(im->segments, im->segment) =
-				g_strdup(g_ptr_array_index(im->candidates, *selected));
+			struct im_candidate *candidate;
+			im->candidate_cursor = (im->candidate_cursor + im->candidates->len +
+					(key == KEY_DOWN ? 1 : -1)) % im->candidates->len;
+			candidate = g_ptr_array_index(im->candidates, im->candidate_cursor);
+			if (im->segment < im->segments->len) {
+				im->selected[im->segment] = candidate->anthy_index;
+				g_free(g_ptr_array_index(im->segments, im->segment));
+				g_ptr_array_index(im->segments, im->segment) = g_strdup(candidate->text);
+			}
 			im_kana_update(im);
 			return true;
 		}
 		if (key == KEY_LEFT || key == KEY_RIGHT) {
+			/* Multi-segment conversion has one extra, whole-reading list. */
+			int last = im->segments->len > 1 ? im->segments->len : im->segments->len - 1;
 			int segment = CLAMP(im->segment + (key == KEY_RIGHT ? 1 : -1),
-					0, (int) im->segments->len - 1);
+					0, last);
 			if (im_kana_load_candidates(im, segment))
 				im_kana_update(im);
 			return true;
 		}
 		if (key == KEY_BACKSPACE) {
 			im_kana_stop_conversion(im);
-			im_kana_update(im);
+			im_kana_reading_changed(im);
 			return true;
 		}
 		/* A new kana starts a fresh reading after committing the conversion. */
@@ -586,21 +860,31 @@ static bool im_handle_kana_key(struct bsh_input_method *im, uint32_t key, bool d
 		unsigned int index = 0;
 		gunichar ch;
 		if (im->kana_key == key) {
-			index = (im->kana_index + 1) % g_utf8_strlen(kana[digit], -1);
+			index = im->kana_index + 1;
 			im_kana_delete_last(im);
 		}
 		im_kana_fix_pending(im);
-		ch = g_utf8_get_char(g_utf8_offset_to_pointer(kana[digit], index));
+		ch = g_utf8_get_char(g_utf8_offset_to_pointer(kana[digit],
+				index % g_utf8_strlen(kana[digit], -1)));
 		if (im->reading->len + g_unichar_to_utf8(ch, NULL) <= MAX_READING_BYTES) {
+			struct im_kana_tap tap = { key, index + 1 };
 			g_string_append_unichar(im->reading, ch);
+			g_array_append_val(im->kana_taps, tap);
 			im->kana_key = key;
 			im->kana_index = index;
 			im->kana_timeout = g_timeout_add(KANA_TIMEOUT_MS, im_kana_timeout, im);
 		}
-		im_kana_update(im);
+		im_kana_reading_changed(im);
 		return true;
 	}
 	if (im->reading->len) {
+		if (key == KEY_UP && im->candidates && im->candidates->len) {
+			im_kana_fix_pending(im);
+			im->prediction_active = true;
+			im->candidate_cursor = 0;
+			im_kana_update(im);
+			return true;
+		}
 		if (key == KEY_DOWN) {
 			im_kana_convert(im);
 			return true;
@@ -608,7 +892,7 @@ static bool im_handle_kana_key(struct bsh_input_method *im, uint32_t key, bool d
 		if (key == KEY_BACKSPACE) {
 			im_kana_fix_pending(im);
 			im_kana_delete_last(im);
-			im_kana_update(im);
+			im_kana_reading_changed(im);
 			return true;
 		}
 		if (key == KEY_RIGHT && !im->segments) {
@@ -1168,6 +1452,7 @@ struct bsh_input_method *create_input_method(void)
 	struct bsh_input_method *im = g_new0(struct bsh_input_method, 1);
 
 	im->reading = g_string_new(NULL);
+	im->kana_taps = g_array_new(FALSE, FALSE, sizeof(struct im_kana_tap));
 	im->pressed_keys = g_hash_table_new(g_direct_hash, g_direct_equal);
 	im->xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	im->input_method = zwp_input_method_manager_v2_get_input_method(
