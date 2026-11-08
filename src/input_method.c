@@ -1101,6 +1101,13 @@ static void vp_disable(struct bsh_input_method *im)
 	g_clear_pointer(&im->virtual_pointer, zwlr_virtual_pointer_v1_destroy);
 }
 
+static void im_go_home(gpointer data)
+{
+	BshShell *shell = bsh_shell_get_default();
+	bsh_dialer_hide(shell->dialer);
+	homescreen_show(shell->homescreen);
+}
+
 static int im_handle_key(struct bsh_input_method *im, uint32_t time,
 			 uint32_t keycode, bool down)
 {
@@ -1108,10 +1115,10 @@ static int im_handle_key(struct bsh_input_method *im, uint32_t time,
 	/* Handle the physical key and remapped/virtual HangupPhone globally.
 	 * Consume both edges so the application never receives an orphan release. */
 	if (keycode == KEY_POWER) {
-		if (down) {
-			bsh_dialer_hide(shell->dialer);
-			homescreen_show(shell->homescreen);
-		}
+		/* Window creation dispatches Wayland events synchronously. Defer it
+		 * until this keyboard callback and its keymap have finished. */
+		if (down)
+			g_idle_add_once(im_go_home, NULL);
 		return true;
 	}
 	uint32_t required_flags = 0;

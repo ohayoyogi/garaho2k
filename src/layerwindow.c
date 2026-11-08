@@ -111,7 +111,7 @@ static void keyboard_handle_key(void *data, struct wl_keyboard *kb,
 		uint32_t serial, uint32_t time, uint32_t key, uint32_t state)
 {
 	bWindow *wnd = data;
-	if(!wnd->focused) return;
+	if(!wnd->focused || !wnd->xkbstate) return;
 	g_debug("Key %s on %p", state == WL_KEYBOARD_KEY_STATE_PRESSED
 			? "down" : "up", wnd);
 	bWindowKey(wnd, key + 8, state == WL_KEYBOARD_KEY_STATE_PRESSED
@@ -122,6 +122,10 @@ static void keyboard_handle_modifiers(void *data, struct wl_keyboard *kb,
 		uint32_t latched, uint32_t locked, uint32_t group)
 {
 	bWindow *wnd = data;
+	/* A newly focused surface can receive modifiers before a keymap,
+	 * especially when a temporary virtual keyboard has just disappeared. */
+	if (!wnd->xkbstate)
+		return;
 	xkb_state_update_mask(wnd->xkbstate, depressed, latched, locked,
 		group, 0, 0);
 }
