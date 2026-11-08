@@ -157,33 +157,55 @@ bsh_shell_sleep (BshShell *shell)
 }
 
 /* Read only SW_LID; do not grab input or involve logind/suspend services. */
+typedef struct {
+  BshShell *shell;
+  int fd;
+  gboolean closed, pending, dropped;
+} LidWatch;
+
 static void
-lid_sync (int fd, BshShell *shell)
+lid_sync (LidWatch *watch, gboolean initial)
 {
   unsigned long state = 0;
-  if (ioctl (fd, EVIOCGSW (sizeof state), &state) < 0) {
+  if (ioctl (watch->fd, EVIOCGSW (sizeof state), &state) < 0) {
     g_warning ("Cannot query lid switch: %s", g_strerror (errno));
     return;
   }
-  if (state & (1UL << SW_LID))
-    bsh_shell_sleep (shell);
-  else
-    bsh_shell_wake (shell);
+  gboolean closed = !!(state & (1UL << SW_LID));
+  /* Snapshot at startup only. Unrelated SYN_REPORTs must not undo a wake
+   * from a key or incoming call while the switch still reports closed. */
+  if (!initial && (watch->pending || closed != watch->closed)) {
+    if (closed) {
+      bsh_shell_sleep (watch->shell);
+      bsh_cellular_manager_hangup_calls (bsh_cellular_manager_get_default ());
+    } else {
+      bsh_shell_wake (watch->shell);
+    }
+  }
+  watch->closed = closed;
 }
 
 static gboolean
 lid_ready (gint fd, GIOCondition condition, gpointer data)
 {
-  BshShell *shell = data;
+  LidWatch *watch = data;
   struct input_event event;
   if (condition & (G_IO_HUP | G_IO_ERR | G_IO_NVAL)) {
+    bsh_shell_wake (watch->shell);
     close (fd);
     return G_SOURCE_REMOVE;
   }
   while (read (fd, &event, sizeof event) == sizeof event) {
-    /* Query current state on SYN_REPORT, including after SYN_DROPPED. */
-    if (event.type == EV_SYN && event.code == SYN_REPORT)
-      lid_sync (fd, shell);
+    if (event.type == EV_SYN && event.code == SYN_DROPPED) {
+      watch->dropped = TRUE;
+      watch->pending = FALSE;
+    } else if (event.type == EV_SYN && event.code == SYN_REPORT) {
+      if (watch->pending || watch->dropped)
+        lid_sync (watch, FALSE);
+      watch->pending = watch->dropped = FALSE;
+    } else if (!watch->dropped && event.type == EV_SW && event.code == SW_LID) {
+      watch->pending = TRUE;
+    }
   }
   return G_SOURCE_CONTINUE;
 }
@@ -202,9 +224,13 @@ watch_lid (BshShell *shell)
         continue;
       if (ioctl (fd, EVIOCGBIT (EV_SW, sizeof switches), &switches) >= 0 &&
           (switches & (1UL << SW_LID))) {
-        g_unix_fd_add (fd, G_IO_IN | G_IO_HUP | G_IO_ERR | G_IO_NVAL,
-                       lid_ready, shell);
-        lid_sync (fd, shell);
+        LidWatch *watch = g_new0 (LidWatch, 1);
+        watch->shell = shell;
+        watch->fd = fd;
+        lid_sync (watch, TRUE);
+        g_unix_fd_add_full (G_PRIORITY_DEFAULT, fd,
+                           G_IO_IN | G_IO_HUP | G_IO_ERR | G_IO_NVAL,
+                           lid_ready, watch, g_free);
       } else {
         close (fd);
       }

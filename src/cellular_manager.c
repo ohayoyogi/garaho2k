@@ -417,6 +417,13 @@ bsh_cellular_manager_is_modem_locked (BshCellularManager *self)
 }
 
 
+gboolean
+bsh_cellular_manager_has_calls (BshCellularManager *self)
+{
+  return g_hash_table_size (self->calls) != 0;
+}
+
+
 void
 bsh_cellular_manager_hangup_calls (BshCellularManager *self)
 {

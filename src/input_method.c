@@ -17,6 +17,7 @@
  */
 #define G_LOG_DOMAIN "bsh-input-method"
 
+#include "cellular_manager.h"
 #include <glib.h>
 #include <stdbool.h>
 #include <sys/mman.h>
@@ -1103,6 +1104,8 @@ static void vp_disable(struct bsh_input_method *im)
 
 static void im_go_home(gpointer data)
 {
+	if (bsh_cellular_manager_has_calls(bsh_cellular_manager_get_default()))
+		return;
 	BshShell *shell = bsh_shell_get_default();
 	bsh_dialer_hide(shell->dialer);
 	homescreen_show(shell->homescreen);
@@ -1115,6 +1118,8 @@ static int im_handle_key(struct bsh_input_method *im, uint32_t time,
 	/* Handle the physical key and remapped/virtual HangupPhone globally.
 	 * Consume both edges so the application never receives an orphan release. */
 	if (keycode == KEY_POWER) {
+		if (bsh_cellular_manager_has_calls(bsh_cellular_manager_get_default()))
+			return false;
 		/* Window creation dispatches Wayland events synchronously. Defer it
 		 * until this keyboard callback and its keymap have finished. */
 		if (down)
@@ -1406,6 +1411,9 @@ static void keyboard_handle_key(void *data,
 	gpointer saved;
 	bool ret, kana = false;
 
+	if (down)
+		bsh_shell_wake(shell);
+
 	if (!down && g_hash_table_lookup_extended(im->pressed_keys,
 			GUINT_TO_POINTER(key), NULL, &saved)) {
 		action_key = GPOINTER_TO_UINT(saved);
@@ -1414,7 +1422,7 @@ static void keyboard_handle_key(void *data,
 		kana = action_key & KANA_KEY;
 		ret = action_key & RELEASE_KEY;
 		action_key &= ~(KANA_KEY | RELEASE_KEY);
-		if (!kana)
+		if (!kana && action_key != KEY_POWER)
 			ret |= im_handle_key(im, time, action_key, false);
 	} else {
 		action_key = im_keycode(im, key);
