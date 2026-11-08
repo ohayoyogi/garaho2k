@@ -452,6 +452,9 @@ void homescreen_show(struct bsh_homescreen *hs)
 	if(homescreen_open(hs) < 0) return;
 
 	switch (hs->state) {
+	case HOMESCREEN_APPS:
+		bFadeCard(hs->apps_card, 0, 0.2);
+		/* fallthrough */
 	case HOMESCREEN_OVERVIEW:
 		bFadeCard(hs->overview_card, 0, 0.2);
 		/* fallthrough */
@@ -460,7 +463,8 @@ void homescreen_show(struct bsh_homescreen *hs)
 		bTranslateCard(hs->home_card, 0, 0, 0.2);
 		bFadeCard(hs->home_card, 1, 0.2);
 
-		hs->animated = hs->overview_card;
+		hs->animated = hs->state == HOMESCREEN_APPS
+			? hs->apps_card : hs->overview_card;
 		hs->state = HOMESCREEN_HOME;
 		break;
 	default:
