@@ -1105,6 +1105,15 @@ static int im_handle_key(struct bsh_input_method *im, uint32_t time,
 			 uint32_t keycode, bool down)
 {
 	BshShell *shell = bsh_shell_get_default();
+	/* Handle the physical key and remapped/virtual HangupPhone globally.
+	 * Consume both edges so the application never receives an orphan release. */
+	if (keycode == KEY_POWER) {
+		if (down) {
+			bsh_dialer_hide(shell->dialer);
+			homescreen_show(shell->homescreen);
+		}
+		return true;
+	}
 	uint32_t required_flags = 0;
 	const char *action = g_hash_table_lookup(
 		im->keys, GINT_TO_POINTER(keycode | (down ? 0 : RELEASE_KEY)));
@@ -1358,6 +1367,8 @@ static uint32_t im_keycode(struct bsh_input_method *im, uint32_t key)
 	case XKB_KEY_Return:
 	case XKB_KEY_KP_Enter:
 		return KEY_ENTER;
+	case BANANUI_KEY_EndCall:
+		return KEY_POWER;
 	case XKB_KEY_BackSpace:
 		return KEY_BACKSPACE;
 	case XKB_KEY_Up:

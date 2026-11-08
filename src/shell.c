@@ -25,6 +25,13 @@
 #include <libcallaudio.h>
 #include <libfeedback.h>
 #include <stdio.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <glob.h>
+#include <glib-unix.h>
+#include <linux/input.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
 #include "bsh_wayland.h"
 #include "cellular_manager.h"
 #include "homescreen.h"
@@ -149,6 +156,63 @@ bsh_shell_sleep (BshShell *shell)
   wl_display_flush (shell->disp);
 }
 
+/* Read only SW_LID; do not grab input or involve logind/suspend services. */
+static void
+lid_sync (int fd, BshShell *shell)
+{
+  unsigned long state = 0;
+  if (ioctl (fd, EVIOCGSW (sizeof state), &state) < 0) {
+    g_warning ("Cannot query lid switch: %s", g_strerror (errno));
+    return;
+  }
+  if (state & (1UL << SW_LID))
+    bsh_shell_sleep (shell);
+  else
+    bsh_shell_wake (shell);
+}
+
+static gboolean
+lid_ready (gint fd, GIOCondition condition, gpointer data)
+{
+  BshShell *shell = data;
+  struct input_event event;
+  if (condition & (G_IO_HUP | G_IO_ERR | G_IO_NVAL)) {
+    close (fd);
+    return G_SOURCE_REMOVE;
+  }
+  while (read (fd, &event, sizeof event) == sizeof event) {
+    /* Query current state on SYN_REPORT, including after SYN_DROPPED. */
+    if (event.type == EV_SYN && event.code == SYN_REPORT)
+      lid_sync (fd, shell);
+  }
+  return G_SOURCE_CONTINUE;
+}
+
+static void
+watch_lid (BshShell *shell)
+{
+  glob_t paths = {0};
+  if (!g_getenv ("BANANUI_DIRECT_LID"))
+    return;
+  if (glob ("/dev/input/event*", 0, NULL, &paths) == 0) {
+    for (size_t i = 0; i < paths.gl_pathc; i++) {
+      unsigned long switches = 0;
+      int fd = open (paths.gl_pathv[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+      if (fd < 0)
+        continue;
+      if (ioctl (fd, EVIOCGBIT (EV_SW, sizeof switches), &switches) >= 0 &&
+          (switches & (1UL << SW_LID))) {
+        g_unix_fd_add (fd, G_IO_IN | G_IO_HUP | G_IO_ERR | G_IO_NVAL,
+                       lid_ready, shell);
+        lid_sync (fd, shell);
+      } else {
+        close (fd);
+      }
+    }
+  }
+  globfree (&paths);
+}
+
 static void app_activate(GApplication *app, BshShell *shell)
 {
 	if(shell->activated){
@@ -193,6 +257,7 @@ static void app_activate(GApplication *app, BshShell *shell)
 
 	homescreen_show(shell->homescreen);
 	notify_ready(shell);
+	watch_lid(shell);
 }
 
 static void
@@ -275,7 +340,8 @@ int main(int argc, char **argv)
 
 	bDefaultTheme(bLoadScript("themes/shell.ipt"));
 
-	watch_flip_manager(&shell);
+	if (!g_getenv ("BANANUI_DIRECT_LID"))
+		watch_flip_manager(&shell);
 
 	shell.app = g_application_new(BANANUI_SHELL_APP_ID,
 			G_APPLICATION_DEFAULT_FLAGS);
