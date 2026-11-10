@@ -138,6 +138,33 @@ bsh_shell_set_primary_monitor (BshShell *shell, BshMonitor *monitor)
   }
 }
 
+/*
+ * simpledrm has no backlight link, so output power alone leaves the LCD lit:
+ * switch every backlight class device too (best effort, errors ignored).
+ */
+static void
+set_backlight_power (gboolean on)
+{
+  GDir *dir = g_dir_open ("/sys/class/backlight", 0, NULL);
+  const gchar *name;
+
+  if (!dir)
+    return;
+  while ((name = g_dir_read_name (dir))) {
+    g_autofree gchar *path =
+      g_build_filename ("/sys/class/backlight", name, "bl_power", NULL);
+    /* sysfs: write in place (g_file_set_contents would rename a temp file) */
+    FILE *f = fopen (path, "w");
+    gboolean ok = f && fputs (on ? "0" : "4", f) >= 0;
+
+    if (f && fclose (f) != 0)
+      ok = FALSE;
+    if (!ok)
+      g_debug ("Cannot set %s", path);
+  }
+  g_dir_close (dir);
+}
+
 void
 bsh_shell_wake (BshShell *shell)
 {
@@ -145,6 +172,7 @@ bsh_shell_wake (BshShell *shell)
   bsh_monitor_set_power_save_mode (shell->primary_monitor,
                                    BSH_MONITOR_POWER_SAVE_MODE_ON);
   wl_display_flush (shell->disp);
+  set_backlight_power (TRUE);
 }
 
 void
@@ -154,6 +182,7 @@ bsh_shell_sleep (BshShell *shell)
   bsh_monitor_set_power_save_mode (shell->primary_monitor,
                                    BSH_MONITOR_POWER_SAVE_MODE_OFF);
   wl_display_flush (shell->disp);
+  set_backlight_power (FALSE);
 }
 
 /* Read only SW_LID; do not grab input or involve logind/suspend services. */
