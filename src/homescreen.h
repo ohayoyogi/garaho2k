@@ -28,6 +28,8 @@ bool homescreen_is_active(struct bsh_homescreen *hs);
 void homescreen_toast(struct bsh_homescreen *hs, const char *text);
 void homescreen_show_overview(struct bsh_homescreen *hs);
 void homescreen_hide(struct bsh_homescreen *hs);
+/* microMIDP: the home screen window is up (an app may still be focused beneath it). */
+gboolean homescreen_visible(struct bsh_homescreen *hs);
 struct bsh_homescreen *create_homescreen(struct wl_output *output);
 void destroy_homescreen(struct bsh_homescreen *hs);
 

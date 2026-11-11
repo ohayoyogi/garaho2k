@@ -23,6 +23,7 @@
 #include "shell.h"
 #include "util.h"
 #include "window_manager.h"
+#include "micromidp_ctl.h"
 #include "homescreen.h"
 #include "app_launch.h"
 
@@ -179,9 +180,25 @@ int window_manager_open_app(struct bsh_window_manager *wm,
 				toplevel->app_id);
 		zwlr_foreign_toplevel_handle_v1_activate(toplevel->handle,
 				bsh_wayland_get_wl_seat(wl));
+		/* microMIDP: re-opening the Java app while it is suspended (中断)
+		 * brings the same process back instead of starting another one. */
+		if (g_strcmp0(toplevel->app_id, MMCTL_APP_ID) == 0)
+			mmctl_resume_if_suspended();
 		return 1;
 	}
 	return 0;
+}
+
+gboolean window_manager_focused_app_id_is(struct bsh_window_manager *wm,
+		const char *app_id)
+{
+	for (GList *tl = wm->toplevels; tl; tl = tl->next) {
+		struct wm_toplevel *toplevel = tl->data;
+		if (toplevel->activated && toplevel->app_id &&
+				g_str_equal(toplevel->app_id, app_id))
+			return TRUE;
+	}
+	return FALSE;
 }
 
 void window_manager_go_prev(struct bsh_window_manager *wm)

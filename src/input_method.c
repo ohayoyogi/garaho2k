@@ -39,6 +39,7 @@
 #include "layerwindow.h"
 #include "launch_context.h"
 #include "app_launch.h"
+#include "micromidp_ctl.h"
 #include "window_manager.h"
 
 struct im_kana_tap {
@@ -54,6 +55,9 @@ struct im_candidate {
 struct bsh_input_method {
 	char *shortcuts[4]; /* f1, f2, f3, side */
 	bWindow *power_window, *symbols_window;
+	bWindow *mm_window;	/* microMIDP: 終了/中断/キャンセル */
+	int mm_choice;
+	bool mm_ready;
 	unsigned int symbols_idle, symbol_cursor;
 	bool symbols_open, mode_initialized;
 	unsigned int power_timer;
@@ -1127,6 +1131,89 @@ static void im_go_home(gpointer data)
 }
 
 /* Menu keys are consumed by the input grab; text focus stays with the client. */
+/* microMIDP: the dialog a short press of the power (end) key opens over a running
+ * Java app. See micromidp_ctl.c; the choices drive micromidp over its control FIFO. */
+static int im_mm_render(void *param, void *data)
+{
+	struct bsh_input_method *im = data;
+	bWindow *wnd = im->mm_window;
+	const char *items[] = { "終了", "中断", "キャンセル" };
+	cairo_set_source_rgb(wnd->renderer, .08, .08, .08);
+	cairo_paint(wnd->renderer);
+	for (int i = 0; i < 3; i++) {
+		if (im->mm_choice == i) {
+			cairo_set_source_rgb(wnd->renderer, .2, .35, .65);
+			cairo_rectangle(wnd->renderer, 0, i * 32, wnd->width, 32);
+			cairo_fill(wnd->renderer);
+		}
+		cairo_set_source_rgb(wnd->renderer, 1, 1, 1);
+		im_candidate_draw_text(wnd, items[i], i * 32 + 4, 16, NULL);
+	}
+	return 1;
+}
+
+static void im_mm_ready(gpointer data)
+{
+	struct bsh_input_method *im = data;
+	im->mm_ready = true;
+}
+
+static void im_mm_suspended(gpointer data)
+{
+	im_go_home(NULL);
+}
+
+static void im_mm_close(struct bsh_input_method *im)
+{
+	im->mm_ready = false;
+	g_clear_pointer(&im->mm_window, bDestroyWindow);
+}
+
+static void im_mm_open(struct bsh_input_method *im)
+{
+	im->mm_choice = 2;
+	im->mm_ready = false;
+	im->mm_window = bCreateLayerWindow("bananui micromidp", NULL, 0, 96,
+		ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, 0, 0, 0, 0,
+		ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+		ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+		ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT, 0, 0);
+	if (!im->mm_window)
+		return;
+	bRegisterEventHandler(&im->mm_window->redraw, im_mm_render, im);
+	bRequestFrame(im->mm_window);
+	mmctl_dialog_start(im_mm_ready, im);
+}
+
+static void im_mm_cancel(struct bsh_input_method *im)
+{
+	im_mm_close(im);
+	mmctl_dialog_cancel();
+}
+
+/* While the dialog is up every key but power belongs to it. */
+static bool im_mm_key(struct bsh_input_method *im, uint32_t key, bool down)
+{
+	if (!down)
+		return true;
+	if (key == KEY_UP || key == KEY_DOWN) {
+		im->mm_choice = (im->mm_choice + (key == KEY_DOWN ? 1 : 2)) % 3;
+		bRequestFrame(im->mm_window);
+	} else if (key == KEY_BACKSPACE || key == KEY_ESC) {
+		im_mm_cancel(im);
+	} else if (key == KEY_ENTER && im->mm_ready) {
+		int choice = im->mm_choice;
+		im_mm_close(im);
+		if (choice == 0)
+			mmctl_dialog_exit();
+		else if (choice == 1)
+			mmctl_dialog_suspend(im_mm_suspended, im);
+		else
+			mmctl_dialog_cancel();
+	}
+	return true;
+}
+
 static int im_power_render(void *param, void *data)
 {
 	struct bsh_input_method *im = data;
@@ -1152,6 +1239,8 @@ static gboolean im_power_show(gpointer data)
 	im->power_timer = 0;
 	im->power_long = true;
 	im->power_choice = 2;
+	if (im->mm_window)
+		im_mm_cancel(im);
 	if (!im->power_window)
 		im->power_window = bCreateLayerWindow("bananui power", NULL, 0, 96,
 			ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, 0, 0, 0, 0,
@@ -1181,14 +1270,23 @@ static bool im_power_key(struct bsh_input_method *im, uint32_t key, bool down)
 			if (!im->power_long) {
 				if (im->power_window)
 					g_clear_pointer(&im->power_window, bDestroyWindow);
+				else if (im->mm_window)
+					im_mm_cancel(im);
 				else if (bsh_cellular_manager_has_calls(bsh_cellular_manager_get_default()))
 					bsh_cellular_manager_hangup_calls(bsh_cellular_manager_get_default());
+				else if (mmctl_dialog_available() &&
+						!homescreen_visible(bsh_shell_get_default()->homescreen) &&
+						window_manager_focused_app_id_is(
+							bsh_shell_get_default()->window_manager, MMCTL_APP_ID))
+					im_mm_open(im);
 				else
 					g_idle_add_once(im_go_home, NULL);
 			}
 		}
 		return true;
 	}
+	if (im->mm_window)
+		return im_mm_key(im, key, down);
 	if (!im->power_window)
 		return false;
 	if (!down)
@@ -1929,5 +2027,6 @@ struct bsh_input_method *create_input_method(void)
 			bsh_wayland_get_wl_seat(wl));
 	im_load_keymap(im);
 	im_load_shortcuts(im);
+	mmctl_init();
 	return im;
 }

@@ -129,6 +129,11 @@ static int homescreen_render(void *param, void *data)
 	return 1;
 }
 
+gboolean homescreen_visible(struct bsh_homescreen *hs)
+{
+	return hs->wnd != NULL;
+}
+
 static int homescreen_open(struct bsh_homescreen *hs);
 
 static void window_switcher_start(struct bsh_homescreen *hs)
