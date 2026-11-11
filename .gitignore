@@ -1,0 +1,25 @@
+# Only the scripts and tool sources are tracked; everything else here (kernel trees,
+# build output, rootfs, firmware dumps, stock-derived data, reports) stays local.
+/*
+!/.gitignore
+!/README.md
+!/initramfs/
+!/*.sh
+!/tools/
+/tools/*
+!/tools/*.c
+!/tools/*.py
+!/tools/*.sh
+!/tools/armhf-cross.txt
+!/standalone/
+/standalone/*
+!/standalone/out/
+/standalone/out/*
+!/standalone/out/install-cache.sh
+!/standalone/out/apps/
+/standalone/out/apps/*
+!/standalone/out/apps/install-apps.sh
+!/standalone/out/apps/make-apps-tar.sh
+!/standalone/out/charger/
+/standalone/out/charger/*
+!/standalone/out/charger/supervise.sh

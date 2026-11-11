@@ -1,0 +1,16 @@
+#!/bin/sh
+# Print the root of the system tools (WiFi, ssh, the modem's helpers, camera and sound
+# tools): the trixie UI rootfs once it has them, else the older Debian 12 chroot.
+# kyf31.sysroot=linux on the kernel command line forces the Debian 12 one.
+T=/data/local/trixie
+L=/data/local/linux
+if ! grep -qw kyf31.sysroot=linux /proc/cmdline; then
+	ok=1
+	for f in usr/sbin/wpa_supplicant usr/sbin/wpa_cli usr/sbin/dropbear usr/bin/rmtfs \
+		usr/bin/tqftpserv usr/bin/stdbuf usr/bin/media-ctl usr/bin/v4l2-ctl usr/bin/amixer \
+		usr/bin/cjpeg; do
+		[ -x $T/$f ] || { ok=0; break; }
+	done
+	[ $ok = 1 ] && { echo $T; exit 0; }
+fi
+echo $L

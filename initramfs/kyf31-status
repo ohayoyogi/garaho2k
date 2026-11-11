@@ -1,0 +1,32 @@
+#!/bin/sh
+# One-screen status of the KYF31 mainline system.
+export TZ=${TZ:-JST-9}
+echo "time:    $(date)"
+echo "uptime:  $(uptime)"
+echo "kernel:  $(uname -r)"
+for i in $(ls /sys/class/net); do
+	a=$(ip -4 addr show dev $i 2>/dev/null | sed -n 's/.*inet \([0-9./]*\).*/\1/p' | tr '\n' ' ')
+	[ -n "$a" ] && echo "net:     $i $a"
+done
+echo "route:   $(ip route | grep ^default)"
+if [ -e /sys/class/net/wlan0 ]; then
+	C="chroot $(kyf31-sysroot) /usr/sbin/wpa_cli -i wlan0"
+	s=$($C status 2>/dev/null | sed -n 's/^ssid=//p')
+	w=$($C signal_poll 2>/dev/null | sed -n 's/^RSSI=//p')
+	f=$($C signal_poll 2>/dev/null | sed -n 's/^FREQUENCY=//p')
+	echo "wifi:    ${s:-?} ${f:-?} MHz signal ${w:-?} dBm"
+fi
+for p in /sys/class/power_supply/*; do
+	[ -d $p ] || continue
+	l="${p##*/}:"
+	for f in status online capacity voltage_now charge_type; do
+		[ -r $p/$f ] && l="$l $f=$(cat $p/$f 2>/dev/null)"
+	done
+	echo "power:   $l"
+done
+echo "mem:     $(free | awk '/Mem:/ {printf "%d/%d MB used", $3/1024, $2/1024}')"
+echo "data:    $(df -h /data 2>/dev/null | awk 'NR==2 {print $3 " used, " $4 " free"}')"
+for s in dropbear wpa_supplicant udhcpc micromidp-linuxdev rmtfs; do
+	pidof $s > /dev/null && r="$r $s"
+done
+echo "running:$r"

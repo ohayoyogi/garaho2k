@@ -1,0 +1,42 @@
+#!/bin/sh
+# WiFi at boot: wpa_supplicant (from the system rootfs, kyf31-sysroot) on wlan0, then busybox
+# udhcpc with /bin/kyf31-udhcpc. wlan0 shows up once kyf31-modem has started WCNSS.
+# The configuration with the PSK is /data/local/kyf31/wpa_supplicant.conf (mode 600); a
+# copy goes to the chroot's /run (mode 600) since wpa_supplicant runs there.
+R=$(kyf31-sysroot)
+CONF=/data/local/kyf31/wpa_supplicant.conf
+say() { echo "kyf31-net: $*" > /dev/kmsg; }
+
+grep -q kyf31.nowifi /proc/cmdline && exit 0
+n=0
+while [ ! -e /sys/class/net/wlan0 ]; do
+	n=$((n + 1))
+	[ $n -gt 300 ] && { say "no wlan0 after 300 s"; exit 1; }
+	sleep 1
+done
+[ -r $CONF ] || { say "no $CONF"; exit 1; }
+say "wlan0 after ${n} s"
+
+mkdir -p $R/run/wpa_supplicant
+(umask 077; cp $CONF $R/run/kyf31-wpa.conf)
+ip link set wlan0 up
+
+start_wpa() {
+	pidof wpa_supplicant > /dev/null && return
+	chroot $R /usr/sbin/wpa_supplicant -B -i wlan0 -c /run/kyf31-wpa.conf -D nl80211 \
+		-P /run/wpa_supplicant.pid -f /run/wpa.log && say "wpa_supplicant started"
+}
+start_wpa
+
+# udhcpc stays in the foreground and renews; restart it (and wpa_supplicant) if they die
+(
+	while true; do
+		udhcpc -f -i wlan0 -s /bin/kyf31-udhcpc -t 20 -T 3 -A 10 -x hostname:kyf31 \
+			> /dev/null 2>&1
+		sleep 5
+	done
+) &
+while true; do
+	sleep 30
+	start_wpa
+done

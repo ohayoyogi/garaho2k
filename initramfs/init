@@ -1,0 +1,183 @@
+#!/bin/sh
+# KYF31 mainline bring-up initramfs: get a shell over USB networking.
+#   phone 172.16.42.1 (USB NCM, also ECM/RNDIS-free: Linux hosts only), telnet port 23
+#   USB ACM serial: a shell on /dev/ttyGS0
+# Progress is written to the kernel log and to the screen (tty0).
+
+export PATH=/bin:/sbin
+export TZ=JST-9
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /config /tmp /run /etc /data
+mount -t devpts devpts /dev/pts
+mount -t configfs configfs /config
+mount -t tmpfs tmpfs /tmp
+mount -t tmpfs tmpfs /run
+echo "root:x:0:0:root:/:/bin/sh" > /etc/passwd
+
+say() {
+	echo "kyf31-init: $*" > /dev/kmsg
+	echo "kyf31-init: $*" > /dev/tty0 2>/dev/null
+}
+
+hostname kyf31
+say "started, kernel $(cat /proc/sys/kernel/osrelease)"
+
+# USB gadget: NCM network + ACM serial
+G=/config/usb_gadget/g1
+mkdir -p $G
+echo 0x18d1 > $G/idVendor
+echo 0xd001 > $G/idProduct
+mkdir -p $G/strings/0x409
+echo "Kyocera" > $G/strings/0x409/manufacturer
+echo "KYF31 mainline" > $G/strings/0x409/product
+cat /proc/device-tree/serial-number > $G/strings/0x409/serialnumber 2>/dev/null ||
+	echo "kyf31" > $G/strings/0x409/serialnumber
+mkdir -p $G/functions/ncm.usb0 $G/functions/acm.usb0
+mkdir -p $G/configs/c.1/strings/0x409
+echo "NCM + ACM" > $G/configs/c.1/strings/0x409/configuration
+ln -s $G/functions/ncm.usb0 $G/configs/c.1/
+ln -s $G/functions/acm.usb0 $G/configs/c.1/
+
+# Nothing reports VBUS on the KYF31 yet (it goes to the SMB1357 charger): claim it.
+for r in /sys/class/usb_role/*/role; do
+	[ -e "$r" ] && echo device > $r && say "usb role: $(cat $r)"
+done
+
+udc=$(ls /sys/class/udc 2>/dev/null | head -1)
+if [ -n "$udc" ]; then
+	echo "$udc" > $G/UDC && say "USB gadget on $udc"
+else
+	say "no UDC found"
+fi
+
+# The PHY only pulls D+ up once it sees VBUS valid. With no extcon the mainline PHY
+# driver never sets the external VBUS-valid override, so set it through the controller's
+# ULPI viewport: ULPI_MISC_A (0x96) set-register 0x97 <- VBUSVLDEXTSEL | VBUSVLDEXT.
+ulpi_vp=0x078d9170
+ulpi_wait() {
+	n=0
+	while [ $(( $(devmem $ulpi_vp 32) & 0x40000000 )) -ne 0 ] && [ $n -lt 100 ]; do n=$((n+1)); done
+}
+ulpi_read() {
+	devmem $ulpi_vp 32 $(( 0x40000000 | ($1 << 16) )); ulpi_wait
+	printf '0x%02x' $(( ($(devmem $ulpi_vp 32) >> 8) & 0xff ))
+}
+ulpi_write() {
+	devmem $ulpi_vp 32 $(( 0x60000000 | ($1 << 16) | $2 )); ulpi_wait
+}
+if ! grep -q kyf31.novbus /proc/cmdline; then
+	say "ulpi misc_a before: $(ulpi_read 0x96)"
+	ulpi_write 0x97 0x03
+	say "ulpi misc_a after: $(ulpi_read 0x96)"
+fi
+
+sleep 2
+ifconfig usb0 172.16.42.1 netmask 255.255.255.0 up && say "usb0 172.16.42.1"
+cat > /tmp/udhcpd.conf <<EOF
+start 172.16.42.2
+end 172.16.42.2
+interface usb0
+option subnet 255.255.255.0
+lease_file /tmp/udhcpd.leases
+EOF
+touch /tmp/udhcpd.leases
+udhcpd /tmp/udhcpd.conf
+# telnet without a password: USB only (ssh over WiFi is kyf31-services' dropbear)
+telnetd -l /bin/sh -b 172.16.42.1:23 && say "telnetd on 172.16.42.1:23"
+
+# A shell on the USB serial line too
+(while true; do setsid getty -n -l /bin/sh 115200 ttyGS0; sleep 1; done) &
+
+say "ready"
+
+# The outer display (LD7032) is a module so that the main display stays fb0: load it once
+# simpledrm is there. It starts with a test pattern (left half lit) to show it works.
+if [ -e /lib/modules/ld7032.ko ]; then
+	for i in $(seq 1 50); do [ -e /dev/fb0 ] && break; sleep 0.1; done
+	insmod /lib/modules/ld7032.ko && sleep 0.5
+	for f in /sys/class/graphics/fb*; do
+		[ "$(cat $f/name 2>/dev/null)" = ld7032drmfb ] || continue
+		echo 0 > $f/blank
+		for y in $(seq 0 35); do
+			dd if=/dev/zero bs=256 count=1 2>/dev/null | tr "\000" "\377"
+			dd if=/dev/zero bs=256 count=1 2>/dev/null
+		done > /dev/${f##*/}
+		say "outer display on /dev/${f##*/}"
+	done
+fi
+
+# userdata (ext4, the Debian chroot in /data/local/linux and our settings in /data/local/kyf31)
+part() {
+	for b in /sys/class/block/*; do
+		grep -q "^PARTNAME=$1\$" $b/uevent 2>/dev/null && echo /dev/${b##*/}
+	done
+}
+for i in $(seq 1 50); do [ -n "$(part userdata)" ] && break; sleep 0.1; done
+if ! grep -q kyf31.nodata /proc/cmdline && mount -t ext4 -o noatime $(part userdata) /data; then
+	say "userdata on /data"
+	kyf31-services > /dev/null 2>&1
+	kyf31-net > /dev/null 2>&1 &
+	kyf31-ui > /dev/null 2>&1 &
+else
+	say "userdata not mounted"
+fi
+
+# The modem, which also provides sound (QDSP6); its userspace is in the Debian chroot on /data
+if ! grep -q kyf31.nomodem /proc/cmdline; then
+	kyf31-modem > /dev/null 2>&1 &   # it logs to the kernel log itself
+fi
+
+# Bring-up aid: keep the kernel log on the cache partition (ext4, not write-protected),
+# so a run that shows nothing on USB or the screen still leaves evidence. With
+# kyf31.logreboot it also reboots afterwards (back to lk2nd), for runs without USB.
+# Read it from TWRP: /cache/kyf31-mainline.log
+(
+	sleep 20
+	# Serialize cache writes with menu shutdown.
+	mkdir /run/kyf31-cache.lock 2>/dev/null || exit 0
+	trap 'rmdir /run/kyf31-cache.lock' EXIT
+	[ ! -e /run/bananui-shutdown ] || exit 0
+	for d in /sys/class/block/*; do
+		grep -q '^PARTNAME=cache$' $d/uevent 2>/dev/null && cachedev=/dev/${d##*/}
+	done
+	mkdir -p /mnt
+	if [ -n "$cachedev" ] && mount -t ext4 $cachedev /mnt; then
+		{
+			echo "== $(date) uptime $(cat /proc/uptime)"
+			echo "== cmdline: $(cat /proc/cmdline)"
+			echo "== udc: $(ls /sys/class/udc 2>&1)"
+			echo "== net: $(ls /sys/class/net)"
+			echo "== fb/drm: $(ls /dev/fb* /dev/dri 2>&1 | tr '\n' ' ')"
+			echo "== input: $(cat /proc/bus/input/devices | grep -E '^N:' | tr '\n' ' ')"
+			mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+			for f in /sys/class/udc/*/state /sys/class/udc/*/current_speed \
+				/sys/class/extcon/*/name /sys/class/extcon/*/state \
+				/sys/kernel/debug/ci_hdrc.0/device /sys/kernel/debug/ci_hdrc.0/port_test \
+				/sys/kernel/debug/ci_hdrc.0/registers \
+				/sys/kernel/debug/regulator/regulator_summary; do
+				echo "== $f"; cat $f 2>&1
+			done
+			echo "== usb clocks"
+			grep -i usb /sys/kernel/debug/clk/clk_summary 2>&1
+			echo "== tlmm gpio27/49/93"
+			grep -E 'gpio(27|49|93)[: ]' /sys/kernel/debug/gpio 2>&1
+			echo "== i2c"
+			ls /sys/bus/i2c/devices 2>&1 | tr '\n' ' '
+			echo "== dmesg"
+			dmesg
+		} > /mnt/kyf31-mainline.log 2>&1
+		sync
+		umount /mnt
+		say "log saved to $cachedev"
+	else
+		say "cache partition not found"
+	fi
+	if grep -q kyf31.logreboot /proc/cmdline; then
+		sleep 2
+		reboot -f
+	fi
+) &
+while true; do sleep 3600; done

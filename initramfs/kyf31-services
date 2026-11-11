@@ -1,0 +1,69 @@
+#!/bin/sh
+# Services that need /data: the system rootfs's mounts (kyf31-sysroot), dropbear (ssh,
+# keys only), the clock (SNTP), timezone. Started by init after userdata is mounted.
+R=$(kyf31-sysroot)
+L=/data/local/linux
+say() { echo "kyf31-services: $*" > /dev/kmsg; }
+
+[ -d $R/usr ] || { say "no chroot at $R"; exit 1; }
+for d in proc sys dev dev/pts; do
+	grep -q " $R/$d " /proc/mounts || mount -o bind /$d $R/$d
+done
+# The initramfs itself, so a login in the chroot can reach busybox (reboot -f etc.):
+#   chroot /initrd /bin/sh
+mkdir -p $R/initrd
+grep -q " $R/initrd " /proc/mounts || mount -o bind / $R/initrd
+for d in proc sys dev dev/pts data; do
+	grep -q " $R/initrd/$d " /proc/mounts || mount -o bind /$d $R/initrd/$d
+done
+
+# The trixie rootfs's /run is a tmpfs (the UI's runtime directory is in it too): mount it
+# before wpa_supplicant and dropbear put their files there.
+if [ $R != $L ]; then
+	mkdir -p $R/run
+	grep -q " $R/run " /proc/mounts || mount -t tmpfs -o mode=755,nosuid,nodev tmpfs $R/run
+	# Carry the ssh host keys and the authorized keys over from the Debian 12 chroot once,
+	# so that the host key clients know stays the same.
+	if [ -z "$(ls $R/etc/dropbear 2>/dev/null)" ] && [ -n "$(ls $L/etc/dropbear 2>/dev/null)" ]; then
+		mkdir -p $R/etc/dropbear && cp -a $L/etc/dropbear/. $R/etc/dropbear/ && say "ssh host keys copied"
+	fi
+	if [ ! -s $R/root/.ssh/authorized_keys ] && [ -s $L/root/.ssh/authorized_keys ]; then
+		mkdir -p -m 700 $R/root/.ssh && cp -a $L/root/.ssh/authorized_keys $R/root/.ssh/ && say "authorized keys copied"
+	fi
+fi
+say "system rootfs $R"
+
+# The indicator LED on the lid shows the charger: orange while charging, green when full
+# (the power supply's own LED trigger; nothing to run)
+for l in /sys/class/leds/rgb:indicator; do
+	grep -q smb1357-charging-orange-full-green $l/trigger 2>/dev/null &&
+		echo smb1357-charging-orange-full-green > $l/trigger
+done
+
+# Timezone (JST) for the chroot; the initramfs has TZ in its environment
+ln -sf /usr/share/zoneinfo/Asia/Tokyo $R/etc/localtime
+echo Asia/Tokyo > $R/etc/timezone
+
+# ssh: dropbear from the chroot, public-key logins only. Host keys are created on first
+# use in the chroot's /etc/dropbear; authorized keys are the chroot's /root/.ssh.
+if ! grep -q kyf31.nossh /proc/cmdline && [ -x $R/usr/sbin/dropbear ]; then
+	mkdir -p $R/etc/dropbear
+	chroot $R /usr/sbin/dropbear -R -s -g -p 22 -P /run/dropbear.pid && say "dropbear on port 22"
+fi
+
+# Clock: the PMIC RTC first (if it holds anything sensible), then SNTP once the network
+# is up and every hour after that.
+hwclock -s -u 2>/dev/null
+(
+	ok=0
+	while true; do
+		if kyf31-sntp > /tmp/kyf31-sntp.log 2>&1; then
+			[ $ok = 0 ] && say "clock set: $(date)"
+			ok=1
+			hwclock -w -u 2>/dev/null
+			sleep 3600
+		else
+			sleep 15
+		fi
+	done
+) &

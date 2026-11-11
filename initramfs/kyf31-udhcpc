@@ -1,0 +1,36 @@
+#!/bin/sh
+# busybox udhcpc script for wlan0: address, default route, resolv.conf (initramfs and the
+# Debian chroot). The default route gets metric 50; usb0 keeps its own 172.16.42.0/24 route.
+R=/data/local/linux
+T=/data/local/trixie
+say() { echo "kyf31-udhcpc: $*" > /dev/kmsg; }
+
+case "$1" in
+deconfig)
+	ip -4 addr flush dev "$interface"
+	ip link set "$interface" up
+	;;
+bound|renew)
+	if ! ip -4 addr show dev "$interface" | grep -q "inet $ip/${mask:-24} "; then
+		ip -4 addr flush dev "$interface"
+		ip addr add "$ip/${mask:-24}" dev "$interface"
+		say "$interface $ip/${mask:-24} ($1)"
+	fi
+	for gw in $router; do
+		ip route replace default via "$gw" dev "$interface" metric 50
+		break
+	done
+	{
+		[ -n "$domain" ] && echo "search $domain"
+		for ns in $dns; do echo "nameserver $ns"; done
+	} > /etc/resolv.conf.new
+	if [ -s /etc/resolv.conf.new ]; then
+		mv /etc/resolv.conf.new /etc/resolv.conf
+		[ -d $R/etc ] && cp /etc/resolv.conf $R/etc/resolv.conf
+		# The UI rootfs's terminal resolves names too (its own copy is a systemd stub).
+		[ -d $T/etc ] && cp /etc/resolv.conf $T/etc/resolv.conf.new && mv $T/etc/resolv.conf.new $T/etc/resolv.conf
+	fi
+	echo "$ip" > /run/kyf31-wlan-ip
+	;;
+esac
+exit 0

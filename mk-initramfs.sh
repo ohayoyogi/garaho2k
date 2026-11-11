@@ -1,0 +1,23 @@
+#!/bin/bash
+# Assemble initramfs-kyf31.cpio.gz from rootfs-init/ (busybox-static, modules, tools)
+# with the scripts from initramfs/ and the micromidp launcher from tools/scripts.
+set -eu
+M=$(cd "$(dirname "$0")" && pwd)
+RF=$M/rootfs-init
+install -m 755 "$M/initramfs/init" "$RF/init"
+for f in kyf31-net kyf31-udhcpc kyf31-services kyf31-ui kyf31-bananui kyf31-status kyf31-appbridge kyf31-sysroot; do
+	install -m 755 "$M/initramfs/$f" "$RF/bin/$f"
+done
+# Audio routing/volume and the camera tools the app bridge calls
+install -m 755 "$M/kyf31-audio.sh" "$RF/bin/kyf31-audio"
+install -m 755 "$M/kyf31-modem.sh" "$RF/bin/kyf31-modem"
+install -m 755 "$M/kyf31-pixshot.sh" "$RF/bin/kyf31-pixshot"
+install -m 755 "$M/tools/kyf31-pixcam" "$RF/bin/kyf31-pixcam"
+# mm_chroot.sh exposes mainline/, but not tools/: reuse the staged launcher there.
+if [ -f "$M/../tools/scripts/kyf31_ml_launcher.sh" ]; then
+	install -m 755 "$M/../tools/scripts/kyf31_ml_launcher.sh" "$RF/bin/kyf31-launcher"
+else
+	[ -x "$RF/bin/kyf31-launcher" ] || { echo "Stage kyf31-launcher first" >&2; exit 1; }
+fi
+(cd "$RF" && find . | LC_ALL=C sort | cpio -o -H newc -R 0:0 --quiet) | gzip -9 > "$M/initramfs-kyf31.cpio.gz"
+ls -l "$M/initramfs-kyf31.cpio.gz"

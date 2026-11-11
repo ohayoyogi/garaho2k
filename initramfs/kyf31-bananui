@@ -1,0 +1,220 @@
+#!/bin/sh
+# Run the trixie UI in its own runtime directory; networking stays in Debian 12.
+set -eu
+R=/data/local/trixie
+[ -x "$R/usr/local/libexec/bananui-shell" ] || exit 1
+for d in proc sys dev dev/pts; do
+	mkdir -p "$R/$d"
+	grep -q " $R/$d " /proc/mounts || mount -o bind "/$d" "$R/$d"
+done
+mkdir -p "$R/dev/shm"
+grep -q " $R/dev/shm " /proc/mounts || mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs "$R/dev/shm"
+mkdir -p "$R/run" "$R/tmp" "$R/etc/bananui"
+grep -q " $R/run " /proc/mounts || mount -t tmpfs -o mode=755,nosuid,nodev tmpfs "$R/run"
+# Populate libinput/DRM udev metadata without a systemd system instance.
+export SYSTEMD_IGNORE_CHROOT=1
+if [ -x "$R/usr/lib/systemd/systemd-udevd" ] && [ ! -S "$R/run/udev/control" ]; then
+	chroot "$R" /usr/lib/systemd/systemd-udevd --daemon
+	chroot "$R" /usr/bin/udevadm trigger --action=add --subsystem-match=input
+	chroot "$R" /usr/bin/udevadm trigger --action=add --subsystem-match=drm
+	chroot "$R" /usr/bin/udevadm settle --timeout=10
+fi
+mkdir -p "$R/run/bananui"
+chmod 700 "$R/run/bananui"
+# Private FIFO accepts only explicit menu actions. A UI retry gets a fresh reader.
+power_fifo=$R/run/bananui/power-request
+rm -f "$power_fifo"
+mkfifo -m 600 "$power_fifo"
+(
+ while :; do
+  request=
+  IFS= read -r request < "$power_fifo" || continue
+  case "$request" in poweroff|reboot) ;; *) continue ;; esac
+  trap '' TERM HUP INT
+  # Prevent the supervisor from restarting UI during teardown.
+  touch /run/bananui-shutdown
+  if [ -f /run/kyf31-ui.pid ]; then
+   kill "$(cat /run/kyf31-ui.pid)" 2>/dev/null || true
+  fi
+  killall bananui-shell phoc 2>/dev/null || true
+  sync
+  # Wait for the init log saver, then exclude any later cache mount.
+  # Bounded: if the saver died holding the lock, go on; a still-mounted cache
+  # then fails to unmount below and the request is aborted (safe side).
+  waited=0
+  while ! mkdir /run/kyf31-cache.lock 2>/dev/null; do
+   [ "$waited" -lt 60 ] || { echo 'kyf31-bananui: cache lock stale; continuing' > /dev/kmsg; break; }
+   sleep 1; waited=$((waited + 1))
+  done
+  cache_failed=false
+  for d in /sys/class/block/*; do
+   grep -q '^PARTNAME=cache$' "$d/uevent" 2>/dev/null || continue
+   cachedev=/dev/${d##*/}
+   # Match the device, irrespective of the mount point (/mnt, /cache, ...).
+   mounts=$(awk -v dev="$cachedev" '$1 == dev { a[++n]=$2 } END { for(i=n;i>0;i--) print a[i] }' /proc/mounts)
+   for m in $mounts; do
+    umount "$m" || cache_failed=true
+   done
+  done
+  if $cache_failed; then
+   echo 'kyf31-bananui: cache busy; power request aborted' > /dev/kmsg
+   rmdir /run/kyf31-cache.lock
+   rm -f /run/bananui-shutdown
+   trap - TERM HUP INT
+   sh /bin/kyf31-ui &
+   exit 1
+  fi
+  # Freeze supervisors before stopping their chroot children to avoid respawn.
+  stopped=
+  for proc in /proc/[0-9]*; do
+   if tr '\000' '\n' 2>/dev/null < "$proc/cmdline" |
+      grep -Fxq -e kyf31-net -e /bin/kyf31-net -e kyf31-modem -e /bin/kyf31-modem -e kyf31-services -e /bin/kyf31-services; then
+    kill -STOP "${proc##*/}" 2>/dev/null && stopped="$stopped ${proc##*/}"
+   fi
+  done
+  # Stop chroot services so no writable userdata descriptors remain.
+  for signal in TERM KILL; do
+   for proc in /proc/[0-9]*; do
+    root=$(readlink "$proc/root" 2>/dev/null || true)
+    case "$root" in /data/*) kill -"$signal" "${proc##*/}" 2>/dev/null || true ;; esac
+   done
+   [ "$signal" != TERM ] || sleep 1
+  done
+  sync
+  if grep -q ' /data ' /proc/mounts; then
+   awk '$2 ~ "^/data/" { a[++n]=$2 } END { for(i=n;i>0;i--) print a[i] }' /proc/mounts |
+    while IFS= read -r m; do umount "$m" 2>/dev/null || umount -l "$m"; done
+   if ! umount /data; then
+    # Do not detach a writable busy filesystem: make it clean first.
+    mount -o remount,ro /data || {
+     echo 'kyf31-bananui: /data cannot become read-only; aborted' > /dev/kmsg
+     for pid in $stopped; do kill -CONT "$pid" 2>/dev/null || true; done
+     rmdir /run/kyf31-cache.lock
+     rm -f /run/bananui-shutdown
+     trap - TERM HUP INT
+     sh /bin/kyf31-ui &
+     exit 1
+    }
+    umount -l /data
+   fi
+  fi
+  sync
+  busybox "$request" -f
+  exit 1 # Never retry a failed machine-power operation without a new menu.
+
+ done
+) &
+power_reader=$!
+# Settings/camera apps reach the volume and the camera through request FIFOs.
+appbridge_pid=
+if command -v kyf31-appbridge >/dev/null 2>&1; then
+	kyf31-appbridge &
+	appbridge_pid=$!
+fi
+subdisplay_pid=
+cleanup() {
+	if [ -n "$appbridge_pid" ]; then
+		kill -TERM "$appbridge_pid" 2>/dev/null || true
+		appbridge_pid=
+	fi
+	if [ -n "$subdisplay_pid" ]; then
+		kill -TERM "$subdisplay_pid" 2>/dev/null || true
+		wait "$subdisplay_pid" 2>/dev/null || true
+		subdisplay_pid=
+	fi
+	kill "$power_reader" 2>/dev/null || true
+	rm -f "$power_fifo"
+}
+trap cleanup EXIT
+trap 'exit 0' HUP INT TERM
+# Outer OLED clock/battery daemon; it waits for the ld7032 DRM node itself.
+if [ -x /data/local/kyf31/kyf31-subdisplay ]; then
+	/data/local/kyf31/kyf31-subdisplay >/data/local/kyf31/subdisplay.log 2>&1 &
+	subdisplay_pid=$!
+fi
+# Direct SW_LID controls only Wayland output power; no suspend daemon.
+export BANANUI_DIRECT_LID=1
+# Use a private system bus with no activatable systemd power services.
+mkdir -p "$R/run/dbus"
+if [ ! -S "$R/run/dbus/system_bus_socket" ]; then
+	chroot "$R" /usr/bin/dbus-daemon --system --fork --nopidfile
+fi
+cat > "$R/etc/bananui/phoc-kyf31.ini" <<'CONF'
+[core]
+xwayland=false
+
+[output:Unknown-1]
+mode=480x854
+scale=2
+CONF
+# Translate the stock KYF31 evdev ABI to feature-phone keysyms.
+# The vendor pound code (253) has no upstream XKB key name.
+if ! grep -q '<I261>' "$R/usr/share/X11/xkb/keycodes/evdev"; then
+	sed -i '/<I256> = 256;/a\	<I261> = 261;' "$R/usr/share/X11/xkb/keycodes/evdev"
+fi
+cat > "$R/usr/share/X11/xkb/symbols/kyf31" <<'KEYMAP'
+default partial alphanumeric_keys
+xkb_symbols "basic" {
+    include "us(basic)"
+    key <I363> { [ BackSpace ] };
+    key <POWR> { [ XF86HangupPhone ] };
+    key <I239> { [ XF86PickupPhone ] };
+    key <KPMU> { [ XF86NumericStar ] };
+    key <I261> { [ XF86NumericPound ] };
+    key <FK01> { [ XF86KbdLcdMenu1 ] };
+    key <FK02> { [ XF86KbdLcdMenu2 ] };
+    // Engraved F1-F3 send Linux KEY_F5-F7.
+    key <FK05> { [ F5 ] };
+    key <FK06> { [ F6 ] };
+    key <FK07> { [ F7 ] };
+};
+KEYMAP
+export XKB_DEFAULT_LAYOUT=kyf31
+# Keep fbcon from drawing over the compositor.
+for v in /sys/class/vtconsole/vtcon*/bind; do
+	[ -e "$v" ] || continue
+	if ! (echo 0 > "$v"); then
+		echo "kyf31-bananui: cannot unbind $v; continuing" >&2
+	fi
+done
+# Keep a core of a crashing compositor or shell in the UI rootfs's /tmp.
+echo /tmp/core.%e.%p > /proc/sys/kernel/core_pattern 2>/dev/null || true
+ulimit -c unlimited 2>/dev/null || true
+export HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export XDG_RUNTIME_DIR=/run/bananui XDG_DATA_DIRS=/usr/local/share:/usr/share
+export WLR_BACKENDS=drm,libinput WLR_RENDERER=pixman LIBSEAT_BACKEND=noop
+# Main LCD by driver name: msm-mdp3-lite if bound, else simpledrm; never ld7032 (outer OLED).
+main_card=
+for want in msm-mdp3-lite simple-framebuffer; do
+	for c in /sys/class/drm/card[0-9]; do
+		[ "$(basename "$(readlink "$c/device/driver" 2>/dev/null)")" = "$want" ] || continue
+		main_card=/dev/dri/${c##*/}
+		break 2
+	done
+done
+export WLR_DRM_DEVICES=${main_card:-/dev/dri/card0} LC_ALL=C.UTF-8 TZ=JST-9
+# Keep this boot and the preceding boot, including across UI retries.
+log=$R/tmp/bananui.log
+if [ ! -e "$R/run/bananui/log-started" ]; then
+	[ ! -f "$log" ] || mv -f "$log" "$log.1"
+	# Bound a legacy oversized log before retaining it.
+	if [ -f "$log.1" ]; then
+		tail -c 1048576 "$log.1" > "$log.trim"
+		mv -f "$log.trim" "$log.1"
+	fi
+	: > "$log"
+	: > "$R/run/bananui/log-started"
+fi
+# Stream in bounded chunks so a noisy compositor cannot fill userdata.
+# Oversized lines are truncated; each log file is at most 1 MiB.
+chroot "$R" /usr/bin/dbus-run-session -- /usr/bin/phoc \
+	-C /etc/bananui/phoc-kyf31.ini -E /usr/local/libexec/bananui-shell 2>&1 |
+	LC_ALL=C awk -v initial="$(wc -c < "$log")" -v logfile="$log" '
+	BEGIN { limit=1048576; size=initial }
+	{
+		line=substr($0, 1, limit-1)
+		if (size + length(line) + 1 > limit) {
+			close(logfile); printf "%s", "" > logfile; close(logfile); size=0
+		}
+		print line >> logfile; close(logfile); size+=length(line)+1
+	}' 
