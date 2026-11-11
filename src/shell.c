@@ -347,6 +347,10 @@ static void idle_start(BshShell *shell)
 
 gboolean bsh_shell_key_activity(BshShell *shell)
 {
+  /* Closed, the only reachable key is the side key, which belongs to the
+   * outer display (kyf31-subdisplay): keep the panel dark and drop it. */
+  if (lid_closed)
+    return TRUE;
   gboolean swallow = idle_blank;
   bsh_shell_wake(shell);
   return swallow;
