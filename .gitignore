@@ -1,0 +1,6 @@
+# Only our own host-side scripts are tracked here.
+/jdk8/
+/jdk8-dl/
+/kedl/
+__pycache__/
+*.pyc
