@@ -23,6 +23,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <errno.h>
 #include <anthy/anthy.h>
 #include <bananui/bananui.h>
@@ -33,8 +34,10 @@
 #include "top_panel.h"
 #include "homescreen.h"
 #include "input_method.h"
+#include "text-input-unstable-v3-client-protocol.h"
 #include "input_key_names.h"
 #include "layerwindow.h"
+#include "launch_context.h"
 
 struct im_kana_tap {
 	uint32_t key;
@@ -50,7 +53,7 @@ struct bsh_input_method {
 	char *shortcuts[3];
 	bWindow *power_window, *symbols_window;
 	unsigned int symbols_idle, symbol_cursor;
-	bool symbols_open;
+	bool symbols_open, mode_initialized;
 	unsigned int power_timer;
 	int power_choice;
 	bool power_down, power_long;
@@ -1195,6 +1198,12 @@ static bool im_power_key(struct bsh_input_method *im, uint32_t key, bool down)
 			const char *request = im->power_choice ? "reboot\n" : "poweroff\n";
 			char *path = g_build_filename(g_get_user_runtime_dir(), "power-request", NULL);
 			int fd = open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+			struct stat st;
+			if (fd >= 0 && (fstat(fd, &st) < 0 || !S_ISFIFO(st.st_mode))) {
+				close(fd);
+				fd = -1;
+				errno = EINVAL;
+			}
 			if (fd < 0 || write(fd, request, strlen(request)) != (ssize_t)strlen(request))
 				g_warning("Power request failed: %s", g_strerror(errno));
 			if (fd >= 0) close(fd);
@@ -1352,6 +1361,10 @@ static void im_launch_shortcut(gpointer data)
 	if (!g_app_info_launch(G_APP_INFO(app), NULL, bsh_shell_get_default()->launch_context, &error)) {
 		g_warning("Shortcut launch failed: %s", error->message);
 		g_clear_error(&error);
+	} else {
+		BshShell *shell = bsh_shell_get_default();
+		bsh_dialer_hide(shell->dialer);
+		homescreen_hide(shell->homescreen);
 	}
 	g_object_unref(app);
 }
@@ -1753,6 +1766,7 @@ static void handle_activate(void *data, struct zwp_input_method_v2 *input_method
 	struct bsh_input_method *im = data;
 
 	g_debug("activate");
+	im->mode_initialized = false;
 	im_kana_reset(im);
 	im->current_char = im->current_chars = NULL;
 	im->current_state = 0;
@@ -1832,11 +1846,15 @@ static void handle_content_type(void *data,
 		uint32_t hint, uint32_t purpose)
 {
 	struct bsh_input_method *im = data;
-	/* content_type belongs to this activation, not the preceding field. */
+	/* Default once per activation. Repeated hints must preserve a user's # mode. */
+	if (im->mode_initialized || !(im->next_state & IM_FLAG_EDITING)) return;
+	im->mode_initialized = true;
 	im_remove_preedit(im);
 	im->current_char = im->current_chars = NULL;
 	im->next_state = IM_FLAG_EDITING |
-		((purpose == 2 || purpose == 3 || purpose == 4) ?
+		((purpose == ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_DIGITS ||
+		  purpose == ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_NUMBER ||
+		  purpose == ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_PHONE) ?
 		 IM_FLAG_NUMERIC : IM_FLAG_AUTOCAPITALIZE);
 	set_top_panel_input_method_status(bsh_shell_get_default()->top_panel, get_mode_string(im));
 	g_debug("Content type: 0x%03x %u, mode %s", hint, purpose, get_mode_string(im));

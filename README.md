@@ -26,3 +26,38 @@ style as Phosh. Older code is written without any specific style.
 
 ## Contributing
 Contributions are welcome. For a list of contributors, see <https://git.abscue.de/obp/bananui/shell/-/graphs/main>.
+
+
+### KYF31 keypad and power
+
+Hold EndCall for at least 1.5 seconds to open the power menu. A short press
+returns home or ends calls. The menu initially selects Cancel. Only an explicit
+OK on Power off or Restart writes to `$XDG_RUNTIME_DIR/power-request`; an
+initramfs supervisor must create this private FIFO and handle clean shutdown.
+
+Idle defaults are 15 seconds to dim and 30 seconds to blank. The first key after
+idle blank only wakes the display. Calls and lid-close handling inhibit idle
+transitions; calls and notifications wake the output. No system suspend is used.
+
+Configure `~/.config/bananui/shell.ini`, or `/etc/bananui/shell.ini` if the user
+file is absent. Missing settings use defaults; zero disables each timeout.
+
+```ini
+[power]
+dim-after=15
+blank-after=30
+[keys]
+f1=none
+f2=none
+f3=none
+```
+
+The engraved F1/F2/F3 keys send Linux KEY_F5/F6/F7. Each accepts `none` (default),
+`home`, or `launch:<desktop-id>` including the `.desktop` suffix. Desktop entries
+are launched via GAppInfo; the setting is not a shell command.
+
+While editing, the top panel shows Ab/AB/12/ab/あ/ア; # cycles modes. Digits,
+number and phone fields start in 12. The left softkey opens the symbol grid:
+D-pad selects, # changes page, Enter commits, Back or left softkey cancels.
+Pages contain ASCII punctuation, Japanese symbols, and kaomoji. The right
+softkey retains Japanese post-conversion. Star retains kana voicing behavior.
