@@ -13,6 +13,11 @@ font, image codec or timezone database required. Run in the initramfs namespace.
   Battery capacity is from pm8916-bms-vm; `+` means smb1357 reports Charging.
 - Poll until the next wall-clock minute or lid/power-supply uevent. No frame
   updates while open. Missing display/lid is retried once per second.
+- Closing shows the clock for 10 s, the side key (`pm8941_resin`, KEY_CAMERA)
+  for 5 s; then the panel goes off and the phone enters s2idle through the
+  `/sys/power/wakeup_count` handshake. It stays awake while the USB gadget is
+  configured (a PC is attached), a `kyf31-pix*` camera process runs, a kernel
+  wake lock is held, or `/run/kyf31-nosleep` exists.
 - SIGTERM/SIGINT disable display and release buffers. flock prevents duplicate
   instances in the same `/run` namespace. Foreground process, caller supervises.
 

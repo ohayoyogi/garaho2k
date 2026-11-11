@@ -170,6 +170,38 @@ static int lidopen(int *closed){
  close(f);
  }globfree(&g);return fd;
 }
+/* The side (manner) key, outside the closed phone: pm8941 RESIN reporting KEY_CAMERA. */
+static int sideopen(void){
+ glob_t g={0};int fd=-1;if(!glob("/dev/input/event*",0,NULL,&g))for(size_t i=0;i<g.gl_pathc&&fd<0;i++){
+ int f=open(g.gl_pathv[i],O_RDONLY|O_NONBLOCK|O_CLOEXEC);if(f<0)continue;char name[64]={0};
+ if(ioctl(f,EVIOCGNAME(sizeof name-1),name)>=0&&!strcmp(name,"pm8941_resin"))fd=f;else close(f);
+ }globfree(&g);return fd;
+}
+static int sidepressed(int fd){
+ struct input_event e[16];ssize_t n;int down=0;
+ while((n=read(fd,e,sizeof e))>0)for(size_t i=0;i<(size_t)n/sizeof e[0];i++)if(e[i].type==EV_KEY&&e[i].code==KEY_CAMERA&&e[i].value==1)down=1;
+ return n<0&&errno!=EAGAIN?-1:down;
+}
+static int fileempty(const char *path){
+ char b[8];FILE *f=fopen(path,"r");if(!f)return 1;int empty=!fgets(b,sizeof b,f)||b[0]=='\n';fclose(f);return empty;
+}
+/* Sleep only when nothing needs the system: no PC on the USB gadget (keep the
+ * debug links), no camera stream, no kernel wake lock, no /run/kyf31-nosleep. */
+static int sleep_allowed(void){
+ char b[64];glob_t g={0};int ok=!access("/sys/power/state",W_OK)&&access("/run/kyf31-nosleep",F_OK)&&fileempty("/sys/power/wake_lock");
+ if(ok&&!glob("/sys/class/udc/*/state",0,NULL,&g))for(size_t i=0;i<g.gl_pathc;i++)if(!readstr(g.gl_pathv[i],b,sizeof b)&&!strcmp(b,"configured"))ok=0;
+ globfree(&g);
+ if(ok&&!glob("/proc/[0-9]*/comm",0,NULL,&g))for(size_t i=0;i<g.gl_pathc;i++)if(!readstr(g.gl_pathv[i],b,sizeof b)&&!strncmp(b,"kyf31-pix",9))ok=0;
+ globfree(&g);return ok;
+}
+/* s2idle with the wakeup_count handshake: a wake event since the read aborts it. */
+static int suspend_now(void){
+ char b[32];if(readstr("/sys/power/wakeup_count",b,sizeof b))return -1;
+ int fd=open("/sys/power/wakeup_count",O_WRONLY|O_CLOEXEC);if(fd<0)return -1;
+ int r=write(fd,b,strlen(b))==(ssize_t)strlen(b)?0:-1;close(fd);if(r)return -1;
+ fd=open("/sys/power/state",O_WRONLY|O_CLOEXEC);if(fd<0)return -1;
+ r=write(fd,"freeze",6)==6?0:-1;close(fd);return r;
+}
 static int lidstate(int fd,int *closed){unsigned long bits[1]={0};if(ioctl(fd,EVIOCGSW(sizeof bits),bits)<0)return -1;*closed=!!(bits[0]&(1UL<<SW_LID));return 0;}
 static int uevent(void){
  int fd=socket(AF_NETLINK,SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC,NETLINK_KOBJECT_UEVENT);if(fd<0)return -1;
@@ -198,34 +230,49 @@ int main(int argc,char **argv){
  if(sigprocmask(SIG_BLOCK,&blocked,&waitmask)){perror("sigprocmask");close(lock);return 1;}
  sigdelset(&waitmask,SIGTERM);sigdelset(&waitmask,SIGINT);
  struct sigaction sa={.sa_handler=sigstop};sigemptyset(&sa.sa_mask);sigaction(SIGTERM,&sa,NULL);sigaction(SIGINT,&sa,NULL);
- struct display d={.fd=-1};int closed=0,lid=-1,ue=uevent(),rc=0,delay=1;
- time_t last=-1,updated=0,nextlid=0;int oldbat=-2,oldcharge=-1;
+ struct display d={.fd=-1};int closed=0,lid=-1,side=-1,ue=uevent(),rc=0,delay=1,wasclosed=0;
+ time_t last=-1,updated=0,nextlid=0,show_until=0,next_sleep=0;int oldbat=-2,oldcharge=-1;
  while(!stop){
  if(d.fd<0){if(displayopen(&d)){retry_display(&d,&delay,&waitmask);continue;}last=-1;}
  time_t mono=monotime();
  if(lid<0&&mono>=nextlid){closed=0;lid=lidopen(&closed);nextlid=mono+5;}
  if(lid>=0&&lidstate(lid,&closed)){close(lid);lid=-1;closed=0;}
+ if(side<0)side=sideopen();
+ /* Closing shows the clock for a while; the side key brings it back briefly. */
+ if(closed&&!wasclosed)show_until=mono+10;
+ wasclosed=closed;
  time_t now=time(NULL);int bat=battery(),charge=charging();
- if(!closed){
+ if(!closed||mono>=show_until){
  if((d.on||last==-1)&&power(&d,0)){retry_display(&d,&delay,&waitmask);continue;}
  last=-2;
+ if(closed&&mono>=next_sleep&&sleep_allowed()){
+ fprintf(stderr,"subdisplay: suspend\n");
+ if(suspend_now())perror("subdisplay: suspend");
+ /* CLOCK_MONOTONIC stops in s2idle: give the wake events a moment either way. */
+ next_sleep=monotime()+2;continue;
+ }
  }else if(!d.on||now/60!=last||((bat!=oldbat||charge!=oldcharge)&&mono-updated>=5)){
  render(now+9*3600,bat,charge);
  if(present(&d)||(!d.on&&power(&d,1))){retry_display(&d,&delay,&waitmask);continue;}
  last=now/60;updated=mono;oldbat=bat;oldcharge=charge;
  }
  delay=1;
- struct pollfd p[2]={{.fd=lid,.events=POLLIN},{.fd=ue,.events=POLLIN}};
- int timeout=closed?(60-(int)(now%60))*1000:60000;
+ struct pollfd p[3]={{.fd=lid,.events=POLLIN},{.fd=ue,.events=POLLIN},{.fd=side,.events=POLLIN}};
+ int showing=closed&&mono<show_until;
+ int timeout=showing?(60-(int)(now%60))*1000:closed?30000:60000;
+ if(showing&&(show_until-mono)*1000<timeout)timeout=(int)(show_until-mono)*1000;
+ if(closed&&!showing&&next_sleep>mono&&(next_sleep-mono)*1000<timeout)timeout=(int)(next_sleep-mono)*1000;
  if(lid<0)timeout=5000;
  if(closed&&(bat!=oldbat||charge!=oldcharge)&&mono-updated<5){
  int pending=(5-(int)(mono-updated))*1000;if(pending<timeout)timeout=pending;
  }
- int n=wait_events(p,2,timeout,&waitmask);if(n<0){if(errno==EINTR)continue;perror("ppoll");rc=1;break;}
+ int n=wait_events(p,3,timeout,&waitmask);if(n<0){if(errno==EINTR)continue;perror("ppoll");rc=1;break;}
  if(p[0].revents&(POLLERR|POLLHUP|POLLNVAL)){close(lid);lid=-1;continue;}
  if(p[0].revents&POLLIN){struct input_event e[32];while(read(lid,e,sizeof e)>0){} /* Resync also handles SYN_DROPPED. */}
  if(p[1].revents&POLLIN){char b[8192];while(recv(ue,b,sizeof b,0)>0){} /* Compare current values next iteration. */}
+ if(p[2].revents&(POLLERR|POLLHUP|POLLNVAL)){close(side);side=-1;}
+ else if(p[2].revents&POLLIN){int k=sidepressed(side);if(k<0){close(side);side=-1;}else if(k&&closed)show_until=monotime()+5;}
  }
 
- if(d.fd>=0&&power(&d,0)){perror("shutdown blank");rc=1;}release(&d);if(lid>=0)close(lid);if(ue>=0)close(ue);close(lock);return rc;
+ if(d.fd>=0&&power(&d,0)){perror("shutdown blank");rc=1;}release(&d);if(lid>=0)close(lid);if(side>=0)close(side);if(ue>=0)close(ue);close(lock);return rc;
 }
