@@ -48,6 +48,7 @@ typedef struct _BshShell
 } BshShell;
 
 void bsh_shell_set_primary_monitor (BshShell *shell, BshMonitor *monitor);
+gboolean bsh_shell_key_activity (BshShell *shell);
 void bsh_shell_wake (BshShell *shell);
 void bsh_shell_sleep (BshShell *shell);
 BshShell *bsh_shell_get_default (void);

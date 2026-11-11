@@ -1491,8 +1491,11 @@ static void keyboard_handle_key(void *data,
 	gpointer saved;
 	bool ret, kana = false;
 
-	if (down)
-		bsh_shell_wake(shell);
+	if (down && bsh_shell_key_activity(shell)) {
+		g_hash_table_insert(im->pressed_keys, GUINT_TO_POINTER(key),
+			GUINT_TO_POINTER(im_keycode(im, key) | KANA_KEY | RELEASE_KEY));
+		return;
+	}
 
 	if (!down && g_hash_table_lookup_extended(im->pressed_keys,
 			GUINT_TO_POINTER(key), NULL, &saved)) {

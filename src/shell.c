@@ -165,9 +165,106 @@ set_backlight_power (gboolean on)
   g_dir_close (dir);
 }
 
+static gint64 idle_since;
+static guint idle_timer;
+static guint dim_after = 15, blank_after = 30;
+static gboolean idle_blank, lid_closed;
+static GHashTable *dimmed;
+
+static gboolean brightness_write(const char *path, const char *value)
+{
+  FILE *f = fopen(path, "w");
+  if (!f) return FALSE;
+  gboolean ok = fputs(value, f) >= 0;
+  return fclose(f) == 0 && ok;
+}
+
+static void brightness_restore(void)
+{
+  if (!dimmed) return;
+  GHashTableIter iter;
+  gpointer path, value;
+  g_hash_table_iter_init(&iter, dimmed);
+  while (g_hash_table_iter_next(&iter, &path, &value))
+    if (brightness_write(path, value)) g_hash_table_iter_remove(&iter);
+}
+
+static void brightness_dim(void)
+{
+  GDir *dir = g_dir_open("/sys/class/backlight", 0, NULL);
+  const char *name;
+  if (!dir) return;
+  if (!dimmed) dimmed = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+  while ((name = g_dir_read_name(dir))) {
+    g_autofree char *path = g_build_filename("/sys/class/backlight", name, "brightness", NULL);
+    g_autofree char *value = NULL;
+    if (g_hash_table_contains(dimmed, path)) continue;
+    if (g_file_get_contents(path, &value, NULL, NULL)) {
+      gint64 brightness;
+      if (!g_ascii_string_to_signed(g_strstrip(value), 10, 0, G_MAXINT, &brightness, NULL)) continue;
+      g_autofree char *low = g_strdup_printf("%d", (int)(brightness * 3 / 10));
+      if (brightness_write(path, low))
+        g_hash_table_insert(dimmed, g_strdup(path), g_strdup(value));
+    }
+  }
+  g_dir_close(dir);
+}
+
+static gboolean idle_check(gpointer data)
+{
+  BshShell *shell = data;
+  if (lid_closed || bsh_cellular_manager_has_calls(bsh_cellular_manager_get_default())) {
+    brightness_restore();
+    idle_since = g_get_monotonic_time();
+    return G_SOURCE_CONTINUE;
+  }
+  gint64 seconds = (g_get_monotonic_time() - idle_since) / G_USEC_PER_SEC;
+  if (blank_after && seconds >= blank_after && !idle_blank) {
+    idle_blank = TRUE;
+    bsh_shell_sleep(shell);
+  } else if (dim_after && seconds >= dim_after && !idle_blank) {
+    brightness_dim();
+  }
+  return G_SOURCE_CONTINUE;
+}
+
+static void idle_start(BshShell *shell)
+{
+  if (idle_timer) return;
+  g_autofree char *user = g_build_filename(g_get_user_config_dir(), "bananui", "shell.ini", NULL);
+  const char *paths[] = { user, "/etc/bananui/shell.ini" };
+  GKeyFile *file = g_key_file_new();
+  for (guint i = 0; i < G_N_ELEMENTS(paths); i++) {
+    if (!g_key_file_load_from_file(file, paths[i], G_KEY_FILE_NONE, NULL)) continue;
+    const char *keys[] = { "dim-after", "blank-after" };
+    guint *values[] = { &dim_after, &blank_after };
+    for (guint j = 0; j < 2; j++) {
+      GError *error = NULL;
+      gint value = g_key_file_get_integer(file, "power", keys[j], &error);
+      if (!error && value >= 0) *values[j] = value;
+      g_clear_error(&error);
+    }
+    break;
+  }
+  g_key_file_unref(file);
+  idle_since = g_get_monotonic_time();
+  idle_timer = g_timeout_add_seconds(1, idle_check, shell);
+}
+
+gboolean bsh_shell_key_activity(BshShell *shell)
+{
+  gboolean swallow = idle_blank;
+  bsh_shell_wake(shell);
+  return swallow;
+}
+
 void
 bsh_shell_wake (BshShell *shell)
 {
+  idle_start(shell);
+  idle_since = g_get_monotonic_time();
+  idle_blank = FALSE;
+  brightness_restore();
   g_debug ("Resuming shell...");
   bsh_monitor_set_power_save_mode (shell->primary_monitor,
                                    BSH_MONITOR_POWER_SAVE_MODE_ON);
@@ -201,6 +298,7 @@ lid_sync (LidWatch *watch, gboolean initial)
     return;
   }
   gboolean closed = !!(state & (1UL << SW_LID));
+  lid_closed = closed;
   /* Snapshot at startup only. Unrelated SYN_REPORTs must not undo a wake
    * from a key or incoming call while the switch still reports closed. */
   if (!initial && (watch->pending || closed != watch->closed)) {
@@ -313,6 +411,7 @@ static void app_activate(GApplication *app, BshShell *shell)
 	homescreen_show(shell->homescreen);
 	notify_ready(shell);
 	watch_lid(shell);
+	idle_start(shell);
 }
 
 static void
@@ -326,7 +425,8 @@ flip_state_changed_cb (GDBusProxy *proxy,
   if (!g_variant_lookup (changed_props, "State", "s", &state))
     return;
 
-  if (strcmp (state, "closed") == 0) {
+  lid_closed = strcmp (state, "closed") == 0;
+  if (lid_closed) {
     bsh_shell_sleep (shell);
     bsh_cellular_manager_hangup_calls (bsh_cellular_manager_get_default ());
   } else {
