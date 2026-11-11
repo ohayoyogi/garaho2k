@@ -47,6 +47,7 @@ struct im_candidate {
 };
 
 struct bsh_input_method {
+	char *shortcuts[3];
 	bWindow *power_window, *symbols_window;
 	unsigned int symbols_idle, symbol_cursor;
 	bool symbols_open;
@@ -1314,6 +1315,59 @@ static bool im_symbols_key(struct bsh_input_method *im, uint32_t key, bool down)
 	return true;
 }
 
+static void im_load_shortcuts(struct bsh_input_method *im)
+{
+	g_autofree char *user = g_build_filename(g_get_user_config_dir(), "bananui", "shell.ini", NULL);
+	const char *paths[] = { user, "/etc/bananui/shell.ini" };
+	GKeyFile *file = g_key_file_new();
+	for (guint i = 0; i < G_N_ELEMENTS(paths); i++) {
+		if (!g_key_file_load_from_file(file, paths[i], G_KEY_FILE_NONE, NULL)) continue;
+		for (int j = 0; j < 3; j++) {
+			char key[] = { 'f', '1' + j, 0 };
+			char *value = g_key_file_get_string(file, "keys", key, NULL);
+			if (!value) continue;
+			g_strstrip(value);
+			if (g_str_equal(value, "home") || g_str_equal(value, "none") ||
+				(g_str_has_prefix(value, "launch:") && value[7]))
+				im->shortcuts[j] = value;
+			else {
+				g_warning("Invalid shortcut %s", key);
+				g_free(value);
+			}
+		}
+		break;
+	}
+	g_key_file_unref(file);
+}
+
+static void im_launch_shortcut(gpointer data)
+{
+	const char *id = data;
+	GDesktopAppInfo *app = g_desktop_app_info_new(id);
+	GError *error = NULL;
+	if (!app) {
+		g_warning("Unknown desktop id: %s", id);
+		return;
+	}
+	if (!g_app_info_launch(G_APP_INFO(app), NULL, bsh_shell_get_default()->launch_context, &error)) {
+		g_warning("Shortcut launch failed: %s", error->message);
+		g_clear_error(&error);
+	}
+	g_object_unref(app);
+}
+
+static bool im_shortcut_key(struct bsh_input_method *im, uint32_t key, bool down)
+{
+	if (key < KEY_F5 || key > KEY_F7) return false;
+	const char *action = im->shortcuts[key - KEY_F5];
+	if (down && action) {
+		if (g_str_equal(action, "home")) g_idle_add_once(im_go_home, NULL);
+		else if (g_str_has_prefix(action, "launch:"))
+			g_idle_add_once(im_launch_shortcut, (gpointer)(action + 7));
+	}
+	return true;
+}
+
 static int im_handle_key(struct bsh_input_method *im, uint32_t time,
 			 uint32_t keycode, bool down)
 {
@@ -1632,6 +1686,7 @@ static void keyboard_handle_key(void *data,
 		}
 		kana = im_power_key(im, action_key, down) ||
 			im_symbols_key(im, action_key, down) ||
+			im_shortcut_key(im, action_key, down) ||
 			(down && im_handle_post_key(im, key, action_key)) ||
 			im_handle_kana_key(im, action_key, down);
 		ret = kana || im_handle_key(im, time, action_key, down);
@@ -1835,5 +1890,6 @@ struct bsh_input_method *create_input_method(void)
 			bsh_wayland_get_zwp_virtual_keyboard_manager_v1(wl),
 			bsh_wayland_get_wl_seat(wl));
 	im_load_keymap(im);
+	im_load_shortcuts(im);
 	return im;
 }
