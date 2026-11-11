@@ -16,6 +16,7 @@ enums = gnome.mkenums('enums',
 
 shell_sources = files(
   'bsh_wayland.c',
+  'app_launch.c',
   'call.c',
   'call_counter.c',
   'cellular_manager.c',

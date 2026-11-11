@@ -29,5 +29,6 @@ void window_manager_go_prev(struct bsh_window_manager *wm);
 void window_manager_close(struct bsh_window_manager *wm);
 gboolean window_manager_has_window(struct bsh_window_manager *wm);
 struct bsh_window_manager *create_window_manager(void);
+gboolean window_manager_app_active(struct bsh_window_manager *wm, const char *desktop_id);
 
 #endif

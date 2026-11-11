@@ -17,12 +17,15 @@
  */
 #ifndef _HOMESCREEN_H_
 #define _HOMESCREEN_H_
+#include <stdbool.h>
 
 struct bsh_shell;
 struct bsh_homescreen;
 struct wl_output;
 
 void homescreen_show(struct bsh_homescreen *hs);
+bool homescreen_is_active(struct bsh_homescreen *hs);
+void homescreen_toast(struct bsh_homescreen *hs, const char *text);
 void homescreen_show_overview(struct bsh_homescreen *hs);
 void homescreen_hide(struct bsh_homescreen *hs);
 struct bsh_homescreen *create_homescreen(struct wl_output *output);

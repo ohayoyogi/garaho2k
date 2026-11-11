@@ -38,6 +38,8 @@
 #include "input_key_names.h"
 #include "layerwindow.h"
 #include "launch_context.h"
+#include "app_launch.h"
+#include "window_manager.h"
 
 struct im_kana_tap {
 	uint32_t key;
@@ -1116,6 +1118,7 @@ static void vp_disable(struct bsh_input_method *im)
 
 static void im_go_home(gpointer data)
 {
+	bsh_app_launch_cancel();
 	if (bsh_cellular_manager_has_calls(bsh_cellular_manager_get_default()))
 		return;
 	BshShell *shell = bsh_shell_get_default();
@@ -1332,17 +1335,20 @@ static void im_load_shortcuts(struct bsh_input_method *im)
 	g_autofree char *user = g_build_filename(g_get_user_config_dir(), "bananui", "shell.ini", NULL);
 	const char *paths[] = { user, "/etc/bananui/shell.ini" };
 	GKeyFile *file = g_key_file_new();
+	for (int j = 0; j < 4; j++) g_clear_pointer(&im->shortcuts[j], g_free);
+	im->shortcuts[0] = g_strdup("home");
 	for (guint i = 0; i < G_N_ELEMENTS(paths); i++) {
 		if (!g_key_file_load_from_file(file, paths[i], G_KEY_FILE_NONE, NULL)) continue;
 		static const char *const names[] = { "f1", "f2", "f3", "side" };
 		for (int j = 0; j < 4; j++) {
 			const char *key = names[j];
-			char *value = g_key_file_get_string(file, "keys", key, NULL);
+			char *value = g_key_file_get_string(file, "shortcuts", key, NULL);
+			if (!value) value = g_key_file_get_string(file, "keys", key, NULL);
 			if (!value) continue;
 			g_strstrip(value);
 			if (g_str_equal(value, "home") || g_str_equal(value, "none") ||
 				(g_str_has_prefix(value, "launch:") && value[7]))
-				im->shortcuts[j] = value;
+				{ g_free(im->shortcuts[j]); im->shortcuts[j] = value; }
 			else {
 				g_warning("Invalid shortcut %s", key);
 				g_free(value);
@@ -1355,27 +1361,24 @@ static void im_load_shortcuts(struct bsh_input_method *im)
 
 static void im_launch_shortcut(gpointer data)
 {
-	const char *id = data;
-	GDesktopAppInfo *app = g_desktop_app_info_new(id);
-	GError *error = NULL;
-	if (!app) {
-		g_warning("Unknown desktop id: %s", id);
-		return;
-	}
-	if (!g_app_info_launch(G_APP_INFO(app), NULL, bsh_shell_get_default()->launch_context, &error)) {
-		g_warning("Shortcut launch failed: %s", error->message);
-		g_clear_error(&error);
-	} else {
-		BshShell *shell = bsh_shell_get_default();
-		bsh_dialer_hide(shell->dialer);
-		homescreen_hide(shell->homescreen);
-	}
-	g_object_unref(app);
+    char *id = data;
+    GDesktopAppInfo *app = g_desktop_app_info_new(id);
+    if (app) {
+        bsh_app_launch(app);
+        g_object_unref(app);
+    } else {
+        BshShell *shell = bsh_shell_get_default();
+        homescreen_show(shell->homescreen);
+        homescreen_toast(shell->homescreen, "アプリを起動できませんでした");
+    }
+    g_free(id);
 }
 
 static bool im_shortcut_key(struct bsh_input_method *im, uint32_t key, bool down)
 {
 	const char *action;
+	if (key != KEY_CAMERA && (key < KEY_F5 || key > KEY_F7)) return false;
+	if (down) im_load_shortcuts(im);
 	/* Engraved F1-F3 send KEY_F5-F7; the side (manner) key sends KEY_CAMERA. */
 	if (key >= KEY_F5 && key <= KEY_F7)
 		action = im->shortcuts[key - KEY_F5];
@@ -1383,10 +1386,13 @@ static bool im_shortcut_key(struct bsh_input_method *im, uint32_t key, bool down
 		action = im->shortcuts[3];
 	else
 		return false;
+	if (key == KEY_CAMERA && !homescreen_is_active(bsh_shell_get_default()->homescreen) &&
+	    action && g_str_has_prefix(action, "launch:") &&
+	    window_manager_app_active(bsh_shell_get_default()->window_manager, action + 7)) return false;
 	if (down && action) {
 		if (g_str_equal(action, "home")) g_idle_add_once(im_go_home, NULL);
 		else if (g_str_has_prefix(action, "launch:"))
-			g_idle_add_once(im_launch_shortcut, (gpointer)(action + 7));
+			g_idle_add_once(im_launch_shortcut, g_strdup(action + 7));
 	}
 	return true;
 }
@@ -1662,6 +1668,8 @@ static uint32_t im_keycode(struct bsh_input_method *im, uint32_t key)
 		return KEY_LEFT;
 	case XKB_KEY_Right:
 		return KEY_RIGHT;
+	case XKB_KEY_XF86WebCam:
+		return KEY_CAMERA;
 	case BANANUI_KEY_SoftLeft:
 		return KEY_KBD_LCD_MENU1;
 	case BANANUI_KEY_SoftRight:

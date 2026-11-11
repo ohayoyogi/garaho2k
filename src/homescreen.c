@@ -30,6 +30,7 @@
 #include "layerwindow.h"
 #include "window_manager.h"
 #include "homescreen.h"
+#include "app_launch.h"
 
 #define NUM_APP_COLUMNS 3
 #define NUM_APP_ROWS_PER_PAGE 3
@@ -56,6 +57,8 @@ struct app_list_page {
 
 struct bsh_homescreen {
 	bool active, showed_slot_dialog;
+	char *toast;
+	guint toast_timer;
 	struct wl_output *output;
 	enum bsh_homescreen_state state;
 	bWindow *wnd;
@@ -103,6 +106,23 @@ static int homescreen_render(void *param, void *data)
 			}
 			break;
 	}
+    if (hs->toast) {
+        cairo_t *cr = hs->wnd->renderer;
+        cairo_set_source_rgba(cr, .02, .08, .12, .95);
+        cairo_rectangle(cr, 4, hs->wnd->height - 100, hs->wnd->width - 8, 85);
+        cairo_fill(cr);
+        cairo_set_source_rgb(cr, 1, 1, 1);
+        PangoLayout *layout = pango_cairo_create_layout(cr);
+        PangoFontDescription *font = pango_font_description_from_string("Sans 12");
+        pango_layout_set_font_description(layout, font);
+        pango_layout_set_width(layout, (hs->wnd->width - 24) * PANGO_SCALE);
+        pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
+        pango_layout_set_text(layout, hs->toast, -1);
+        cairo_move_to(cr, 12, hs->wnd->height - 90);
+        pango_cairo_show_layout(cr, layout);
+        pango_font_description_free(font);
+        g_object_unref(layout);
+    }
 	if(hs->animated && bAnimationComplete(hs->animated)){
 		hs->animated = NULL;
 	}
@@ -254,24 +274,8 @@ found:
 
 static void handle_launch(struct bsh_homescreen *hs)
 {
-	BshShell *shell = bsh_shell_get_default();
-	struct app_list_app *app = hs->selected;
-
-	if(!window_manager_open_app(shell->window_manager, app->app_info)){
-		GError *error = NULL;
-		g_desktop_app_info_launch_uris_as_manager(
-				G_DESKTOP_APP_INFO(app->app_info),
-				NULL,
-				shell->launch_context,
-				G_SPAWN_SEARCH_PATH,
-				NULL, NULL, NULL, NULL,
-				&error);
-		if(error){
-			g_critical("Failed to launch app: %s",
-					error->message);
-		}
-	}
-	homescreen_hide(hs);
+    if (hs->selected)
+        bsh_app_launch(G_DESKTOP_APP_INFO(hs->selected->app_info));
 }
 
 static int homescreen_handle_key(void *param, void *data)
@@ -734,6 +738,8 @@ struct bsh_homescreen *create_homescreen(struct wl_output *output)
 void destroy_homescreen(struct bsh_homescreen *hs)
 {
 	BshCellularManager *cm = bsh_cellular_manager_get_default();
+	if (hs->toast_timer) g_source_remove(hs->toast_timer);
+	g_free(hs->toast);
 	g_clear_list(&hs->pages, destroy_page);
 	g_object_unref(hs->wall_clock);
 	g_signal_handler_disconnect(cm, hs->slot_handler);
@@ -743,4 +749,25 @@ void destroy_homescreen(struct bsh_homescreen *hs)
 	bDestroyCard(hs->apps_card);
 	g_object_unref(hs->monitor);
 	g_free(hs);
+}
+
+static gboolean clear_toast(gpointer data)
+{
+    struct bsh_homescreen *hs = data;
+    hs->toast_timer = 0;
+    g_clear_pointer(&hs->toast, g_free);
+    if (hs->wnd) bRequestFrame(hs->wnd);
+    return G_SOURCE_REMOVE;
+}
+void homescreen_toast(struct bsh_homescreen *hs, const char *text)
+{
+    if (hs->toast_timer) g_source_remove(hs->toast_timer);
+    g_free(hs->toast); hs->toast = g_strdup(text);
+    hs->toast_timer = g_timeout_add_seconds(5, clear_toast, hs);
+    if (hs->wnd) bRequestFrame(hs->wnd);
+}
+
+bool homescreen_is_active(struct bsh_homescreen *hs)
+{
+    return hs && hs->active;
 }

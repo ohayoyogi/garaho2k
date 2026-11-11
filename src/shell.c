@@ -31,6 +31,7 @@
 #include <glib-unix.h>
 #include <linux/input.h>
 #include <sys/ioctl.h>
+#include <sys/file.h>
 #include <unistd.h>
 #include "bsh_wayland.h"
 #include "cellular_manager.h"
@@ -142,17 +143,23 @@ bsh_shell_set_primary_monitor (BshShell *shell, BshMonitor *monitor)
  * simpledrm has no backlight link, so output power alone leaves the LCD lit:
  * switch every backlight class device too (best effort, errors ignored).
  */
+static const char *backlight_root(void)
+{
+  const char *root = g_getenv("BANANUI_BACKLIGHT_DIR");
+  return root && *root ? root : "/sys/class/backlight";
+}
+
 static void
 set_backlight_power (gboolean on)
 {
-  GDir *dir = g_dir_open ("/sys/class/backlight", 0, NULL);
+  GDir *dir = g_dir_open (backlight_root(), 0, NULL);
   const gchar *name;
 
   if (!dir)
     return;
   while ((name = g_dir_read_name (dir))) {
     g_autofree gchar *path =
-      g_build_filename ("/sys/class/backlight", name, "bl_power", NULL);
+      g_build_filename (backlight_root(), name, "bl_power", NULL);
     /* sysfs: write in place (g_file_set_contents would rename a temp file) */
     FILE *f = fopen (path, "w");
     gboolean ok = f && fputs (on ? "0" : "4", f) >= 0;
@@ -185,6 +192,16 @@ static char *brightness_journal(void)
   return g_build_filename(g_get_user_runtime_dir(), "brightness.orig", NULL);
 }
 
+/* Serialize journal and sysfs transactions with the settings app. */
+static int brightness_lock(void)
+{
+  g_autofree char *path = g_build_filename(g_get_user_runtime_dir(), "brightness.control.lock", NULL);
+  int fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+  if (fd >= 0 && flock(fd, LOCK_EX) == 0) return fd;
+  if (fd >= 0) close(fd);
+  return -1;
+}
+
 static gboolean brightness_save(void)
 {
   GKeyFile *file = g_key_file_new();
@@ -203,13 +220,15 @@ static void brightness_recover(void)
 {
   g_autofree char *journal = brightness_journal();
   GKeyFile *file = g_key_file_new();
+  g_clear_pointer(&dimmed, g_hash_table_unref);
   dimmed = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+  g_autofree char *prefix = g_strconcat(backlight_root(), "/", NULL);
   if (g_key_file_load_from_file(file, journal, G_KEY_FILE_NONE, NULL)) {
     g_auto(GStrv) keys = g_key_file_get_keys(file, "brightness", NULL, NULL);
     for (guint i = 0; keys && keys[i]; i++) {
       g_autofree char *value = g_key_file_get_string(file, "brightness", keys[i], NULL);
       gint64 number;
-      if (g_str_has_prefix(keys[i], "/sys/class/backlight/") &&
+      if (g_str_has_prefix(keys[i], prefix) &&
           g_str_has_suffix(keys[i], "/brightness") && value &&
           g_ascii_string_to_signed(value, 10, 0, G_MAXINT, &number, NULL))
         g_hash_table_insert(dimmed, g_strdup(keys[i]), g_strdup(value));
@@ -220,7 +239,10 @@ static void brightness_recover(void)
 
 static void brightness_restore(void)
 {
-  if (!dimmed) brightness_recover();
+  int lock = brightness_lock();
+  if (lock < 0) return;
+  /* Settings may have updated recovery values while the display was dimmed. */
+  brightness_recover();
   GHashTableIter iter;
   gpointer path, value;
   g_hash_table_iter_init(&iter, dimmed);
@@ -230,16 +252,19 @@ static void brightness_restore(void)
     g_autofree char *journal = brightness_journal();
     unlink(journal);
   }
+  close(lock);
 }
 
 static void brightness_dim(void)
 {
-  GDir *dir = g_dir_open("/sys/class/backlight", 0, NULL);
+  int lock = brightness_lock();
+  if (lock < 0) return;
+  GDir *dir = g_dir_open(backlight_root(), 0, NULL);
   const char *name;
-  if (!dir) return;
+  if (!dir) { close(lock); return; }
   if (!dimmed) dimmed = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
   while ((name = g_dir_read_name(dir))) {
-    g_autofree char *path = g_build_filename("/sys/class/backlight", name, "brightness", NULL);
+    g_autofree char *path = g_build_filename(backlight_root(), name, "brightness", NULL);
     g_autofree char *value = NULL;
     if (g_hash_table_contains(dimmed, path)) continue;
     if (g_file_get_contents(path, &value, NULL, NULL)) {
@@ -253,10 +278,14 @@ static void brightness_dim(void)
     }
   }
   g_dir_close(dir);
+  close(lock);
 }
+
+static void reload_power_config(void);
 
 static gboolean idle_check(gpointer data)
 {
+  reload_power_config();
   BshShell *shell = data;
   if (lid_closed) {
     brightness_restore();
@@ -281,10 +310,9 @@ static gboolean idle_check(gpointer data)
   return G_SOURCE_CONTINUE;
 }
 
-static void idle_start(BshShell *shell)
+static void reload_power_config(void)
 {
-  if (idle_timer) return;
-  brightness_restore();
+  dim_after = 15; blank_after = 30;
   g_autofree char *user = g_build_filename(g_get_user_config_dir(), "bananui", "shell.ini", NULL);
   const char *paths[] = { user, "/etc/bananui/shell.ini" };
   GKeyFile *file = g_key_file_new();
@@ -301,6 +329,18 @@ static void idle_start(BshShell *shell)
     break;
   }
   g_key_file_unref(file);
+}
+
+static void reload_config(GSimpleAction *action, GVariant *parameter, gpointer data)
+{
+  reload_power_config();
+}
+
+static void idle_start(BshShell *shell)
+{
+  if (idle_timer) return;
+  brightness_restore();
+  reload_power_config();
   idle_since = g_get_monotonic_time();
   idle_timer = g_timeout_add_seconds(1, idle_check, shell);
 }
@@ -554,6 +594,10 @@ int main(int argc, char **argv)
 
 	shell.app = g_application_new(BANANUI_SHELL_APP_ID,
 			G_APPLICATION_DEFAULT_FLAGS);
+	GSimpleAction *reload = g_simple_action_new("reload-config", NULL);
+	g_signal_connect(reload, "activate", G_CALLBACK(reload_config), &shell);
+	g_action_map_add_action(G_ACTION_MAP(shell.app), G_ACTION(reload));
+	g_object_unref(reload);
 	g_signal_connect(shell.app, "activate",
 			G_CALLBACK(app_activate), &shell);
 	g_signal_connect(shell.app, "handle-local-options",

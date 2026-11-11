@@ -6,3 +6,5 @@ debian/bananui*/
 debian/tmp/
 _build/
 obj-*
+
+_build-*/

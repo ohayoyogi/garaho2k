@@ -24,6 +24,7 @@
 #include "util.h"
 #include "window_manager.h"
 #include "homescreen.h"
+#include "app_launch.h"
 
 struct wm_toplevel {
 	struct bsh_window_manager *wm;
@@ -31,6 +32,7 @@ struct wm_toplevel {
 	char *app_id;
 	GList *link;
 	unsigned int activated : 1;
+	unsigned int mapped : 1;
 };
 
 struct bsh_window_manager {
@@ -91,6 +93,15 @@ static void handle_toplevel_state(void *data,
 static void handle_toplevel_done(void *data,
 		struct zwlr_foreign_toplevel_handle_v1 *handle)
 {
+	struct wm_toplevel *toplevel = data;
+    gboolean first = !toplevel->mapped;
+    gboolean pending = bsh_app_launch_pending();
+    toplevel->mapped = TRUE;
+	bsh_app_launch_mapped(toplevel->app_id);
+    /* External launches should also reveal their newly mapped window. During
+     * a tracked launch only its matching window may uncover the home screen. */
+    if (first && !pending)
+        homescreen_hide(bsh_shell_get_default()->homescreen);
 }
 
 static void handle_toplevel_closed(void *data,
@@ -162,11 +173,7 @@ int window_manager_open_app(struct bsh_window_manager *wm,
 	GList *tl;
 	for(tl = wm->toplevels; tl; tl = tl->next){
 		struct wm_toplevel *toplevel = tl->data;
-		GDesktopAppInfo *toplevel_app =
-			bsh_get_desktop_app_info_for_app_id(toplevel->app_id);
-
-		if(!toplevel_app) continue;
-		if(!g_app_info_equal(G_APP_INFO(toplevel_app), app)) continue;
+		if (!bsh_app_matches(app, toplevel->app_id)) continue;
 
 		g_debug("Found matching window (app_id %s)",
 				toplevel->app_id);
@@ -253,4 +260,17 @@ struct bsh_window_manager *create_window_manager(void)
 			&foreign_toplevel_manager_listener, wm);
 
 	return wm;
+}
+
+/* Used to pass the configured side key through to its foreground app. */
+gboolean window_manager_app_active(struct bsh_window_manager *wm, const char *desktop_id)
+{
+    if (!wm) return FALSE;
+    for (GList *tl = wm->toplevels; tl; tl = tl->next) {
+        struct wm_toplevel *top = tl->data;
+        if (!top->activated || !top->app_id) continue;
+        g_autoptr(GDesktopAppInfo) info = bsh_get_desktop_app_info_for_app_id(top->app_id);
+        if (info && g_strcmp0(g_app_info_get_id(G_APP_INFO(info)), desktop_id) == 0) return TRUE;
+    }
+    return FALSE;
 }
