@@ -58,6 +58,7 @@ typedef struct bsWaylandWindow {
 	int in_frame_callback;
 	struct registry_interfaces reg;
 	int configured_surface, configured_toplevel;
+	uint32_t depressed, latched, locked, group;
 } bWaylandWindow;
 
 static void keyboard_handle_keymap(void *data, struct wl_keyboard *kb,
@@ -65,32 +66,38 @@ static void keyboard_handle_keymap(void *data, struct wl_keyboard *kb,
 {
 	bWindow *wnd = data;
 	bWaylandWindow *ww = wnd->private;
-	char *buf;
-	if(format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1){
-		g_critical("Incompatible keymap format");
-		return;
-	}
-	buf = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
-	if(buf == MAP_FAILED){
-		g_critical("Failed to map keymap: %s",
-				strerror(errno));
-		return;
-	}
-	xkb_keymap_unref(ww->keymap);
-	ww->keymap = xkb_keymap_new_from_buffer(ww->xkbctx,
-		buf, size-1, XKB_KEYMAP_FORMAT_TEXT_V1, 0);
-	if(!ww->keymap){
-		munmap(buf, size);
-		g_critical("Failed to load keymap");
-		return;
-	}
-	munmap(buf, size);
-	wnd->xkbstate = xkb_state_new(ww->keymap);
-	if(!wnd->xkbstate){
-		xkb_keymap_unref(ww->keymap);
-		g_critical("Failed to create keyboard state");
-		return;
-	}
+    if (format == WL_KEYBOARD_KEYMAP_FORMAT_NO_KEYMAP) {
+        close(fd);
+        xkb_state_unref(wnd->xkbstate); wnd->xkbstate = NULL;
+        xkb_keymap_unref(ww->keymap); ww->keymap = NULL;
+        return;
+    }
+    if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || size == 0) {
+        close(fd);
+        g_critical("Incompatible keymap format");
+        return;
+    }
+    char *buf = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (buf == MAP_FAILED) {
+        g_critical("Failed to map keymap: %s", strerror(errno));
+        return;
+    }
+    struct xkb_keymap *keymap = xkb_keymap_new_from_buffer(ww->xkbctx,
+        buf, size - 1, XKB_KEYMAP_FORMAT_TEXT_V1, 0);
+    munmap(buf, size);
+    struct xkb_state *state = keymap ? xkb_state_new(keymap) : NULL;
+    if (!state) {
+        xkb_keymap_unref(keymap);
+        g_critical("Failed to create keyboard state");
+        return;
+    }
+    xkb_state_unref(wnd->xkbstate);
+    xkb_keymap_unref(ww->keymap);
+    ww->keymap = keymap;
+    wnd->xkbstate = state;
+    xkb_state_update_mask(state, ww->depressed, ww->latched, ww->locked,
+        ww->group, 0, 0);
 	g_debug("Loaded keymap on %p", wnd);
 }
 static void keyboard_handle_enter(void *data, struct wl_keyboard *kb,
@@ -130,8 +137,13 @@ static void keyboard_handle_modifiers(void *data, struct wl_keyboard *kb,
 		uint32_t latched, uint32_t locked, uint32_t group)
 {
 	bWindow *wnd = data;
-	xkb_state_update_mask(wnd->xkbstate, depressed, latched, locked,
-		group, 0, 0);
+    bWaylandWindow *ww = wnd->private;
+    /* Focus may arrive before a keymap, especially with virtual keyboards. */
+    ww->depressed = depressed; ww->latched = latched;
+    ww->locked = locked; ww->group = group;
+    if (wnd->xkbstate)
+        xkb_state_update_mask(wnd->xkbstate, depressed, latched, locked,
+            group, 0, 0);
 }
 static void keyboard_handle_repeat_info(void *data, struct wl_keyboard *kb,
 		int32_t rate, int32_t delay)
@@ -314,6 +326,9 @@ static void wayland_wnd_destroy(bWindow *wnd)
 				wnd->width);
 	if(ww->frame_callback) wl_callback_destroy(ww->frame_callback);
 	if(ww->keyboard) wl_keyboard_destroy(ww->keyboard);
+	xkb_state_unref(wnd->xkbstate);
+	xkb_keymap_unref(ww->keymap);
+	xkb_context_unref(ww->xkbctx);
 	if(wnd->renderer) cairo_destroy(wnd->renderer);
 	if(ww->surf) cairo_surface_destroy(ww->surf);
 	if(ww->buffer) wl_buffer_destroy(ww->buffer);
@@ -474,6 +489,7 @@ static const bWindowOps wayland_wnd_ops = {
 static int dispatch_key(bWindow *wnd, enum xkb_key_direction dir,
 		int is_repeat)
 {
+	if (!wnd->xkbstate) return 0;
 	bKeyEvent ev = {
 		.wnd = wnd,
 		.keycode = wnd->keycode,
