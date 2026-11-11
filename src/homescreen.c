@@ -79,6 +79,46 @@ static inline bCard *get_selected_card(struct bsh_homescreen *hs)
 	return page->card;
 }
 
+/*
+ * Going home closes the apps, so whatever still has a window is in the background on
+ * purpose (a suspended Java app) or did not close: list it at the bottom of the home
+ * screen, so that nothing runs unseen.
+ */
+static void render_running(struct bsh_homescreen *hs)
+{
+	BshShell *shell = bsh_shell_get_default();
+	g_autoptr(GPtrArray) names = NULL;
+	g_autofree char *text = NULL, *line = NULL;
+	cairo_t *cr = hs->wnd->renderer;
+	PangoLayout *layout;
+	PangoFontDescription *font;
+	int w, h;
+
+	if (!shell->window_manager)
+		return;
+	names = window_manager_running_apps(shell->window_manager);
+	if (!names->len)
+		return;
+	g_ptr_array_add(names, NULL);
+	text = g_strjoinv("、", (char **)names->pdata);
+	layout = pango_cairo_create_layout(cr);
+	font = pango_font_description_from_string("Sans 10");
+	pango_layout_set_font_description(layout, font);
+	pango_layout_set_width(layout, (hs->wnd->width - 16) * PANGO_SCALE);
+	pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
+	line = g_strdup_printf("実行中: %s", text);
+	pango_layout_set_text(layout, line, -1);
+	pango_layout_get_pixel_size(layout, &w, &h);
+	cairo_set_source_rgba(cr, .1, .25, .45, .9);
+	cairo_rectangle(cr, 0, hs->wnd->height - h - 8, hs->wnd->width, h + 8);
+	cairo_fill(cr);
+	cairo_set_source_rgb(cr, 1, 1, 1);
+	cairo_move_to(cr, 8, hs->wnd->height - h - 4);
+	pango_cairo_show_layout(cr, layout);
+	pango_font_description_free(font);
+	g_object_unref(layout);
+}
+
 static int homescreen_render(void *param, void *data)
 {
 	struct bsh_homescreen *hs = data;
@@ -93,6 +133,7 @@ static int homescreen_render(void *param, void *data)
 	switch(hs->state){
 		case HOMESCREEN_HOME:
 			bRenderCard(hs->wnd, hs->home_card);
+			render_running(hs);
 			break;
 		case HOMESCREEN_OVERVIEW:
 			bRenderCard(hs->wnd, hs->overview_card);
@@ -770,6 +811,12 @@ void homescreen_toast(struct bsh_homescreen *hs, const char *text)
     g_free(hs->toast); hs->toast = g_strdup(text);
     hs->toast_timer = g_timeout_add_seconds(5, clear_toast, hs);
     if (hs->wnd) bRequestFrame(hs->wnd);
+}
+
+void homescreen_refresh(struct bsh_homescreen *hs)
+{
+	if (hs && hs->wnd)
+		bRequestFrame(hs->wnd);
 }
 
 bool homescreen_is_active(struct bsh_homescreen *hs)

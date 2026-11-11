@@ -103,6 +103,7 @@ static void handle_toplevel_done(void *data,
      * a tracked launch only its matching window may uncover the home screen. */
     if (first && !pending)
         homescreen_hide(bsh_shell_get_default()->homescreen);
+    homescreen_refresh(bsh_shell_get_default()->homescreen);
 }
 
 static void handle_toplevel_closed(void *data,
@@ -135,6 +136,7 @@ static void handle_toplevel_closed(void *data,
 	}
 	g_free(toplevel->app_id);
 	g_free(toplevel);
+	homescreen_refresh(shell->homescreen);
 }
 
 struct zwlr_foreign_toplevel_handle_v1_listener toplevel_listener = {
@@ -257,6 +259,39 @@ void window_manager_close(struct bsh_window_manager *wm)
 
 	toplevel = wm->toplevels->data;
 	zwlr_foreign_toplevel_handle_v1_close(toplevel->handle);
+}
+
+void window_manager_close_all(struct bsh_window_manager *wm, const char *keep_app_id)
+{
+	for (GList *tl = wm->toplevels; tl; tl = tl->next) {
+		struct wm_toplevel *toplevel = tl->data;
+
+		if (keep_app_id && g_strcmp0(toplevel->app_id, keep_app_id) == 0)
+			continue;
+		g_debug("Going home: closing %s", toplevel->app_id);
+		zwlr_foreign_toplevel_handle_v1_close(toplevel->handle);
+	}
+}
+
+GPtrArray *window_manager_running_apps(struct bsh_window_manager *wm)
+{
+	GPtrArray *names = g_ptr_array_new_with_free_func(g_free);
+
+	for (GList *tl = wm->toplevels; tl; tl = tl->next) {
+		struct wm_toplevel *toplevel = tl->data;
+		g_autoptr(GDesktopAppInfo) info = NULL;
+		const char *name;
+
+		if (!toplevel->mapped || !toplevel->app_id)
+			continue;
+		info = bsh_get_desktop_app_info_for_app_id(toplevel->app_id);
+		name = info ? g_app_info_get_display_name(G_APP_INFO(info)) : toplevel->app_id;
+		if (g_str_equal(toplevel->app_id, MMCTL_APP_ID) && mmctl_is_suspended())
+			g_ptr_array_add(names, g_strdup_printf("%s（中断中）", name));
+		else
+			g_ptr_array_add(names, g_strdup(name));
+	}
+	return names;
 }
 
 gboolean window_manager_has_window(struct bsh_window_manager *wm)

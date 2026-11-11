@@ -1127,6 +1127,9 @@ static void im_go_home(gpointer data)
 		return;
 	BshShell *shell = bsh_shell_get_default();
 	bsh_dialer_hide(shell->dialer);
+	/* Home ends the apps; a Java app suspended on purpose (中断) stays. */
+	window_manager_close_all(shell->window_manager,
+			mmctl_is_suspended() ? MMCTL_APP_ID : NULL);
 	homescreen_show(shell->homescreen);
 }
 
