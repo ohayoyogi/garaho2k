@@ -100,7 +100,6 @@ handle_notify (BshNotifyDBusNotifications *skeleton,
                GVariant                   *hints,
                int                         expire_timeout)
 {
-  bsh_shell_wake(bsh_shell_get_default());
   BshNotificationManager *self = BSH_NOTIFICATION_MANAGER(skeleton);
   BshShell               *shell = bsh_shell_get_default ();
   BshNotification        *notification = NULL;
