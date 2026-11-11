@@ -440,12 +440,13 @@ static int homescreen_handle_key(void *param, void *data)
 		else if(ev->sym == BANANUI_KEY_Back ||
 				ev->sym == BANANUI_KEY_EndCall)
 		{
-			bFadeCard(hs->apps_card, 0, 0.2);
+			/* back to the home screen at once, as homescreen_show */
+			bFadeCard(hs->apps_card, 0, 0);
 
 			bTranslateCard(hs->home_card, 0, 0, 0);
-			bFadeCard(hs->home_card, 1, 0.2);
+			bFadeCard(hs->home_card, 1, 0);
 
-			hs->animated = hs->apps_card;
+			hs->animated = NULL;
 
 			if(hs->pages){
 				struct app_list_page *first_page =
@@ -501,25 +502,23 @@ void homescreen_show(struct bsh_homescreen *hs)
 
 	if(homescreen_open(hs) < 0) return;
 
+	/* The home screen appears at once: no slide or fade (it got in the way). */
 	switch (hs->state) {
 	case HOMESCREEN_APPS:
-		bFadeCard(hs->apps_card, 0, 0.2);
+		bFadeCard(hs->apps_card, 0, 0);
 		/* fallthrough */
 	case HOMESCREEN_OVERVIEW:
-		bFadeCard(hs->overview_card, 0, 0.2);
+		bFadeCard(hs->overview_card, 0, 0);
 		/* fallthrough */
 	case HOMESCREEN_WINDOWLIST:
-		bTranslateCard(hs->home_card, 0, hs->wnd->height, 0);
-		bTranslateCard(hs->home_card, 0, 0, 0.2);
-		bFadeCard(hs->home_card, 1, 0.2);
-
-		hs->animated = hs->state == HOMESCREEN_APPS
-			? hs->apps_card : hs->overview_card;
 		hs->state = HOMESCREEN_HOME;
 		break;
 	default:
 		break;
 	}
+	hs->animated = NULL;
+	bTranslateCard(hs->home_card, 0, 0, 0);
+	bFadeCard(hs->home_card, 1, 0);
 
 	bRequestFrame(hs->wnd);
 }
@@ -773,8 +772,7 @@ struct bsh_homescreen *create_homescreen(struct wl_output *output)
 			G_CALLBACK(regenerate_applist), hs);
 
 	hs->state = HOMESCREEN_HOME;
-	bFadeCard(hs->home_card, 0, 0);
-	bFadeCard(hs->home_card, 1, 0.2);
+	bFadeCard(hs->home_card, 1, 0);
 	bFadeCard(hs->apps_card, 0, 0);
 	bFadeCard(hs->overview_card, 0, 0);
 
