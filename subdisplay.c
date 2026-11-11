@@ -48,9 +48,13 @@ static int readstr(const char *path,char *buf,size_t n) {
  FILE *f=fopen(path,"r"); if(!f)return -1;
  if(!fgets(buf,n,f)){fclose(f);return -1;} fclose(f);buf[strcspn(buf,"\r\n")]=0;return 0;
 }
+static int capacity(const char *b) {
+ char *end; errno=0; long n=strtol(b,&end,10);
+ return errno||end==b||*end||n<0||n>100?-1:(int)n;
+}
 static int battery(void) {
  char b[64]; if(readstr("/sys/class/power_supply/pm8916-bms-vm/capacity",b,sizeof b))return -1;
- char *end; long n=strtol(b,&end,10);return *end||n<0||n>100?-1:(int)n;
+ return capacity(b);
 }
 static int charging(void) {
  glob_t g={0};int yes=0; char b[80];
@@ -96,15 +100,29 @@ static void release(struct display *d){
  if(d->handle){struct drm_mode_destroy_dumb x={.handle=d->handle};ioctl(d->fd,DRM_IOCTL_MODE_DESTROY_DUMB,&x);}}
  close(d->fd);memset(d,0,sizeof *d);d->fd=-1;
 }
+static int paneldriver(const char *path){
+ char target[512];ssize_t n=readlink(path,target,sizeof target-1);
+ if(n<0)return 0;
+ target[n]=0;
+ const char *name=strrchr(target,'/');
+ return !strcmp(name?name+1:target,"ld7032");
+}
+static int resources(int fd,uint32_t cs[8],uint32_t os[8]){
+ struct drm_mode_card_res r={0};
+ if(ioctl(fd,DRM_IOCTL_MODE_GETRESOURCES,&r)||r.count_crtcs>8||r.count_connectors>8||!r.count_crtcs||!r.count_connectors)return -1;
+ r.crtc_id_ptr=(uintptr_t)cs;r.connector_id_ptr=(uintptr_t)os;
+ /* Only the CRTC and connector arrays have storage. */
+ r.count_encoders=0;r.count_fbs=0;
+ if(ioctl(fd,DRM_IOCTL_MODE_GETRESOURCES,&r))return -1;
+ return 0;
+}
 static int drmopen(struct display *d,const char *path){
  d->fd=open(path,O_RDWR|O_CLOEXEC);if(d->fd<0)return -1;d->drm=1;
  char name[32]={0};struct drm_version v={.name_len=sizeof(name)-1,.name=name};
  if(ioctl(d->fd,DRM_IOCTL_VERSION,&v)||strcmp(name,"ld7032"))goto fail;
  if(ioctl(d->fd,DRM_IOCTL_SET_MASTER,0))goto fail;
- struct drm_mode_card_res r={0};uint32_t cs[8],os[8];
- if(ioctl(d->fd,DRM_IOCTL_MODE_GETRESOURCES,&r)||r.count_crtcs>8||r.count_connectors>8||!r.count_crtcs||!r.count_connectors)goto fail;
- r.crtc_id_ptr=(uintptr_t)cs;r.connector_id_ptr=(uintptr_t)os;
- if(ioctl(d->fd,DRM_IOCTL_MODE_GETRESOURCES,&r))goto fail;
+ uint32_t cs[8],os[8];
+ if(resources(d->fd,cs,os))goto fail;
  d->crtc=cs[0];d->conn=os[0];struct drm_mode_get_connector c={.connector_id=d->conn};struct drm_mode_modeinfo modes[8];
  if(ioctl(d->fd,DRM_IOCTL_MODE_GETCONNECTOR,&c)||!c.count_modes||c.count_modes>8)goto fail;
  c.modes_ptr=(uintptr_t)modes;c.count_props=0;c.count_encoders=0;
@@ -122,7 +140,14 @@ static int drmopen(struct display *d,const char *path){
  fail:release(d);return -1;
 }
 static int displayopen(struct display *d){
- glob_t g={0};if(!glob("/dev/dri/card[0-9]*",0,NULL,&g))for(size_t i=0;i<g.gl_pathc;i++)if(!drmopen(d,g.gl_pathv[i])){globfree(&g);return 0;}globfree(&g);
+ glob_t g={0};if(!glob("/sys/class/drm/card[0-9]*",0,NULL,&g))for(size_t i=0;i<g.gl_pathc;i++){
+ const char *card=strrchr(g.gl_pathv[i],'/')+1;
+ if(strspn(card+4,"0123456789")!=strlen(card+4))continue;
+ char driver[512],node[128];snprintf(driver,sizeof driver,"%s/device/driver",g.gl_pathv[i]);
+ if(!paneldriver(driver))continue;
+ snprintf(node,sizeof node,"/dev/dri/%s",card);
+ if(!drmopen(d,node)){globfree(&g);return 0;}
+ }globfree(&g);
  if(!glob("/dev/fb[0-9]*",0,NULL,&g))for(size_t i=0;i<g.gl_pathc;i++){
  d->fd=open(g.gl_pathv[i],O_RDWR|O_CLOEXEC);if(d->fd<0)continue;
  struct fb_fix_screeninfo f;struct fb_var_screeninfo v;
@@ -150,6 +175,18 @@ static int uevent(void){
  int fd=socket(AF_NETLINK,SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC,NETLINK_KOBJECT_UEVENT);if(fd<0)return -1;
  struct sockaddr_nl a={.nl_family=AF_NETLINK,.nl_groups=1};if(bind(fd,(void *)&a,sizeof a)){close(fd);return -1;}return fd;
 }
+/* SIGTERM/INT stay blocked except during ppoll's atomic mask swap. */
+static int wait_events(struct pollfd *p,nfds_t n,int ms,const sigset_t *mask){
+ struct timespec t={.tv_sec=ms/1000,.tv_nsec=(ms%1000)*1000000L};
+ return ppoll(p,n,&t,mask);
+}
+static time_t monotime(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec;}
+static void retry_display(struct display *d,int *delay,const sigset_t *mask){
+ perror("subdisplay: retry display");
+ if(d->fd>=0)power(d,0);
+ release(d);wait_events(NULL,0,*delay*1000,mask);
+ if(*delay<30)*delay=*delay>15?30:*delay*2;
+}
 int main(int argc,char **argv){
  if(argc>=3&&!strcmp(argv[1],"--dump")){
  time_t now=argc>3?(time_t)strtoll(argv[3],NULL,10):time(NULL);int bat=argc>4?atoi(argv[4]):battery();int ch=argc>5?atoi(argv[5]):charging();
@@ -157,25 +194,38 @@ int main(int argc,char **argv){
  if(argc!=1){fprintf(stderr,"usage: %s [--dump frame.png [unix-time [battery-percent [charging-0-or-1]]]]\n",argv[0]);return 2;}
  int lock=open("/run/kyf31-subdisplay.lock",O_CREAT|O_RDWR|O_CLOEXEC,0600);
  if(lock<0||flock(lock,LOCK_EX|LOCK_NB)){perror("subdisplay lock");return 1;}
+ sigset_t blocked,waitmask;sigemptyset(&blocked);sigaddset(&blocked,SIGTERM);sigaddset(&blocked,SIGINT);
+ if(sigprocmask(SIG_BLOCK,&blocked,&waitmask)){perror("sigprocmask");close(lock);return 1;}
+ sigdelset(&waitmask,SIGTERM);sigdelset(&waitmask,SIGINT);
  struct sigaction sa={.sa_handler=sigstop};sigemptyset(&sa.sa_mask);sigaction(SIGTERM,&sa,NULL);sigaction(SIGINT,&sa,NULL);
- struct display d={.fd=-1};int closed=0,lid=-1,ue=uevent(),rc=0;time_t last=-1;
+ struct display d={.fd=-1};int closed=0,lid=-1,ue=uevent(),rc=0,delay=1;
+ time_t last=-1,updated=0,nextlid=0;int oldbat=-2,oldcharge=-1;
  while(!stop){
- if(d.fd<0&&displayopen(&d)){poll(NULL,0,1000);continue;}
- if(lid<0){closed=0;lid=lidopen(&closed);if(lid>=0)last=-1;}
- if(lid<0){if((d.on||last==-1)&&power(&d,0)){perror("blank");rc=1;break;}last=-2;poll(NULL,0,1000);continue;}
- if(lidstate(lid,&closed)){close(lid);lid=-1;continue;}
- time_t now=time(NULL);
- if(!closed){if(d.on||last==-1)if(power(&d,0)){perror("blank");rc=1;break;}last=-2;}
- else if(!d.on||now/60!=last){
- render(now+9*3600,battery(),charging());
- if(present(&d)||(!d.on&&power(&d,1))){perror("display");rc=1;break;}last=now/60;
+ if(d.fd<0){if(displayopen(&d)){retry_display(&d,&delay,&waitmask);continue;}last=-1;}
+ time_t mono=monotime();
+ if(lid<0&&mono>=nextlid){closed=0;lid=lidopen(&closed);nextlid=mono+5;}
+ if(lid>=0&&lidstate(lid,&closed)){close(lid);lid=-1;closed=0;}
+ time_t now=time(NULL);int bat=battery(),charge=charging();
+ if(!closed){
+ if((d.on||last==-1)&&power(&d,0)){retry_display(&d,&delay,&waitmask);continue;}
+ last=-2;
+ }else if(!d.on||now/60!=last||((bat!=oldbat||charge!=oldcharge)&&mono-updated>=5)){
+ render(now+9*3600,bat,charge);
+ if(present(&d)||(!d.on&&power(&d,1))){retry_display(&d,&delay,&waitmask);continue;}
+ last=now/60;updated=mono;oldbat=bat;oldcharge=charge;
  }
+ delay=1;
  struct pollfd p[2]={{.fd=lid,.events=POLLIN},{.fd=ue,.events=POLLIN}};
  int timeout=closed?(60-(int)(now%60))*1000:60000;
- int n=poll(p,2,timeout);if(n<0){if(errno==EINTR)continue;perror("poll");rc=1;break;}
+ if(lid<0)timeout=5000;
+ if(closed&&(bat!=oldbat||charge!=oldcharge)&&mono-updated<5){
+ int pending=(5-(int)(mono-updated))*1000;if(pending<timeout)timeout=pending;
+ }
+ int n=wait_events(p,2,timeout,&waitmask);if(n<0){if(errno==EINTR)continue;perror("ppoll");rc=1;break;}
  if(p[0].revents&(POLLERR|POLLHUP|POLLNVAL)){close(lid);lid=-1;continue;}
  if(p[0].revents&POLLIN){struct input_event e[32];while(read(lid,e,sizeof e)>0){} /* Resync also handles SYN_DROPPED. */}
- if(p[1].revents&POLLIN){char b[8192];ssize_t len;while((len=recv(ue,b,sizeof b-1,0))>0){b[len]=0;for(ssize_t i=0;i<len;){size_t l=strlen(b+i);if(!strcmp(b+i,"SUBSYSTEM=power_supply"))last=-1;i+=(ssize_t)l+1;}}}
+ if(p[1].revents&POLLIN){char b[8192];while(recv(ue,b,sizeof b,0)>0){} /* Compare current values next iteration. */}
  }
+
  if(d.fd>=0&&power(&d,0)){perror("shutdown blank");rc=1;}release(&d);if(lid>=0)close(lid);if(ue>=0)close(ue);close(lock);return rc;
 }

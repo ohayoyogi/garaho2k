@@ -11,6 +11,7 @@ static int fake_ioctl(int fd,unsigned long op,...);
 static int calls;
 static unsigned long expected;
 static int desired;
+static int fail_ioctl;
 static int fake_ioctl(int fd,unsigned long op,...) {
  (void)fd;assert(op==expected);calls++;
  va_list ap;va_start(ap,op);
@@ -21,8 +22,18 @@ static int fake_ioctl(int fd,unsigned long op,...) {
  }else if(op==FBIOBLANK)assert(va_arg(ap,int)==(desired?FB_BLANK_UNBLANK:FB_BLANK_POWERDOWN));
  else if(op==EVIOCGSW(sizeof(unsigned long))){unsigned long *bits=va_arg(ap,unsigned long *);*bits=desired?1UL<<SW_LID:0;}
  else if(op==DRM_IOCTL_MODE_DIRTYFB){struct drm_mode_fb_dirty_cmd *c=va_arg(ap,struct drm_mode_fb_dirty_cmd *);assert(c->fb_id==17);}
- else assert(0);
- va_end(ap);return 0;
+ else if(op==DRM_IOCTL_MODE_GETRESOURCES){
+ struct drm_mode_card_res *r=va_arg(ap,struct drm_mode_card_res *);
+ /* Model kernel put_user: nonzero capacity with a NULL array faults. */
+ if((r->count_encoders&&!r->encoder_id_ptr)||(r->count_fbs&&!r->fb_id_ptr)||
+    (r->count_crtcs&&!r->crtc_id_ptr)||(r->count_connectors&&!r->connector_id_ptr)){
+ va_end(ap);errno=EFAULT;return -1;
+ }
+ if(r->count_crtcs)*(uint32_t *)(uintptr_t)r->crtc_id_ptr=42;
+ if(r->count_connectors)*(uint32_t *)(uintptr_t)r->connector_id_ptr=23;
+ r->count_crtcs=1;r->count_connectors=1;r->count_encoders=1;r->count_fbs=1;
+ }else assert(0);
+ va_end(ap);if(fail_ioctl){errno=EIO;return -1;}return 0;
 }
 int main(void){
  struct display d={.fd=123,.drm=1,.crtc=42,.conn=23,.fb=17};
@@ -36,5 +47,30 @@ int main(void){
  render(15*3600+9*3600,0,0);memcpy(saved,image,sizeof saved);
  memset(image,0,sizeof image);text(34,0,"00:00",2);text(34,17,"1970-01-02",1);text(34,28,"BAT 0% ",1);
  assert(!memcmp(saved,image,sizeof saved));
- assert(calls==7);puts("PASS: CRTC on/off, fb blank, lid state, padded pitch, dirty framebuffer");return 0;
+ assert(calls==7);
+ expected=DRM_IOCTL_MODE_GETRESOURCES;
+ struct drm_mode_card_res r={0};assert(!fake_ioctl(123,expected,&r));
+ assert(fake_ioctl(123,expected,&r)==-1&&errno==EFAULT);
+ uint32_t cs[8],os[8];assert(!resources(123,cs,os));assert(cs[0]==42&&os[0]==23);
+ assert(capacity("")==-1&&capacity(" ")==-1&&capacity("101")==-1);
+ assert(capacity("0")==0&&capacity("100")==100&&capacity("12junk")==-1);
+ char dir[]="/tmp/subdisplay-test-XXXXXX";assert(mkdtemp(dir));
+ char link[256];snprintf(link,sizeof link,"%s/driver",dir);
+ assert(!symlink("../../drivers/msm",link));assert(!paneldriver(link));assert(!unlink(link));
+ assert(!symlink("../../drivers/simpledrm",link));assert(!paneldriver(link));assert(!unlink(link));
+ assert(!symlink("../../drivers/ld7032",link));assert(paneldriver(link));assert(!unlink(link));assert(!rmdir(dir));
+ sigset_t blocked,previous;sigemptyset(&blocked);sigaddset(&blocked,SIGTERM);
+ assert(!sigprocmask(SIG_BLOCK,&blocked,&previous));
+ struct sigaction sa={.sa_handler=sigstop};sigemptyset(&sa.sa_mask);assert(!sigaction(SIGTERM,&sa,NULL));
+ /* Deliver in the former gap before sleeping: ppoll must wake immediately. */
+ assert(!raise(SIGTERM));assert(!stop);
+ assert(wait_events(NULL,0,60000,&previous)==-1&&errno==EINTR&&stop);
+ stop=0;int delay=1;d=(struct display){.fd=open("/dev/null",O_RDWR)};assert(d.fd>=0);
+ expected=FBIOBLANK;desired=0;fail_ioctl=1;
+ assert(power(&d,0)==-1&&errno==EIO);
+ assert(!raise(SIGTERM));retry_display(&d,&delay,&previous);
+ assert(d.fd==-1&&delay==2&&stop);fail_ioctl=0;
+ assert(!sigprocmask(SIG_SETMASK,&previous,NULL));
+ puts("PASS: resources NULL EFAULT regression, capacity, driver selection, pending SIGTERM, retry release");
+ puts("PASS: CRTC on/off, fb blank, lid state, padded pitch, dirty framebuffer");return 0;
 }
