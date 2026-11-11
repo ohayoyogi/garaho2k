@@ -179,14 +179,57 @@ static gboolean brightness_write(const char *path, const char *value)
   return fclose(f) == 0 && ok;
 }
 
+/* The runtime directory is tmpfs on the device and survives UI crashes. */
+static char *brightness_journal(void)
+{
+  return g_build_filename(g_get_user_runtime_dir(), "brightness.orig", NULL);
+}
+
+static gboolean brightness_save(void)
+{
+  GKeyFile *file = g_key_file_new();
+  GHashTableIter iter;
+  gpointer path, value;
+  g_hash_table_iter_init(&iter, dimmed);
+  while (g_hash_table_iter_next(&iter, &path, &value))
+    g_key_file_set_string(file, "brightness", path, value);
+  g_autofree char *journal = brightness_journal();
+  gboolean ok = g_key_file_save_to_file(file, journal, NULL);
+  g_key_file_unref(file);
+  return ok;
+}
+
+static void brightness_recover(void)
+{
+  g_autofree char *journal = brightness_journal();
+  GKeyFile *file = g_key_file_new();
+  dimmed = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+  if (g_key_file_load_from_file(file, journal, G_KEY_FILE_NONE, NULL)) {
+    g_auto(GStrv) keys = g_key_file_get_keys(file, "brightness", NULL, NULL);
+    for (guint i = 0; keys && keys[i]; i++) {
+      g_autofree char *value = g_key_file_get_string(file, "brightness", keys[i], NULL);
+      gint64 number;
+      if (g_str_has_prefix(keys[i], "/sys/class/backlight/") &&
+          g_str_has_suffix(keys[i], "/brightness") && value &&
+          g_ascii_string_to_signed(value, 10, 0, G_MAXINT, &number, NULL))
+        g_hash_table_insert(dimmed, g_strdup(keys[i]), g_strdup(value));
+    }
+  }
+  g_key_file_unref(file);
+}
+
 static void brightness_restore(void)
 {
-  if (!dimmed) return;
+  if (!dimmed) brightness_recover();
   GHashTableIter iter;
   gpointer path, value;
   g_hash_table_iter_init(&iter, dimmed);
   while (g_hash_table_iter_next(&iter, &path, &value))
     if (brightness_write(path, value)) g_hash_table_iter_remove(&iter);
+  if (g_hash_table_size(dimmed) == 0) {
+    g_autofree char *journal = brightness_journal();
+    unlink(journal);
+  }
 }
 
 static void brightness_dim(void)
@@ -203,8 +246,10 @@ static void brightness_dim(void)
       gint64 brightness;
       if (!g_ascii_string_to_signed(g_strstrip(value), 10, 0, G_MAXINT, &brightness, NULL)) continue;
       g_autofree char *low = g_strdup_printf("%d", (int)(brightness * 3 / 10));
-      if (brightness_write(path, low))
-        g_hash_table_insert(dimmed, g_strdup(path), g_strdup(value));
+      g_hash_table_insert(dimmed, g_strdup(path), g_strdup(value));
+      /* Never dim unless recovery data was saved first. */
+      if (brightness_save()) brightness_write(path, low);
+      else g_hash_table_remove(dimmed, path);
     }
   }
   g_dir_close(dir);
@@ -213,7 +258,15 @@ static void brightness_dim(void)
 static gboolean idle_check(gpointer data)
 {
   BshShell *shell = data;
-  if (lid_closed || bsh_cellular_manager_has_calls(bsh_cellular_manager_get_default())) {
+  if (lid_closed) {
+    brightness_restore();
+    if (!idle_blank && g_get_monotonic_time() - idle_since >= 5 * G_USEC_PER_SEC) {
+      idle_blank = TRUE;
+      bsh_shell_sleep(shell);
+    }
+    return G_SOURCE_CONTINUE;
+  }
+  if (bsh_cellular_manager_has_calls(bsh_cellular_manager_get_default())) {
     brightness_restore();
     idle_since = g_get_monotonic_time();
     return G_SOURCE_CONTINUE;
