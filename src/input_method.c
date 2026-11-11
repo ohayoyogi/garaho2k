@@ -50,7 +50,7 @@ struct im_candidate {
 };
 
 struct bsh_input_method {
-	char *shortcuts[3];
+	char *shortcuts[4]; /* f1, f2, f3, side */
 	bWindow *power_window, *symbols_window;
 	unsigned int symbols_idle, symbol_cursor;
 	bool symbols_open, mode_initialized;
@@ -1334,8 +1334,9 @@ static void im_load_shortcuts(struct bsh_input_method *im)
 	GKeyFile *file = g_key_file_new();
 	for (guint i = 0; i < G_N_ELEMENTS(paths); i++) {
 		if (!g_key_file_load_from_file(file, paths[i], G_KEY_FILE_NONE, NULL)) continue;
-		for (int j = 0; j < 3; j++) {
-			char key[] = { 'f', '1' + j, 0 };
+		static const char *const names[] = { "f1", "f2", "f3", "side" };
+		for (int j = 0; j < 4; j++) {
+			const char *key = names[j];
 			char *value = g_key_file_get_string(file, "keys", key, NULL);
 			if (!value) continue;
 			g_strstrip(value);
@@ -1374,8 +1375,14 @@ static void im_launch_shortcut(gpointer data)
 
 static bool im_shortcut_key(struct bsh_input_method *im, uint32_t key, bool down)
 {
-	if (key < KEY_F5 || key > KEY_F7) return false;
-	const char *action = im->shortcuts[key - KEY_F5];
+	const char *action;
+	/* Engraved F1-F3 send KEY_F5-F7; the side (manner) key sends KEY_CAMERA. */
+	if (key >= KEY_F5 && key <= KEY_F7)
+		action = im->shortcuts[key - KEY_F5];
+	else if (key == KEY_CAMERA)
+		action = im->shortcuts[3];
+	else
+		return false;
 	if (down && action) {
 		if (g_str_equal(action, "home")) g_idle_add_once(im_go_home, NULL);
 		else if (g_str_has_prefix(action, "launch:"))
