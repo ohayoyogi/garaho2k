@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Javaアプリ
+Icon=applications-games
+Exec=/opt/micromidp/micromidp-launch planetjump.jar
+Path=/opt/micromidp
+Terminal=false

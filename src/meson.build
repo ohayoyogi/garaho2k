@@ -24,6 +24,7 @@ shell_sources = files(
   'input_method.c',
   'launch_context.c',
   'layerwindow.c',
+  'micromidp_ctl.c',
   'monitor_manager.c',
   'notification.c',
   'notification_manager.c',

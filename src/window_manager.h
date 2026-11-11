@@ -29,5 +29,8 @@ void window_manager_go_prev(struct bsh_window_manager *wm);
 void window_manager_close(struct bsh_window_manager *wm);
 gboolean window_manager_has_window(struct bsh_window_manager *wm);
 struct bsh_window_manager *create_window_manager(void);
+/* microMIDP: whether the activated (focused) toplevel has this app_id. */
+gboolean window_manager_focused_app_id_is(struct bsh_window_manager *wm,
+		const char *app_id);
 
 #endif
