@@ -47,7 +47,9 @@ struct im_candidate {
 };
 
 struct bsh_input_method {
-	bWindow *power_window;
+	bWindow *power_window, *symbols_window;
+	unsigned int symbols_idle, symbol_cursor;
+	bool symbols_open;
 	unsigned int power_timer;
 	int power_choice;
 	bool power_down, power_long;
@@ -1202,6 +1204,116 @@ static bool im_power_key(struct bsh_input_method *im, uint32_t key, bool down)
 	return true;
 }
 
+static const char *symbols[] = {
+	"!", "\"", "#", "$", "%", "&", "'", "(", ")", "*", "+", ",",
+	"-", ".", "/", ":", ";", "<", "=", ">", "?", "@", "[", "\\",
+	"]", "^", "_", "`", "{", "|", "}", "~", "…", "※", "☆", "★",
+	"、", "。", "「", "」", "・", "ー", "〜", "！", "？", "〒", "♪", "→",
+	"(^_^)", "(T_T)", "(^^;)", "m(_ _)m", "(^o^)", "(-_-)",
+	"(>_<)", "(笑)", "(泣)", "(・∀・)", "(´∀`)", "＼(^o^)／"
+};
+
+static void im_symbols_close(struct bsh_input_method *im)
+{
+	im->symbols_open = false;
+	if (im->symbols_idle) {
+		g_source_remove(im->symbols_idle);
+		im->symbols_idle = 0;
+	}
+	g_clear_pointer(&im->symbols_window, bDestroyWindow);
+}
+
+static int im_symbols_render(void *param, void *data)
+{
+	struct bsh_input_method *im = data;
+	bWindow *wnd = im->symbols_window;
+	cairo_t *cr = wnd->renderer;
+	int page = im->symbol_cursor / 12;
+	char *header = g_strdup_printf("記号 %d/5   # 次頁   Back 戻る", page + 1);
+	cairo_set_source_rgb(cr, .08, .08, .08);
+	cairo_paint(cr);
+	cairo_set_source_rgb(cr, 1, 1, 1);
+	im_candidate_draw_text(wnd, header, 0, 11, NULL);
+	g_free(header);
+	for (int i = 0; i < 12; i++) {
+		int x = (i % 3) * wnd->width / 3, y = 22 + (i / 3) * 30;
+		if (page * 12 + i == im->symbol_cursor) {
+			cairo_set_source_rgb(cr, .2, .35, .65);
+			cairo_rectangle(cr, x, y, wnd->width / 3, 30);
+			cairo_fill(cr);
+		}
+		cairo_set_source_rgb(cr, 1, 1, 1);
+		cairo_save(cr);
+		cairo_rectangle(cr, x, y, wnd->width / 3, 30);
+		cairo_clip(cr);
+		cairo_translate(cr, x, 0);
+		im_candidate_draw_text(wnd, symbols[page * 12 + i], y + 4, page == 4 ? 11 : 16, NULL);
+		cairo_restore(cr);
+	}
+	return 1;
+}
+
+static gboolean im_symbols_show(gpointer data)
+{
+	struct bsh_input_method *im = data;
+	im->symbols_idle = 0;
+	if (!im->symbols_open) return G_SOURCE_REMOVE;
+	bWindow *wnd = bCreateLayerWindow("bananui symbols", NULL, 0, 144,
+		ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, 0, 0, 0, 0,
+		ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+		ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+		ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT, 0, 0);
+	if (!im->symbols_open) {
+		if (wnd) bDestroyWindow(wnd);
+		return G_SOURCE_REMOVE;
+	}
+	im->symbols_window = wnd;
+	if (wnd) {
+		bRegisterEventHandler(&wnd->redraw, im_symbols_render, im);
+		bRequestFrame(wnd);
+	} else im->symbols_open = false;
+	return G_SOURCE_REMOVE;
+}
+
+static bool im_symbols_key(struct bsh_input_method *im, uint32_t key, bool down)
+{
+	if (!im->symbols_open) {
+		if (!down || key != KEY_KBD_LCD_MENU1 || !(im->next_state & IM_FLAG_EDITING))
+			return false;
+		im_kana_commit(im);
+		im_remove_preedit(im);
+		im_commit_pending(im);
+		im_commit(im);
+		im->symbols_open = true;
+		im->symbol_cursor = 0;
+		im->symbols_idle = g_idle_add(im_symbols_show, im);
+		return true;
+	}
+	if (!down) return true;
+	int delta = 0;
+	switch (key) {
+	case KEY_LEFT: delta = -1; break;
+	case KEY_RIGHT: delta = 1; break;
+	case KEY_UP: delta = -3; break;
+	case KEY_DOWN: delta = 3; break;
+	case KEY_NUMERIC_POUND:
+		im->symbol_cursor = ((im->symbol_cursor / 12 + 1) % 5) * 12;
+		break;
+	case KEY_ENTER:
+		im_commit_text(im, symbols[im->symbol_cursor]);
+		im_commit(im);
+		im_symbols_close(im);
+		return true;
+	case KEY_BACKSPACE: case KEY_ESC: case KEY_KBD_LCD_MENU1:
+		im_symbols_close(im);
+		return true;
+	default: break;
+	}
+	im->symbol_cursor = (im->symbol_cursor + G_N_ELEMENTS(symbols) + delta) % G_N_ELEMENTS(symbols);
+	if (im->symbols_window) bRequestFrame(im->symbols_window);
+	return true;
+}
+
 static int im_handle_key(struct bsh_input_method *im, uint32_t time,
 			 uint32_t keycode, bool down)
 {
@@ -1519,6 +1631,7 @@ static void keyboard_handle_key(void *data,
 			im_commit(im);
 		}
 		kana = im_power_key(im, action_key, down) ||
+			im_symbols_key(im, action_key, down) ||
 			(down && im_handle_post_key(im, key, action_key)) ||
 			im_handle_kana_key(im, action_key, down);
 		ret = kana || im_handle_key(im, time, action_key, down);
@@ -1598,6 +1711,7 @@ static void handle_deactivate(void *data, struct zwp_input_method_v2 *input_meth
 	struct bsh_input_method *im = data;
 
 	g_debug("deactivate");
+	im_symbols_close(im);
 	im_kana_reset(im);
 	im->current_state = im->next_state = 0;
 	im->current_char = im->current_chars = NULL;
