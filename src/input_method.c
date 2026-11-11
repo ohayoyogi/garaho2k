@@ -1287,6 +1287,9 @@ static gboolean im_symbols_show(gpointer data)
 
 static bool im_symbols_key(struct bsh_input_method *im, uint32_t key, bool down)
 {
+	/* Call controls must remain available while the grid is visible. */
+	if (key == KEY_PICKUP_PHONE || key == KEY_POWER) return false;
+
 	if (!im->symbols_open) {
 		if (!down || key != KEY_KBD_LCD_MENU1 || !(im->next_state & IM_FLAG_EDITING))
 			return false;
@@ -1638,6 +1641,8 @@ static uint32_t im_keycode(struct bsh_input_method *im, uint32_t key)
 	case XKB_KEY_Return:
 	case XKB_KEY_KP_Enter:
 		return KEY_ENTER;
+	case XKB_KEY_XF86PickupPhone:
+		return KEY_PICKUP_PHONE;
 	case BANANUI_KEY_EndCall:
 		return KEY_POWER;
 	case XKB_KEY_BackSpace:
@@ -1851,7 +1856,7 @@ static void handle_content_type(void *data,
 	im->mode_initialized = true;
 	im_remove_preedit(im);
 	im->current_char = im->current_chars = NULL;
-	im->next_state = IM_FLAG_EDITING |
+	im->next_state = (im->next_state & ~(IM_FLAG_NUMERIC | IM_FLAG_AUTOCAPITALIZE)) |
 		((purpose == ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_DIGITS ||
 		  purpose == ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_NUMBER ||
 		  purpose == ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_PHONE) ?
