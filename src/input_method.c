@@ -1387,7 +1387,7 @@ static const char *get_mode_string(struct bsh_input_method *im)
 		return "ア";
 	if (im->next_state & IM_FLAG_AUTOCAPITALIZE) {
 		if (im->next_state & IM_FLAG_CAPITALIZE)
-			return "Ab^";
+			return "Ab";
 		return "Ab";
 	} else {
 		if (im->next_state & IM_FLAG_UPPERCASE)
@@ -1662,7 +1662,15 @@ static void handle_content_type(void *data,
 		struct zwp_input_method_v2 *input_method,
 		uint32_t hint, uint32_t purpose)
 {
-	g_debug("Content type: 0x%03x %u", hint, purpose);
+	struct bsh_input_method *im = data;
+	/* content_type belongs to this activation, not the preceding field. */
+	im_remove_preedit(im);
+	im->current_char = im->current_chars = NULL;
+	im->next_state = IM_FLAG_EDITING |
+		((purpose == 2 || purpose == 3 || purpose == 4) ?
+		 IM_FLAG_NUMERIC : IM_FLAG_AUTOCAPITALIZE);
+	set_top_panel_input_method_status(bsh_shell_get_default()->top_panel, get_mode_string(im));
+	g_debug("Content type: 0x%03x %u, mode %s", hint, purpose, get_mode_string(im));
 }
 
 static void handle_done(void *data, struct zwp_input_method_v2 *input_method)
