@@ -1972,11 +1972,16 @@ static void handle_content_type(void *data,
 	im->mode_initialized = true;
 	im_remove_preedit(im);
 	im->current_char = im->current_chars = NULL;
+	/* Numbers start numeric, a terminal (commands) lowercase, text capitalized. */
 	im->next_state = (im->next_state & ~(IM_FLAG_NUMERIC | IM_FLAG_AUTOCAPITALIZE)) |
 		((purpose == ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_DIGITS ||
 		  purpose == ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_NUMBER ||
 		  purpose == ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_PHONE) ?
-		 IM_FLAG_NUMERIC : IM_FLAG_AUTOCAPITALIZE);
+		 IM_FLAG_NUMERIC :
+		 purpose == ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_TERMINAL ?
+		 0 : IM_FLAG_AUTOCAPITALIZE);
+	if (purpose == ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_TERMINAL)
+		im->next_state &= ~IM_FLAG_UPPERCASE;
 	set_top_panel_input_method_status(bsh_shell_get_default()->top_panel, get_mode_string(im));
 	g_debug("Content type: 0x%03x %u, mode %s", hint, purpose, get_mode_string(im));
 }
