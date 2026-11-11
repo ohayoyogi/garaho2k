@@ -22,6 +22,8 @@
 #include <stdbool.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
 #include <anthy/anthy.h>
 #include <bananui/bananui.h>
 #include <linux/input-event-codes.h>
@@ -45,6 +47,10 @@ struct im_candidate {
 };
 
 struct bsh_input_method {
+	bWindow *power_window;
+	unsigned int power_timer;
+	int power_choice;
+	bool power_down, power_long;
 	struct zwp_input_method_v2 *input_method;
 	struct zwp_input_method_keyboard_grab_v2 *grab;
 	struct zwp_virtual_keyboard_v1 *virtual_keyboard;
@@ -1111,21 +1117,95 @@ static void im_go_home(gpointer data)
 	homescreen_show(shell->homescreen);
 }
 
+/* Menu keys are consumed by the input grab; text focus stays with the client. */
+static int im_power_render(void *param, void *data)
+{
+	struct bsh_input_method *im = data;
+	bWindow *wnd = im->power_window;
+	const char *items[] = { "電源を切る", "再起動", "キャンセル" };
+	cairo_set_source_rgb(wnd->renderer, .08, .08, .08);
+	cairo_paint(wnd->renderer);
+	for (int i = 0; i < 3; i++) {
+		if (im->power_choice == i) {
+			cairo_set_source_rgb(wnd->renderer, .2, .35, .65);
+			cairo_rectangle(wnd->renderer, 0, i * 32, wnd->width, 32);
+			cairo_fill(wnd->renderer);
+		}
+		cairo_set_source_rgb(wnd->renderer, 1, 1, 1);
+		im_candidate_draw_text(wnd, items[i], i * 32 + 4, 16, NULL);
+	}
+	return 1;
+}
+
+static gboolean im_power_show(gpointer data)
+{
+	struct bsh_input_method *im = data;
+	im->power_timer = 0;
+	im->power_long = true;
+	im->power_choice = 2;
+	if (!im->power_window)
+		im->power_window = bCreateLayerWindow("bananui power", NULL, 0, 96,
+			ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, 0, 0, 0, 0,
+			ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+			ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+			ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT, 0, 0);
+	if (im->power_window) {
+		bRegisterEventHandler(&im->power_window->redraw, im_power_render, im);
+		bRequestFrame(im->power_window);
+	}
+	return G_SOURCE_REMOVE;
+}
+
+static bool im_power_key(struct bsh_input_method *im, uint32_t key, bool down)
+{
+	if (key == KEY_POWER) {
+		if (down && !im->power_down) {
+			im->power_down = true;
+			im->power_long = false;
+			im->power_timer = g_timeout_add(1500, im_power_show, im);
+		} else if (!down && im->power_down) {
+			im->power_down = false;
+			if (im->power_timer) {
+				g_source_remove(im->power_timer);
+				im->power_timer = 0;
+			}
+			if (!im->power_long) {
+				if (im->power_window)
+					g_clear_pointer(&im->power_window, bDestroyWindow);
+				else if (bsh_cellular_manager_has_calls(bsh_cellular_manager_get_default()))
+					bsh_cellular_manager_hangup_calls(bsh_cellular_manager_get_default());
+				else
+					g_idle_add_once(im_go_home, NULL);
+			}
+		}
+		return true;
+	}
+	if (!im->power_window)
+		return false;
+	if (!down)
+		return true;
+	if (key == KEY_UP || key == KEY_DOWN) {
+		im->power_choice = (im->power_choice + (key == KEY_DOWN ? 1 : 2)) % 3;
+		bRequestFrame(im->power_window);
+	} else if (key == KEY_ENTER || key == KEY_BACKSPACE || key == KEY_ESC) {
+		if (key == KEY_ENTER && im->power_choice < 2) {
+			const char *request = im->power_choice ? "reboot\n" : "poweroff\n";
+			char *path = g_build_filename(g_get_user_runtime_dir(), "power-request", NULL);
+			int fd = open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+			if (fd < 0 || write(fd, request, strlen(request)) != (ssize_t)strlen(request))
+				g_warning("Power request failed: %s", g_strerror(errno));
+			if (fd >= 0) close(fd);
+			g_free(path);
+		}
+		g_clear_pointer(&im->power_window, bDestroyWindow);
+	}
+	return true;
+}
+
 static int im_handle_key(struct bsh_input_method *im, uint32_t time,
 			 uint32_t keycode, bool down)
 {
 	BshShell *shell = bsh_shell_get_default();
-	/* Handle the physical key and remapped/virtual HangupPhone globally.
-	 * Consume both edges so the application never receives an orphan release. */
-	if (keycode == KEY_POWER) {
-		if (bsh_cellular_manager_has_calls(bsh_cellular_manager_get_default()))
-			return false;
-		/* Window creation dispatches Wayland events synchronously. Defer it
-		 * until this keyboard callback and its keymap have finished. */
-		if (down)
-			g_idle_add_once(im_go_home, NULL);
-		return true;
-	}
 	uint32_t required_flags = 0;
 	const char *action = g_hash_table_lookup(
 		im->keys, GINT_TO_POINTER(keycode | (down ? 0 : RELEASE_KEY)));
@@ -1422,7 +1502,9 @@ static void keyboard_handle_key(void *data,
 		kana = action_key & KANA_KEY;
 		ret = action_key & RELEASE_KEY;
 		action_key &= ~(KANA_KEY | RELEASE_KEY);
-		if (!kana && action_key != KEY_POWER)
+		if (action_key == KEY_POWER)
+			ret |= im_power_key(im, action_key, false);
+		else if (!kana)
 			ret |= im_handle_key(im, time, action_key, false);
 	} else {
 		action_key = im_keycode(im, key);
@@ -1433,7 +1515,8 @@ static void keyboard_handle_key(void *data,
 			im_commit_pending(im);
 			im_commit(im);
 		}
-		kana = (down && im_handle_post_key(im, key, action_key)) ||
+		kana = im_power_key(im, action_key, down) ||
+			(down && im_handle_post_key(im, key, action_key)) ||
 			im_handle_kana_key(im, action_key, down);
 		ret = kana || im_handle_key(im, time, action_key, down);
 		if (down)
