@@ -284,6 +284,7 @@ static gboolean idle_check(gpointer data)
 static void idle_start(BshShell *shell)
 {
   if (idle_timer) return;
+  brightness_restore();
   g_autofree char *user = g_build_filename(g_get_user_config_dir(), "bananui", "shell.ini", NULL);
   const char *paths[] = { user, "/etc/bananui/shell.ini" };
   GKeyFile *file = g_key_file_new();
