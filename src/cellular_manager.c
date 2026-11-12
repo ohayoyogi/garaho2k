@@ -18,6 +18,10 @@
 
 #define G_LOG_DOMAIN "bsh-cellular-manager"
 
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+
 #include "call.h"
 #include "cellular_manager.h"
 #include "dbus/modem-dbus.h"
@@ -38,6 +42,23 @@ struct _BshCellularManager {
 };
 
 G_DEFINE_TYPE (BshCellularManager, bsh_cellular_manager, G_TYPE_OBJECT)
+
+
+/* Hold a kernel wake lock while there is a call, so that nothing puts the
+ * system to sleep under a ringing or ongoing call (system sleep goes through
+ * the wakeup_count handshake, which a held wake lock refuses). Best effort:
+ * there may be no /sys/power/wake_lock. */
+static void
+update_call_wake_lock (BshCellularManager *self)
+{
+  const char *file = g_hash_table_size (self->calls) ?
+    "/sys/power/wake_lock" : "/sys/power/wake_unlock";
+  int fd = open (file, O_WRONLY | O_CLOEXEC);
+  if (fd < 0 || write (fd, "bananui-call", 12) != 12)
+    g_debug ("Cannot update the call wake lock: %s", g_strerror (errno));
+  if (fd >= 0)
+    close (fd);
+}
 
 
 static void
@@ -75,6 +96,7 @@ wroomd_interface_added_cb (BshCellularManager *self,
     g_hash_table_insert (self->calls,
                          g_strdup (path),
                          bsh_call_new (WROOMD_DBUS_WROOMD_CALL(iface)));
+    update_call_wake_lock (self);
   }
 }
 
@@ -93,7 +115,8 @@ wroomd_interface_removed_cb (BshCellularManager *self,
     }
   } else if (WROOMD_DBUS_IS_WROOMD_CALL(iface)) {
     g_debug ("Removed call at %s", path);
-    g_hash_table_remove (self->calls, path);
+    if (g_hash_table_remove (self->calls, path))
+      update_call_wake_lock (self);
   }
 }
 
