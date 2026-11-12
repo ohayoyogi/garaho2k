@@ -321,7 +321,9 @@ static void maybe_suspend(gint64 since, guint after)
   gint64 now = g_get_monotonic_time();
   if (!after || !since || now - since < (gint64)after * G_USEC_PER_SEC)
     return;
-  if (resumed_at && now - resumed_at < 15 * G_USEC_PER_SEC)
+  /* A key or the lid wakes the display, which clears blank_since; any other
+   * wakeup (the modem, say) gets a moment for its event to be handled. */
+  if (resumed_at && now - resumed_at < 5 * G_USEC_PER_SEC)
     return;
   if (suspend_requested_at && now - suspend_requested_at < 15 * G_USEC_PER_SEC)
     return;
