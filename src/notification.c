@@ -93,9 +93,9 @@ handle_key (void *param, void *data)
 {
   BshNotification *self = data;
 
-  if (self->fb)
+  if (self->fb && lfb_event_get_state (self->fb) == LFB_EVENT_STATE_RUNNING)
     lfb_event_end_feedback_async (self->fb, NULL, NULL, NULL);
-  g_idle_add_once (fadeout_popup, self);
+  self->timeout = g_idle_add_once (fadeout_popup, self);
   bUnregisterEventHandler (&self->wnd->keyup, handle_key, self);
 
   return 0;
@@ -112,6 +112,17 @@ unblock_urgent (gpointer data)
   bFocusCard (self->wnd, self->card);
 }
 
+static void
+feedback_started (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr(GError) error = NULL;
+  if (!lfb_event_trigger_feedback_finish (LFB_EVENT(source), result, &error))
+    g_debug ("Notification feedback unavailable: %s", error->message);
+  /* Keep the object alive until the trigger completes. If the notification was
+   * already closed, this final unref disposes it and ends any running feedback. */
+  g_object_unref (data);
+}
+
 
 static void
 bsh_notification_constructed (GObject *object)
@@ -123,7 +134,7 @@ bsh_notification_constructed (GObject *object)
     self->fb = lfb_event_new (self->event);
     /* repeat if urgent, play once if not */
     lfb_event_set_timeout (self->fb, self->urgent ? 0 : -1);
-    lfb_event_trigger_feedback_async (self->fb, NULL, NULL, NULL);
+    lfb_event_trigger_feedback_async (self->fb, NULL, feedback_started, g_object_ref (self));
   }
 
   self->wnd = bCreateLayerWindow ("bananui-shell notification",
@@ -167,12 +178,18 @@ bsh_notification_dispose (GObject *object)
 {
   BshNotification *self = BSH_NOTIFICATION(object);
 
-  g_free (self->event);
+  g_clear_pointer (&self->event, g_free);
 
-  if (self->timeout)
+  if (self->timeout) {
     g_source_remove (self->timeout);
+    self->timeout = 0;
+  }
 
   close_popup (self);
+  if (self->fb && lfb_event_get_state (self->fb) == LFB_EVENT_STATE_RUNNING)
+    lfb_event_end_feedback_async (self->fb, NULL, NULL, NULL);
+  g_clear_object (&self->fb);
+  G_OBJECT_CLASS (bsh_notification_parent_class)->dispose (object);
 }
 
 

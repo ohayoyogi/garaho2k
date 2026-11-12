@@ -27,4 +27,21 @@ G_DECLARE_FINAL_TYPE (BshNotificationManager, bsh_notification_manager,
 
 BshNotificationManager *bsh_notification_manager_new (void);
 
+/* Active/new notifications, not application unread-message counts. */
+typedef struct {
+  guint id;
+  guint64 revision;
+  char *sender, *app_name, *summary, *body, *desktop_entry;
+  char **actions;
+  gboolean resident;
+  GObject *popup;
+  guint timeout;
+  BshNotificationManager *manager;
+} BshStoredNotification;
+
+guint bsh_notification_manager_count(BshNotificationManager *self);
+const BshStoredNotification *bsh_notification_manager_get(BshNotificationManager *self, guint index);
+void bsh_notification_manager_dismiss(BshNotificationManager *self, guint id);
+gboolean bsh_notification_manager_activate(BshNotificationManager *self, guint id, GError **error);
+
 G_END_DECLS

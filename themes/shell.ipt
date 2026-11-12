@@ -159,6 +159,12 @@
 	.[flow ltr]
 	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
 	[default font]
+	.[font-size [14]]
+}
+[style shell top panel power]{
+	.[align at center]
+	.[margin [0] [4] [0] [4]]
+	.[font-size [12]]
 }
 [build shell top panel]{
 	[box ["shell top panel item"]] ; input method icon
@@ -167,6 +173,8 @@
 	[put [#\n 1] endbox]
 	[box ["fill"]]
 	[endbox]
+	[box ["shell top panel power"]] ; battery, on the same line as the clock
+	[put [#\n 3] endbox]
 	[box ["shell top panel item"]] ; clock
 	[put [#\n 2] endbox]
 }
@@ -220,6 +228,9 @@
 }
 [style shell applist title]{
 	.[hfill]
+	.[hlimit]
+	.[max-width [228]]
+	.[ellipsize]
 	.[padding [1] [0] [0] [0]]
 }
 [build shell applist]{
@@ -232,7 +243,7 @@
 }
 [style shell applist apps]{
 	.[align at center]
-	.[margin [64] [0] [64] [0]]
+	.[margin [80] [0] [38] [0]]
 	.[vfill]
 }
 [build shell applist page]{

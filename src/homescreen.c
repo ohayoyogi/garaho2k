@@ -31,12 +31,16 @@
 #include "window_manager.h"
 #include "homescreen.h"
 #include "app_launch.h"
+#include "standby.h"
+#include "notification_manager.h"
+#include "top_panel.h"
 
 #define NUM_APP_COLUMNS 3
-#define NUM_APP_ROWS_PER_PAGE 3
+#define NUM_APP_ROWS_PER_PAGE 4
 
 enum bsh_homescreen_state {
 	HOMESCREEN_HOME,
+	HOMESCREEN_NOTIFICATIONS,
 	HOMESCREEN_OVERVIEW,
 	HOMESCREEN_WINDOWLIST,
 	HOMESCREEN_APPS
@@ -70,8 +74,81 @@ struct bsh_homescreen {
 	GAppInfoMonitor *monitor;
 	GnomeWallClock *wall_clock;
 	unsigned long slot_handler;
-	bContent *clock;
+	BshStandby *standby;
+	gulong standby_handler, notification_handler;
+	guint notice_selected, pending_action, pending_notice;
+	guint animation_timer;
+	char *pending_shortcut;
 };
+
+static void sync_cellular(struct bsh_homescreen *hs)
+{
+	BshCellularManager *cm = bsh_cellular_manager_get_default();
+	g_autoptr(GPtrArray) slots = bsh_cellular_manager_get_sim_slots(cm);
+	for (guint i = 0; i < slots->len; i++) {
+		WroomdDBusWroomdSlot *slot = g_ptr_array_index(slots, i);
+		if (!wroomd_dbus_wroomd_slot_get_card_present(slot) ||
+		    !wroomd_dbus_wroomd_slot_get_priority(slot)) continue;
+		gboolean registered = !g_strcmp0(wroomd_dbus_wroomd_slot_get_network_state(slot), "registered");
+		bsh_standby_set_cellular(hs->standby,
+			registered ? wroomd_dbus_wroomd_slot_get_network_operator(slot) : "圏外",
+			registered ? (int)wroomd_dbus_wroomd_slot_get_signal(slot) : -1);
+		return;
+	}
+	bsh_standby_set_cellular(hs->standby, "", -1);
+}
+
+static void standby_changed(BshStandby *standby, struct bsh_homescreen *hs)
+{
+	if (hs->wnd) bRequestFrame(hs->wnd);
+}
+
+static void notifications_changed(BshNotificationManager *manager, struct bsh_homescreen *hs)
+{
+	guint count = bsh_notification_manager_count(manager);
+	hs->notice_selected = count ? MIN(hs->notice_selected, count - 1) : 0;
+	if (hs->wnd) bRequestFrame(hs->wnd);
+}
+
+/* Launch outside the key handler: layer-window creation can dispatch Wayland. */
+static gboolean run_pending_action(gpointer data)
+{
+	struct bsh_homescreen *hs = data;
+	BshShell *shell = bsh_shell_get_default();
+	g_autoptr(GError) error = NULL;
+	gboolean launched = FALSE;
+	hs->pending_action = 0;
+	if (hs->pending_notice) {
+		launched = bsh_notification_manager_activate(shell->notification_manager,
+							 hs->pending_notice, &error);
+		hs->pending_notice = 0;
+	} else if (hs->pending_shortcut && hs->pending_shortcut[0] &&
+		   !strchr(hs->pending_shortcut, '/')) {
+		g_autoptr(GDesktopAppInfo) app = g_desktop_app_info_new(hs->pending_shortcut);
+		if (app) {
+			g_clear_pointer(&hs->pending_shortcut, g_free);
+			bsh_app_launch(app);
+			return G_SOURCE_REMOVE;
+		}
+		g_set_error_literal(&error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+				    "対応するアプリが見つかりません");
+	} else {
+		g_set_error_literal(&error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+				    "ショートカットが設定されていません");
+	}
+	g_clear_pointer(&hs->pending_shortcut, g_free);
+	if (launched) homescreen_hide(hs);
+	else bsh_standby_message(hs->standby, error ? error->message : "開けませんでした");
+	return G_SOURCE_REMOVE;
+}
+
+static void queue_action(struct bsh_homescreen *hs, guint notice, const char *shortcut)
+{
+	if (hs->pending_action) return;
+	hs->pending_notice = notice;
+	hs->pending_shortcut = g_strdup(shortcut);
+	hs->pending_action = g_idle_add(run_pending_action, hs);
+}
 
 static inline bCard *get_selected_card(struct bsh_homescreen *hs)
 {
@@ -110,18 +187,81 @@ static void render_running(struct bsh_homescreen *hs)
 	pango_layout_set_text(layout, line, -1);
 	pango_layout_get_pixel_size(layout, &w, &h);
 	cairo_set_source_rgba(cr, .1, .25, .45, .9);
-	cairo_rectangle(cr, 0, hs->wnd->height - h - 8, hs->wnd->width, h + 8);
+	cairo_rectangle(cr, 0, hs->wnd->height - h - 38, hs->wnd->width, h + 8);
 	cairo_fill(cr);
 	cairo_set_source_rgb(cr, 1, 1, 1);
-	cairo_move_to(cr, 8, hs->wnd->height - h - 4);
+	cairo_move_to(cr, 8, hs->wnd->height - h - 34);
 	pango_cairo_show_layout(cr, layout);
 	pango_font_description_free(font);
 	g_object_unref(layout);
 }
 
+static void render_toast(struct bsh_homescreen *hs)
+{
+	if (!hs->toast) return;
+	cairo_t *cr = hs->wnd->renderer;
+	cairo_set_source_rgba(cr, .02, .08, .12, .95);
+	cairo_rectangle(cr, 4, hs->wnd->height - 100, hs->wnd->width - 8, 85);
+	cairo_fill(cr);
+	cairo_set_source_rgb(cr, 1, 1, 1);
+	g_autoptr(PangoLayout) layout = pango_cairo_create_layout(cr);
+	PangoFontDescription *font = pango_font_description_from_string("Sans 12");
+	pango_layout_set_font_description(layout, font);
+	pango_font_description_free(font);
+	pango_layout_set_width(layout, (hs->wnd->width - 24) * PANGO_SCALE);
+	pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
+	pango_layout_set_text(layout, hs->toast, -1);
+	cairo_move_to(cr, 12, hs->wnd->height - 90);
+	pango_cairo_show_layout(cr, layout);
+}
+
+static void stop_animation(struct bsh_homescreen *hs)
+{
+	if (hs->animation_timer) {
+		g_source_remove(hs->animation_timer);
+		hs->animation_timer = 0;
+	}
+}
+
+static gboolean animate_next_frame(gpointer data)
+{
+	struct bsh_homescreen *hs = data;
+	hs->animation_timer = 0;
+	if (hs->active && hs->wnd && hs->state == HOMESCREEN_HOME)
+		bRequestFrame(hs->wnd);
+	return G_SOURCE_REMOVE;
+}
+
 static int homescreen_render(void *param, void *data)
 {
 	struct bsh_homescreen *hs = data;
+	BshNotificationManager *manager = bsh_shell_get_default()->notification_manager;
+	stop_animation(hs);
+	if (hs->state == HOMESCREEN_HOME || hs->state == HOMESCREEN_NOTIFICATIONS) {
+		guint count = bsh_notification_manager_count(manager);
+		if (hs->state == HOMESCREEN_HOME) {
+			g_autoptr(GDateTime) now = g_date_time_new_now_local();
+			const BshStoredNotification *latest = bsh_notification_manager_get(manager, 0);
+			bsh_standby_draw(hs->standby, hs->wnd->renderer, hs->wnd->width,
+				hs->wnd->height, now, count, latest ? latest->summary : "");
+			render_running(hs);
+			guint interval = bsh_standby_frame_interval(hs->standby);
+			/* One timer per presented frame. With no Wayland frame callbacks
+			 * (blanked/occluded output), this never becomes a busy loop. */
+			if (hs->active && interval)
+				hs->animation_timer = g_timeout_add(interval, animate_next_frame, hs);
+		} else {
+			g_autofree BshStandbyNotice *rows = g_new0(BshStandbyNotice, count);
+			for (guint i = 0; i < count; i++) {
+				const BshStoredNotification *entry = bsh_notification_manager_get(manager, i);
+				rows[i] = (BshStandbyNotice) { entry->app_name, entry->summary, entry->body };
+			}
+			bsh_standby_draw_notices(hs->standby, hs->wnd->renderer,
+				hs->wnd->width, hs->wnd->height, rows, count, hs->notice_selected);
+		}
+		render_toast(hs);
+		return 1;
+	}
 	if (hs->active && hs->state != HOMESCREEN_WINDOWLIST) {
 		/* TODO show a real wallpaper */
 		cairo_set_source_rgb(hs->wnd->renderer, 0.2, 0.2, 0.2);
@@ -132,8 +272,8 @@ static int homescreen_render(void *param, void *data)
 	}
 	switch(hs->state){
 		case HOMESCREEN_HOME:
+		case HOMESCREEN_NOTIFICATIONS:
 			bRenderCard(hs->wnd, hs->home_card);
-			render_running(hs);
 			break;
 		case HOMESCREEN_OVERVIEW:
 			bRenderCard(hs->wnd, hs->overview_card);
@@ -147,23 +287,7 @@ static int homescreen_render(void *param, void *data)
 			}
 			break;
 	}
-    if (hs->toast) {
-        cairo_t *cr = hs->wnd->renderer;
-        cairo_set_source_rgba(cr, .02, .08, .12, .95);
-        cairo_rectangle(cr, 4, hs->wnd->height - 100, hs->wnd->width - 8, 85);
-        cairo_fill(cr);
-        cairo_set_source_rgb(cr, 1, 1, 1);
-        PangoLayout *layout = pango_cairo_create_layout(cr);
-        PangoFontDescription *font = pango_font_description_from_string("Sans 12");
-        pango_layout_set_font_description(layout, font);
-        pango_layout_set_width(layout, (hs->wnd->width - 24) * PANGO_SCALE);
-        pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
-        pango_layout_set_text(layout, hs->toast, -1);
-        cairo_move_to(cr, 12, hs->wnd->height - 90);
-        pango_cairo_show_layout(cr, layout);
-        pango_font_description_free(font);
-        g_object_unref(layout);
-    }
+	render_toast(hs);
 	if(hs->animated && bAnimationComplete(hs->animated)){
 		hs->animated = NULL;
 	}
@@ -320,8 +444,8 @@ found:
 
 static void handle_launch(struct bsh_homescreen *hs)
 {
-    if (hs->selected)
-        bsh_app_launch(G_DESKTOP_APP_INFO(hs->selected->app_info));
+	if (hs->selected)
+		bsh_app_launch(G_DESKTOP_APP_INFO(hs->selected->app_info));
 }
 
 static int homescreen_handle_key(void *param, void *data)
@@ -331,7 +455,17 @@ static int homescreen_handle_key(void *param, void *data)
 	bKeyEvent *ev = param;
 
 	if(hs->state == HOMESCREEN_HOME){
-		if (ev->sym == XKB_KEY_1 ||
+		if (ev->sym == BANANUI_KEY_SoftLeft || ev->sym == XKB_KEY_F1) {
+			queue_action(hs, 0, bsh_standby_shortcut(hs->standby, FALSE));
+		} else if (ev->sym == BANANUI_KEY_SoftRight || ev->sym == XKB_KEY_F2) {
+			queue_action(hs, 0, bsh_standby_shortcut(hs->standby, TRUE));
+		} else if (ev->sym == XKB_KEY_Up) {
+			hs->state = HOMESCREEN_NOTIFICATIONS;
+			hs->notice_selected = 0;
+			bRequestFrame(hs->wnd);
+		} else if (ev->sym == XKB_KEY_Down) {
+			settings_show(shell->settings);
+		} else if (ev->sym == XKB_KEY_1 ||
 			ev->sym == XKB_KEY_2 ||
 			ev->sym == XKB_KEY_3 ||
 			ev->sym == XKB_KEY_4 ||
@@ -347,11 +481,7 @@ static int homescreen_handle_key(void *param, void *data)
 			bsh_dialer_show(shell->dialer);
 			bsh_dialer_key(shell->dialer, ev->sym);
 		}
-		else if(ev->sym == XKB_KEY_Up){
-			settings_show(shell->settings);
-		}
-		else if(ev->sym == XKB_KEY_Down ||
-				ev->sym == XKB_KEY_Return)
+		else if(ev->sym == XKB_KEY_Return)
 		{
 			bTranslateCard(hs->home_card,
 					0, -hs->wnd->height, 0.2);
@@ -370,6 +500,20 @@ static int homescreen_handle_key(void *param, void *data)
 			hs->state = HOMESCREEN_APPS;
 			bRequestFrame(hs->wnd);
 		}
+	}
+	else if (hs->state == HOMESCREEN_NOTIFICATIONS) {
+		BshNotificationManager *manager = shell->notification_manager;
+		guint count = bsh_notification_manager_count(manager);
+		const BshStoredNotification *entry = bsh_notification_manager_get(manager, hs->notice_selected);
+		if (ev->sym == XKB_KEY_Up && hs->notice_selected) hs->notice_selected--;
+		else if (ev->sym == XKB_KEY_Down && hs->notice_selected + 1 < count) hs->notice_selected++;
+		else if (entry && ev->sym == XKB_KEY_Return) queue_action(hs, entry->id, NULL);
+		else if (entry && (ev->sym == BANANUI_KEY_SoftLeft || ev->sym == XKB_KEY_F1 || ev->sym == XKB_KEY_Delete))
+			bsh_notification_manager_dismiss(manager, entry->id);
+		else if (ev->sym == BANANUI_KEY_Back || ev->sym == BANANUI_KEY_EndCall ||
+			 ev->sym == BANANUI_KEY_SoftRight || ev->sym == XKB_KEY_F2)
+			hs->state = HOMESCREEN_HOME;
+		bRequestFrame(hs->wnd);
 	}
 	else if (hs->state == HOMESCREEN_WINDOWLIST) {
 		if(ev->sym == XKB_KEY_Up){
@@ -463,6 +607,7 @@ static int homescreen_handle_key(void *param, void *data)
 void homescreen_hide(struct bsh_homescreen *hs)
 {
 	bWindow *wnd = hs->wnd;
+	stop_animation(hs);
 	hs->active = false;
 	if(!wnd) return;
 	g_debug("Closing homescreen");
@@ -494,6 +639,9 @@ static int homescreen_open(struct bsh_homescreen *hs)
 void homescreen_show(struct bsh_homescreen *hs)
 {
 	BshShell *shell = bsh_shell_get_default();
+	if (!hs->notification_handler && shell->notification_manager)
+		hs->notification_handler = g_signal_connect(shell->notification_manager, "changed",
+			G_CALLBACK(notifications_changed), hs);
 
 	settings_hide_now(shell->settings);
 	
@@ -504,6 +652,9 @@ void homescreen_show(struct bsh_homescreen *hs)
 
 	/* The home screen appears at once: no slide or fade (it got in the way). */
 	switch (hs->state) {
+	case HOMESCREEN_NOTIFICATIONS:
+		hs->state = HOMESCREEN_HOME;
+		break;
 	case HOMESCREEN_APPS:
 		bFadeCard(hs->apps_card, 0, 0);
 		/* fallthrough */
@@ -545,7 +696,11 @@ void homescreen_show_overview(struct bsh_homescreen *hs)
 static void destroy_page(void *ptr)
 {
 	struct app_list_page *page = ptr;
+	for (guint y = 0; y < NUM_APP_ROWS_PER_PAGE; y++)
+		for (guint x = 0; x < NUM_APP_COLUMNS; x++)
+			g_clear_object(&page->apps[y][x].app_info);
 	bDestroyCard(page->card);
+	g_free(page);
 }
 
 static void app_create_widgets(struct app_list_app *app, bBox *row)
@@ -629,7 +784,7 @@ static void regenerate_applist(GAppInfoMonitor *monitor,
 		page->apps[y][x].page = hs->pages;
 		page->apps[y][x].x = x;
 		page->apps[y][x].y = y;
-		page->apps[y][x].app_info = G_APP_INFO(app->data);
+		page->apps[y][x].app_info = g_object_ref(G_APP_INFO(app->data));
 		app_create_widgets(&page->apps[y][x], row);
 		if (!first_app)
 			first_app = &page->apps[y][x];
@@ -646,19 +801,19 @@ static void regenerate_applist(GAppInfoMonitor *monitor,
 		set_selected_app(hs, first_app);
 	if (hs->wnd)
 		bRequestFrame(hs->wnd);
-	g_list_free(apps);
+	g_list_free_full(apps, g_object_unref);
 }
 
 static void handle_clock_update(GnomeWallClock *clock,
 		GParamSpec *pspec, struct bsh_homescreen *hs)
 {
-	bSetText(hs->clock, gnome_wall_clock_get_clock(clock));
 	if(hs->wnd) bRequestFrame(hs->wnd);
 }
 
 static void
 refresh (struct bsh_homescreen *hs)
 {
+  sync_cellular(hs);
   if (hs->wnd)
     bRequestFrame (hs->wnd);
 }
@@ -723,6 +878,9 @@ struct bsh_homescreen *create_homescreen(struct wl_output *output)
 	struct bsh_homescreen *hs = g_new0(struct bsh_homescreen, 1);
 
 	hs->output = output;
+	hs->standby = bsh_standby_new(NULL, NULL, TRUE);
+	set_top_panel_standby(bsh_shell_get_default()->top_panel, hs->standby);
+	hs->standby_handler = g_signal_connect(hs->standby, "changed", G_CALLBACK(standby_changed), hs);
 
 	hs->wall_clock = gnome_wall_clock_new();
 	g_object_set(hs->wall_clock, "time-only", TRUE, NULL);
@@ -733,10 +891,6 @@ struct bsh_homescreen *create_homescreen(struct wl_output *output)
 				   home_boxes);
 	if (!hs->home_card)
 		g_error("Failed to build home card");
-	if (home_boxes[0])
-		bAddContent(home_boxes[0],
-			    hs->clock = bCreateText(
-				    gnome_wall_clock_get_clock(hs->wall_clock)));
 	hs->cellular_info = home_boxes[1];
 
 	hs->slot_handler = g_signal_connect(cm, "notify::slots",
@@ -781,9 +935,17 @@ struct bsh_homescreen *create_homescreen(struct wl_output *output)
 
 void destroy_homescreen(struct bsh_homescreen *hs)
 {
+	stop_animation(hs);
 	BshCellularManager *cm = bsh_cellular_manager_get_default();
 	if (hs->toast_timer) g_source_remove(hs->toast_timer);
 	g_free(hs->toast);
+	BshNotificationManager *manager = bsh_shell_get_default()->notification_manager;
+	if (hs->pending_action) g_source_remove(hs->pending_action);
+	g_free(hs->pending_shortcut);
+	if (hs->notification_handler && manager) g_signal_handler_disconnect(manager, hs->notification_handler);
+	g_signal_handler_disconnect(hs->standby, hs->standby_handler);
+	bsh_standby_stop(hs->standby);
+	g_clear_object(&hs->standby);
 	g_clear_list(&hs->pages, destroy_page);
 	g_object_unref(hs->wall_clock);
 	g_signal_handler_disconnect(cm, hs->slot_handler);

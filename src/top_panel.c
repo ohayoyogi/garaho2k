@@ -17,8 +17,6 @@
  */
 #define G_LOG_DOMAIN "bsh-top-panel"
 
-#define GNOME_DESKTOP_USE_UNSTABLE_API
-#include <libgnome-desktop/gnome-wall-clock.h>
 #include <bananui/bananui.h>
 #include "top_panel.h"
 #include "layerwindow.h"
@@ -26,8 +24,10 @@
 struct bsh_top_panel {
 	bWindow *wnd;
 	bCard *card;
-	GnomeWallClock *wall_clock;
-	bContent *clock, *im_icon, *im_status;
+	BshStandby *standby;
+	gulong standby_handler;
+	guint tick;
+	bContent *clock, *power, *im_icon, *im_status;
 };
 
 static int top_panel_render(void *param, void *data)
@@ -76,18 +76,39 @@ void set_top_panel_input_method_status(struct bsh_top_panel *p, const char *stat
 	bRequestFrame(p->wnd);
 }
 
-static void handle_clock_update(GnomeWallClock *clock,
-		GParamSpec *pspec, struct bsh_top_panel *p)
+static gboolean update_status(gpointer data)
 {
+	struct bsh_top_panel *p = data;
+	g_autoptr(GDateTime) now = g_date_time_new_now_local();
+	g_autofree char *clock = p->standby ? bsh_standby_format_clock(p->standby, now) :
+		g_date_time_format(now, "%H:%M:%S");
 	if (p->clock)
-		bSetText(p->clock, gnome_wall_clock_get_clock(clock));
+		bSetText(p->clock, clock);
+	if (p->power)
+		bSetText(p->power, p->standby ? bsh_standby_power_label(p->standby) : "電池 --");
 	bInvalidateWithChildren(p->card->box);
 	bRequestFrame(p->wnd);
+	return G_SOURCE_CONTINUE;
+}
+
+static void standby_changed(BshStandby *standby, struct bsh_top_panel *p)
+{
+	update_status(p);
+}
+
+void set_top_panel_standby(struct bsh_top_panel *p, BshStandby *standby)
+{
+	if (!p) return;
+	if (p->standby_handler)
+		g_signal_handler_disconnect(p->standby, p->standby_handler);
+	g_set_object(&p->standby, standby);
+	p->standby_handler = standby ? g_signal_connect(standby, "changed", G_CALLBACK(standby_changed), p) : 0;
+	update_status(p);
 }
 
 struct bsh_top_panel *create_top_panel(struct wl_output *output, int height)
 {
-	bBox *boxes[3] = { 0 };
+	bBox *boxes[4] = { 0 };
 	struct bsh_top_panel *p = g_malloc0(sizeof(struct bsh_top_panel));
 
 	p->wnd = bCreateLayerWindow("bananui-shell top panel",
@@ -102,14 +123,9 @@ struct bsh_top_panel *create_top_panel(struct wl_output *output, int height)
 		return NULL;
 	}
 
-	p->wall_clock = gnome_wall_clock_new();
-	g_object_set(p->wall_clock, "time-only", TRUE, NULL);
-	g_signal_connect(p->wall_clock, "notify::clock",
-			G_CALLBACK(handle_clock_update), p);
-
 	p->card = bBuildCard(bDefaultTheme(NULL),
 			     "shell top panel",
-			     3,
+			     4,
 			     boxes);
 	if (!p->card)
 		g_error("Failed to build top panel card");
@@ -118,17 +134,22 @@ struct bsh_top_panel *create_top_panel(struct wl_output *output, int height)
 	if (boxes[1])
 		bAddContent(boxes[1], p->im_status = bCreateEmpty());
 	if (boxes[2])
-		bAddContent(boxes[2], p->clock = bCreateText(
-				    gnome_wall_clock_get_clock(p->wall_clock)));
+		bAddContent(boxes[2], p->clock = bCreateEmpty());
+	if (boxes[3])
+		bAddContent(boxes[3], p->power = bCreateEmpty());
 
 	bRegisterEventHandler(&p->wnd->redraw, top_panel_render, p);
 	bRequestFrame(p->wnd);
+	update_status(p);
+	p->tick = g_timeout_add_seconds(1, update_status, p);
 	return p;
 }
 
 void destroy_top_panel(struct bsh_top_panel *p)
 {
-	g_object_unref(p->wall_clock);
+	if (p->tick) g_source_remove(p->tick);
+	if (p->standby_handler) g_signal_handler_disconnect(p->standby, p->standby_handler);
+	g_clear_object(&p->standby);
 	bDestroyWindow(p->wnd);
 	bDestroyCard(p->card);
 	g_free(p);
