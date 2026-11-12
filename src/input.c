@@ -36,10 +36,14 @@ static void inp_report_state(bInputWidget *inp)
 
 static void inp_delete_text(bInputWidget *inp, int new_cursor, unsigned int after)
 {
-	int i, textlen = strlen(inp->text);
-	for(i = new_cursor; i < textlen; i++){
-		inp->text[i] = inp->text[i + after + inp->cursor - new_cursor];
-	}
+	int textlen = strlen(inp->text);
+	int cursor = CLAMP(inp->cursor, 0, textlen);
+	int end = cursor + MIN(after, (unsigned int)(textlen - cursor));
+	new_cursor = CLAMP(new_cursor, 0, cursor);
+	while (new_cursor > 0 && (inp->text[new_cursor] & 0xc0) == 0x80) new_cursor--;
+	while (end < textlen && (inp->text[end] & 0xc0) == 0x80) end++;
+	/* Move only the remaining suffix, including its terminator. */
+	memmove(inp->text + new_cursor, inp->text + end, textlen - end + 1);
 	inp->cursor = new_cursor;
 	inp->curx = -1; /* invalidate horizontal offset */
 	inp_report_state(inp);
@@ -277,10 +281,10 @@ static int inp_handle_update(void *param, void *data)
 	}
 	if (ev->commit_string)
 		inp_insert_text(inp, ev->commit_string);
-	if (ev->preedit) {
-		g_debug("- preedit: %s\n", ev->preedit);
-		inp->preedit = g_strdup(ev->preedit);
-	}
+	/* text-input-v3: a done event without a preedit_string clears it */
+	g_debug("- preedit: %s\n", ev->preedit ? ev->preedit : "(none)");
+	g_free(inp->preedit);
+	inp->preedit = g_strdup(ev->preedit);
 	inp_update(inp);
 	return 1;
 }
@@ -326,6 +330,7 @@ static int inp_destroy_handler(void *param, void *data)
 	g_free(inp->focused_style_name);
 	g_free(inp->style_name);
 	g_free(inp->text);
+	g_free(inp->preedit);
 	g_free(inp);
 	return 1;
 }
@@ -404,6 +409,9 @@ int bSetInputText(bInputWidget *inp, const char *text)
 		inp->cursor = newsize;
 		inp->curx = -1; /* invalidate horizontal offset */
 	}
+	/* A reused widget may retain a byte offset from a different document. */
+	while (inp->cursor > 0 && (inp->text[inp->cursor] & 0xc0) == 0x80)
+		inp->cursor--;
 	inp_report_state(inp);
 	inp_update(inp);
 	return 0;

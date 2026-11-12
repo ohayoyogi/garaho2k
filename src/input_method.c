@@ -178,7 +178,7 @@ static void wayland_im_report(bInputMethod *im, bInputMode mode,
 	g_free(wim->text);
 	wim->mode = mode;
 	wim->flags = flags;
-	if(text && !g_utf8_validate(text, 0, NULL)){
+	if(text && !g_utf8_validate(text, -1, NULL)){
 		wim->text = NULL;
 		g_warning("Not reporting text because it is invalid UTF-8");
 	}
@@ -193,7 +193,11 @@ static void wayland_im_report(bInputMethod *im, bInputMode mode,
 		int sel_begin, sel_end;
 		const char *begin, *mid;
 		char *end;
-		if(wim->cursor < wim->anchor){
+		cursor = CLAMP(cursor, 0, (int)strlen(text));
+		anchor = CLAMP(anchor, 0, (int)strlen(text));
+		while (cursor > 0 && (text[cursor] & 0xc0) == 0x80) cursor--;
+		while (anchor > 0 && (text[anchor] & 0xc0) == 0x80) anchor--;
+		if(cursor < anchor){
 			sel_begin = cursor;
 			sel_end = anchor;
 		}
@@ -208,7 +212,7 @@ static void wayland_im_report(bInputMethod *im, bInputMode mode,
 		/* Find where the selection should start */
 		mid = text + sel_begin + (sel_end - sel_begin) / 2;
 		begin = text;
-		while((begin + 2000) < mid){
+		while((mid - begin) > 2000){
 			begin = g_utf8_next_char(begin);
 		}
 		/* Copy the selection */
@@ -217,7 +221,7 @@ static void wayland_im_report(bInputMethod *im, bInputMode mode,
 		wim->anchor = anchor - (begin - text);
 		/* Find where the selection should end */
 		end = wim->text;
-		while(1){
+		while(*end){
 			char *next = g_utf8_next_char(end);
 			if(!*next){
 				break;
@@ -262,6 +266,9 @@ static void wayland_im_destroy(bInputMethod *im)
 {
 	bWaylandInputMethod *wim = im->private;
 	zwp_text_input_v3_destroy(wim->text_input);
+	g_free(wim->text);
+	g_free(wim->preedit);
+	g_free(wim->commit_string);
 	g_free(wim);
 }
 
