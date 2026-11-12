@@ -1,4 +1,5 @@
 conf = configuration_data()
+install_data('home.ini', install_dir: join_paths(get_option('sysconfdir'), 'bananui'))
 conf.set('bindir', bindir)
 conf.set('libexecdir', libexecdir)
 conf.set('pkgdatadir', pkgdatadir)

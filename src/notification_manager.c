@@ -21,6 +21,12 @@
 #include "notification_manager.h"
 #include "notification.h"
 #include "shell.h"
+#include "app_launch.h"
+#include <gio/gdesktopappinfo.h>
+#include <pango/pango.h>
+#include <string.h>
+
+#define MAX_NOTIFICATIONS 100
 
 typedef struct _BshNotificationManager
 {
@@ -28,9 +34,10 @@ typedef struct _BshNotificationManager
 
   int dbus_name_id;
   unsigned int last_id;
-  GHashTable *notifications;
+  GPtrArray *entries;
 } BshNotificationManager;
 
+static guint changed_signal;
 static void notify_iface_init (BshNotifyDBusNotificationsIface *iface);
 G_DEFINE_TYPE_WITH_CODE (BshNotificationManager,
                          bsh_notification_manager,
@@ -40,6 +47,82 @@ G_DEFINE_TYPE_WITH_CODE (BshNotificationManager,
                            notify_iface_init));
 
 
+static void
+free_entry (gpointer data)
+{
+  BshStoredNotification *entry = data;
+
+  if (entry->timeout)
+    g_source_remove (entry->timeout);
+  g_free (entry->sender);
+  g_free (entry->app_name);
+  g_free (entry->summary);
+  g_free (entry->body);
+  g_free (entry->desktop_entry);
+  g_strfreev (entry->actions);
+  g_clear_object (&entry->popup);
+  g_free (entry);
+}
+
+
+static BshStoredNotification *
+find_entry (BshNotificationManager *self, guint id)
+{
+  for (guint i = 0; i < self->entries->len; i++) {
+    BshStoredNotification *entry = g_ptr_array_index (self->entries, i);
+
+    if (entry->id == id)
+      return entry;
+  }
+
+  return NULL;
+}
+
+
+static void
+emit_to_client (BshNotificationManager *self,
+                BshStoredNotification *entry,
+                const char            *signal,
+                GVariant              *parameters)
+{
+  GDBusConnection *connection =
+    g_dbus_interface_skeleton_get_connection (G_DBUS_INTERFACE_SKELETON (self));
+
+  if (connection)
+    g_dbus_connection_emit_signal (connection, entry->sender,
+                                  "/org/freedesktop/Notifications",
+                                  "org.freedesktop.Notifications",
+                                  signal, parameters, NULL);
+}
+
+
+static void
+close_entry (BshNotificationManager *self, guint id, guint reason)
+{
+  for (guint i = 0; i < self->entries->len; i++) {
+    BshStoredNotification *entry = g_ptr_array_index (self->entries, i);
+
+    if (entry->id != id)
+      continue;
+    emit_to_client (self, entry, "NotificationClosed", g_variant_new ("(uu)", id, reason));
+    g_ptr_array_remove_index (self->entries, i);
+    g_signal_emit (self, changed_signal, 0);
+    return;
+  }
+}
+
+
+static gboolean
+expire_entry (gpointer data)
+{
+  BshStoredNotification *entry = data;
+
+  entry->timeout = 0;
+  close_entry (entry->manager, entry->id, 1);
+  return G_SOURCE_REMOVE;
+}
+
+
 static gboolean
 handle_close_notification (BshNotifyDBusNotifications *skeleton,
                            GDBusMethodInvocation      *invocation,
@@ -47,7 +130,7 @@ handle_close_notification (BshNotifyDBusNotifications *skeleton,
 {
   BshNotificationManager *self = BSH_NOTIFICATION_MANAGER(skeleton);
 
-  g_hash_table_remove (self->notifications, GUINT_TO_POINTER(id));
+  close_entry (self, id, 3);
 
   bsh_notify_dbus_notifications_complete_close_notification (skeleton, invocation);
 
@@ -59,7 +142,10 @@ static gboolean
 handle_get_capabilities (BshNotifyDBusNotifications *skeleton,
                          GDBusMethodInvocation      *invocation)
 {
-  return FALSE;
+  const char *capabilities[] = { "body", "actions", "persistence", "icon-static", NULL };
+
+  bsh_notify_dbus_notifications_complete_get_capabilities (skeleton, invocation, capabilities);
+  return TRUE;
 }
 
 
@@ -77,14 +163,23 @@ handle_get_server_information (BshNotifyDBusNotifications *skeleton,
 static const char *
 find_event (const char *category)
 {
-  if (strcmp (category, "email.arrived") == 0)
+  if (g_strcmp0 (category, "email.arrived") == 0)
     return "message-new-email";
-  else if (strcmp (category, "im.received") == 0)
+  else if (g_strcmp0 (category, "im.received") == 0)
     return "message-new-instant";
-  else if (strcmp (category, "x-bananui.alarm") == 0)
+  else if (g_strcmp0 (category, "x-bananui.alarm") == 0)
     return "alarm-clock-elapsed";
 
   return NULL;
+}
+
+
+static char *
+bounded_text (const char *text)
+{
+  if (!text)
+    return g_strdup ("");
+  return g_utf8_substring (text, 0, MIN (4096, g_utf8_strlen (text, -1)));
 }
 
 
@@ -102,51 +197,91 @@ handle_notify (BshNotifyDBusNotifications *skeleton,
 {
   BshNotificationManager *self = BSH_NOTIFICATION_MANAGER(skeleton);
   BshShell               *shell = bsh_shell_get_default ();
-  BshNotification        *notification = NULL;
+  BshStoredNotification  *entry = find_entry (self, replaces_id);
+  const char             *category = NULL, *desktop_entry = NULL, *event;
+  g_autofree char        *plain = NULL, *popup_summary = NULL, *popup_body = NULL;
+  g_autoptr(GObject)      popup = NULL;
+  gboolean                transient = FALSE, resident = FALSE;
+  guchar                  urgency = 0;
+  guint                   action_count;
   unsigned int            id;
+  guint64                 revision;
 
-  if (replaces_id) {
-    id = replaces_id;
-    notification = g_hash_table_lookup (self->notifications, GUINT_TO_POINTER (id));
-  }
-
-  if (!notification) {
-    GVariant *item;
-    GVariantIter iter;
-    const char *event = NULL;
-    gboolean urgent = FALSE;
-
-    g_variant_iter_init (&iter, hints);
-    while ((item = g_variant_iter_next_value (&iter))) {
-      g_autofree char *key = NULL;
-      g_autoptr(GVariant) value = NULL;
-
-      g_variant_get (item, "{sv}", &key, &value);
-
-      if (strcmp (key, "urgency") == 0) {
-        if (g_variant_is_of_type (value, G_VARIANT_TYPE_BYTE) &&
-            (g_variant_get_byte (value) == 2)) {
-          urgent = TRUE;
-        }
-      } else if (strcmp (key, "category") == 0) {
-        if (g_variant_is_of_type (value, G_VARIANT_TYPE_STRING)) {
-          event = find_event (g_variant_get_string (value, NULL));
-        }
-      }
-
-      g_variant_unref (item);
+  if (!entry) {
+    if (self->entries->len >= MAX_NOTIFICATIONS) {
+      BshStoredNotification *oldest = g_ptr_array_index (self->entries, self->entries->len - 1);
+      close_entry (self, oldest->id, 4);
     }
 
-    id = ++self->last_id;
-    notification = bsh_notification_new (event ?: "message-missed-notification",
-                                         urgent);
-    g_hash_table_insert (self->notifications, GUINT_TO_POINTER(id), notification);
-    bsh_shell_wake (shell);
+    entry = g_new0 (BshStoredNotification, 1);
+    do {
+      self->last_id++;
+    } while (!self->last_id || find_entry (self, self->last_id));
+    entry->id = self->last_id;
+    entry->manager = self;
+    g_ptr_array_insert (self->entries, 0, entry);
   }
 
-  bsh_notification_set (notification, summary, body, app_icon);
+  if (entry->timeout) {
+    g_source_remove (entry->timeout);
+    entry->timeout = 0;
+  }
 
+  /* A notification ID can be updated from another connection (notify-send -r).
+   * Send action and close signals to the sender of the current notification. */
+  g_free (entry->sender);
+  entry->sender = g_strdup (g_dbus_method_invocation_get_sender (invocation));
+  g_free (entry->app_name);
+  entry->app_name = bounded_text (app_name);
+  g_free (entry->summary);
+  entry->summary = bounded_text (summary);
+  g_free (entry->body);
+  if (!pango_parse_markup (body, -1, 0, NULL, &plain, NULL, NULL))
+    plain = g_strdup (body);
+  entry->body = bounded_text (plain);
+  g_free (entry->desktop_entry);
+  g_variant_lookup (hints, "desktop-entry", "&s", &desktop_entry);
+  entry->desktop_entry = bounded_text (desktop_entry);
+
+  /* Reject dangling key/label pairs and bound retained metadata. */
+  g_strfreev (entry->actions);
+  action_count = actions ? g_strv_length ((char **) actions) : 0;
+  action_count = MIN (action_count - action_count % 2, 32);
+  entry->actions = g_new0 (char *, action_count + 1);
+  for (guint i = 0; i < action_count; i++)
+    entry->actions[i] = bounded_text (actions[i]);
+
+  g_variant_lookup (hints, "urgency", "y", &urgency);
+  g_variant_lookup (hints, "resident", "b", &resident);
+  g_variant_lookup (hints, "transient", "b", &transient);
+  g_variant_lookup (hints, "category", "&s", &category);
+  event = find_event (category);
+  entry->resident = resident;
+  entry->revision++;
+  /* Replacements need a new popup: a faded popup cannot be reused. */
+  g_clear_object (&entry->popup);
+  if (expire_timeout > 0 || (transient && expire_timeout < 0))
+    entry->timeout = g_timeout_add (expire_timeout > 0 ? expire_timeout : 4000, expire_entry, entry);
+
+  id = entry->id;
+  revision = entry->revision;
+  popup_summary = g_strdup (entry->summary);
+  popup_body = g_strdup (entry->body);
   bsh_notify_dbus_notifications_complete_notify (skeleton, invocation, id);
+  g_signal_emit (self, changed_signal, 0);
+
+  /* Creating a layer window can dispatch dismissal or replacement. */
+  entry = find_entry (self, id);
+  if (!entry || entry->revision != revision)
+    return TRUE;
+  popup = G_OBJECT (bsh_notification_new (event ?: "message-missed-notification",
+                                        urgency == 2));
+  entry = find_entry (self, id);
+  if (!entry || entry->revision != revision)
+    return TRUE;
+  entry->popup = g_steal_pointer (&popup);
+  bsh_notification_set (BSH_NOTIFICATION (entry->popup), popup_summary, popup_body, app_icon);
+  bsh_shell_wake (shell);
 
   return TRUE;
 }
@@ -159,6 +294,78 @@ notify_iface_init (BshNotifyDBusNotificationsIface *iface)
   iface->handle_get_capabilities = handle_get_capabilities;
   iface->handle_get_server_information = handle_get_server_information;
   iface->handle_notify = handle_notify;
+}
+
+
+guint
+bsh_notification_manager_count (BshNotificationManager *self)
+{
+  return self ? self->entries->len : 0;
+}
+
+
+const BshStoredNotification *
+bsh_notification_manager_get (BshNotificationManager *self, guint index)
+{
+  return self && index < self->entries->len ? g_ptr_array_index (self->entries, index) : NULL;
+}
+
+
+void
+bsh_notification_manager_dismiss (BshNotificationManager *self, guint id)
+{
+  close_entry (self, id, 2);
+}
+
+
+gboolean
+bsh_notification_manager_activate (BshNotificationManager *self,
+                                   guint                   id,
+                                   gboolean               *launch_queued,
+                                   GError                **error)
+{
+  BshStoredNotification *entry = find_entry (self, id);
+  const char *action = NULL;
+
+  if (launch_queued)
+    *launch_queued = FALSE;
+
+  if (!entry) {
+    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "この通知は終了しました");
+    return FALSE;
+  }
+
+  for (guint i = 0; entry->actions[i] && entry->actions[i + 1]; i += 2) {
+    if (!action || g_str_equal (entry->actions[i], "default"))
+      action = entry->actions[i];
+    if (g_str_equal (action, "default"))
+      break;
+  }
+
+  if (action) {
+    emit_to_client (self, entry, "ActionInvoked", g_variant_new ("(us)", id, action));
+  } else if (entry->desktop_entry[0] && !strchr (entry->desktop_entry, '/')) {
+    g_autofree char *desktop_id = g_str_has_suffix (entry->desktop_entry, ".desktop") ?
+      g_strdup (entry->desktop_entry) : g_strconcat (entry->desktop_entry, ".desktop", NULL);
+    g_autoptr(GDesktopAppInfo) info = g_desktop_app_info_new (desktop_id);
+
+    if (!info) {
+      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "対応するアプリが見つかりません");
+      return FALSE;
+    }
+    /* The shell's launcher: it keeps the standby up until the window maps and
+     * reports a failed start, as the soft keys and the menu do. */
+    bsh_app_launch (info);
+    if (launch_queued)
+      *launch_queued = TRUE;
+  } else {
+    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "この通知には開く操作がありません");
+    return FALSE;
+  }
+
+  if (!entry->resident)
+    close_entry (self, id, 2);
+  return TRUE;
 }
 
 
@@ -214,21 +421,38 @@ bsh_notification_manager_constructed (GObject *object)
 
 
 static void
+bsh_notification_manager_dispose (GObject *object)
+{
+  BshNotificationManager *self = BSH_NOTIFICATION_MANAGER (object);
+
+  if (self->dbus_name_id) {
+    g_bus_unown_name (self->dbus_name_id);
+    self->dbus_name_id = 0;
+  }
+  if (g_dbus_interface_skeleton_get_connection (G_DBUS_INTERFACE_SKELETON (self)))
+    g_dbus_interface_skeleton_unexport (G_DBUS_INTERFACE_SKELETON (self));
+  g_clear_pointer (&self->entries, g_ptr_array_unref);
+
+  G_OBJECT_CLASS (bsh_notification_manager_parent_class)->dispose (object);
+}
+
+
+static void
 bsh_notification_manager_class_init (BshNotificationManagerClass *klass)
 {
   GObjectClass *object_class = G_OBJECT_CLASS (klass);
 
   object_class->constructed = bsh_notification_manager_constructed;
+  object_class->dispose = bsh_notification_manager_dispose;
+  changed_signal = g_signal_new ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST,
+                                 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
 }
 
 
 static void
 bsh_notification_manager_init (BshNotificationManager *self)
 {
-  self->notifications = g_hash_table_new_full (g_direct_hash,
-                                               g_direct_equal,
-                                               NULL,
-                                               g_object_unref);
+  self->entries = g_ptr_array_new_with_free_func (free_entry);
 }
 
 

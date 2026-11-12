@@ -1,0 +1,545 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#define G_LOG_DOMAIN "bsh-standby"
+#include "standby.h"
+#include <gdk-pixbuf/gdk-pixbuf.h>
+#include <pango/pangocairo.h>
+#include <math.h>
+#include <stdint.h>
+#include <string.h>
+
+struct _BshStandby {
+  GObject parent;
+  char *config_path, *power_path;
+  char *wallpaper, *font, *date_format, *clock_format;
+  char *apps[2], *labels[2], *message;
+  char *operator_name, *power_label, *status_label;
+  int battery, signal;
+  gboolean charging, contain, stopped;
+  gboolean animate, animating;
+  guint animation_fps, animation_seconds;
+  cairo_surface_t *image;
+  GFileMonitor *monitor;
+  GDBusProxy *network, *bluetooth;
+  GCancellable *cancel;
+  guint poll, message_timeout;
+};
+
+G_DEFINE_TYPE(BshStandby, bsh_standby, G_TYPE_OBJECT)
+static guint changed_signal;
+
+static void changed(BshStandby *self)
+{
+  if (!self->stopped)
+    g_signal_emit(self, changed_signal, 0);
+}
+
+static char *setting(GKeyFile *file, const char *key, const char *fallback)
+{
+  char *value = g_key_file_get_string(file, "home", key, NULL);
+  if (!value || !g_utf8_validate(value, -1, NULL) || strlen(value) > 4096) {
+    g_free(value);
+    return g_strdup(fallback);
+  }
+  return value;
+}
+
+static void load_wallpaper(BshStandby *self)
+{
+  g_autoptr(GError) error = NULL;
+  g_autoptr(GdkPixbuf) pixbuf = NULL;
+  int width, height, stride, channels;
+  guchar *source, *target;
+  g_clear_pointer(&self->image, cairo_surface_destroy);
+  if (!self->wallpaper[0])
+    return;
+  /* Decode at a bounded size, irrespective of the source resolution. */
+  pixbuf = gdk_pixbuf_new_from_file_at_scale(self->wallpaper, 1280, 1280,
+                                            TRUE, &error);
+  if (!pixbuf) {
+    g_message("Cannot load standby wallpaper: %s", error->message);
+    return;
+  }
+  width = gdk_pixbuf_get_width(pixbuf);
+  height = gdk_pixbuf_get_height(pixbuf);
+  stride = gdk_pixbuf_get_rowstride(pixbuf);
+  channels = gdk_pixbuf_get_n_channels(pixbuf);
+  self->image = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+  if (cairo_surface_status(self->image) != CAIRO_STATUS_SUCCESS) {
+    g_clear_pointer(&self->image, cairo_surface_destroy);
+    return;
+  }
+  source = gdk_pixbuf_get_pixels(pixbuf);
+  target = cairo_image_surface_get_data(self->image);
+  for (int y = 0; y < height; y++) {
+    uint32_t *row = (uint32_t *)(target + y * cairo_image_surface_get_stride(self->image));
+    for (int x = 0; x < width; x++) {
+      const guchar *p = source + y * stride + x * channels;
+      guint a = channels == 4 ? p[3] : 255;
+      row[x] = (a << 24) | (((p[0] * a + 127) / 255) << 16) |
+               (((p[1] * a + 127) / 255) << 8) | ((p[2] * a + 127) / 255);
+    }
+  }
+  cairo_surface_mark_dirty(self->image);
+}
+
+void bsh_standby_reload(BshStandby *self)
+{
+  g_autoptr(GKeyFile) file = g_key_file_new();
+  g_autofree char *mode = NULL;
+  g_autofree char *animation = NULL;
+  /* Prefer a user file, otherwise the system file. Missing files are normal. */
+  if (self->config_path) {
+    g_autoptr(GError) error = NULL;
+    if (!g_key_file_load_from_file(file, self->config_path, G_KEY_FILE_NONE, &error) &&
+        !g_error_matches(error, G_FILE_ERROR, G_FILE_ERROR_NOENT)) {
+      g_message("Keeping standby settings: %s", error->message);
+      if (self->font) return;
+      g_key_file_remove_group(file, "home", NULL);
+    }
+  }
+  g_free(self->wallpaper);
+  g_free(self->font);
+  g_free(self->date_format);
+  g_free(self->clock_format);
+  self->wallpaper = setting(file, "wallpaper", "");
+  self->font = setting(file, "font", "Noto Sans CJK JP");
+  self->date_format = setting(file, "date-format", "%Y/%m/%d (%a)");
+  /* Minutes by default: a seconds clock repaints the panel every second. */
+  self->clock_format = setting(file, "clock-format", "%H:%M");
+  animation = setting(file, "wallpaper-animation", "orbit");
+  self->animate = g_str_equal(animation, "orbit");
+  int fps = g_key_file_get_integer(file, "home", "animation-fps", NULL);
+  self->animation_fps = fps ? CLAMP(fps, 1, 30) : 12;
+  /* How long the wallpaper moves after the standby appears or a key is pressed;
+   * then it rests on a still frame. 0 keeps it moving while the standby is shown. */
+  g_autoptr(GError) seconds_error = NULL;
+  int seconds = g_key_file_get_integer(file, "home", "animation-seconds", &seconds_error);
+  self->animation_seconds = seconds_error ? 10 : CLAMP(seconds, 0, 3600);
+  mode = setting(file, "wallpaper-mode", "cover");
+  self->contain = g_str_equal(mode, "contain");
+  for (int i = 0; i < 2; i++) {
+    g_free(self->apps[i]);
+    g_free(self->labels[i]);
+    self->apps[i] = setting(file, i ? "right-app" : "left-app",
+                            i ? "micromidp.desktop" : "");
+    self->labels[i] = setting(file, i ? "right-label" : "left-label",
+                              i ? "J2ME" : "電話帳");
+  }
+  if (self->wallpaper[0] && !g_path_is_absolute(self->wallpaper)) {
+    g_autofree char *directory = g_path_get_dirname(self->config_path);
+    char *absolute = g_build_filename(directory, self->wallpaper, NULL);
+    g_free(self->wallpaper);
+    self->wallpaper = absolute;
+  }
+  load_wallpaper(self);
+  changed(self);
+}
+
+static char *read_attribute(const char *directory, const char *name)
+{
+  g_autofree char *path = g_build_filename(directory, name, NULL);
+  char *text = NULL;
+  if (!g_file_get_contents(path, &text, NULL, NULL))
+    return NULL;
+  return g_strstrip(text);
+}
+
+void bsh_standby_refresh_power(BshStandby *self)
+{
+  g_autoptr(GDir) directory = g_dir_open(self->power_path, 0, NULL);
+  const char *name;
+  int capacity = -1;
+  gboolean charging = FALSE;
+  /* Only a present Battery device is eligible. Never substitute AC/USB capacity. */
+  while (directory && (name = g_dir_read_name(directory))) {
+    g_autofree char *path = g_build_filename(self->power_path, name, NULL);
+    g_autofree char *type = read_attribute(path, "type");
+    g_autofree char *present = read_attribute(path, "present");
+    g_autofree char *value = read_attribute(path, "capacity");
+    g_autofree char *status = read_attribute(path, "status");
+    char *end = NULL;
+    gint64 parsed;
+    if (g_strcmp0(type, "Battery") || (present && g_str_equal(present, "0")) || !value)
+      continue;
+    parsed = g_ascii_strtoll(value, &end, 10);
+    if (end == value || *end || parsed < 0 || parsed > 100)
+      continue;
+    capacity = parsed;
+    charging = !g_strcmp0(status, "Charging");
+    break;
+  }
+  if (self->battery == capacity && self->charging == charging && self->power_label)
+    return;
+  self->battery = capacity;
+  self->charging = charging;
+  g_free(self->power_label);
+  self->power_label = capacity < 0 ? g_strdup("電池 --") :
+    g_strdup_printf("%d%%%s", capacity, charging ? " 充電中" : "");
+  changed(self);
+}
+
+static void refresh_status(BshStandby *self)
+{
+  g_autoptr(GVariant) type = self->network ?
+    g_dbus_proxy_get_cached_property(self->network, "PrimaryConnectionType") : NULL;
+  g_autoptr(GVariant) state = self->network ?
+    g_dbus_proxy_get_cached_property(self->network, "State") : NULL;
+  g_autoptr(GVariant) powered = self->bluetooth ?
+    g_dbus_proxy_get_cached_property(self->bluetooth, "Powered") : NULL;
+  const char *network = "";
+  const char *bt = powered && g_variant_is_of_type(powered, G_VARIANT_TYPE_BOOLEAN) &&
+                   g_variant_get_boolean(powered) ? " BT" : "";
+  if (type && state && g_variant_is_of_type(type, G_VARIANT_TYPE_STRING) &&
+      g_variant_is_of_type(state, G_VARIANT_TYPE_UINT32) &&
+      g_variant_get_uint32(state) >= 50) {
+    const char *t = g_variant_get_string(type, NULL);
+    if (g_str_equal(t, "802-11-wireless")) network = "Wi-Fi";
+    else if (g_str_equal(t, "gsm") || g_str_equal(t, "cdma")) network = "モバイル";
+    else if (t[0]) network = "接続中";
+  }
+  g_free(self->status_label);
+  self->status_label = g_strdup_printf("%s%s", network, bt);
+  changed(self);
+}
+
+static void proxy_changed(GDBusProxy *proxy, GVariant *values,
+                           const char *const *invalidated, BshStandby *self)
+{
+  refresh_status(self);
+}
+
+static void proxy_ready(GObject *source, GAsyncResult *result, gpointer data)
+{
+  BshStandby *self = data;
+  g_autoptr(GDBusProxy) proxy = g_dbus_proxy_new_for_bus_finish(result, NULL);
+  if (!self->stopped && proxy) {
+    if (g_str_equal(g_dbus_proxy_get_name(proxy), "org.bluez"))
+      g_set_object(&self->bluetooth, proxy);
+    else
+      g_set_object(&self->network, proxy);
+    g_signal_connect_object(proxy, "g-properties-changed", G_CALLBACK(proxy_changed), self, 0);
+    refresh_status(self);
+  }
+  g_object_unref(self);
+}
+
+static gboolean poll_power(gpointer data)
+{
+  bsh_standby_refresh_power(data);
+  return G_SOURCE_CONTINUE;
+}
+
+static void config_changed(GFileMonitor *monitor, GFile *file, GFile *other,
+                            GFileMonitorEvent event, BshStandby *self)
+{
+  g_autofree char *path = g_file_get_path(file);
+  g_debug("Configuration event %d: %s", event, path);
+  if (!g_strcmp0(path, self->config_path) &&
+      (event == G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT ||
+       event == G_FILE_MONITOR_EVENT_CREATED || event == G_FILE_MONITOR_EVENT_DELETED ||
+       event == G_FILE_MONITOR_EVENT_MOVED_IN))
+    bsh_standby_reload(self);
+}
+
+static gboolean clear_message(gpointer data)
+{
+  BshStandby *self = data;
+  self->message_timeout = 0;
+  g_clear_pointer(&self->message, g_free);
+  changed(self);
+  return G_SOURCE_REMOVE;
+}
+
+void bsh_standby_message(BshStandby *self, const char *message)
+{
+  if (self->message_timeout) g_source_remove(self->message_timeout);
+  g_free(self->message);
+  self->message = g_strdup(message);
+  self->message_timeout = g_timeout_add_seconds(5, clear_message, self);
+  changed(self);
+}
+
+void bsh_standby_stop(BshStandby *self)
+{
+  self->stopped = TRUE;
+  if (self->poll) { g_source_remove(self->poll); self->poll = 0; }
+  if (self->message_timeout) { g_source_remove(self->message_timeout); self->message_timeout = 0; }
+  if (self->monitor) g_file_monitor_cancel(self->monitor);
+  if (self->cancel) g_cancellable_cancel(self->cancel);
+}
+
+static void standby_dispose(GObject *object)
+{
+  BshStandby *self = BSH_STANDBY(object);
+  bsh_standby_stop(self);
+  g_clear_object(&self->monitor);
+  g_clear_object(&self->network);
+  g_clear_object(&self->bluetooth);
+  g_clear_object(&self->cancel);
+  G_OBJECT_CLASS(bsh_standby_parent_class)->dispose(object);
+}
+
+static void standby_finalize(GObject *object)
+{
+  BshStandby *self = BSH_STANDBY(object);
+  g_free(self->config_path); g_free(self->power_path);
+  g_free(self->wallpaper); g_free(self->font);
+  g_free(self->date_format); g_free(self->clock_format);
+  g_free(self->operator_name); g_free(self->power_label); g_free(self->status_label);
+  g_free(self->message);
+  for (int i = 0; i < 2; i++) { g_free(self->apps[i]); g_free(self->labels[i]); }
+  g_clear_pointer(&self->image, cairo_surface_destroy);
+  G_OBJECT_CLASS(bsh_standby_parent_class)->finalize(object);
+}
+
+static void bsh_standby_class_init(BshStandbyClass *klass)
+{
+  GObjectClass *object_class = G_OBJECT_CLASS(klass);
+  object_class->dispose = standby_dispose;
+  object_class->finalize = standby_finalize;
+  changed_signal = g_signal_new("changed", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST,
+                                0, NULL, NULL, NULL, G_TYPE_NONE, 0);
+}
+
+static void bsh_standby_init(BshStandby *self)
+{
+  self->battery = self->signal = -1;
+  self->animating = TRUE;
+  self->status_label = g_strdup("");
+  self->operator_name = g_strdup("");
+}
+
+BshStandby *bsh_standby_new(const char *config_path, const char *power_path,
+                          gboolean watch_system)
+{
+  BshStandby *self = g_object_new(BSH_TYPE_STANDBY, NULL);
+  g_autofree char *user_path = g_build_filename(g_get_user_config_dir(), "bananui", "home.ini", NULL);
+  self->config_path = g_strdup(config_path ? config_path :
+    (g_file_test(user_path, G_FILE_TEST_EXISTS) ? user_path : "/etc/bananui/home.ini"));
+  self->power_path = g_strdup(power_path ? power_path : "/sys/class/power_supply");
+  bsh_standby_reload(self);
+  bsh_standby_refresh_power(self);
+  if (watch_system) {
+    g_autofree char *parent = g_path_get_dirname(self->config_path);
+    g_autoptr(GFile) directory = g_file_new_for_path(parent);
+    self->monitor = g_file_monitor_directory(directory, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
+    if (self->monitor)
+      g_signal_connect(self->monitor, "changed", G_CALLBACK(config_changed), self);
+    self->poll = g_timeout_add_seconds(30, poll_power, self);
+    self->cancel = g_cancellable_new();
+    g_dbus_proxy_new_for_bus(G_BUS_TYPE_SYSTEM, G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START,
+      NULL, "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager",
+      "org.freedesktop.NetworkManager", self->cancel, proxy_ready, g_object_ref(self));
+    g_dbus_proxy_new_for_bus(G_BUS_TYPE_SYSTEM, G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START,
+      NULL, "org.bluez", "/org/bluez/hci0", "org.bluez.Adapter1", self->cancel,
+      proxy_ready, g_object_ref(self));
+  }
+  return self;
+}
+
+void bsh_standby_set_cellular(BshStandby *self, const char *operator_name, int signal)
+{
+  if (!g_strcmp0(self->operator_name, operator_name) && self->signal == signal) return;
+  g_free(self->operator_name);
+  self->operator_name = g_strdup(operator_name ? operator_name : "");
+  self->signal = signal >= 0 && signal <= 100 ? signal : -1;
+  changed(self);
+}
+
+const char *bsh_standby_shortcut(BshStandby *self, gboolean right) { return self->apps[!!right]; }
+const char *bsh_standby_shortcut_label(BshStandby *self, gboolean right) { return self->labels[!!right]; }
+const char *bsh_standby_power_label(BshStandby *self) { return self->power_label; }
+const char *bsh_standby_status_label(BshStandby *self) { return self->status_label; }
+int bsh_standby_battery_percent(BshStandby *self) { return self->battery; }
+guint bsh_standby_animation_seconds(BshStandby *self) { return self->animation_seconds; }
+
+void bsh_standby_set_animating(BshStandby *self, gboolean animating)
+{
+  self->animating = animating;
+}
+
+gboolean bsh_standby_clock_has_seconds(BshStandby *self)
+{
+  static const char *const seconds[] = { "S", "T", "X", "r", "s", "c" };
+  for (const char *p = strchr(self->clock_format, '%'); p && p[1]; p = strchr(p + 2, '%')) {
+    const char *conversion = p + 1;
+    /* Skip flags and widths such as %-S or %02S. */
+    while (*conversion && strchr("-_0^#:123456789", *conversion)) conversion++;
+    for (guint i = 0; i < G_N_ELEMENTS(seconds); i++)
+      if (*conversion == seconds[i][0]) return TRUE;
+  }
+  return FALSE;
+}
+
+guint bsh_standby_frame_interval(BshStandby *self)
+{
+  return self->animate ? (1000 + self->animation_fps - 1) / self->animation_fps : 0;
+}
+
+char *bsh_standby_format_clock(BshStandby *self, GDateTime *now)
+{
+  char *value = g_date_time_format(now, self->clock_format);
+  return value ? value : g_strdup("--:--:--");
+}
+
+static void text(BshStandby *self, cairo_t *cr, const char *value, double x,
+                  double y, double width, double size, PangoAlignment align,
+                  gboolean bold, int lines)
+{
+  PangoLayout *layout = pango_cairo_create_layout(cr);
+  PangoFontDescription *font = pango_font_description_new();
+  pango_font_description_set_family(font, self->font);
+  pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
+  pango_font_description_set_weight(font, bold ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL);
+  pango_layout_set_font_description(layout, font);
+  pango_layout_set_text(layout, value ? value : "", -1);
+  pango_layout_set_width(layout, MAX(1, width) * PANGO_SCALE);
+  pango_layout_set_alignment(layout, align);
+  pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+  pango_layout_set_height(layout, -MAX(1, lines));
+  pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
+  cairo_move_to(cr, x, y);
+  pango_cairo_show_layout(cr, layout);
+  pango_font_description_free(font);
+  g_object_unref(layout);
+}
+
+/* The clock, including fractional seconds, is the only animation input. A
+ * dropped frame or a blanked display cannot accumulate timing drift. */
+static void orbit(cairo_t *cr, int width, int height, GDateTime *now)
+{
+  double seconds = g_date_time_get_second(now) + g_date_time_get_microsecond(now) / 1e6;
+  double day_seconds = g_date_time_get_hour(now) * 3600 + g_date_time_get_minute(now) * 60 + seconds;
+  double phase = seconds * 2 * G_PI / 60 - G_PI / 2;
+  double cx = width * .5, cy = height * .43;
+  double rx = MIN(width * .36, (height - 160) * .36);
+  double ry = rx * .92;
+  cairo_save(cr);
+  /* Slow ribbons remain visible behind the orbit without obscuring text. */
+  for (int ribbon = 0; ribbon < 3; ribbon++) {
+    cairo_new_path(cr);
+    for (int x = -8; x <= width + 8; x += 8) {
+      double y = cy + 35 * ribbon + 15 * sin(x * .016 + day_seconds * .13 + ribbon);
+      if (x == -8) cairo_move_to(cr, x, y); else cairo_line_to(cr, x, y);
+    }
+    cairo_line_to(cr, width + 8, height); cairo_line_to(cr, -8, height); cairo_close_path(cr);
+    cairo_set_source_rgba(cr, .16, .43 + ribbon * .06, .65, .08); cairo_fill(cr);
+  }
+  cairo_save(cr);
+  cairo_translate(cr, cx, cy); cairo_scale(cr, rx, ry);
+  cairo_set_line_width(cr, 1. / rx);
+  cairo_arc(cr, 0, 0, 1, 0, 2 * G_PI);
+  cairo_set_source_rgba(cr, .52, .8, .94, .24); cairo_stroke(cr);
+  cairo_arc(cr, 0, 0, .78, 0, 2 * G_PI);
+  cairo_set_source_rgba(cr, .52, .8, .94, .1); cairo_stroke(cr);
+  cairo_restore(cr);
+  for (int tick = 0; tick < 60; tick++) {
+    double a = tick * 2 * G_PI / 60 - G_PI / 2;
+    cairo_arc(cr, cx + rx * cos(a), cy + ry * sin(a), tick % 5 ? .7 : 1.6, 0, 2 * G_PI);
+    cairo_set_source_rgba(cr, .65, .86, .98, tick % 5 ? .2 : .6); cairo_fill(cr);
+  }
+  for (int i = 18; i >= 0; i--) {
+    double a = phase - i * .026;
+    double opacity = (19. - i) / 19.;
+    cairo_arc(cr, cx + rx * cos(a), cy + ry * sin(a), 1.3 + opacity * 1.8, 0, 2 * G_PI);
+    cairo_set_source_rgba(cr, .35, .83, 1, opacity * .65); cairo_fill(cr);
+  }
+  double px = cx + rx * cos(phase), py = cy + ry * sin(phase);
+  double pulse = .8 + .2 * cos(seconds * 2 * G_PI);
+  cairo_pattern_t *glow = cairo_pattern_create_radial(px, py, 0, px, py, 17);
+  cairo_pattern_add_color_stop_rgba(glow, 0, .5, .9, 1, .7 * pulse);
+  cairo_pattern_add_color_stop_rgba(glow, 1, .3, .8, 1, 0);
+  cairo_set_source(cr, glow); cairo_arc(cr, px, py, 17, 0, 2 * G_PI); cairo_fill(cr);
+  cairo_pattern_destroy(glow);
+  cairo_arc(cr, px, py, 3.1, 0, 2 * G_PI);
+  cairo_set_source_rgb(cr, .86, .98, 1); cairo_fill(cr);
+  cairo_restore(cr);
+}
+
+static void background(BshStandby *self, cairo_t *cr, int width, int height, GDateTime *now)
+{
+  cairo_pattern_t *gradient = cairo_pattern_create_linear(0, 0, width, height);
+  cairo_pattern_add_color_stop_rgb(gradient, 0, .05, .14, .23);
+  cairo_pattern_add_color_stop_rgb(gradient, 1, .02, .055, .10);
+  cairo_set_source(cr, gradient); cairo_paint(cr); cairo_pattern_destroy(gradient);
+  if (self->image) {
+    double iw = cairo_image_surface_get_width(self->image);
+    double ih = cairo_image_surface_get_height(self->image);
+    double scale = self->contain ? MIN(width / iw, height / ih) : MAX(width / iw, height / ih);
+    cairo_save(cr);
+    cairo_translate(cr, (width - iw * scale) / 2, (height - ih * scale) / 2);
+    cairo_scale(cr, scale, scale);
+    cairo_set_source_surface(cr, self->image, 0, 0); cairo_paint(cr);
+    cairo_restore(cr);
+    cairo_set_source_rgba(cr, 0, 0, 0, .28); cairo_paint(cr);
+  }
+  if (self->animate && self->animating && now) orbit(cr, width, height, now);
+}
+
+static void footer(BshStandby *self, cairo_t *cr, int width, int height,
+                    const char *left, const char *center, const char *right)
+{
+  double third = width / 3.;
+  cairo_set_source_rgba(cr, 0, 0, 0, .65);
+  cairo_rectangle(cr, 0, height - 31, width, 31); cairo_fill(cr);
+  cairo_set_source_rgb(cr, 1, 1, 1);
+  text(self, cr, left, 6, height - 26, third - 10, 13, PANGO_ALIGN_LEFT, FALSE, 1);
+  text(self, cr, center, third, height - 26, third, 13, PANGO_ALIGN_CENTER, TRUE, 1);
+  text(self, cr, right, third * 2, height - 26, third - 6, 13, PANGO_ALIGN_RIGHT, FALSE, 1);
+}
+
+void bsh_standby_draw(BshStandby *self, cairo_t *cr, int width, int height,
+                      GDateTime *now, guint notice_count, const char *latest_summary)
+{
+  g_autofree char *date = g_date_time_format(now, self->date_format);
+  g_autofree char *notices = notice_count ? g_strdup_printf("新着通知  %u件", notice_count) :
+                                           g_strdup("新着通知はありません");
+  double y = height - 146;
+  cairo_save(cr);
+  background(self, cr, width, height, now);
+  cairo_set_source_rgb(cr, .78, .87, .93);
+  text(self, cr, self->operator_name, 12, 32, width * .47, 10, PANGO_ALIGN_LEFT, FALSE, 1);
+  text(self, cr, self->status_label, width * .48, 32, width * .52 - 12, 10, PANGO_ALIGN_RIGHT, FALSE, 1);
+  cairo_set_source_rgb(cr, 1, 1, 1);
+  text(self, cr, date ? date : "", 8, 57, width - 16, 14, PANGO_ALIGN_CENTER, FALSE, 1);
+  cairo_set_source_rgba(cr, 0, 0, 0, .42);
+  cairo_rectangle(cr, 10, y, width - 20, 76); cairo_fill(cr);
+  cairo_set_source_rgb(cr, .68, .84, .97);
+  text(self, cr, notices, 20, y + 9, width - 40, 14, PANGO_ALIGN_LEFT, TRUE, 1);
+  cairo_set_source_rgb(cr, 1, 1, 1);
+  text(self, cr, notice_count ? latest_summary : "↑ 通知一覧   ↓ 設定", 20,
+       y + 36, width - 40, 12, PANGO_ALIGN_LEFT, FALSE, 1);
+  text(self, cr, self->message ? self->message : "決定キーでメニュー", 10,
+       height - 57, width - 20, 12, PANGO_ALIGN_CENTER, FALSE, 1);
+  footer(self, cr, width, height, self->labels[0], "メニュー", self->labels[1]);
+  cairo_restore(cr);
+}
+
+void bsh_standby_draw_notices(BshStandby *self, cairo_t *cr, int width, int height,
+                              const BshStandbyNotice *rows, guint count, guint selected)
+{
+  guint visible = MAX(1, (height - 128) / 78);
+  guint start = count ? (MIN(selected, count - 1) / visible) * visible : 0;
+  g_autofree char *heading = g_strdup_printf("新着通知  %u件", count);
+  cairo_save(cr);
+  background(self, cr, width, height, NULL);
+  cairo_set_source_rgb(cr, 1, 1, 1);
+  text(self, cr, heading, 12, 36, width - 24, 18, PANGO_ALIGN_LEFT, TRUE, 1);
+  if (!count)
+    text(self, cr, "新着通知はありません", 12, 110, width - 24, 14, PANGO_ALIGN_CENTER, FALSE, 1);
+  for (guint i = start; i < MIN(count, start + visible); i++) {
+    double y = 73 + (i - start) * 78;
+    cairo_set_source_rgba(cr, i == selected ? .15 : 0, i == selected ? .38 : 0,
+                         i == selected ? .55 : 0, .85);
+    cairo_rectangle(cr, 8, y, width - 16, 73); cairo_fill(cr);
+    cairo_set_source_rgb(cr, .67, .83, .94);
+    text(self, cr, rows[i].app, 16, y + 4, width - 32, 10, PANGO_ALIGN_LEFT, FALSE, 1);
+    cairo_set_source_rgb(cr, 1, 1, 1);
+    text(self, cr, rows[i].summary, 16, y + 21, width - 32, 14, PANGO_ALIGN_LEFT, TRUE, 1);
+    text(self, cr, rows[i].body, 16, y + 44, width - 32, 11, PANGO_ALIGN_LEFT, FALSE, 1);
+  }
+  if (self->message)
+    text(self, cr, self->message, 10, height - 55, width - 20, 11, PANGO_ALIGN_CENTER, FALSE, 1);
+  footer(self, cr, width, height, count ? "消去" : "", count ? "開く" : "", "戻る");
+  cairo_restore(cr);
+}

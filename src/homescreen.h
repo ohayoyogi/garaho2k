@@ -28,6 +28,7 @@ bool homescreen_is_active(struct bsh_homescreen *hs);
 void homescreen_toast(struct bsh_homescreen *hs, const char *text);
 void homescreen_show_overview(struct bsh_homescreen *hs);
 void homescreen_hide(struct bsh_homescreen *hs);
+void homescreen_wake(struct bsh_homescreen *hs);
 /* Redraw if shown: the list of apps still running (see window_manager_running_apps). */
 void homescreen_refresh(struct bsh_homescreen *hs);
 /* microMIDP: the home screen window is up (an app may still be focused beneath it). */

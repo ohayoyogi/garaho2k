@@ -368,6 +368,8 @@ bsh_shell_wake (BshShell *shell)
                                    BSH_MONITOR_POWER_SAVE_MODE_ON);
   wl_display_flush (shell->disp);
   set_backlight_power (TRUE);
+  if (shell->homescreen)
+    homescreen_wake (shell->homescreen);
 }
 
 void

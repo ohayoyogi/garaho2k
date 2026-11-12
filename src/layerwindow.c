@@ -18,6 +18,7 @@
 #define G_LOG_DOMAIN "layer-window"
 
 #include <stdlib.h>
+#include <string.h>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <glib.h>
@@ -35,10 +36,21 @@ struct registry_interfaces {
 	enum wl_seat_capability capabilities;
 };
 
+struct bsLayerWindow;
+typedef struct {
+	struct bsLayerWindow *window;
+	struct wl_buffer *buffer;
+	unsigned char *pixels;
+	int busy;
+} bLayerBuffer;
+
 typedef struct bsLayerWindow {
+	bWindow *window;
 	struct wl_display *disp;
 	struct wl_surface *wlsurf;
-	struct wl_buffer *buffer;
+	bLayerBuffer buffers[2];
+	size_t buffer_size;
+	int pending_present;
 	struct wl_shm_pool *pool;
 	cairo_surface_t *surf;
 	unsigned char *pixels;
@@ -223,6 +235,40 @@ static const struct wl_registry_listener listeners = {
 	.global_remove = registry_handle_global_remove,
 };
 
+static void present_layer(bLayerWindow *ww)
+{
+	bWindow *wnd = ww->window;
+	for (unsigned i = 0; i < G_N_ELEMENTS(ww->buffers); i++) {
+		bLayerBuffer *buffer = &ww->buffers[i];
+		if (buffer->busy) continue;
+		/* The compositor owns a committed buffer until wl_buffer.release.
+		 * Render on a private canvas and copy only into a released buffer. */
+		cairo_surface_flush(ww->surf);
+		memcpy(buffer->pixels, cairo_image_surface_get_data(ww->surf), ww->buffer_size);
+		buffer->busy = 1;
+		ww->pending_present = 0;
+		wl_surface_attach(ww->wlsurf, buffer->buffer, 0, 0);
+		wl_surface_damage(ww->wlsurf, 0, 0, wnd->width, wnd->height);
+		wl_surface_commit(ww->wlsurf);
+		wl_display_flush(ww->disp);
+		return;
+	}
+	/* Keep the latest completed canvas; never write a buffer still in use. */
+	ww->pending_present = 1;
+}
+
+static void buffer_released(void *data, struct wl_buffer *proxy)
+{
+	bLayerBuffer *buffer = data;
+	buffer->busy = 0;
+	if (buffer->window->pending_present && !buffer->window->in_frame_callback)
+		present_layer(buffer->window);
+}
+
+static const struct wl_buffer_listener buffer_listener = {
+	.release = buffer_released,
+};
+
 static void handle_surface_frame(void *data, struct wl_callback *cb,
 		uint32_t callback_data)
 {
@@ -243,11 +289,7 @@ static void handle_surface_frame(void *data, struct wl_callback *cb,
 	if(bTriggerEventSafe(wnd->redraw, &wnd->destroy_guard, wnd) < 0)
 		return;
 
-	/* Commit wayland surface */
-	wl_surface_attach(ww->wlsurf, ww->buffer, 0, 0);
-	wl_surface_damage(ww->wlsurf, 0, 0, wnd->width, wnd->height);
-	wl_surface_commit(ww->wlsurf);
-	wl_display_flush(ww->disp);
+	present_layer(ww);
 
 	ww->in_frame_callback = 0;
 }
@@ -259,8 +301,6 @@ static const struct wl_callback_listener frame_listener = {
 static void layer_wnd_destroy(bWindow *wnd)
 {
 	bLayerWindow *ww = wnd->private;
-	int stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32,
-				wnd->width);
 	if(ww->frame_callback) wl_callback_destroy(ww->frame_callback);
 	if(ww->keyboard) wl_keyboard_destroy(ww->keyboard);
 	if(wnd->xkbstate) xkb_state_unref(wnd->xkbstate);
@@ -268,9 +308,10 @@ static void layer_wnd_destroy(bWindow *wnd)
 	if(ww->xkbctx) xkb_context_unref(ww->xkbctx);
 	if(wnd->renderer) cairo_destroy(wnd->renderer);
 	if(ww->surf) cairo_surface_destroy(ww->surf);
-	if(ww->buffer) wl_buffer_destroy(ww->buffer);
+	for (unsigned i = 0; i < G_N_ELEMENTS(ww->buffers); i++)
+		if(ww->buffers[i].buffer) wl_buffer_destroy(ww->buffers[i].buffer);
 	if(ww->pool) wl_shm_pool_destroy(ww->pool);
-	if(ww->pixels) munmap(ww->pixels, stride * wnd->height);
+	if(ww->pixels) munmap(ww->pixels, ww->buffer_size * G_N_ELEMENTS(ww->buffers));
 	if(ww->layersurf) zwlr_layer_surface_v1_destroy(ww->layersurf);
 	if(ww->wlsurf) wl_surface_destroy(ww->wlsurf);
 	if(ww->shmfd >= 0) close(ww->shmfd);
@@ -345,6 +386,7 @@ bWindow *bCreateLayerWindow(const char *namespace,
 		goto destroy;
 	}
 	ww->shmfd = -1;
+	ww->window = wnd;
 	wnd->private = ww;
 
 	ww->disp = bGetWaylandDisplay(wnd->disp);
@@ -423,9 +465,11 @@ bWindow *bCreateLayerWindow(const char *namespace,
 
 	stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32,
 			wnd->width);
-	ww->shmfd = bsh_create_shm_file(stride * wnd->height);
+	ww->buffer_size = stride * wnd->height;
+	size_t pool_size = ww->buffer_size * G_N_ELEMENTS(ww->buffers);
+	ww->shmfd = bsh_create_shm_file(pool_size);
 	if(ww->shmfd < 0) goto destroy;
-	ww->pixels = mmap(NULL, stride * wnd->height,
+	ww->pixels = mmap(NULL, pool_size,
 		PROT_READ | PROT_WRITE,
 		MAP_SHARED, ww->shmfd, 0);
 	if(ww->pixels == MAP_FAILED){
@@ -433,20 +477,23 @@ bWindow *bCreateLayerWindow(const char *namespace,
 		ww->pixels = NULL;
 		goto destroy;
 	}
-	ww->pool = wl_shm_create_pool(ww->reg.shm, ww->shmfd,
-			stride * wnd->height);
+	ww->pool = wl_shm_create_pool(ww->reg.shm, ww->shmfd, pool_size);
 	if(!ww->pool) goto destroy;
-	ww->buffer = wl_shm_pool_create_buffer(ww->pool, 0,
-			wnd->width, wnd->height, stride,
-			WL_SHM_FORMAT_ARGB8888);
-	if(!ww->buffer) goto destroy;
-	ww->surf = cairo_image_surface_create_for_data(ww->pixels,
-			CAIRO_FORMAT_ARGB32, wnd->width, wnd->height,
-			stride);
-	if(!ww->surf) goto destroy;
+	for (unsigned i = 0; i < G_N_ELEMENTS(ww->buffers); i++) {
+		bLayerBuffer *buffer = &ww->buffers[i];
+		buffer->window = ww;
+		buffer->pixels = ww->pixels + i * ww->buffer_size;
+		buffer->buffer = wl_shm_pool_create_buffer(ww->pool, i * ww->buffer_size,
+				wnd->width, wnd->height, stride, WL_SHM_FORMAT_ARGB8888);
+		if (!buffer->buffer) goto destroy;
+		wl_buffer_add_listener(buffer->buffer, &buffer_listener, buffer);
+	}
+	ww->surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, wnd->width, wnd->height);
+	if(cairo_surface_status(ww->surf) != CAIRO_STATUS_SUCCESS) goto destroy;
 	wnd->renderer = cairo_create(ww->surf);
-	if(!wnd->renderer) goto destroy;
-	wl_surface_attach(ww->wlsurf, ww->buffer, 0, 0);
+	if(cairo_status(wnd->renderer) != CAIRO_STATUS_SUCCESS) goto destroy;
+	ww->buffers[0].busy = 1;
+	wl_surface_attach(ww->wlsurf, ww->buffers[0].buffer, 0, 0);
 	wl_surface_damage(ww->wlsurf, 0, 0, wnd->width, wnd->height);
 	wl_surface_commit(ww->wlsurf);
 	return wnd;

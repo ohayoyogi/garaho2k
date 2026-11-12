@@ -17,8 +17,6 @@
  */
 #define G_LOG_DOMAIN "bsh-top-panel"
 
-#define GNOME_DESKTOP_USE_UNSTABLE_API
-#include <libgnome-desktop/gnome-wall-clock.h>
 #include <bananui/bananui.h>
 #include "top_panel.h"
 #include "layerwindow.h"
@@ -26,8 +24,11 @@
 struct bsh_top_panel {
 	bWindow *wnd;
 	bCard *card;
-	GnomeWallClock *wall_clock;
-	bContent *clock, *im_icon, *im_status;
+	BshStandby *standby;
+	gulong standby_handler;
+	guint tick;
+	char *shown_clock, *shown_power;
+	bContent *clock, *power, *im_icon, *im_status;
 };
 
 static int top_panel_render(void *param, void *data)
@@ -76,18 +77,62 @@ void set_top_panel_input_method_status(struct bsh_top_panel *p, const char *stat
 	bRequestFrame(p->wnd);
 }
 
-static void handle_clock_update(GnomeWallClock *clock,
-		GParamSpec *pspec, struct bsh_top_panel *p)
+static gboolean clock_tick(gpointer data);
+
+static void update_status(struct bsh_top_panel *p)
 {
+	g_autoptr(GDateTime) now = g_date_time_new_now_local();
+	g_autofree char *clock = p->standby ? bsh_standby_format_clock(p->standby, now) :
+		g_date_time_format(now, "%H:%M");
+	const char *power = p->standby ? bsh_standby_power_label(p->standby) : "電池 --";
+	gboolean seconds = p->standby && bsh_standby_clock_has_seconds(p->standby);
+	/* Wake for the next second or the next minute, whichever the clock shows. */
+	int ms = g_date_time_get_microsecond(now) / 1000;
+	guint delay = seconds ? 1000 - ms :
+		(60 - g_date_time_get_second(now)) * 1000 - ms;
+	if (p->tick) g_source_remove(p->tick);
+	p->tick = g_timeout_add(delay + 10, clock_tick, p);
+	/* Repaint only what changed. */
+	if (!g_strcmp0(clock, p->shown_clock) && !g_strcmp0(power, p->shown_power))
+		return;
+	g_free(p->shown_clock);
+	p->shown_clock = g_strdup(clock);
+	g_free(p->shown_power);
+	p->shown_power = g_strdup(power);
 	if (p->clock)
-		bSetText(p->clock, gnome_wall_clock_get_clock(clock));
+		bSetText(p->clock, clock);
+	if (p->power)
+		bSetText(p->power, power);
 	bInvalidateWithChildren(p->card->box);
 	bRequestFrame(p->wnd);
 }
 
+static gboolean clock_tick(gpointer data)
+{
+	struct bsh_top_panel *p = data;
+	p->tick = 0;
+	update_status(p);
+	return G_SOURCE_REMOVE;
+}
+
+static void standby_changed(BshStandby *standby, struct bsh_top_panel *p)
+{
+	update_status(p);
+}
+
+void set_top_panel_standby(struct bsh_top_panel *p, BshStandby *standby)
+{
+	if (!p) return;
+	if (p->standby_handler)
+		g_signal_handler_disconnect(p->standby, p->standby_handler);
+	g_set_object(&p->standby, standby);
+	p->standby_handler = standby ? g_signal_connect(standby, "changed", G_CALLBACK(standby_changed), p) : 0;
+	update_status(p);
+}
+
 struct bsh_top_panel *create_top_panel(struct wl_output *output, int height)
 {
-	bBox *boxes[3] = { 0 };
+	bBox *boxes[4] = { 0 };
 	struct bsh_top_panel *p = g_malloc0(sizeof(struct bsh_top_panel));
 
 	p->wnd = bCreateLayerWindow("bananui-shell top panel",
@@ -102,14 +147,9 @@ struct bsh_top_panel *create_top_panel(struct wl_output *output, int height)
 		return NULL;
 	}
 
-	p->wall_clock = gnome_wall_clock_new();
-	g_object_set(p->wall_clock, "time-only", TRUE, NULL);
-	g_signal_connect(p->wall_clock, "notify::clock",
-			G_CALLBACK(handle_clock_update), p);
-
 	p->card = bBuildCard(bDefaultTheme(NULL),
 			     "shell top panel",
-			     3,
+			     4,
 			     boxes);
 	if (!p->card)
 		g_error("Failed to build top panel card");
@@ -118,17 +158,23 @@ struct bsh_top_panel *create_top_panel(struct wl_output *output, int height)
 	if (boxes[1])
 		bAddContent(boxes[1], p->im_status = bCreateEmpty());
 	if (boxes[2])
-		bAddContent(boxes[2], p->clock = bCreateText(
-				    gnome_wall_clock_get_clock(p->wall_clock)));
+		bAddContent(boxes[2], p->clock = bCreateEmpty());
+	if (boxes[3])
+		bAddContent(boxes[3], p->power = bCreateEmpty());
 
 	bRegisterEventHandler(&p->wnd->redraw, top_panel_render, p);
 	bRequestFrame(p->wnd);
+	update_status(p);
 	return p;
 }
 
 void destroy_top_panel(struct bsh_top_panel *p)
 {
-	g_object_unref(p->wall_clock);
+	if (p->tick) g_source_remove(p->tick);
+	if (p->standby_handler) g_signal_handler_disconnect(p->standby, p->standby_handler);
+	g_clear_object(&p->standby);
+	g_free(p->shown_clock);
+	g_free(p->shown_power);
 	bDestroyWindow(p->wnd);
 	bDestroyCard(p->card);
 	g_free(p);
