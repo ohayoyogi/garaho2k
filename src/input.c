@@ -281,11 +281,10 @@ static int inp_handle_update(void *param, void *data)
 	}
 	if (ev->commit_string)
 		inp_insert_text(inp, ev->commit_string);
-	if (ev->preedit) {
-		g_debug("- preedit: %s\n", ev->preedit);
-		g_free(inp->preedit);
-		inp->preedit = g_strdup(ev->preedit);
-	}
+	/* text-input-v3: a done event without a preedit_string clears it */
+	g_debug("- preedit: %s\n", ev->preedit ? ev->preedit : "(none)");
+	g_free(inp->preedit);
+	inp->preedit = g_strdup(ev->preedit);
 	inp_update(inp);
 	return 1;
 }
