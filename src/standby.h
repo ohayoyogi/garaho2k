@@ -29,6 +29,9 @@ const char *bsh_standby_power_label(BshStandby *self);
 const char *bsh_standby_status_label(BshStandby *self);
 int bsh_standby_battery_percent(BshStandby *self);
 guint bsh_standby_frame_interval(BshStandby *self);
+guint bsh_standby_animation_seconds(BshStandby *self);
+void bsh_standby_set_animating(BshStandby *self, gboolean animating);
+gboolean bsh_standby_clock_has_seconds(BshStandby *self);
 char *bsh_standby_format_clock(BshStandby *self, GDateTime *now);
 void bsh_standby_message(BshStandby *self, const char *message);
 void bsh_standby_draw(BshStandby *self, cairo_t *cr, int width, int height,

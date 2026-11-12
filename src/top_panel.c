@@ -27,6 +27,7 @@ struct bsh_top_panel {
 	BshStandby *standby;
 	gulong standby_handler;
 	guint tick;
+	char *shown_clock, *shown_power;
 	bContent *clock, *power, *im_icon, *im_status;
 };
 
@@ -76,19 +77,42 @@ void set_top_panel_input_method_status(struct bsh_top_panel *p, const char *stat
 	bRequestFrame(p->wnd);
 }
 
-static gboolean update_status(gpointer data)
+static gboolean clock_tick(gpointer data);
+
+static void update_status(struct bsh_top_panel *p)
 {
-	struct bsh_top_panel *p = data;
 	g_autoptr(GDateTime) now = g_date_time_new_now_local();
 	g_autofree char *clock = p->standby ? bsh_standby_format_clock(p->standby, now) :
-		g_date_time_format(now, "%H:%M:%S");
+		g_date_time_format(now, "%H:%M");
+	const char *power = p->standby ? bsh_standby_power_label(p->standby) : "電池 --";
+	gboolean seconds = p->standby && bsh_standby_clock_has_seconds(p->standby);
+	/* Wake for the next second or the next minute, whichever the clock shows. */
+	int ms = g_date_time_get_microsecond(now) / 1000;
+	guint delay = seconds ? 1000 - ms :
+		(60 - g_date_time_get_second(now)) * 1000 - ms;
+	if (p->tick) g_source_remove(p->tick);
+	p->tick = g_timeout_add(delay + 10, clock_tick, p);
+	/* Repaint only what changed. */
+	if (!g_strcmp0(clock, p->shown_clock) && !g_strcmp0(power, p->shown_power))
+		return;
+	g_free(p->shown_clock);
+	p->shown_clock = g_strdup(clock);
+	g_free(p->shown_power);
+	p->shown_power = g_strdup(power);
 	if (p->clock)
 		bSetText(p->clock, clock);
 	if (p->power)
-		bSetText(p->power, p->standby ? bsh_standby_power_label(p->standby) : "電池 --");
+		bSetText(p->power, power);
 	bInvalidateWithChildren(p->card->box);
 	bRequestFrame(p->wnd);
-	return G_SOURCE_CONTINUE;
+}
+
+static gboolean clock_tick(gpointer data)
+{
+	struct bsh_top_panel *p = data;
+	p->tick = 0;
+	update_status(p);
+	return G_SOURCE_REMOVE;
 }
 
 static void standby_changed(BshStandby *standby, struct bsh_top_panel *p)
@@ -141,7 +165,6 @@ struct bsh_top_panel *create_top_panel(struct wl_output *output, int height)
 	bRegisterEventHandler(&p->wnd->redraw, top_panel_render, p);
 	bRequestFrame(p->wnd);
 	update_status(p);
-	p->tick = g_timeout_add_seconds(1, update_status, p);
 	return p;
 }
 
@@ -150,6 +173,8 @@ void destroy_top_panel(struct bsh_top_panel *p)
 	if (p->tick) g_source_remove(p->tick);
 	if (p->standby_handler) g_signal_handler_disconnect(p->standby, p->standby_handler);
 	g_clear_object(&p->standby);
+	g_free(p->shown_clock);
+	g_free(p->shown_power);
 	bDestroyWindow(p->wnd);
 	bDestroyCard(p->card);
 	g_free(p);

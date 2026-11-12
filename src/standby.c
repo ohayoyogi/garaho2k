@@ -15,8 +15,8 @@ struct _BshStandby {
   char *operator_name, *power_label, *status_label;
   int battery, signal;
   gboolean charging, contain, stopped;
-  gboolean animate;
-  guint animation_fps;
+  gboolean animate, animating;
+  guint animation_fps, animation_seconds;
   cairo_surface_t *image;
   GFileMonitor *monitor;
   GDBusProxy *network, *bluetooth;
@@ -104,11 +104,17 @@ void bsh_standby_reload(BshStandby *self)
   self->wallpaper = setting(file, "wallpaper", "");
   self->font = setting(file, "font", "Noto Sans CJK JP");
   self->date_format = setting(file, "date-format", "%Y/%m/%d (%a)");
-  self->clock_format = setting(file, "clock-format", "%H:%M:%S");
+  /* Minutes by default: a seconds clock repaints the panel every second. */
+  self->clock_format = setting(file, "clock-format", "%H:%M");
   animation = setting(file, "wallpaper-animation", "orbit");
   self->animate = g_str_equal(animation, "orbit");
   int fps = g_key_file_get_integer(file, "home", "animation-fps", NULL);
   self->animation_fps = fps ? CLAMP(fps, 1, 30) : 12;
+  /* How long the wallpaper moves after the standby appears or a key is pressed;
+   * then it rests on a still frame. 0 keeps it moving while the standby is shown. */
+  g_autoptr(GError) seconds_error = NULL;
+  int seconds = g_key_file_get_integer(file, "home", "animation-seconds", &seconds_error);
+  self->animation_seconds = seconds_error ? 10 : CLAMP(seconds, 0, 3600);
   mode = setting(file, "wallpaper-mode", "cover");
   self->contain = g_str_equal(mode, "contain");
   for (int i = 0; i < 2; i++) {
@@ -298,6 +304,7 @@ static void bsh_standby_class_init(BshStandbyClass *klass)
 static void bsh_standby_init(BshStandby *self)
 {
   self->battery = self->signal = -1;
+  self->animating = TRUE;
   self->status_label = g_strdup("");
   self->operator_name = g_strdup("");
 }
@@ -344,6 +351,26 @@ const char *bsh_standby_shortcut_label(BshStandby *self, gboolean right) { retur
 const char *bsh_standby_power_label(BshStandby *self) { return self->power_label; }
 const char *bsh_standby_status_label(BshStandby *self) { return self->status_label; }
 int bsh_standby_battery_percent(BshStandby *self) { return self->battery; }
+guint bsh_standby_animation_seconds(BshStandby *self) { return self->animation_seconds; }
+
+void bsh_standby_set_animating(BshStandby *self, gboolean animating)
+{
+  self->animating = animating;
+}
+
+gboolean bsh_standby_clock_has_seconds(BshStandby *self)
+{
+  static const char *const seconds[] = { "S", "T", "X", "r", "s", "c" };
+  for (const char *p = strchr(self->clock_format, '%'); p && p[1]; p = strchr(p + 2, '%')) {
+    const char *conversion = p + 1;
+    /* Skip flags and widths such as %-S or %02S. */
+    while (*conversion && strchr("-_0^#:123456789", *conversion)) conversion++;
+    for (guint i = 0; i < G_N_ELEMENTS(seconds); i++)
+      if (*conversion == seconds[i][0]) return TRUE;
+  }
+  return FALSE;
+}
+
 guint bsh_standby_frame_interval(BshStandby *self)
 {
   return self->animate ? (1000 + self->animation_fps - 1) / self->animation_fps : 0;
@@ -446,7 +473,7 @@ static void background(BshStandby *self, cairo_t *cr, int width, int height, GDa
     cairo_restore(cr);
     cairo_set_source_rgba(cr, 0, 0, 0, .28); cairo_paint(cr);
   }
-  if (self->animate && now) orbit(cr, width, height, now);
+  if (self->animate && self->animating && now) orbit(cr, width, height, now);
 }
 
 static void footer(BshStandby *self, cairo_t *cr, int width, int height,

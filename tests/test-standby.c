@@ -141,7 +141,14 @@ static void test_animation_time(void)
   g_assert_false(g_bytes_equal(first, next)); /* Sub-second motion. */
   g_assert_cmpuint(bsh_standby_frame_interval(model), ==, 84);
   g_autofree char *clock = bsh_standby_format_clock(model, now);
-  g_assert_cmpstr(clock, ==, "12:34:17");
+  g_assert_cmpstr(clock, ==, "12:34"); /* Minutes by default, to repaint less. */
+  g_assert_false(bsh_standby_clock_has_seconds(model));
+  g_assert_cmpuint(bsh_standby_animation_seconds(model), ==, 10);
+  /* At rest the orbit is not drawn, so the frame no longer follows the clock. */
+  bsh_standby_set_animating(model, FALSE);
+  g_autoptr(GBytes) still = render_at(model, now);
+  g_autoptr(GBytes) still_later = render_at(model, later);
+  g_assert_true(g_bytes_equal(still, still_later));
 }
 
 static void test_animation_configuration(void)
@@ -158,6 +165,25 @@ static void test_animation_configuration(void)
   g_assert_true(g_bytes_equal(first, next));
   g_autofree char *clock = bsh_standby_format_clock(model, now);
   g_assert_cmpstr(clock, ==, "12:34");
+  const struct { const char *format; gboolean seconds; } clocks[] = {
+    { "%H:%M", FALSE }, { "%H:%M:%S", TRUE }, { "%T", TRUE }, { "%-S", TRUE },
+    { "%%S %H", FALSE }, { "%R", FALSE },
+  };
+  for (guint i = 0; i < G_N_ELEMENTS(clocks); i++) {
+    g_autofree char *contents = g_strdup_printf("[home]\nclock-format=%s\n", clocks[i].format);
+    g_assert_true(g_file_set_contents(config, contents, -1, NULL));
+    bsh_standby_reload(model);
+    g_assert_cmpint(bsh_standby_clock_has_seconds(model), ==, clocks[i].seconds);
+  }
+  const int seconds_requested[] = { 0, 30, -5, 100000 };
+  const guint seconds_expected[] = { 0, 30, 0, 3600 };
+  for (guint i = 0; i < G_N_ELEMENTS(seconds_requested); i++) {
+    g_autofree char *contents = g_strdup_printf(
+      "[home]\nanimation-seconds=%d\n", seconds_requested[i]);
+    g_assert_true(g_file_set_contents(config, contents, -1, NULL));
+    bsh_standby_reload(model);
+    g_assert_cmpuint(bsh_standby_animation_seconds(model), ==, seconds_expected[i]);
+  }
   const int requested[] = { 1000, -3, 0, 1 };
   const guint expected[] = { 34, 1000, 84, 1000 };
   for (guint i = 0; i < G_N_ELEMENTS(requested); i++) {

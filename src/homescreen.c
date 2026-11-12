@@ -78,6 +78,7 @@ struct bsh_homescreen {
 	gulong standby_handler, notification_handler;
 	guint notice_selected, pending_action, pending_notice;
 	guint animation_timer;
+	gint64 animate_until;
 	char *pending_shortcut;
 };
 
@@ -241,14 +242,19 @@ static int homescreen_render(void *param, void *data)
 		guint count = bsh_notification_manager_count(manager);
 		if (hs->state == HOMESCREEN_HOME) {
 			g_autoptr(GDateTime) now = g_date_time_new_now_local();
+			guint interval = bsh_standby_frame_interval(hs->standby);
+			/* Moving only for a while after a wake or a key saves power;
+			 * the frame after that is a still one. */
+			gboolean animating = interval &&
+				g_get_monotonic_time() < hs->animate_until;
+			bsh_standby_set_animating(hs->standby, animating);
 			const BshStoredNotification *latest = bsh_notification_manager_get(manager, 0);
 			bsh_standby_draw(hs->standby, hs->wnd->renderer, hs->wnd->width,
 				hs->wnd->height, now, count, latest ? latest->summary : "");
 			render_running(hs);
-			guint interval = bsh_standby_frame_interval(hs->standby);
 			/* One timer per presented frame. With no Wayland frame callbacks
 			 * (blanked/occluded output), this never becomes a busy loop. */
-			if (hs->active && interval)
+			if (hs->active && animating)
 				hs->animation_timer = g_timeout_add(interval, animate_next_frame, hs);
 		} else {
 			g_autofree BshStandbyNotice *rows = g_new0(BshStandbyNotice, count);
@@ -604,6 +610,16 @@ static int homescreen_handle_key(void *param, void *data)
 	return 1;
 }
 
+/* Restart the standby animation: the screen came on, or a key was pressed. */
+void homescreen_wake(struct bsh_homescreen *hs)
+{
+	guint seconds = bsh_standby_animation_seconds(hs->standby);
+	hs->animate_until = seconds ?
+		g_get_monotonic_time() + seconds * G_USEC_PER_SEC : G_MAXINT64;
+	if (hs->active && hs->wnd && hs->state == HOMESCREEN_HOME && !hs->animation_timer)
+		bRequestFrame(hs->wnd);
+}
+
 void homescreen_hide(struct bsh_homescreen *hs)
 {
 	bWindow *wnd = hs->wnd;
@@ -647,6 +663,7 @@ void homescreen_show(struct bsh_homescreen *hs)
 	
 	g_debug("Opening homescreen");
 	hs->active = true;
+	homescreen_wake(hs);
 
 	if(homescreen_open(hs) < 0) return;
 
