@@ -37,7 +37,11 @@ initramfs supervisor must create this private FIFO and handle clean shutdown.
 
 Idle defaults are 15 seconds to dim and 30 seconds to blank. The first key after
 idle blank only wakes the display. Calls and lid-close handling inhibit idle
-transitions; calls and notifications wake the output. No system suspend is used.
+transitions; calls and notifications wake the output. `suspend-after-blank`
+seconds after an idle blank (default 60, 0 for never), the shell writes `suspend`
+to `power-request`; the supervisor then enters suspend-to-idle. It does not ask
+during a call, while a USB host is attached, or within 15 seconds of a resume or
+of its last request. Sleeping a closed phone is left to the supervisor's side.
 
 Configure `~/.config/bananui/shell.ini`, or `/etc/bananui/shell.ini` if the user
 file is absent. Missing settings use defaults; zero disables each timeout.
@@ -46,6 +50,7 @@ file is absent. Missing settings use defaults; zero disables each timeout.
 [power]
 dim-after=15
 blank-after=30
+suspend-after-blank=60
 [keys]
 f1=none
 f2=none

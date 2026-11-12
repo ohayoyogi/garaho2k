@@ -32,6 +32,8 @@
 #include <linux/input.h>
 #include <sys/ioctl.h>
 #include <sys/file.h>
+#include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #include "bsh_wayland.h"
 #include "cellular_manager.h"
@@ -175,7 +177,12 @@ set_backlight_power (gboolean on)
 static gint64 idle_since;
 static guint idle_timer;
 static guint dim_after = 15, blank_after = 30;
+static guint suspend_after_blank = 60;
 static gboolean idle_blank, lid_closed;
+/* Monotonic times (they stop while the system sleeps); 0 means not set. */
+static gint64 blank_since, resumed_at, suspend_requested_at;
+/* CLOCK_BOOTTIME - CLOCK_MONOTONIC: grows by the time spent in system sleep */
+static gint64 slept_total;
 static GHashTable *dimmed;
 
 static gboolean brightness_write(const char *path, const char *value)
@@ -283,10 +290,65 @@ static void brightness_dim(void)
 
 static void reload_power_config(void);
 
+static gint64 clock_usec(clockid_t id)
+{
+  struct timespec ts;
+  clock_gettime(id, &ts);
+  return (gint64)ts.tv_sec * G_USEC_PER_SEC + ts.tv_nsec / 1000;
+}
+
+/* A USB host is attached (the debug shell runs over the USB gadget). */
+static gboolean usb_host_attached(void)
+{
+  gboolean attached = FALSE;
+  GDir *dir = g_dir_open("/sys/class/udc", 0, NULL);
+  const char *name;
+  while (dir && !attached && (name = g_dir_read_name(dir))) {
+    g_autofree char *path = g_build_filename("/sys/class/udc", name, "state", NULL);
+    g_autofree char *state = NULL;
+    if (g_file_get_contents(path, &state, NULL, NULL))
+      attached = g_str_equal(g_strstrip(state), "configured");
+  }
+  if (dir) g_dir_close(dir);
+  return attached;
+}
+
+/* Ask the initramfs supervisor to put the system to sleep (suspend-to-idle).
+ * The power key and opening the lid wake it; other wakeups (the RTC, for one)
+ * leave the display off, and the system goes back to sleep after a grace time. */
+static void maybe_suspend(gint64 since, guint after)
+{
+  gint64 now = g_get_monotonic_time();
+  if (!after || !since || now - since < (gint64)after * G_USEC_PER_SEC)
+    return;
+  if (resumed_at && now - resumed_at < 15 * G_USEC_PER_SEC)
+    return;
+  if (suspend_requested_at && now - suspend_requested_at < 15 * G_USEC_PER_SEC)
+    return;
+  if (bsh_cellular_manager_has_calls(bsh_cellular_manager_get_default()) || usb_host_attached())
+    return;
+  suspend_requested_at = now;
+  g_autofree char *path = g_build_filename(g_get_user_runtime_dir(), "power-request", NULL);
+  int fd = open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+  struct stat st;
+  if (fd >= 0 && (fstat(fd, &st) < 0 || !S_ISFIFO(st.st_mode))) {
+    close(fd);
+    fd = -1;
+    errno = EINVAL;
+  }
+  if (fd < 0 || write(fd, "suspend\n", 8) != 8)
+    g_debug("Suspend request failed: %s", g_strerror(errno));
+  if (fd >= 0) close(fd);
+}
+
 static gboolean idle_check(gpointer data)
 {
   reload_power_config();
   BshShell *shell = data;
+  gint64 slept = clock_usec(CLOCK_BOOTTIME) - clock_usec(CLOCK_MONOTONIC);
+  if (slept - slept_total > G_USEC_PER_SEC)
+    resumed_at = g_get_monotonic_time();
+  slept_total = slept;
   if (lid_closed) {
     brightness_restore();
     if (!idle_blank && g_get_monotonic_time() - idle_since >= 5 * G_USEC_PER_SEC) {
@@ -307,20 +369,24 @@ static gboolean idle_check(gpointer data)
   } else if (dim_after && seconds >= dim_after && !idle_blank) {
     brightness_dim();
   }
+  if (idle_blank)
+    maybe_suspend(blank_since, suspend_after_blank);
   return G_SOURCE_CONTINUE;
 }
 
 static void reload_power_config(void)
 {
   dim_after = 15; blank_after = 30;
+  suspend_after_blank = 60;
   g_autofree char *user = g_build_filename(g_get_user_config_dir(), "bananui", "shell.ini", NULL);
   const char *paths[] = { user, "/etc/bananui/shell.ini" };
   GKeyFile *file = g_key_file_new();
   for (guint i = 0; i < G_N_ELEMENTS(paths); i++) {
     if (!g_key_file_load_from_file(file, paths[i], G_KEY_FILE_NONE, NULL)) continue;
-    const char *keys[] = { "dim-after", "blank-after" };
-    guint *values[] = { &dim_after, &blank_after };
-    for (guint j = 0; j < 2; j++) {
+    /* suspend-on-close is read by kyf31-subdisplay, which sleeps the closed phone. */
+    const char *keys[] = { "dim-after", "blank-after", "suspend-after-blank" };
+    guint *values[] = { &dim_after, &blank_after, &suspend_after_blank };
+    for (guint j = 0; j < G_N_ELEMENTS(keys); j++) {
       GError *error = NULL;
       gint value = g_key_file_get_integer(file, "power", keys[j], &error);
       if (!error && value >= 0) *values[j] = value;
@@ -362,6 +428,7 @@ bsh_shell_wake (BshShell *shell)
   idle_start(shell);
   idle_since = g_get_monotonic_time();
   idle_blank = FALSE;
+  blank_since = 0;
   brightness_restore();
   g_debug ("Resuming shell...");
   bsh_monitor_set_power_save_mode (shell->primary_monitor,
@@ -376,6 +443,8 @@ void
 bsh_shell_sleep (BshShell *shell)
 {
   g_debug ("Suspending shell...");
+  if (!blank_since)
+    blank_since = g_get_monotonic_time();
   bsh_monitor_set_power_save_mode (shell->primary_monitor,
                                    BSH_MONITOR_POWER_SAVE_MODE_OFF);
   wl_display_flush (shell->disp);
