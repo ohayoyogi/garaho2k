@@ -57,6 +57,10 @@ struct bsh_input_method {
 	bWindow *power_window, *symbols_window;
 	bWindow *mm_window;	/* microMIDP: 終了/中断/キャンセル */
 	int mm_choice;
+	bWindow *switch_window;	/* task switcher (the "switcher" shortcut, F3) */
+	GPtrArray *switch_names;
+	int switch_choice;
+	guint switch_timer;
 	bool mm_ready;
 	unsigned int symbols_idle, symbol_cursor;
 	bool symbols_open, mode_initialized;
@@ -1127,9 +1131,25 @@ static void im_go_home(gpointer data)
 		return;
 	BshShell *shell = bsh_shell_get_default();
 	bsh_dialer_hide(shell->dialer);
-	/* Home ends the apps; a Java app suspended on purpose (中断) stays. */
-	window_manager_close_all(shell->window_manager,
-			mmctl_is_suspended() ? MMCTL_APP_ID : NULL);
+	/* Home only shows the standby; the apps keep running (F3 switches to them). */
+	homescreen_show(shell->homescreen);
+}
+
+/* The end key: close only the app in front and show the standby at once, without
+ * waiting for the app to exit; the other apps keep running (F3 switches to them). */
+static void im_end_app(gpointer data)
+{
+	BshShell *shell = bsh_shell_get_default();
+
+	bsh_app_launch_cancel();
+	if (bsh_cellular_manager_has_calls(bsh_cellular_manager_get_default()))
+		return;
+	if (bsh_dialer_visible(shell->dialer)) {
+		bsh_dialer_hide(shell->dialer);
+		return;
+	}
+	if (!homescreen_visible(shell->homescreen))
+		window_manager_close_focused(shell->window_manager);
 	homescreen_show(shell->homescreen);
 }
 
@@ -1140,7 +1160,8 @@ static int im_mm_render(void *param, void *data)
 {
 	struct bsh_input_method *im = data;
 	bWindow *wnd = im->mm_window;
-	const char *items[] = { "終了", "中断", "キャンセル" };
+	/* The digits choose directly; the end key again also ends the app. */
+	const char *items[] = { "1 終了", "2 中断", "3 キャンセル" };
 	cairo_set_source_rgb(wnd->renderer, .08, .08, .08);
 	cairo_paint(wnd->renderer);
 	for (int i = 0; i < 3; i++) {
@@ -1194,6 +1215,21 @@ static void im_mm_cancel(struct bsh_input_method *im)
 	mmctl_dialog_cancel();
 }
 
+/* 0 終了, 1 中断, 2 キャンセル. Ending and cancelling work at any time (exit thaws
+ * the VM itself); suspending waits until micromidp has stopped for the dialog. */
+static void im_mm_choose(struct bsh_input_method *im, int choice)
+{
+	if (choice == 1 && !im->mm_ready)
+		return;
+	im_mm_close(im);
+	if (choice == 0)
+		mmctl_dialog_exit();
+	else if (choice == 1)
+		mmctl_dialog_suspend(im_mm_suspended, im);
+	else
+		mmctl_dialog_cancel();
+}
+
 /* While the dialog is up every key but power belongs to it. */
 static bool im_mm_key(struct bsh_input_method *im, uint32_t key, bool down)
 {
@@ -1204,15 +1240,119 @@ static bool im_mm_key(struct bsh_input_method *im, uint32_t key, bool down)
 		bRequestFrame(im->mm_window);
 	} else if (key == KEY_BACKSPACE || key == KEY_ESC) {
 		im_mm_cancel(im);
+	} else if (key >= KEY_1 && key <= KEY_3) {
+		im_mm_choose(im, key - KEY_1);
 	} else if (key == KEY_ENTER && im->mm_ready) {
-		int choice = im->mm_choice;
-		im_mm_close(im);
-		if (choice == 0)
-			mmctl_dialog_exit();
-		else if (choice == 1)
-			mmctl_dialog_suspend(im_mm_suspended, im);
-		else
-			mmctl_dialog_cancel();
+		im_mm_choose(im, im->mm_choice);
+	}
+	return true;
+}
+
+/* Whether key is the engraved F1-F3 or side key assigned to action in shell.ini. */
+static bool im_shortcut_is(struct bsh_input_method *im, uint32_t key, const char *action)
+{
+	int i = key >= KEY_F5 && key <= KEY_F7 ? (int)(key - KEY_F5) : key == KEY_CAMERA ? 3 : -1;
+	return i >= 0 && !g_strcmp0(im->shortcuts[i], action);
+}
+
+/* Task switcher: the running apps, numbered, most recently used first. The
+ * switcher key again moves down; Enter or a digit switches; Back or EndCall closes. */
+#define SWITCH_ROWS 8
+static int im_switch_render(void *param, void *data)
+{
+	struct bsh_input_method *im = data;
+	bWindow *wnd = im->switch_window;
+	guint n = im->switch_names->len;
+	cairo_set_source_rgb(wnd->renderer, .08, .08, .08);
+	cairo_paint(wnd->renderer);
+	cairo_set_source_rgb(wnd->renderer, .7, .7, .7);
+	im_candidate_draw_text(wnd, n ? "アプリ切替" : "起動中のアプリはありません", 4, 16, NULL);
+	int first = im->switch_choice >= SWITCH_ROWS ? im->switch_choice - SWITCH_ROWS + 1 : 0;
+	for (int i = first; i < (int)n && i < first + SWITCH_ROWS; i++) {
+		int y = (i - first + 1) * 32;
+		if (im->switch_choice == i) {
+			cairo_set_source_rgb(wnd->renderer, .2, .35, .65);
+			cairo_rectangle(wnd->renderer, 0, y, wnd->width, 32);
+			cairo_fill(wnd->renderer);
+		}
+		g_autofree char *label = i < 9 ?
+			g_strdup_printf("%d %s", i + 1, (char *)g_ptr_array_index(im->switch_names, i)) :
+			g_strdup_printf("  %s", (char *)g_ptr_array_index(im->switch_names, i));
+		cairo_set_source_rgb(wnd->renderer, 1, 1, 1);
+		im_candidate_draw_text(wnd, label, y + 4, 16, NULL);
+	}
+	return 1;
+}
+
+static void im_switch_close(struct bsh_input_method *im)
+{
+	if (im->switch_timer) {
+		g_source_remove(im->switch_timer);
+		im->switch_timer = 0;
+	}
+	g_clear_pointer(&im->switch_window, bDestroyWindow);
+	g_clear_pointer(&im->switch_names, g_ptr_array_unref);
+}
+
+static gboolean im_switch_timeout(gpointer data)
+{
+	struct bsh_input_method *im = data;
+	im->switch_timer = 0;
+	im_switch_close(im);
+	return G_SOURCE_REMOVE;
+}
+
+static void im_switch_open(struct bsh_input_method *im)
+{
+	BshShell *shell = bsh_shell_get_default();
+	im->switch_names = window_manager_switcher_names(shell->window_manager);
+	guint rows = MAX(1, MIN(im->switch_names->len, SWITCH_ROWS)) + 1;
+	/* The first entry is the app in front: start on the one behind it. */
+	im->switch_choice = im->switch_names->len > 1 &&
+		!homescreen_visible(shell->homescreen) ? 1 : 0;
+	im->switch_window = bCreateLayerWindow("bananui switcher", NULL, 0, rows * 32,
+		ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, 0, 0, 0, 0,
+		ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+		ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+		ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT, 0, 0);
+	if (!im->switch_window) {
+		g_clear_pointer(&im->switch_names, g_ptr_array_unref);
+		return;
+	}
+	bRegisterEventHandler(&im->switch_window->redraw, im_switch_render, im);
+	bRequestFrame(im->switch_window);
+	if (!im->switch_names->len)
+		im->switch_timer = g_timeout_add(1500, im_switch_timeout, im);
+}
+
+static void im_switch_choose(struct bsh_input_method *im, int choice)
+{
+	BshShell *shell = bsh_shell_get_default();
+	if (choice < 0 || choice >= (int)im->switch_names->len)
+		return;
+	im_switch_close(im);
+	if (window_manager_switch_to(shell->window_manager, choice) &&
+	    homescreen_visible(shell->homescreen))
+		homescreen_hide(shell->homescreen);
+}
+
+static bool im_switch_key(struct bsh_input_method *im, uint32_t key, bool down)
+{
+	guint n = im->switch_names->len;
+	if (!down)
+		return true;
+	if (n && (key == KEY_DOWN || im_shortcut_is(im, key, "switcher"))) {
+		im->switch_choice = (im->switch_choice + 1) % n;
+		bRequestFrame(im->switch_window);
+	} else if (n && key == KEY_UP) {
+		im->switch_choice = (im->switch_choice + n - 1) % n;
+		bRequestFrame(im->switch_window);
+	} else if (key >= KEY_1 && key <= KEY_9) {
+		im_switch_choose(im, key - KEY_1);
+	} else if (key == KEY_ENTER) {
+		im_switch_choose(im, im->switch_choice);
+	} else if (key == KEY_BACKSPACE || key == KEY_ESC) {
+		im_switch_close(im);
 	}
 	return true;
 }
@@ -1271,10 +1411,12 @@ static bool im_power_key(struct bsh_input_method *im, uint32_t key, bool down)
 				im->power_timer = 0;
 			}
 			if (!im->power_long) {
-				if (im->power_window)
+				if (im->switch_window)
+					im_switch_close(im);
+				else if (im->power_window)
 					g_clear_pointer(&im->power_window, bDestroyWindow);
 				else if (im->mm_window)
-					im_mm_cancel(im);
+					im_mm_choose(im, 0); /* end key twice: end the app */
 				else if (bsh_cellular_manager_has_calls(bsh_cellular_manager_get_default()))
 					bsh_cellular_manager_hangup_calls(bsh_cellular_manager_get_default());
 				else if (mmctl_dialog_available() &&
@@ -1283,13 +1425,15 @@ static bool im_power_key(struct bsh_input_method *im, uint32_t key, bool down)
 							bsh_shell_get_default()->window_manager, MMCTL_APP_ID))
 					im_mm_open(im);
 				else
-					g_idle_add_once(im_go_home, NULL);
+					g_idle_add_once(im_end_app, NULL);
 			}
 		}
 		return true;
 	}
 	if (im->mm_window)
 		return im_mm_key(im, key, down);
+	if (im->switch_window)
+		return im_switch_key(im, key, down);
 	if (!im->power_window)
 		return false;
 	if (!down)
@@ -1448,6 +1592,7 @@ static void im_load_shortcuts(struct bsh_input_method *im)
 			if (!value) continue;
 			g_strstrip(value);
 			if (g_str_equal(value, "home") || g_str_equal(value, "none") ||
+				g_str_equal(value, "switcher") ||
 				(g_str_has_prefix(value, "launch:") && value[7]))
 				{ g_free(im->shortcuts[j]); im->shortcuts[j] = value; }
 			else {
@@ -1492,6 +1637,7 @@ static bool im_shortcut_key(struct bsh_input_method *im, uint32_t key, bool down
 	    window_manager_app_active(bsh_shell_get_default()->window_manager, action + 7)) return false;
 	if (down && action) {
 		if (g_str_equal(action, "home")) g_idle_add_once(im_go_home, NULL);
+		else if (g_str_equal(action, "switcher")) im_switch_open(im);
 		else if (g_str_has_prefix(action, "launch:"))
 			g_idle_add_once(im_launch_shortcut, g_strdup(action + 7));
 	}

@@ -204,6 +204,12 @@ bsh_dialer_hide (BshDialer *self)
 }
 
 
+gboolean
+bsh_dialer_visible (BshDialer *self)
+{
+  return self->wnd != NULL;
+}
+
 static void
 call_dialed_cb (WroomdDBusWroomdSlot *slot,
                 GAsyncResult         *res,

@@ -31,9 +31,15 @@ Contributions are welcome. For a list of contributors, see <https://git.abscue.d
 ### KYF31 keypad and power
 
 Hold EndCall for at least 1.5 seconds to open the power menu. A short press
-returns home or ends calls. The menu initially selects Cancel. Only an explicit
+ends calls; otherwise it closes the app in front and shows the standby at once
+(the other apps keep running). The menu initially selects Cancel. Only an explicit
 OK on Power off or Restart writes to `$XDG_RUNTIME_DIR/power-request`; an
 initramfs supervisor must create this private FIFO and handle clean shutdown.
+
+With `micromidp-dialog=true`, a short press over a running Java app opens
+1 終了 (end), 2 中断 (suspend) and 3 キャンセル (cancel) instead. The digit keys
+choose directly, D-pad and Enter work as in the power menu, and a second short
+press of EndCall ends the app.
 
 Idle defaults are 15 seconds to dim and 30 seconds to blank. The first key after
 idle blank only wakes the display. Calls and lid-close handling inhibit idle
@@ -58,7 +64,9 @@ f3=none
 ```
 
 The engraved F1/F2/F3 keys send Linux KEY_F5/F6/F7. Each accepts `none` (default),
-`home`, or `launch:<desktop-id>` including the `.desktop` suffix. Desktop entries
+`home` (show the standby; the apps keep running), `switcher` (list the running
+apps: the key or Down moves on, Up back, 1-9 or Enter switches, Back closes), or
+`launch:<desktop-id>` including the `.desktop` suffix. Desktop entries
 are launched via GAppInfo; the setting is not a shell command.
 
 While editing, the top panel shows Ab/AB/12/ab/あ/ア; # cycles modes. Digits,

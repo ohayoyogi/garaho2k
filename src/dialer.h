@@ -32,6 +32,7 @@ struct wl_output;
 BshDialer *bsh_dialer_new (struct wl_output *wl_output);
 void       bsh_dialer_show (BshDialer *self);
 void       bsh_dialer_hide (BshDialer *self);
+gboolean   bsh_dialer_visible (BshDialer *self);
 void       bsh_dialer_key (BshDialer *self, xkb_keysym_t key);
 
 G_END_DECLS

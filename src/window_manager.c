@@ -34,6 +34,8 @@ struct wm_toplevel {
 	GList *link;
 	unsigned int activated : 1;
 	unsigned int mapped : 1;
+	/* The shell asked it to close (going home, say); apps may take a moment. */
+	unsigned int closing : 1;
 };
 
 struct bsh_window_manager {
@@ -176,7 +178,8 @@ int window_manager_open_app(struct bsh_window_manager *wm,
 	GList *tl;
 	for(tl = wm->toplevels; tl; tl = tl->next){
 		struct wm_toplevel *toplevel = tl->data;
-		if (!bsh_app_matches(app, toplevel->app_id)) continue;
+		/* A window that is closing would vanish: start the app again. */
+		if (toplevel->closing || !bsh_app_matches(app, toplevel->app_id)) continue;
 
 		g_debug("Found matching window (app_id %s)",
 				toplevel->app_id);
@@ -258,7 +261,24 @@ void window_manager_close(struct bsh_window_manager *wm)
 		return;
 
 	toplevel = wm->toplevels->data;
+	toplevel->closing = 1;
 	zwlr_foreign_toplevel_handle_v1_close(toplevel->handle);
+}
+
+/* Close the app in front (EndCall); FALSE when no app is in front. */
+gboolean window_manager_close_focused(struct bsh_window_manager *wm)
+{
+	for (GList *tl = wm->toplevels; tl; tl = tl->next) {
+		struct wm_toplevel *toplevel = tl->data;
+
+		if (!toplevel->activated || toplevel->closing)
+			continue;
+		g_debug("Closing the app in front: %s", toplevel->app_id);
+		toplevel->closing = 1;
+		zwlr_foreign_toplevel_handle_v1_close(toplevel->handle);
+		return TRUE;
+	}
+	return FALSE;
 }
 
 void window_manager_close_all(struct bsh_window_manager *wm, const char *keep_app_id)
@@ -269,6 +289,7 @@ void window_manager_close_all(struct bsh_window_manager *wm, const char *keep_ap
 		if (keep_app_id && g_strcmp0(toplevel->app_id, keep_app_id) == 0)
 			continue;
 		g_debug("Going home: closing %s", toplevel->app_id);
+		toplevel->closing = 1;
 		zwlr_foreign_toplevel_handle_v1_close(toplevel->handle);
 	}
 }
@@ -282,7 +303,7 @@ GPtrArray *window_manager_running_apps(struct bsh_window_manager *wm)
 		g_autoptr(GDesktopAppInfo) info = NULL;
 		const char *name;
 
-		if (!toplevel->mapped || !toplevel->app_id)
+		if (!toplevel->mapped || !toplevel->app_id || toplevel->closing)
 			continue;
 		info = bsh_get_desktop_app_info_for_app_id(toplevel->app_id);
 		name = info ? g_app_info_get_display_name(G_APP_INFO(info)) : toplevel->app_id;
@@ -292,6 +313,55 @@ GPtrArray *window_manager_running_apps(struct bsh_window_manager *wm)
 			g_ptr_array_add(names, g_strdup(name));
 	}
 	return names;
+}
+
+/* The task switcher: the mapped apps, most recently used first, and their names. */
+static gboolean switchable(struct wm_toplevel *toplevel)
+{
+	return toplevel->mapped && toplevel->app_id && !toplevel->closing;
+}
+
+GPtrArray *window_manager_switcher_names(struct bsh_window_manager *wm)
+{
+	GPtrArray *names = g_ptr_array_new_with_free_func(g_free);
+
+	for (GList *tl = wm->toplevels; tl; tl = tl->next) {
+		struct wm_toplevel *toplevel = tl->data;
+		g_autoptr(GDesktopAppInfo) info = NULL;
+		const char *name;
+
+		if (!switchable(toplevel))
+			continue;
+		info = bsh_get_desktop_app_info_for_app_id(toplevel->app_id);
+		name = info ? g_app_info_get_display_name(G_APP_INFO(info)) : toplevel->app_id;
+		if (g_str_equal(toplevel->app_id, MMCTL_APP_ID) && mmctl_is_suspended())
+			g_ptr_array_add(names, g_strdup_printf("%s（中断中）", name));
+		else
+			g_ptr_array_add(names, g_strdup(name));
+	}
+	return names;
+}
+
+/* Raise the index'th entry of window_manager_switcher_names(). */
+gboolean window_manager_switch_to(struct bsh_window_manager *wm, guint index)
+{
+	BshWayland *wl = bsh_wayland_get_default();
+
+	for (GList *tl = wm->toplevels; tl; tl = tl->next) {
+		struct wm_toplevel *toplevel = tl->data;
+
+		if (!switchable(toplevel) || index--)
+			continue;
+		zwlr_foreign_toplevel_handle_v1_activate(toplevel->handle,
+				bsh_wayland_get_wl_seat(wl));
+		/* Most recently used first, as the list is shown. */
+		wm->toplevels = g_list_remove_link(wm->toplevels, toplevel->link);
+		wm->toplevels = g_list_concat(toplevel->link, wm->toplevels);
+		if (g_strcmp0(toplevel->app_id, MMCTL_APP_ID) == 0)
+			mmctl_resume_if_suspended();
+		return TRUE;
+	}
+	return FALSE;
 }
 
 gboolean window_manager_has_window(struct bsh_window_manager *wm)
