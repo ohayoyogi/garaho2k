@@ -202,6 +202,26 @@ static int suspend_now(void){
  fd=open("/sys/power/state",O_WRONLY|O_CLOEXEC);if(fd<0)return -1;
  r=write(fd,"freeze",6)==6?0:-1;close(fd);return r;
 }
+/* Seconds from closing to sleep: [power] suspend-on-close in the UI's shell.ini
+ * (the user's file if it exists, else the system one; as bananui-shell reads it).
+ * 0 means never; the default is 10. The clock still shows for its first 10 s. */
+static int lidsleep(void){
+ static const char *const paths[]={"/data/local/trixie/root/.config/bananui/shell.ini","/data/local/trixie/etc/bananui/shell.ini"};
+ for(size_t i=0;i<sizeof paths/sizeof paths[0];i++){
+  FILE *f=fopen(paths[i],"r");if(!f)continue;
+  char l[256];int power=0,v=10;
+  while(fgets(l,sizeof l,f)){
+   char *k=l+strspn(l," \t");k[strcspn(k,"\r\n")]=0;
+   if(*k=='['){power=!strcmp(k,"[power]");continue;}
+   if(!power||strncmp(k,"suspend-on-close",16))continue;
+   char *e=k+16+strspn(k+16," \t");if(*e++!='=')continue;
+   char *end;errno=0;long n=strtol(e,&end,10);end+=strspn(end," \t");
+   if(!errno&&end!=e&&!*end&&n>=0&&n<=86400)v=(int)n;
+  }
+  fclose(f);return v;
+ }
+ return 10;
+}
 static int lidstate(int fd,int *closed){unsigned long bits[1]={0};if(ioctl(fd,EVIOCGSW(sizeof bits),bits)<0)return -1;*closed=!!(bits[0]&(1UL<<SW_LID));return 0;}
 static int uevent(void){
  int fd=socket(AF_NETLINK,SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC,NETLINK_KOBJECT_UEVENT);if(fd<0)return -1;
@@ -231,7 +251,7 @@ int main(int argc,char **argv){
  sigdelset(&waitmask,SIGTERM);sigdelset(&waitmask,SIGINT);
  struct sigaction sa={.sa_handler=sigstop};sigemptyset(&sa.sa_mask);sigaction(SIGTERM,&sa,NULL);sigaction(SIGINT,&sa,NULL);
  struct display d={.fd=-1};int closed=0,lid=-1,side=-1,ue=uevent(),rc=0,delay=1,wasclosed=0;
- time_t last=-1,updated=0,nextlid=0,show_until=0,next_sleep=0;int oldbat=-2,oldcharge=-1;
+ time_t last=-1,updated=0,nextlid=0,show_until=0,next_sleep=0;int oldbat=-2,oldcharge=-1,nosleep=0;
  while(!stop){
  if(d.fd<0){if(displayopen(&d)){retry_display(&d,&delay,&waitmask);continue;}last=-1;}
  time_t mono=monotime();
@@ -239,13 +259,13 @@ int main(int argc,char **argv){
  if(lid>=0&&lidstate(lid,&closed)){close(lid);lid=-1;closed=0;}
  if(side<0)side=sideopen();
  /* Closing shows the clock for a while; the side key brings it back briefly. */
- if(closed&&!wasclosed)show_until=mono+10;
+ if(closed&&!wasclosed){int t=lidsleep();show_until=mono+10;nosleep=!t;next_sleep=mono+t;}
  wasclosed=closed;
  time_t now=time(NULL);int bat=battery(),charge=charging();
  if(!closed||mono>=show_until){
  if((d.on||last==-1)&&power(&d,0)){retry_display(&d,&delay,&waitmask);continue;}
  last=-2;
- if(closed&&mono>=next_sleep&&sleep_allowed()){
+ if(closed&&!nosleep&&mono>=next_sleep&&sleep_allowed()){
  fprintf(stderr,"subdisplay: suspend\n");
  if(suspend_now())perror("subdisplay: suspend");
  /* CLOCK_MONOTONIC stops in s2idle: give the wake events a moment either way. */
@@ -261,7 +281,7 @@ int main(int argc,char **argv){
  int showing=closed&&mono<show_until;
  int timeout=showing?(60-(int)(now%60))*1000:closed?30000:60000;
  if(showing&&(show_until-mono)*1000<timeout)timeout=(int)(show_until-mono)*1000;
- if(closed&&!showing&&next_sleep>mono&&(next_sleep-mono)*1000<timeout)timeout=(int)(next_sleep-mono)*1000;
+ if(closed&&!showing&&!nosleep&&next_sleep>mono&&(next_sleep-mono)*1000<timeout)timeout=(int)(next_sleep-mono)*1000;
  if(lid<0)timeout=5000;
  if(closed&&(bat!=oldbat||charge!=oldcharge)&&mono-updated<5){
  int pending=(5-(int)(mono-updated))*1000;if(pending<timeout)timeout=pending;
