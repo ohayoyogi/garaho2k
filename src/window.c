@@ -236,6 +236,7 @@ static void xdg_toplevel_handle_close(void *data, struct xdg_toplevel *toplevel)
 {
 	bWindow *wnd = data;
 	wnd->closing = 1;
+	bTriggerEventSafe(wnd->closereq, &wnd->destroy_guard, wnd);
 }
 
 static const struct xdg_wm_base_listener wm_base_listener = {
@@ -615,6 +616,7 @@ void bDestroyWindow(bWindow *wnd)
 	bClearEvent(&wnd->focusin);
 	bClearEvent(&wnd->focusout);
 	bClearEvent(&wnd->redraw);
+	bClearEvent(&wnd->closereq);
 	g_free(wnd);
 	bTriggerEvent(destroy, destroy);
 }

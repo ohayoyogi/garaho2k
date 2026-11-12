@@ -46,6 +46,10 @@
  * @focusin: triggered when the window is activated by the user.
  * @focusout: triggered when the window is deactivated.
  * @redraw: triggered for each frame. Rendering code should go here.
+ * @closereq: triggered when the compositor or the shell asks the window to
+ *   close (the user went home or ended the app). Parameter: the #bWindow.
+ *   Applications should quit, or destroy the window, from here. The @closing
+ *   flag is set as well, for code that checks it instead.
  * @renderer: cairo renderer for showing visual content during the render callback.
  *
  * The #bWindow structure contains data associated with the window,
@@ -75,6 +79,10 @@ typedef struct bsWindow {
 	unsigned int focused : 1;
 
 	unsigned int timeout_id;
+
+	/*< public >*/
+	/* Appended for ABI compatibility: the library allocates bWindow. */
+	bEventHandler *closereq;
 } bWindow;
 
 /**
