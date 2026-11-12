@@ -240,6 +240,8 @@ static int homescreen_render(void *param, void *data)
 {
 	struct bsh_homescreen *hs = data;
 	BshNotificationManager *manager = bsh_shell_get_default()->notification_manager;
+	if (!hs->wnd)
+		return 1;
 	stop_animation(hs);
 	if (hs->state == HOMESCREEN_HOME || hs->state == HOMESCREEN_NOTIFICATIONS) {
 		guint count = bsh_notification_manager_count(manager);
@@ -462,6 +464,11 @@ static int homescreen_handle_key(void *param, void *data)
 	BshShell *shell = bsh_shell_get_default();
 	struct bsh_homescreen *hs = data;
 	bKeyEvent *ev = param;
+
+	/* The window may already be hidden (an app mapped over it) while a key
+	 * sent to it is still being delivered: there is nothing left to drive. */
+	if (!hs->wnd)
+		return 1;
 
 	if(hs->state == HOMESCREEN_HOME){
 		if (ev->sym == BANANUI_KEY_SoftLeft || ev->sym == XKB_KEY_F1) {
