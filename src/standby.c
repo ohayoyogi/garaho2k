@@ -412,8 +412,8 @@ static void orbit(cairo_t *cr, int width, int height, GDateTime *now)
   double day_seconds = g_date_time_get_hour(now) * 3600 + g_date_time_get_minute(now) * 60 + seconds;
   double phase = seconds * 2 * G_PI / 60 - G_PI / 2;
   double cx = width * .5, cy = height * .43;
-  double rx = MIN(width * .36, (height - 160) * .36);
-  double ry = rx * .92;
+  /* A true circle: the same radius across and down. */
+  double r = MIN(width * .36, (height - 160) * .36);
   cairo_save(cr);
   /* Slow ribbons remain visible behind the orbit without obscuring text. */
   for (int ribbon = 0; ribbon < 3; ribbon++) {
@@ -425,26 +425,24 @@ static void orbit(cairo_t *cr, int width, int height, GDateTime *now)
     cairo_line_to(cr, width + 8, height); cairo_line_to(cr, -8, height); cairo_close_path(cr);
     cairo_set_source_rgba(cr, .16, .43 + ribbon * .06, .65, .08); cairo_fill(cr);
   }
-  cairo_save(cr);
-  cairo_translate(cr, cx, cy); cairo_scale(cr, rx, ry);
-  cairo_set_line_width(cr, 1. / rx);
-  cairo_arc(cr, 0, 0, 1, 0, 2 * G_PI);
+  cairo_set_line_width(cr, 1);
+  cairo_new_path(cr);
+  cairo_arc(cr, cx, cy, r, 0, 2 * G_PI);
   cairo_set_source_rgba(cr, .52, .8, .94, .24); cairo_stroke(cr);
-  cairo_arc(cr, 0, 0, .78, 0, 2 * G_PI);
+  cairo_arc(cr, cx, cy, r * .78, 0, 2 * G_PI);
   cairo_set_source_rgba(cr, .52, .8, .94, .1); cairo_stroke(cr);
-  cairo_restore(cr);
   for (int tick = 0; tick < 60; tick++) {
     double a = tick * 2 * G_PI / 60 - G_PI / 2;
-    cairo_arc(cr, cx + rx * cos(a), cy + ry * sin(a), tick % 5 ? .7 : 1.6, 0, 2 * G_PI);
+    cairo_arc(cr, cx + r * cos(a), cy + r * sin(a), tick % 5 ? .7 : 1.6, 0, 2 * G_PI);
     cairo_set_source_rgba(cr, .65, .86, .98, tick % 5 ? .2 : .6); cairo_fill(cr);
   }
   for (int i = 18; i >= 0; i--) {
     double a = phase - i * .026;
     double opacity = (19. - i) / 19.;
-    cairo_arc(cr, cx + rx * cos(a), cy + ry * sin(a), 1.3 + opacity * 1.8, 0, 2 * G_PI);
+    cairo_arc(cr, cx + r * cos(a), cy + r * sin(a), 1.3 + opacity * 1.8, 0, 2 * G_PI);
     cairo_set_source_rgba(cr, .35, .83, 1, opacity * .65); cairo_fill(cr);
   }
-  double px = cx + rx * cos(phase), py = cy + ry * sin(phase);
+  double px = cx + r * cos(phase), py = cy + r * sin(phase);
   double pulse = .8 + .2 * cos(seconds * 2 * G_PI);
   cairo_pattern_t *glow = cairo_pattern_create_radial(px, py, 0, px, py, 17);
   cairo_pattern_add_color_stop_rgba(glow, 0, .5, .9, 1, .7 * pulse);
