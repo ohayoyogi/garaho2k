@@ -42,6 +42,9 @@ typedef struct {
 guint bsh_notification_manager_count(BshNotificationManager *self);
 const BshStoredNotification *bsh_notification_manager_get(BshNotificationManager *self, guint index);
 void bsh_notification_manager_dismiss(BshNotificationManager *self, guint id);
-gboolean bsh_notification_manager_activate(BshNotificationManager *self, guint id, GError **error);
+gboolean bsh_notification_manager_activate (BshNotificationManager *self,
+                                            guint                   id,
+                                            gboolean               *launch_queued,
+                                            GError                **error);
 
 G_END_DECLS

@@ -120,9 +120,12 @@ static gboolean run_pending_action(gpointer data)
 	gboolean launched = FALSE;
 	hs->pending_action = 0;
 	if (hs->pending_notice) {
+		gboolean launch_queued;
 		launched = bsh_notification_manager_activate(shell->notification_manager,
-							 hs->pending_notice, &error);
+							 hs->pending_notice, &launch_queued, &error);
 		hs->pending_notice = 0;
+		if (launch_queued)
+			return G_SOURCE_REMOVE;
 	} else if (hs->pending_shortcut && hs->pending_shortcut[0] &&
 		   !strchr(hs->pending_shortcut, '/')) {
 		g_autoptr(GDesktopAppInfo) app = g_desktop_app_info_new(hs->pending_shortcut);

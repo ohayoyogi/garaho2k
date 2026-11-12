@@ -5,9 +5,11 @@
 #include "notification.h"
 #include "shell.h"
 #include "app_launch.h"
+#include <glib/gstdio.h>
 
 static BshNotificationManager *manager;
 static gboolean dismiss_during_popup;
+static guint launches;
 
 GType bsh_notification_get_type(void) { return G_TYPE_OBJECT; }
 BshNotification *bsh_notification_new(const char *event, gboolean urgent)
@@ -20,7 +22,7 @@ void bsh_notification_set(BshNotification *self, const char *summary,
                            const char *body, const char *icon) {}
 BshShell *bsh_shell_get_default(void) { return NULL; }
 void bsh_shell_wake(BshShell *shell) {}
-void bsh_app_launch(GDesktopAppInfo *app) {}
+void bsh_app_launch(GDesktopAppInfo *app) { launches++; }
 
 static GTestDBus *bus;
 static GDBusConnection *client_a, *client_b;
@@ -124,10 +126,25 @@ static void test_malformed_body_and_desktop_entry(void)
                                       desktop_entries[i], 0, FALSE, NULL);
     g_assert_cmpstr(bsh_notification_manager_get(manager, 0)->body, ==, bodies[i]);
     g_autoptr(GError) error = NULL;
-    g_assert_false(bsh_notification_manager_activate(manager, id, &error));
+    g_assert_false(bsh_notification_manager_activate(manager, id, NULL, &error));
     g_assert_error(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
     g_assert_cmpuint(bsh_notification_manager_count(manager), ==, 1);
   }
+}
+
+static void test_desktop_entry_queues_launch(void)
+{
+  clear_all();
+  guint id = send_notification_full(client_a, 0, "起動", "",
+                                    "org.bananui.NotificationTest", 0, FALSE, NULL);
+  guint previous_launches = launches;
+  gboolean launch_queued = FALSE;
+  g_autoptr(GError) error = NULL;
+  g_assert_true(bsh_notification_manager_activate(manager, id, &launch_queued, &error));
+  g_assert_no_error(error);
+  g_assert_true(launch_queued);
+  g_assert_cmpuint(launches, ==, previous_launches + 1);
+  g_assert_cmpuint(bsh_notification_manager_count(manager), ==, 0);
 }
 
 typedef struct { guint invoked, closed, reason; char *action; } Signals;
@@ -154,7 +171,9 @@ static void test_actions_and_expiration(void)
   const char *actions[] = { "reply", "返信", "default", "開く", NULL };
   guint id = send_notification(client_a, 0, "操作あり", 0, FALSE, actions);
   g_autoptr(GError) error = NULL;
-  g_assert_true(bsh_notification_manager_activate(manager, id, &error));
+  gboolean launch_queued = TRUE;
+  g_assert_true(bsh_notification_manager_activate(manager, id, &launch_queued, &error));
+  g_assert_false(launch_queued);
   g_assert_no_error(error);
   spin(30);
   g_assert_cmpuint(signals.invoked, ==, id);
@@ -163,7 +182,7 @@ static void test_actions_and_expiration(void)
   g_assert_cmpuint(signals.reason, ==, 2);
   g_assert_cmpuint(bsh_notification_manager_count(manager), ==, 0);
   id = send_notification(client_a, 0, "常駐", 0, TRUE, actions);
-  g_assert_true(bsh_notification_manager_activate(manager, id, &error));
+  g_assert_true(bsh_notification_manager_activate(manager, id, NULL, &error));
   g_assert_cmpuint(bsh_notification_manager_count(manager), ==, 1);
   bsh_notification_manager_dismiss(manager, id);
   id = send_notification(client_a, 0, "期限あり", 10, FALSE, NULL);
@@ -174,7 +193,7 @@ static void test_actions_and_expiration(void)
   id = send_notification(client_a, 0, "期限なし", 0, FALSE, NULL);
   spin(20);
   g_assert_cmpuint(bsh_notification_manager_count(manager), ==, 1);
-  g_assert_false(bsh_notification_manager_activate(manager, id, &error));
+  g_assert_false(bsh_notification_manager_activate(manager, id, NULL, &error));
   g_assert_error(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
   g_assert_cmpuint(bsh_notification_manager_count(manager), ==, 1);
   g_dbus_connection_signal_unsubscribe(client_a, subscription);
@@ -210,6 +229,13 @@ static void test_close_during_popup(void)
 int main(int argc, char **argv)
 {
   g_test_init(&argc, &argv, NULL);
+  g_autofree char *data_dir = g_dir_make_tmp("bananui-notifications-XXXXXX", NULL);
+  g_assert_nonnull(data_dir);
+  g_setenv("XDG_DATA_HOME", data_dir, TRUE);
+  g_autofree char *applications = g_build_filename(data_dir, "applications", NULL);
+  g_assert_cmpint(g_mkdir(applications, 0700), ==, 0);
+  g_autofree char *desktop = g_build_filename(applications, "org.bananui.NotificationTest.desktop", NULL);
+  g_assert_true(g_file_set_contents(desktop, "[Desktop Entry]\nType=Application\nName=Test\nExec=/bin/true\n", -1, NULL));
   bus = g_test_dbus_new(G_TEST_DBUS_NONE);
   g_test_dbus_up(bus);
   const char *address = g_test_dbus_get_bus_address(bus);
@@ -224,6 +250,7 @@ int main(int argc, char **argv)
   spin(30);
   g_test_add_func("/notifications/replacement-across-connections", test_replace_and_close_across_connections);
   g_test_add_func("/notifications/malformed-input", test_malformed_body_and_desktop_entry);
+  g_test_add_func("/notifications/desktop-entry-launch", test_desktop_entry_queues_launch);
   g_test_add_func("/notifications/action-expiration", test_actions_and_expiration);
   g_test_add_func("/notifications/bound-capabilities", test_bound_and_capabilities);
   g_test_add_func("/notifications/close-during-popup", test_close_during_popup);
@@ -233,5 +260,8 @@ int main(int argc, char **argv)
   g_dbus_connection_close_sync(client_b, NULL, NULL);
   g_object_unref(client_a); g_object_unref(client_b);
   g_test_dbus_down(bus); g_object_unref(bus);
+  g_remove(desktop);
+  g_rmdir(applications);
+  g_rmdir(data_dir);
   return result;
 }

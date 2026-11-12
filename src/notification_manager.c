@@ -319,10 +319,16 @@ bsh_notification_manager_dismiss (BshNotificationManager *self, guint id)
 
 
 gboolean
-bsh_notification_manager_activate (BshNotificationManager *self, guint id, GError **error)
+bsh_notification_manager_activate (BshNotificationManager *self,
+                                   guint                   id,
+                                   gboolean               *launch_queued,
+                                   GError                **error)
 {
   BshStoredNotification *entry = find_entry (self, id);
   const char *action = NULL;
+
+  if (launch_queued)
+    *launch_queued = FALSE;
 
   if (!entry) {
     g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "この通知は終了しました");
@@ -350,6 +356,8 @@ bsh_notification_manager_activate (BshNotificationManager *self, guint id, GErro
     /* The shell's launcher: it keeps the standby up until the window maps and
      * reports a failed start, as the soft keys and the menu do. */
     bsh_app_launch (info);
+    if (launch_queued)
+      *launch_queued = TRUE;
   } else {
     g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "この通知には開く操作がありません");
     return FALSE;
