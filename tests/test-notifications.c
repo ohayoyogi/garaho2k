@@ -4,6 +4,7 @@
 #include "notification_manager.h"
 #include "notification.h"
 #include "shell.h"
+#include "app_launch.h"
 
 static BshNotificationManager *manager;
 static gboolean dismiss_during_popup;
@@ -19,6 +20,7 @@ void bsh_notification_set(BshNotification *self, const char *summary,
                            const char *body, const char *icon) {}
 BshShell *bsh_shell_get_default(void) { return NULL; }
 void bsh_shell_wake(BshShell *shell) {}
+void bsh_app_launch(GDesktopAppInfo *app) {}
 
 static GTestDBus *bus;
 static GDBusConnection *client_a, *client_b;

@@ -21,6 +21,7 @@
 #include "notification_manager.h"
 #include "notification.h"
 #include "shell.h"
+#include "app_launch.h"
 #include <gio/gdesktopappinfo.h>
 #include <pango/pango.h>
 #include <string.h>
@@ -346,8 +347,9 @@ bsh_notification_manager_activate (BshNotificationManager *self, guint id, GErro
       g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "対応するアプリが見つかりません");
       return FALSE;
     }
-    if (!g_app_info_launch (G_APP_INFO (info), NULL, NULL, error))
-      return FALSE;
+    /* The shell's launcher: it keeps the standby up until the window maps and
+     * reports a failed start, as the soft keys and the menu do. */
+    bsh_app_launch (info);
   } else {
     g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "この通知には開く操作がありません");
     return FALSE;
