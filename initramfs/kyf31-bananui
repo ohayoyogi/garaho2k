@@ -29,6 +29,14 @@ mkfifo -m 600 "$power_fifo"
  while :; do
   request=
   IFS= read -r request < "$power_fifo" || continue
+  # System sleep (suspend-to-idle), requested by the shell when the open phone's
+  # display has been off for the configured time (kyf31-subdisplay sleeps a closed
+  # phone itself). It returns on a wakeup (a key, the lid, an RTC alarm).
+  if [ "$request" = suspend ]; then
+   echo 'kyf31-bananui: suspend' > /dev/kmsg
+   echo freeze > /sys/power/state 2>/dev/null || echo 'kyf31-bananui: suspend refused' > /dev/kmsg
+   continue
+  fi
   case "$request" in poweroff|reboot) ;; *) continue ;; esac
   trap '' TERM HUP INT
   # Prevent the supervisor from restarting UI during teardown.
@@ -132,7 +140,8 @@ if [ -x /data/local/kyf31/kyf31-subdisplay ]; then
 	/data/local/kyf31/kyf31-subdisplay >/data/local/kyf31/subdisplay.log 2>&1 &
 	subdisplay_pid=$!
 fi
-# Direct SW_LID controls only Wayland output power; no suspend daemon.
+# Direct SW_LID: the shell turns the output off. System sleep: kyf31-subdisplay when
+# closed, the shell's power-request FIFO when blanked (no logind or suspend daemon).
 export BANANUI_DIRECT_LID=1
 # Use a private system bus with no activatable systemd power services.
 mkdir -p "$R/run/dbus"
