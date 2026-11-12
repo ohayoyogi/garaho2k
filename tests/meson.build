@@ -14,3 +14,8 @@ test('notification-dbus-lifecycle', notifications_test, timeout: 20)
 executable('standby-preview', 'standby-preview.c', '../src/standby.c',
   include_directories: include_directories('../src'),
   dependencies: standby_dependencies)
+
+executable('test-layer-presentation', 'test-layer-presentation.c',
+  '../src/layerwindow.c', '../src/util.c', wl_proto_sources,
+  include_directories: include_directories('../src', '../protocols'),
+  dependencies: shell_deps)

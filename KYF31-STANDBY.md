@@ -2,13 +2,14 @@
 
 KYF31向け待受・通知・メニューの設定とホストでの確認手順。
 
-同日更新：ユーザー指定により秒連動の動く壁紙を追加。中央の大時計と本文の電池表示を外し、最上部の共通バーで電池残量と秒付き時計を一行表示するようにした。
+壁紙の光点は現在の秒に合わせて動く。電池残量と秒付き時計は最上部の共通バーに一行で表示する。
 
 ## 基準と変更範囲
 
 - 基準：`kyf31-device`。
-- libbananui：`aa7edf259fb27036682d23556f6c92c5be6560b2`、igel-interpreter：`4fcf8c8e4522209485454d343f14cacf6ea922a7`。
-- 基準版の日本語入力、グローバル終話キー、開閉時の出力制御を維持。`input_method.c`、`shell.c`、`layerwindow.c`とlibbananuiは今回変更していない。
+- ホスト試験はlibbananuiの`ja-input`と共通入力の修正を含むビルドを使用した。
+- ソフトキーは既存の起動処理を使い、アプリのウィンドウが表示されるまで待受を残す。実行中アプリの表示はソフトキーの行より上に置く。
+- レイヤーは完成した画像を表示用バッファへコピーし、表示側が解放したバッファを再利用する。
 - 待受の状態管理・描画を`standby.c`へ分離し、既存`homescreen.c`から呼ぶ。通知一覧は既存のfreedesktop Notifications受信処理へ追加。新しいコンポジターやカーネルは不要。
 
 ## 初期版で追加したこと
@@ -86,7 +87,7 @@ right-app=micromidp.desktop
 
 ## ホストでの再現
 
-テーマのルートには`src/libbananui`と`src/bananui-shell`、`scripts`がある。Ubuntu 24.04／WSL2で次の開発用依存を用意した。
+Ubuntu 24.04では、次の開発用依存と、事前にインストールしたlibbananuiが必要。
 
 ```sh
 sudo apt-get install build-essential pkg-config meson ninja-build \
@@ -94,18 +95,20 @@ sudo apt-get install build-essential pkg-config meson ninja-build \
   wayland-protocols libxkbcommon-dev libgdk-pixbuf-2.0-dev \
   libgnome-desktop-3-dev libcallaudio-dev libfeedback-dev \
   libanthy-dev librsvg2-dev fonts-noto-cjk dbus-x11
-bash scripts/build-bananui-standby.sh
+meson setup build
+meson compile -C build
+meson test -C build --print-errorlogs
 ```
 
-ビルド先とインストール先はテーマ内の`build/bananui-host`。ホストの`/usr`や端末にはインストールしない。Alpine/postmarketOS側のパッケージ更新は別作業で、新しい直接依存は`gdk-pixbuf-2.0`の開発用パッケージ。既存のAnthy/Pango依存も引き続き必要。
+libbananuiを専用prefixへインストールした場合は、`PKG_CONFIG_PATH`にそのpkgconfigディレクトリを追加する。
 
-画面試験では`phoc`、`wtype`、`grim`を追加し、次を実行する。
+ちらつきの回帰試験には`phoc`、`wtype`、`grim`、Python 3を使う。必要に応じて`BSH_TEST_PREFIX`をlibbananuiのインストール先に設定する。
 
 ```sh
-bash scripts/smoke-bananui-standby.sh
+sh tests/smoke-layer-presentation.sh
 ```
 
-独立したD-Busとheadless出力を使い、物理480×854／scale=2、論理240×427で撮影する。既存セッションを置き換えず、実機にも接続しない。表示する通知・追加アプリ・壁紙はテスト用。設定の変更通知を確実に試すため、設定はLinuxの一時ディレクトリに置く。
+独立したheadless出力で、ゆっくり描き直す不透明レイヤーの下に赤いウィンドウを置く。撮影した40枚で、下の画面が露出していないことを確認する。
 
 自動テストは設定・電池・描画・画像の透過/配置と、実D-Bus上の通知更新・所有者確認・アクション・期限・上限・ポップアップ生成中の消去を検証する。D-Busテストだけはグラフィカルポップアップを代替し、実ポップアップはheadless試験で扱う。
 
@@ -113,4 +116,4 @@ bash scripts/smoke-bananui-standby.sh
 
 この初期版を対象環境向けにビルドし、実機で壁紙・電池表示・F1/F2・通知→起動→終話・開閉復帰を確認する。成功条件はテンキーだけでその往復ができ、既存の日本語入力と開閉処理に退行がないこと。繰返しクラッシュ、終話で復帰できない、開閉後に表示不能の場合は導入を広げず基準版へ戻して切り分ける。
 
-未実装：アプリ別の正確な未読同期、通知の一括消去・永続履歴、ウィジェット編集、GUIの壁紙選択、マナー状態、設定パネルの拡充、数字によるメニュー直接選択、背面画面、J2MEのpause/resume/終了ポリシー。取説由来の全128行を完成したという扱いにはしない。
+アプリ別の未読同期、通知履歴の永続化、GUIでの壁紙選択は今後の課題。
