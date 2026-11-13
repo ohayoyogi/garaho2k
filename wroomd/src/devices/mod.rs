@@ -342,6 +342,10 @@ pub enum Action {
         slot: SlotID,
         number: String,
     },
+    SetPowerSave {
+        slot: SlotID,
+        on: bool,
+    },
     Accept(CallID),
     Hangup(CallID),
     StartNetwork(DataNetworkID),

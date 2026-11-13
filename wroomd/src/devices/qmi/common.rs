@@ -278,6 +278,30 @@ async fn update_signal(
 }
 
 /// The current state: indications only report changes.
+/// The NAS indications wroomd uses; `network` off leaves out the ones that only keep the
+/// displayed network state current.
+fn nas_indications(network: bool) -> nas::Req {
+    let on = Some(network as u8);
+    nas::Req::RegisterIndications {
+        system_selection_preference: Some(0),
+        ddtm_events: Some(0),
+        serving_system_events: on,
+        dual_standby_preference: Some(0),
+        subscription_info: Some(0),
+        network_time: Some(0),
+        system_info: Some(0),
+        signal_info: on,
+        error_rate: Some(0),
+        hdr_new_uati_assigned: Some(0),
+        hdr_session_closed: Some(0),
+        managed_roaming: Some(0),
+        current_plmn_name: on,
+        embms_status: Some(0),
+        rf_band_info: Some(0),
+        network_reject_info: None,
+    }
+}
+
 async fn nas_query(ctx: &BoxDevice, cid: Client) {
     let config = nas::Req::ConfigSignalInfo {
         rssi_threshold: Some(vec![-100, -90, -80, -70]),
@@ -1202,24 +1226,7 @@ pub(super) async fn action(ctx: BoxDevice, _dev: DeviceID, act: Action) -> Resul
                 .await
             }
             QmiService::NAS => {
-                let msg = nas::Req::RegisterIndications {
-                    system_selection_preference: Some(0),
-                    ddtm_events: Some(0),
-                    serving_system_events: Some(1),
-                    dual_standby_preference: Some(0),
-                    subscription_info: Some(0),
-                    network_time: Some(0),
-                    system_info: Some(0),
-                    signal_info: Some(1),
-                    error_rate: Some(0),
-                    hdr_new_uati_assigned: Some(0),
-                    hdr_session_closed: Some(0),
-                    managed_roaming: Some(0),
-                    current_plmn_name: Some(1),
-                    embms_status: Some(0),
-                    rf_band_info: Some(0),
-                    network_reject_info: None,
-                };
+                let msg = nas_indications(true);
                 // The order here is important.
                 // 1. Initialize client 1.
                 let msg2 = msg.clone();
@@ -1554,6 +1561,14 @@ pub(super) async fn action(ctx: BoxDevice, _dev: DeviceID, act: Action) -> Resul
                 unblock_card(slot.slot, &code_kind, &puk, &new_code)?,
             )
             .await
+        }
+        Action::SetPowerSave { slot, on } => {
+            let cid = slot_to_client(ctx, slot.slot).await?;
+            transaction(ctx, cid, QmiService::NAS, nas_indications(!on)).await?;
+            if !on {
+                nas_query(ctx, cid).await;
+            }
+            Ok(())
         }
         Action::Dial { slot, number } => {
             transaction(

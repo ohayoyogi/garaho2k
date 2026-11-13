@@ -122,6 +122,19 @@ impl Slot {
             .await
             .map_err(|err| Error::Internal(err.to_string()))
     }
+    /// While the screen is off nothing shows the network state: with `on`, the modem stops
+    /// reporting serving system, signal and operator changes (each would wake a sleeping
+    /// phone). Turning it off again re-reads the current state. Calls and SMS still come in.
+    async fn set_power_save(&self, on: bool) -> Result<(), Error> {
+        debug!("power save {on}");
+        self.ctx
+            .action(Action::SetPowerSave {
+                slot: self.id.clone(),
+                on,
+            })
+            .await
+            .map_err(|err| Error::Internal(err.to_string()))
+    }
     /// A received SMS. `time` is the service centre time stamp ("YYYY-MM-DD hh:mm:ss+hh:mm");
     /// `part` is (reference, total, number) for a part of a longer message, else (0, 0, 0).
     #[dbus_interface(signal)]
