@@ -33,6 +33,7 @@ cd "$dir" || exit 1
 # stdout is the notification channel. The FIFO is opened read-write so this never blocks;
 # without the shell's FIFO (feature off), the notifications go to a log like before.
 if [ -p "$notify" ]; then exec 1<>"$notify"; else exec 1>/tmp/micromidp.notify.log; fi
-exec ./micromidp-linuxdev --display wayland --keymap keymaps/kyf31.keymap \
+# fit: fill the window at any output scale (integer leaves borders unless it is 2).
+exec ./micromidp-linuxdev --display wayland --scale fit --keymap keymaps/kyf31.keymap \
     --data /tmp/mmdata --cache /tmp/mmcache --on-exit quit \
     --input "cmd:$ctl" "$@" 2>/tmp/micromidp.log
