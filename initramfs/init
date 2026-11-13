@@ -9,6 +9,8 @@ export TZ=JST-9
 
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
+# ramoops: the previous boot's console (and a panic record), kept in RAM by lk2nd
+mount -t pstore pstore /sys/fs/pstore 2>/dev/null
 mount -t devtmpfs devtmpfs /dev
 mkdir -p /dev/pts /config /tmp /run /etc /data
 mount -t devpts devpts /dev/pts
@@ -169,6 +171,14 @@ fi
 			echo "== dmesg"
 			dmesg
 		} > /mnt/kyf31-mainline.log 2>&1
+		# The previous boot's ramoops (its console up to the reset), for a phone that
+		# rebooted by itself: /cache/pstore/last, and the one before in prev.
+		if ls /sys/fs/pstore/* >/dev/null 2>&1; then
+			rm -rf /mnt/pstore/prev
+			[ ! -d /mnt/pstore/last ] || mv /mnt/pstore/last /mnt/pstore/prev
+			mkdir -p /mnt/pstore/last
+			cp /sys/fs/pstore/* /mnt/pstore/last/
+		fi
 		sync
 		umount /mnt
 		say "log saved to $cachedev"
