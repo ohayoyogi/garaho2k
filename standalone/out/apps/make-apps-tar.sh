@@ -1,6 +1,6 @@
 #!/bin/bash
 # Bundle the UI rootfs files for the settings/camera apps, the launch fallback and the
-# micromidp end-key dialog (bananui-shell kyf31-device), as paths relative to /data/local/trixie.
+# micromidp end-key dialog (bananui-shell kyf31-device) and wroomd, as paths relative to /data/local/trixie.
 # No phone access. Output: out/apps/apps.tar.gz + apps.sha256
 set -euo pipefail
 K=$(cd "$(dirname "$0")/../../../.." && pwd)
@@ -19,6 +19,9 @@ put 644 "$B/tools/applications/kyf31-camera.desktop" usr/local/share/application
 put 644 "$B/shell/data/micromidp/micromidp.desktop" usr/local/share/applications/micromidp.desktop
 put 755 "$B/shell/data/micromidp/micromidp-launch" opt/micromidp/micromidp-launch
 put 644 "$B/tools/audio.ini.example" etc/bananui/audio.ini.example
+# wroomd: SIM, network state and SMS for the shell (started by the initramfs kyf31-bananui)
+put 755 "$B/wroomd/target/release/wroomd" usr/local/bin/wroomd
+put 644 "$B/wroomd/dbus/de.abscue.obp.Wroomd.conf" etc/dbus-1/system.d/de.abscue.obp.Wroomd.conf
 # micromidp dlopen()s libasound.so.2 for its sound (libasound2t64 + libasound2-data)
 put 644 "$F/usr/lib/arm-linux-gnueabihf/libasound.so.2.0.0" usr/lib/arm-linux-gnueabihf/libasound.so.2
 (cd "$F" && find usr/share/alsa -type f) | while read -r f; do put 644 "$F/$f" "$f"; done
