@@ -79,6 +79,14 @@ pub async fn track_state(conn: Connection) {
                         Err(_) => error!("network removal completion handler gone"),
                     }
                 }
+                Event::Message(id, msg, tx) => {
+                    trace!("[D-Bus] Event::Message {:#?}", id);
+                    let r = dbus::message_received(&conn, &id, &msg).await;
+                    match tx.send(r) {
+                        Ok(_) => (),
+                        Err(_) => error!("message completion handler gone"),
+                    }
+                }
                 Event::NetPort(id, iface) => {
                     trace!("Event::NetPort {id:?} {iface}");
                     ports.insert(id, iface);

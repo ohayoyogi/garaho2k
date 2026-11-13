@@ -102,6 +102,20 @@ pub struct ServingSystem {
     pub radio_interfaces: Vec<RadioInterface>,
 }
 
+#[derive(Clone, Debug, QmiStruct)]
+pub struct WcdmaSignal {
+    pub rssi: i8,
+    pub ecio: i16,
+}
+
+#[derive(Clone, Debug, QmiStruct)]
+pub struct LteSignal {
+    pub rssi: i8,
+    pub rsrq: i8,
+    pub rsrp: i16,
+    pub snr: i16,
+}
+
 #[derive(Clone, Debug, QmiMessage)]
 #[qmi_request]
 pub enum Req {
@@ -140,10 +154,24 @@ pub enum Req {
         #[id = 0x21]
         network_reject_info: Option<NetworkRejectIndicationInfo>,
     },
+    #[id = 0x24]
+    GetServingSystem {},
+    #[id = 0x25]
+    GetHomeNetwork {},
     #[id = 0x45]
     BindSubscription {
         #[id = 0x01]
         subscription: Option<super::Subscription>,
+    },
+    #[id = 0x4F]
+    GetSignalInfo {},
+    /// Signal Info indications when a value crosses one of these (dBm).
+    #[id = 0x50]
+    ConfigSignalInfo {
+        #[id = 0x10]
+        rssi_threshold: Option<Vec<i8>>,
+        #[id = 0x16]
+        rsrp_threshold: Option<Vec<i16>>,
     },
     #[id = 0x4B]
     SetDualStandbyPreference {
@@ -165,8 +193,43 @@ pub enum Resp {
         #[id = 0x02]
         result: Option<QmiResult>,
     },
+    #[id = 0x24]
+    GetServingSystem {
+        #[id = 0x02]
+        result: Option<QmiResult>,
+        #[id = 0x01]
+        serving_system: Option<ServingSystem>,
+        #[id = 0x10]
+        roaming_indicator: Option<RoamingIndicator>,
+        #[id = 0x11]
+        data_service_cap: Option<Vec<DataCapability>>,
+    },
+    #[id = 0x25]
+    GetHomeNetwork {
+        #[id = 0x02]
+        result: Option<QmiResult>,
+        /// MCC, MNC and the name of the network the SIM belongs to (ASCII).
+        #[id = 0x01]
+        home_network: Option<PLMNInfo>,
+    },
     #[id = 0x45]
     BindSubscription {
+        #[id = 0x02]
+        result: Option<QmiResult>,
+    },
+    #[id = 0x4F]
+    GetSignalInfo {
+        #[id = 0x02]
+        result: Option<QmiResult>,
+        #[id = 0x12]
+        gsm: Option<i8>,
+        #[id = 0x13]
+        wcdma: Option<WcdmaSignal>,
+        #[id = 0x14]
+        lte: Option<LteSignal>,
+    },
+    #[id = 0x50]
+    ConfigSignalInfo {
         #[id = 0x02]
         result: Option<QmiResult>,
     },
@@ -195,6 +258,15 @@ pub enum Ind {
         data_service_cap: Option<Vec<DataCapability>>,
         #[id = 0x12]
         current_plmn: Option<PLMNInfo>,
+    },
+    #[id = 0x51]
+    SignalInfo {
+        #[id = 0x12]
+        gsm: Option<i8>,
+        #[id = 0x13]
+        wcdma: Option<WcdmaSignal>,
+        #[id = 0x14]
+        lte: Option<LteSignal>,
     },
     #[id = 0x61]
     CurrentPLMNName {

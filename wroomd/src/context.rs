@@ -1,3 +1,4 @@
+use crate::devices::sms::Message as Sms;
 use crate::devices::{
     Action, ActionError, CallID, CallStatus, DataNetworkID, DataNetworkStatus, PortID,
     SlotID, SlotStatus,
@@ -28,6 +29,8 @@ pub enum Event {
         ResultSender,
     ),
     RemoveNet(DataNetworkID, ResultSender),
+    /// A received SMS: stored and announced before the network gets its acknowledgement.
+    Message(SlotID, Sms, ResultSender),
     NetPort(
         PortID,
         String,
@@ -196,6 +199,16 @@ impl<S: Send + 'static> StateContext<S> {
                 "failed to send call update: {e}"
             ))),
         }
+    }
+
+    pub async fn message(&self, slot: SlotID, msg: Sms) -> Result<(), ActionError> {
+        let (tx, rx) = oneshot::channel::<Result<(), ActionError>>();
+        self.event_sender
+            .clone()
+            .unbounded_send(Event::Message(slot, msg, tx))
+            .map_err(|e| ActionError::Other(format!("failed to send message event: {e}")))?;
+        rx.await
+            .map_err(|e| ActionError::Other(format!("waiting for message delivery failed: {e}")))?
     }
 
     pub async fn remove_call(&self, id: CallID) -> Result<(), ActionError> {

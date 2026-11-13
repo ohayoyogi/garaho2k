@@ -1,4 +1,4 @@
-use super::services::{dms, dpm, nas, uim, voice, wds, EpId, EpType, QmiService, Subscription};
+use super::services::{dms, dpm, nas, uim, voice, wds, wms, EpId, EpType, QmiService, Subscription};
 use super::{Client, QmiDevice};
 use crate::devices::util::{gsm8_decode, ucs2le_decode};
 use crate::devices::{
@@ -8,7 +8,7 @@ use crate::devices::{
 };
 use futures::stream::{self, StreamExt, TryStreamExt};
 use ipnet::{Ipv4Net, Ipv6Net};
-use log::{debug, info};
+use log::{debug, info, warn};
 use qmi::{check_result, QmiMessage};
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -118,12 +118,56 @@ async fn process_dpm_resp(
 
 async fn process_nas_resp(
     ctx: BoxDevice,
-    _dev: DeviceID,
+    dev: DeviceID,
+    cid: Client,
     txn_id: u16,
     msg: nas::Resp,
 ) -> Result<(), ActionError> {
     debug!("The message is a response: {:#?}", msg);
     match msg {
+        nas::Resp::GetServingSystem {
+            result,
+            serving_system,
+            roaming_indicator,
+            data_service_cap,
+        } => {
+            if check_result(result.as_ref()).is_ok() {
+                if let Ok(slot) = slot_from_client(&ctx, cid).await {
+                    let slot = SlotID { device: dev, slot };
+                    update_serving_system(&ctx, slot, serving_system, roaming_indicator, data_service_cap)
+                        .await?;
+                }
+            }
+            process_response(&ctx, txn_id, result).await
+        }
+        nas::Resp::GetSignalInfo {
+            result,
+            gsm,
+            wcdma,
+            lte,
+        } => {
+            if check_result(result.as_ref()).is_ok() {
+                if let Ok(slot) = slot_from_client(&ctx, cid).await {
+                    let slot = SlotID { device: dev, slot };
+                    update_signal(&ctx, slot, gsm, wcdma, lte).await?;
+                }
+            }
+            process_response(&ctx, txn_id, result).await
+        }
+        nas::Resp::GetHomeNetwork {
+            result,
+            home_network,
+        } => {
+            let name = home_network.map(|n| String::from_utf8_lossy(&n.name).trim().to_string());
+            if let (true, Some(name)) = (check_result(result.as_ref()).is_ok(), name) {
+                if let Ok(slot) = slot_from_client(&ctx, cid).await {
+                    // Only until the modem reports the PLMN name, which is more accurate.
+                    set_operator(&ctx, SlotID { device: dev, slot }, name, false).await?;
+                }
+            }
+            process_response(&ctx, txn_id, result).await
+        }
+        nas::Resp::ConfigSignalInfo { result } => process_response(&ctx, txn_id, result).await,
         nas::Resp::RegisterIndications { result } => process_response(&ctx, txn_id, result).await,
         nas::Resp::BindSubscription { result } => process_response(&ctx, txn_id, result).await,
         nas::Resp::SetDualStandbyPreference { result } => {
@@ -131,6 +175,122 @@ async fn process_nas_resp(
         }
         nas::Resp::ConfigurePLMNNameReporting { result } => {
             process_response(&ctx, txn_id, result).await
+        }
+    }
+}
+
+async fn update_serving_system(
+    ctx: &BoxDevice,
+    slot: SlotID,
+    serving_system: Option<nas::ServingSystem>,
+    roaming_indicator: Option<nas::RoamingIndicator>,
+    data_service_cap: Option<Vec<nas::DataCapability>>,
+) -> Result<(), ActionError> {
+    let ss = serving_system.ok_or(ActionError::Other(String::from(
+        "QMI ServingSystem indication missing serving system",
+    )))?;
+    use nas::AttachState as AS;
+    use nas::DataCapability as DC;
+    use nas::RegistrationState as RS;
+    // LTE without circuit switching (VoLTE) is attached on PS only.
+    let attached = matches!(ss.cs_attach, AS::Attached) || matches!(ss.ps_attach, AS::Attached);
+    let new_state = match attached {
+        false => NetworkState::Unavailable,
+        true => match ss.registration {
+            RS::NotRegistered | RS::Unknown => NetworkState::Unavailable,
+            RS::Registered => NetworkState::Registered,
+            RS::Searching => NetworkState::Searching,
+            RS::Denied => NetworkState::Denied,
+        },
+    };
+    ctx.state()
+        .update_slot(slot, move |SlotStatus { card, network }| SlotStatus {
+            card: card.clone(),
+            network: NetworkStatus {
+                signal: network.signal,
+                state: new_state,
+                technology: match data_service_cap {
+                    Some(caps) => match caps.get(0) {
+                        Some(cap) => match cap {
+                            DC::GPRS => NetworkTechnology::GPRS,
+                            DC::EDGE => NetworkTechnology::EDGE,
+                            DC::HSDPA => NetworkTechnology::HSDPA,
+                            DC::HSUPA => NetworkTechnology::HSUPA,
+                            DC::WCDMA => NetworkTechnology::UMTS,
+                            DC::GSM => NetworkTechnology::GSM,
+                            DC::LTE => NetworkTechnology::LTE,
+                            DC::HSDPAPlus => NetworkTechnology::HSPAPlus,
+                            DC::DCHSDPAPlus => NetworkTechnology::HSPAPlus,
+                            _ => NetworkTechnology::None,
+                        },
+                        _ => NetworkTechnology::None,
+                    },
+                    _ => network.technology.clone(),
+                },
+                operator: network.operator.clone(),
+                roaming: match roaming_indicator {
+                    Some(ind) => match ind {
+                        nas::RoamingIndicator::On => true,
+                        nas::RoamingIndicator::Off => false,
+                    },
+                    None => network.roaming,
+                },
+            },
+        })
+        .await
+}
+
+/// Signal strength 0-100 from the best-known radio: LTE RSRP -125 to -80 dBm,
+/// otherwise RSSI -110 to -50 dBm.
+fn signal_percent(
+    gsm: Option<i8>,
+    wcdma: Option<nas::WcdmaSignal>,
+    lte: Option<nas::LteSignal>,
+) -> u8 {
+    fn scale(value: i32, low: i32, high: i32) -> u8 {
+((value - low) * 100 / (high - low)).clamp(0, 100) as u8
+    }
+    match (lte, wcdma, gsm) {
+(Some(l), _, _) => scale(l.rsrp as i32, -125, -80),
+(None, Some(w), _) => scale(w.rssi as i32, -110, -50),
+(None, None, Some(g)) => scale(g as i32, -110, -50),
+_ => 0,
+    }
+}
+
+async fn update_signal(
+    ctx: &BoxDevice,
+    slot: SlotID,
+    gsm: Option<i8>,
+    wcdma: Option<nas::WcdmaSignal>,
+    lte: Option<nas::LteSignal>,
+) -> Result<(), ActionError> {
+    let signal = signal_percent(gsm, wcdma, lte);
+    ctx.state()
+        .update_slot(slot, move |SlotStatus { card, network }| SlotStatus {
+            card: card.clone(),
+            network: NetworkStatus {
+                signal,
+                ..network.clone()
+            },
+        })
+        .await
+}
+
+/// The current state: indications only report changes.
+async fn nas_query(ctx: &BoxDevice, cid: Client) {
+    let config = nas::Req::ConfigSignalInfo {
+        rssi_threshold: Some(vec![-100, -90, -80, -70]),
+        rsrp_threshold: Some(vec![-115, -105, -95, -85]),
+    };
+    for msg in [
+        config,
+        nas::Req::GetServingSystem {},
+        nas::Req::GetSignalInfo {},
+        nas::Req::GetHomeNetwork {},
+    ] {
+        if let Err(e) = transaction(ctx, cid, QmiService::NAS, msg).await {
+            warn!("({cid:?}) NAS query failed: {e}");
         }
     }
 }
@@ -153,58 +313,8 @@ async fn process_nas_ind(
             roaming_indicator,
             data_service_cap,
             ..
-        } => {
-            let ss = serving_system.ok_or(ActionError::Other(String::from(
-                "QMI ServingSystem indication missing serving system",
-            )))?;
-            use nas::AttachState as AS;
-            use nas::DataCapability as DC;
-            use nas::RegistrationState as RS;
-            let new_state = match ss.cs_attach {
-                AS::Unknown | AS::Detached => NetworkState::Unavailable,
-                AS::Attached => match ss.registration {
-                    RS::NotRegistered | RS::Unknown => NetworkState::Unavailable,
-                    RS::Registered => NetworkState::Registered,
-                    RS::Searching => NetworkState::Searching,
-                    RS::Denied => NetworkState::Denied,
-                },
-            };
-            ctx.state()
-                .update_slot(slot, move |SlotStatus { card, network }| SlotStatus {
-                    card: card.clone(),
-                    network: NetworkStatus {
-                        signal: network.signal,
-                        state: new_state,
-                        technology: match data_service_cap {
-                            Some(caps) => match caps.get(0) {
-                                Some(cap) => match cap {
-                                    DC::GPRS => NetworkTechnology::GPRS,
-                                    DC::EDGE => NetworkTechnology::EDGE,
-                                    DC::HSDPA => NetworkTechnology::HSDPA,
-                                    DC::HSUPA => NetworkTechnology::HSUPA,
-                                    DC::WCDMA => NetworkTechnology::UMTS,
-                                    DC::GSM => NetworkTechnology::GSM,
-                                    DC::LTE => NetworkTechnology::LTE,
-                                    DC::HSDPAPlus => NetworkTechnology::HSPAPlus,
-                                    DC::DCHSDPAPlus => NetworkTechnology::HSPAPlus,
-                                    _ => NetworkTechnology::None,
-                                },
-                                _ => NetworkTechnology::None,
-                            },
-                            _ => network.technology.clone(),
-                        },
-                        operator: network.operator.clone(),
-                        roaming: match roaming_indicator {
-                            Some(ind) => match ind {
-                                nas::RoamingIndicator::On => true,
-                                nas::RoamingIndicator::Off => false,
-                            },
-                            None => network.roaming,
-                        },
-                    },
-                })
-                .await
-        }
+        } => update_serving_system(&ctx, slot, serving_system, roaming_indicator, data_service_cap).await,
+        nas::Ind::SignalInfo { gsm, wcdma, lte } => update_signal(&ctx, slot, gsm, wcdma, lte).await,
         nas::Ind::CurrentPLMNName { spn, .. } => {
             let spn = spn.ok_or(ActionError::Other(String::from(
                 "QMI PLMN name indication missing SPN",
@@ -213,20 +323,34 @@ async fn process_nas_ind(
                 nas::Encoding::GSM8 => gsm8_decode(&spn.name),
                 nas::Encoding::UCS2LE => ucs2le_decode(&spn.name),
             };
-            ctx.state()
-                .update_slot(slot, move |SlotStatus { card, network }| SlotStatus {
-                    card: card.clone(),
-                    network: NetworkStatus {
-                        signal: network.signal,
-                        state: network.state.clone(),
-                        technology: network.technology.clone(),
-                        operator: name,
-                        roaming: network.roaming,
-                    },
-                })
-                .await
+            set_operator(&ctx, slot, name, true).await
         }
     }
+}
+
+/// Set the operator name; unless `replace`, only when none is known yet.
+async fn set_operator(
+    ctx: &BoxDevice,
+    slot: SlotID,
+    name: String,
+    replace: bool,
+) -> Result<(), ActionError> {
+    ctx.state()
+        .update_slot(slot, move |SlotStatus { card, network }| SlotStatus {
+            card: card.clone(),
+            network: NetworkStatus {
+                signal: network.signal,
+                state: network.state.clone(),
+                technology: network.technology.clone(),
+                operator: if replace || network.operator.is_empty() {
+                    name
+                } else {
+                    network.operator.clone()
+                },
+                roaming: network.roaming,
+            },
+        })
+        .await
 }
 
 pub fn card_status_from_app(card: &uim::CardInfo, priority: u32, app: &uim::AppInfo) -> CardStatus {
@@ -748,7 +872,7 @@ async fn process_nas_msg(
     data: &[u8],
 ) -> Result<(), ActionError> {
     match nas::Resp::from_bytes(data) {
-        Ok((txn_id, resp)) => process_nas_resp(ctx, dev, txn_id, resp).await,
+        Ok((txn_id, resp)) => process_nas_resp(ctx, dev, cid, txn_id, resp).await,
         Err(qmi::Error::UnexpectedType) => process_nas_ind(ctx, dev, cid, data).await,
         Err(err) => Err(err.into()),
     }
@@ -793,6 +917,78 @@ async fn process_wds_msg(
     }
 }
 
+async fn process_wms_msg(
+    ctx: BoxDevice,
+    dev: DeviceID,
+    cid: Client,
+    data: &[u8],
+) -> Result<(), ActionError> {
+    match wms::Resp::from_bytes(data) {
+        Ok((txn_id, resp)) => {
+            debug!("The message is a response: {:#?}", resp);
+            match resp {
+                wms::Resp::SetEventReport { result } => process_response(&ctx, txn_id, result).await,
+                wms::Resp::SendAck { result } => process_response(&ctx, txn_id, result).await,
+            }
+        }
+        Err(qmi::Error::UnexpectedType) => {
+            let (_txn_id, ind) = wms::Ind::from_bytes(data)?;
+            debug!("The message is an indication: {:#?}", ind);
+            let wms::Ind::EventReport {
+                mt_message,
+                transfer_route,
+                sms_on_ims,
+            } = ind;
+            if let Some(stored) = mt_message {
+                // Reading stored messages is not implemented; the routes the modem
+                // ships with ("transfer only" for normal classes) do not store them.
+                warn!(
+                    "SMS stored in storage {} at {}; not read",
+                    stored.storage, stored.index
+                );
+            }
+            let Some(m) = transfer_route else {
+                return Ok(());
+            };
+            let slot = SlotID {
+                device: dev,
+                slot: slot_from_client(&ctx, cid).await.unwrap_or(0),
+            };
+            let delivered = match crate::devices::sms::decode_deliver(&m.data) {
+                Ok(msg) => ctx.state().message(slot, msg).await,
+                Err(e) => {
+                    // Keep what cannot be decoded rather than lose it.
+                    warn!("{e}: {:02x?}", m.data);
+                    let raw = crate::devices::sms::Message {
+                        text: m.data.iter().map(|b| format!("{b:02x}")).collect(),
+                        ..Default::default()
+                    };
+                    ctx.state().message(slot, raw).await
+                }
+            };
+            if m.ack_indicator != 0 {
+                return delivered;
+            }
+            delivered?;
+            transaction(
+                &ctx,
+                cid,
+                QmiService::WMS,
+                wms::Req::SendAck {
+                    info: Some(wms::AckInfo {
+                        transaction_id: m.transaction_id,
+                        protocol: 1,
+                        success: 1,
+                    }),
+                    sms_on_ims: sms_on_ims.filter(|ims| *ims != 0),
+                },
+            )
+            .await
+        }
+        Err(err) => Err(err.into()),
+    }
+}
+
 pub(super) async fn process_msg(
     ctx: BoxDevice,
     dev: DeviceID,
@@ -808,6 +1004,7 @@ pub(super) async fn process_msg(
         QmiService::UIM => process_uim_msg(ctx, dev, cid, data).await,
         QmiService::Voice => process_voice_msg(ctx, dev, cid, data).await,
         QmiService::WDS => process_wds_msg(ctx, dev, cid, data).await,
+        QmiService::WMS => process_wms_msg(ctx, dev, cid, data).await,
         _ => Ok(()),
     }
 }
@@ -1013,7 +1210,7 @@ pub(super) async fn action(ctx: BoxDevice, _dev: DeviceID, act: Action) -> Resul
                     subscription_info: Some(0),
                     network_time: Some(0),
                     system_info: Some(0),
-                    signal_info: Some(0),
+                    signal_info: Some(1),
                     error_rate: Some(0),
                     hdr_new_uati_assigned: Some(0),
                     hdr_session_closed: Some(0),
@@ -1039,6 +1236,7 @@ pub(super) async fn action(ctx: BoxDevice, _dev: DeviceID, act: Action) -> Resul
                     },
                 )
                 .await?;
+                nas_query(ctx, Client::Subs(0)).await;
 
                 // 3. Try binding the secondary subscription to client 2.
                 //    If this fails, the secondary client will **not** be used.
@@ -1062,6 +1260,7 @@ pub(super) async fn action(ctx: BoxDevice, _dev: DeviceID, act: Action) -> Resul
                 // 4. If this succeeds, initialize client 2.
                 let msg3 = msg2.clone();
                 transaction(ctx, Client::Subs(1), QmiService::NAS, msg2).await?;
+                nas_query(ctx, Client::Subs(1)).await;
 
                 // 5. Do the same with client 3 and the tertiary subscription.
                 //    If this fails, the tertiary client will **not** be used.
@@ -1167,6 +1366,17 @@ pub(super) async fn action(ctx: BoxDevice, _dev: DeviceID, act: Action) -> Resul
                     }
                 }
                 transaction(ctx, Client::Subs(2), QmiService::Voice, msg3).await
+            }
+            QmiService::WMS => {
+                transaction(
+                    ctx,
+                    Client::Subs(0),
+                    QmiService::WMS,
+                    wms::Req::SetEventReport {
+                        new_mt_message_indicator: Some(1),
+                    },
+                )
+                .await
             }
             QmiService::WDS => {
                 let msg = wds::Req::GetProfileList {

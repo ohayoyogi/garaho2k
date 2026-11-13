@@ -3,7 +3,11 @@ use crate::devices::{
     Action, CallID, CallStatus, CardStatus, CodeKind, DataConfigIpv4, DataConfigIpv6,
     DataNetworkID, DataNetworkStatus, PortID, SlotID, SlotStatus,
 };
+use crate::devices::sms::Message;
+use crate::devices::ActionError;
 use log::{debug, info};
+use std::io::Write;
+use zbus::SignalContext;
 use std::collections::HashMap;
 use zbus::{dbus_interface, Connection};
 
@@ -118,6 +122,17 @@ impl Slot {
             .await
             .map_err(|err| Error::Internal(err.to_string()))
     }
+    /// A received SMS. `time` is the service centre time stamp ("YYYY-MM-DD hh:mm:ss+hh:mm");
+    /// `part` is (reference, total, number) for a part of a longer message, else (0, 0, 0).
+    #[dbus_interface(signal)]
+    async fn message_received(
+        ctx: &SignalContext<'_>,
+        sender: &str,
+        text: &str,
+        time: &str,
+        part: (u16, u8, u8),
+    ) -> zbus::Result<()>;
+
     #[dbus_interface(property)]
     fn card_present(&self) -> bool {
         self.status.card.is_some()
@@ -528,6 +543,63 @@ pub async fn remove_net(conn: &Connection, id: &DataNetworkID) -> zbus::Result<(
         Ok(_) => info!("Removed network at {path}"),
         Err(zbus::Error::InterfaceNotFound) => debug!("Network at {path} does not exist"),
         Err(err) => return Err(err),
+    }
+    Ok(())
+}
+
+fn json_string(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Keep the message (one JSON object per line in WROOMD_MESSAGES, by default
+/// /var/lib/wroomd/messages.jsonl), then announce it. The network only gets its
+/// acknowledgement after this succeeded, so a message is never lost: without one it
+/// sends the message again later.
+pub async fn message_received(conn: &Connection, id: &SlotID, msg: &Message) -> Result<(), ActionError> {
+    let path = std::env::var("WROOMD_MESSAGES")
+        .unwrap_or(String::from("/var/lib/wroomd/messages.jsonl"));
+    let (reference, total, number) = msg.part.unwrap_or((0, 0, 0));
+    let line = format!(
+        "{{\"slot\":{},\"sender\":{},\"time\":{},\"part\":[{reference},{total},{number}],\"text\":{}}}\n",
+        json_string(&id.to_string()),
+        json_string(&msg.sender),
+        json_string(&msg.time),
+        json_string(&msg.text)
+    );
+    if let Some(dir) = std::path::Path::new(&path).parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
+    file.write_all(line.as_bytes())?;
+    file.sync_data()?;
+    info!("Stored a message on {id}");
+
+    let slot_path = fmt_path(id);
+    match conn.object_server().interface::<_, Slot>(slot_path.clone()).await {
+        Ok(iface_ref) => {
+            Slot::message_received(
+                iface_ref.signal_context(),
+                &msg.sender,
+                &msg.text,
+                &msg.time,
+                msg.part.unwrap_or((0, 0, 0)),
+            )
+            .await?
+        }
+        Err(e) => info!("No slot at {slot_path} to announce a message on: {e}"),
     }
     Ok(())
 }

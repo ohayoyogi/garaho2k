@@ -6,6 +6,7 @@ use std::fmt::{self, Display};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 pub mod qmi;
+pub mod sms;
 pub mod udev;
 pub mod util;
 

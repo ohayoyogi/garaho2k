@@ -1,8 +1,9 @@
+use super::qmux::{self, QmuxCmd};
 use super::services::QmiService;
 use super::{Client, QmiDevice};
 use crate::context::{spawn_context, Event, ResultSender, StateContext};
 use crate::devices::{Action, ActionError, DeviceHandle, DeviceID};
-use futures::channel::mpsc;
+use futures::channel::{mpsc, oneshot};
 use futures::future::BoxFuture;
 use futures::stream::{AbortHandle, Abortable, StreamExt, TryStreamExt};
 use log::{debug, error, trace, warn};
@@ -151,6 +152,8 @@ fn spawn_socket(
 
 pub struct QrtrDevice {
     id: DeviceID,
+    /// The QMUX control port, for services without a QRTR server.
+    qmux: Option<mpsc::UnboundedSender<QmuxCmd>>,
     senders: HashMap<Client, mpsc::UnboundedSender<QrtrCmd>>,
     ports: HashMap<QmiService, u32>,
     services: HashMap<u32, QmiService>,
@@ -184,6 +187,74 @@ impl QrtrDevice {
     }
 }
 
+/// Services used over QMUX when they have no QRTR server, in this order.
+const QMUX_SERVICES: [QmiService; 4] = [
+    QmiService::UIM,
+    QmiService::NAS,
+    QmiService::Voice,
+    QmiService::WMS,
+];
+
+/// Keep the QMUX port (WROOMD_QMUX_DEVICE, by default /dev/wwan0qmi0; empty to not use
+/// one) open: it appears once a DPM client maps it and goes away with a modem restart.
+fn spawn_qmux(ctx: QrtrBundle) {
+    let path = std::env::var("WROOMD_QMUX_DEVICE").unwrap_or(String::from("/dev/wwan0qmi0"));
+    if path.is_empty() {
+        return;
+    }
+    let (msg_tx, mut msg_rx) = mpsc::unbounded::<qmux::QmuxMessage>();
+    let ctx2 = ctx.clone();
+    tokio::spawn(async move {
+        while let Some(msg) = msg_rx.next().await {
+            let ctx = ctx2.clone();
+            tokio::spawn(async move {
+                let dev = match ctx.0.with(|q| q.id).await {
+                    Ok(dev) => dev,
+                    Err(_) => return,
+                };
+                match super::common::process_msg(Box::new(ctx), dev, msg.client, msg.service, &msg.data)
+                    .await
+                {
+                    Ok(_) | Err(ActionError::NotMapped) => (),
+                    Err(e) => warn!("failed to process QMUX message: {e}"),
+                }
+            });
+        }
+    });
+    tokio::spawn(async move {
+        loop {
+            if std::path::Path::new(&path).exists() {
+                let ctx2 = ctx.clone();
+                let ready = move |tx: mpsc::UnboundedSender<QmuxCmd>| {
+                    tokio::spawn(async move {
+                        let on_qrtr = ctx2
+                            .0
+                            .with(move |q| {
+                                q.qmux = Some(tx);
+                                q.ports.keys().copied().collect::<Vec<QmiService>>()
+                            })
+                            .await
+                            .unwrap_or_default();
+                        for service in QMUX_SERVICES {
+                            if on_qrtr.contains(&service) {
+                                continue;
+                            }
+                            if let Err(e) = ctx2.0.action(Action::QmiInitService(service)).await {
+                                warn!("initializing {service:?} over QMUX failed: {e}");
+                            }
+                        }
+                    });
+                };
+                if let Err(e) = qmux::run(&path, ready, msg_tx.clone()).await {
+                    warn!("QMUX port {path}: {e}");
+                }
+                let _ = ctx.0.with(|q| q.qmux = None).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        }
+    });
+}
+
 #[derive(Clone)]
 pub struct QrtrBundle(StateContext<QrtrDevice>, StateContext<super::State>);
 
@@ -197,6 +268,7 @@ impl QrtrBundle {
             spawn_context(
                 QrtrDevice {
                     id,
+                    qmux: None,
                     senders: HashMap::new(),
                     ports: HashMap::new(),
                     services: HashMap::new(),
@@ -220,6 +292,9 @@ impl QmiDevice for QrtrBundle {
                 },
                 Err(e) => warn!("getting sender to close client failed: {e}"),
             }
+            if let Ok(Some(qmux)) = self.0.with(|q| q.qmux.clone()).await {
+                let _ = qmux.unbounded_send(QmuxCmd::Close(cid));
+            }
         })
     }
 
@@ -231,6 +306,22 @@ impl QmiDevice for QrtrBundle {
     ) -> BoxFuture<'_, Result<(), ActionError>> {
         Box::pin(async move {
             let handle = self.clone();
+            let (on_qrtr, qmux) = self
+                .0
+                .with(move |q| (q.ports.contains_key(&service), q.qmux.clone()))
+                .await?;
+            if !on_qrtr {
+                let qmux = qmux.ok_or(ActionError::QmiServiceNotFound)?;
+                let (done, result) = oneshot::channel();
+                qmux.unbounded_send(QmuxCmd::Send {
+                    client: cid,
+                    service,
+                    data,
+                    done,
+                })
+                .map_err(|_| ActionError::QmiServiceNotFound)?;
+                return result.await.map_err(|_| ActionError::QmiServiceNotFound)?;
+            }
             self.0
                 .with(move |q| {
                     let msg = match q.ports.get(&service) {
@@ -260,7 +351,10 @@ impl DeviceHandle for QrtrBundle {
     fn action(self, act: Action) -> BoxFuture<'static, Result<(), ActionError>> {
         Box::pin(async move {
             match act {
-                Action::QrtrInit => self.0.clone().with(move |q| q.init(&self)).await?,
+                Action::QrtrInit => {
+                    spawn_qmux(self.clone());
+                    self.0.clone().with(move |q| q.init(&self)).await?
+                }
                 _ => {
                     let id = self.0.with(|q| q.id).await?;
                     super::common::action(Box::new(self.clone()), id, act).await

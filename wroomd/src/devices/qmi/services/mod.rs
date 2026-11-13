@@ -7,6 +7,7 @@ pub mod uim;
 pub mod voice;
 pub mod wda;
 pub mod wds;
+pub mod wms;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, QmiEnum)]
 #[repr(u32)]

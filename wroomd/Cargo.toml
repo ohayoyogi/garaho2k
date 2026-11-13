@@ -14,6 +14,6 @@ ipnet = "2.7.2"
 log = "0.4.17"
 qmi = { version = "0.1.0", path = "../qmi" }
 qrtr = { version = "0.1.0", path = "../qrtr" }
-tokio = { version = "1.28.1", features = ["macros", "rt"] }
+tokio = { version = "1.28.1", features = ["macros", "rt", "net", "time"] }
 tokio-udev = "0.9.1"
 zbus = { version = "3.12.0", default-features = false, features = ["tokio"] }
