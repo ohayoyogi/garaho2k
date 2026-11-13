@@ -60,7 +60,7 @@ struct app_list_page {
 };
 
 struct bsh_homescreen {
-	bool active, showed_slot_dialog;
+	bool active, showed_slot_dialog, opening;
 	char *toast;
 	guint toast_timer;
 	struct wl_output *output;
@@ -641,7 +641,14 @@ void homescreen_hide(struct bsh_homescreen *hs)
 static int homescreen_open(struct bsh_homescreen *hs)
 {
 	if(hs->wnd) return 0;
-	hs->wnd = bCreateLayerWindow("bananui-shell homescreen",
+	/* Creating the window dispatches Wayland events. One of them (the app in
+	 * front closing, say) can show the homescreen again: that nested call
+	 * must not make a second window, which would be left over on top. */
+	if(hs->opening) return -1;
+	hs->opening = true;
+	/* The standby paints every pixel; the overview over an app does not. */
+	hs->wnd = (hs->active ? bCreateOpaqueLayerWindow : bCreateLayerWindow)(
+			"bananui-shell homescreen",
 			hs->output, 0, 0, ZWLR_LAYER_SHELL_V1_LAYER_TOP,
 			-30, 0, 0, 0,
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
@@ -649,6 +656,7 @@ static int homescreen_open(struct bsh_homescreen *hs)
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT |
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM,
 			0, 1);
+	hs->opening = false;
 	if(!hs->wnd){
 		g_critical("Failed to open homescreen window");
 		return -1;

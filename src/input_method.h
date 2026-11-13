@@ -21,5 +21,6 @@
 struct bsh_input_method;
 
 struct bsh_input_method *create_input_method(void);
+void bsh_input_method_focus_gone(struct bsh_input_method *im);
 
 #endif

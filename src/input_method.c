@@ -2041,17 +2041,33 @@ static void handle_activate(void *data, struct zwp_input_method_v2 *input_method
 	set_top_panel_input_method_status(shell->top_panel, get_mode_string(im));
 }
 
-static void handle_deactivate(void *data, struct zwp_input_method_v2 *input_method)
+static void im_deactivated(struct bsh_input_method *im)
 {
 	BshShell *shell = bsh_shell_get_default();
-	struct bsh_input_method *im = data;
 
-	g_debug("deactivate");
 	im_symbols_close(im);
 	im_kana_reset(im);
 	im->current_state = im->next_state = 0;
 	im->current_char = im->current_chars = NULL;
 	set_top_panel_input_method_status(shell->top_panel, NULL);
+}
+
+static void handle_deactivate(void *data, struct zwp_input_method_v2 *input_method)
+{
+	g_debug("deactivate");
+	im_deactivated(data);
+}
+
+/* The focused app went away. phoc sends no deactivate when the text input's
+ * surface is destroyed, which left the mode indicator on over the standby. */
+void bsh_input_method_focus_gone(struct bsh_input_method *im)
+{
+	/* next_state too: activate sets it before the first done, and it is what
+	 * keeps the keys going to the text input instead of the new window. */
+	if (im && (im->current_state || im->next_state)) {
+		g_debug("text input gone with its window");
+		im_deactivated(im);
+	}
 }
 
 static void handle_surrounding_text(void *data,

@@ -26,6 +26,7 @@
 #include "micromidp_ctl.h"
 #include "homescreen.h"
 #include "app_launch.h"
+#include "input_method.h"
 
 struct wm_toplevel {
 	struct bsh_window_manager *wm;
@@ -121,6 +122,7 @@ static void handle_toplevel_closed(void *data,
 	if(toplevel->activated){
 		GList *tl;
 		g_debug("Active toplevel closed (app_id %s)", toplevel->app_id);
+		bsh_input_method_focus_gone(shell->input_method);
 		for(tl = wm->toplevels; tl; tl = tl->next){
 			struct wm_toplevel *next = tl->data;
 			if(0 == strcmp(toplevel->app_id, next->app_id)){
