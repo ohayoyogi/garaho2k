@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #define G_LOG_DOMAIN "bsh-radio-status"
 #include "radio_status.h"
+#include "cellular_manager.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -16,7 +17,16 @@ struct bsh_radio_status {
 	char *home_operator;
 };
 
+/* wroomd owns the modem: the cellular state comes from it (homescreen.c). */
+static gboolean wroomd_present(void)
+{
+	g_autoptr(GPtrArray) slots =
+		bsh_cellular_manager_get_sim_slots(bsh_cellular_manager_get_default());
+	return slots && slots->len;
+}
+
 /* One process per poll. $1 set: the home operator is known, do not ask again.
+ * $2 set: leave the modem alone (wroomd has the port).
  * Only one client can have the QMI port open; if another one has it, the
  * modem part fails and the last values stay. */
 static const char script[] =
@@ -25,7 +35,7 @@ static const char script[] =
 	"  $w -i wlan0 status | grep '^wpa_state='\n"
 	"  $w -i wlan0 signal_poll | grep '^RSSI='\n"
 	"fi\n"
-	"if [ -c $d ] && [ -x $q ]; then\n"
+	"if [ -z \"$2\" ] && [ -c $d ] && [ -x $q ]; then\n"
 	"  echo modem=1\n"
 	"  timeout 5 $q -d $d --nas-get-serving-system\n"
 	"  timeout 5 $q -d $d --nas-get-signal-info\n"
@@ -62,6 +72,8 @@ static void parse(struct bsh_radio_status *r, const char *out)
 		wifi = percent(number_after(out, "RSSI=", -90), -90, -50);
 	bsh_standby_set_wifi(r->standby, wifi);
 
+	if (wroomd_present())
+		return;
 	if (!strstr(out, "modem=1")) {
 		bsh_standby_set_cellular(r->standby, "", -1);
 		return;
@@ -109,7 +121,8 @@ static void poll_now(struct bsh_radio_status *r)
 	g_autoptr(GError) error = NULL;
 	g_autoptr(GSubprocess) p = g_subprocess_new(
 		G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, &error,
-		"/bin/sh", "-c", script, "sh", r->home_operator ? "1" : NULL, NULL);
+		"/bin/sh", "-c", script, "sh", r->home_operator ? "1" : "",
+		wroomd_present() ? "1" : NULL, NULL);
 	if (!p) {
 		g_debug("radio status: %s", error->message);
 		return;

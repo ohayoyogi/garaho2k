@@ -81,6 +81,50 @@ bsh_cellular_manager_get_property (GObject    *object,
 
 
 static void
+notify_done_cb (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr(GError) error = NULL;
+  g_autoptr(GVariant) ret = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source),
+                                                           result, &error);
+  if (!ret)
+    g_warning ("Could not show a received SMS: %s", error->message);
+}
+
+/* A received SMS (wroomd has stored it already): show it as a notification. */
+static void
+message_received_cb (WroomdDBusWroomdSlot *slot,
+                     const char           *sender,
+                     const char           *text,
+                     const char           *time,
+                     GVariant             *part,
+                     BshCellularManager   *self)
+{
+  g_autoptr(GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
+  g_autofree char *summary = NULL;
+  guint16 reference;
+  guchar total, number;
+  GVariantBuilder hints;
+
+  g_variant_get (part, "(qyy)", &reference, &total, &number);
+  summary = total > 1 ?
+    g_strdup_printf ("SMS %s (%u/%u)", sender && *sender ? sender : "不明", number, total) :
+    g_strdup_printf ("SMS %s", sender && *sender ? sender : "不明");
+  g_debug ("SMS from %s at %s", sender, time);
+  if (!bus)
+    return;
+  g_variant_builder_init (&hints, G_VARIANT_TYPE ("a{sv}"));
+  g_variant_builder_add (&hints, "{sv}", "category", g_variant_new_string ("im.received"));
+  g_variant_builder_add (&hints, "{sv}", "resident", g_variant_new_boolean (TRUE));
+  g_dbus_connection_call (bus, "org.freedesktop.Notifications",
+                          "/org/freedesktop/Notifications",
+                          "org.freedesktop.Notifications", "Notify",
+                          g_variant_new ("(susssasa{sv}i)", "SMS", 0, "", summary,
+                                         text ? text : "", NULL, &hints, 0),
+                          G_VARIANT_TYPE ("(u)"), G_DBUS_CALL_FLAGS_NONE, -1,
+                          NULL, notify_done_cb, NULL);
+}
+
+static void
 wroomd_interface_added_cb (BshCellularManager *self,
                            GDBusObject        *object,
                            GDBusInterface     *iface)
@@ -89,6 +133,8 @@ wroomd_interface_added_cb (BshCellularManager *self,
   if (WROOMD_DBUS_IS_WROOMD_SLOT(iface)) {
     g_debug ("Found slot at %s", path);
     g_hash_table_insert (self->slots, g_strdup (path), g_object_ref (iface));
+    g_signal_connect_object (iface, "message-received",
+                             G_CALLBACK (message_received_cb), self, 0);
     g_object_notify_by_pspec (G_OBJECT(self),
                               props[BSH_CELLULAR_MANAGER_PROP_SLOTS]);
   } else if (WROOMD_DBUS_IS_WROOMD_CALL(iface)) {

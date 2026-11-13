@@ -18,6 +18,12 @@
     <property name="Priority" type="u" access="read" />
     <property name="Roaming" type="b" access="read" />
     <property name="Signal" type="u" access="read" />
+    <signal name="MessageReceived">
+      <arg name="sender" type="s" />
+      <arg name="text" type="s" />
+      <arg name="time" type="s" />
+      <arg name="part" type="(qyy)" />
+    </signal>
     <method name="Activate" />
     <method name="Deactivate" />
     <method name="Dial">

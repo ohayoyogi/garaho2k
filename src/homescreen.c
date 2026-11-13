@@ -878,6 +878,9 @@ handle_slots (BshCellularManager    *cm,
     hs->showed_slot_dialog = true;
   }
 
+  /* The slot widgets only report changes: take the state wroomd already has. */
+  sync_cellular (hs);
+
   if (!hs->cellular_info)
     return;
 
