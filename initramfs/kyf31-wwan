@@ -1,0 +1,50 @@
+#!/bin/sh
+# Cellular data on the KYF31: kyf31-wwan up [APN] | down | status
+# kyf31-modem maps the modem's QMI and data ports at boot; this starts a data call with
+# kyf31-wds.py (run with the chroot's python3) and puts its address on wwan0. The default
+# route over wwan0 gets metric 1000, so Wi-Fi stays preferred while it is up; DNS is left alone.
+APN_DEFAULT=povo.jp
+R=$(kyf31-sysroot)
+LOG=/run/kyf31-wwan.log
+PID=/run/kyf31-wwan.pid
+QMI=/dev/wwan0qmi0
+
+val() { sed -n "s/^$1=//p" $LOG | tail -1; }
+running() { [ -f $PID ] && kill -0 $(cat $PID) 2>/dev/null; }
+
+case "$1" in
+up)
+	running && { echo "already up"; exit 0; }
+	[ -e $QMI ] || { echo "no $QMI (is the modem up?)" >&2; exit 1; }
+	# Only one process can hold the QMUX port.
+	! pidof wroomd > /dev/null || { echo "wroomd holds $QMI; stop it first" >&2; exit 1; }
+	setsid chroot $R /usr/bin/python3 -u - $QMI "${2:-$APN_DEFAULT}" < /bin/kyf31-wds.py > $LOG 2>&1 &
+	echo $! > $PID
+	for i in $(seq 1 90); do
+		grep -q "^status=\|^error=" $LOG && break
+		sleep 1
+	done
+	a=$(val addr)
+	[ -n "$a" ] || { echo "call failed: $(cat $LOG)" >&2; kill $(cat $PID) 2>/dev/null; rm -f $PID; exit 1; }
+	ip addr flush dev wwan0
+	ip link set wwan0 up
+	ip addr add $a/$(val prefix) dev wwan0
+	ip route add default dev wwan0 metric 1000 2>/dev/null
+	echo "wwan0 $a/$(val prefix), DNS $(val dns1) $(val dns2)"
+	;;
+down)
+	running && kill $(cat $PID)
+	for i in $(seq 1 10); do running || break; sleep 1; done
+	rm -f $PID
+	ip addr flush dev wwan0 2>/dev/null
+	ip link set wwan0 down 2>/dev/null
+	echo down
+	;;
+status)
+	if running; then echo "up: $(val addr)/$(val prefix) $(val status)"; else echo down; fi
+	;;
+*)
+	echo "usage: kyf31-wwan up [APN] | down | status" >&2
+	exit 2
+	;;
+esac
