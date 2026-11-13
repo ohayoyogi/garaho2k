@@ -29,6 +29,9 @@
     <method name="Dial">
       <arg name="number" direction="in" type="s" />
     </method>
+    <method name="SetPowerSave">
+      <arg name="on" direction="in" type="b" />
+    </method>
     <method name="Unblock">
       <arg name="code_kind" direction="in" type="s" />
       <arg name="puk" direction="in" type="s" />

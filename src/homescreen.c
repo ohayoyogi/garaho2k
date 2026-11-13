@@ -625,12 +625,14 @@ static int homescreen_handle_key(void *param, void *data)
 void homescreen_sleep(struct bsh_homescreen *hs)
 {
 	bsh_radio_status_set_active(hs->radio, FALSE);
+	bsh_cellular_manager_set_power_save(bsh_cellular_manager_get_default(), TRUE);
 }
 
 /* Restart the standby animation: the screen came on, or a key was pressed. */
 void homescreen_wake(struct bsh_homescreen *hs)
 {
 	bsh_radio_status_set_active(hs->radio, TRUE);
+	bsh_cellular_manager_set_power_save(bsh_cellular_manager_get_default(), FALSE);
 	guint seconds = bsh_standby_animation_seconds(hs->standby);
 	hs->animate_until = seconds ?
 		g_get_monotonic_time() + seconds * G_USEC_PER_SEC : G_MAXINT64;

@@ -39,6 +39,7 @@ struct _BshCellularManager {
   unsigned int        watch_id;
   GDBusObjectManager *object_manager, *config_object_manager;
   GHashTable         *slots, *calls, *slot_config;
+  gboolean            power_save;
 };
 
 G_DEFINE_TYPE (BshCellularManager, bsh_cellular_manager, G_TYPE_OBJECT)
@@ -125,6 +126,25 @@ message_received_cb (WroomdDBusWroomdSlot *slot,
 }
 
 static void
+power_save_done_cb (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr(GError) error = NULL;
+
+  /* A slot without a card has no subscription to set: not worth a warning. */
+  if (!wroomd_dbus_wroomd_slot_call_set_power_save_finish (WROOMD_DBUS_WROOMD_SLOT (source),
+                                                          result, &error))
+    g_debug ("SetPowerSave: %s", error->message);
+}
+
+static void
+slot_set_power_save (WroomdDBusWroomdSlot *slot, gboolean on)
+{
+  if (!wroomd_dbus_wroomd_slot_get_card_present (slot))
+    return;
+  wroomd_dbus_wroomd_slot_call_set_power_save (slot, on, NULL, power_save_done_cb, NULL);
+}
+
+static void
 wroomd_interface_added_cb (BshCellularManager *self,
                            GDBusObject        *object,
                            GDBusInterface     *iface)
@@ -135,6 +155,8 @@ wroomd_interface_added_cb (BshCellularManager *self,
     g_hash_table_insert (self->slots, g_strdup (path), g_object_ref (iface));
     g_signal_connect_object (iface, "message-received",
                              G_CALLBACK (message_received_cb), self, 0);
+    /* Also when off: an earlier shell may have left wroomd in power save. */
+    slot_set_power_save (WROOMD_DBUS_WROOMD_SLOT (iface), self->power_save);
     g_object_notify_by_pspec (G_OBJECT(self),
                               props[BSH_CELLULAR_MANAGER_PROP_SLOTS]);
   } else if (WROOMD_DBUS_IS_WROOMD_CALL(iface)) {
@@ -483,6 +505,24 @@ bsh_cellular_manager_is_modem_locked (BshCellularManager *self)
   }
 
   return FALSE;
+}
+
+
+/* The screen is off: let the modem stop reporting network state changes, which
+ * would otherwise wake a sleeping phone for nothing shown. Calls and SMS still come. */
+void
+bsh_cellular_manager_set_power_save (BshCellularManager *self, gboolean on)
+{
+  GHashTableIter iter;
+  void *path;
+  void *slot;
+
+  if (self->power_save == on)
+    return;
+  self->power_save = on;
+  g_hash_table_iter_init (&iter, self->slots);
+  while (g_hash_table_iter_next (&iter, &path, &slot))
+    slot_set_power_save (slot, on);
 }
 
 
