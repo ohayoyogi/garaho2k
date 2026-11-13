@@ -73,6 +73,20 @@ protocol_sources = [
                           '@OUTPUT@']),
 ]
 
+# Render at the output's own (fractional) scale: the buffer is in device
+# pixels and a viewport maps it onto the surface.
+foreach proto : [['fractional-scale-v1', 'staging/fractional-scale/fractional-scale-v1.xml'],
+                 ['viewporter', 'stable/viewporter/viewporter.xml']]
+  protocol_sources += custom_target(proto[0] + ' client header',
+                input: join_paths(wl_protocol_dir, proto[1]),
+                output: proto[0] + '-client-protocol.h',
+                command: [wl_scanner, 'client-header', '@INPUT@', '@OUTPUT@'])
+  protocol_sources += custom_target(proto[0] + ' marshalling code',
+                input: join_paths(wl_protocol_dir, proto[1]),
+                output: proto[0] + '-client-protocol.c',
+                command: [wl_scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
+endforeach
+
 subdir('include')
 subdir('src')
 if get_option('gtk_doc')

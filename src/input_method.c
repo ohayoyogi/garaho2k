@@ -35,12 +35,25 @@ typedef struct bsWaylandInputMethod {
 	int cursor, anchor;
 } bWaylandInputMethod;
 
+static void wayland_im_report_saved(bInputMethod *im);
+
 static void text_input_handle_enter(void *data, struct zwp_text_input_v3 *ti,
 	struct wl_surface *surface)
 {
 	bInputMethod *im = data;
 	bWaylandInputMethod *wim = im->private;
 	g_assert(ti == wim->text_input);
+	/* An input focused while the window was still mapping (an app opening
+	 * straight into an editor) sent its enable before the surface had focus.
+	 * The protocol only honours an enable after enter, but wlroots records it
+	 * anyway, so a plain second enable would be a mere update and the input
+	 * method would never activate: disable, then enable again. */
+	if(im->enabled){
+		zwp_text_input_v3_disable(ti);
+		zwp_text_input_v3_commit(ti);
+		zwp_text_input_v3_enable(ti);
+		wayland_im_report_saved(im);
+	}
 	bTriggerEventSafe(im->enter, &im->destroy_guard, im);
 }
 

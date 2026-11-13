@@ -32,6 +32,8 @@
 #include <wayland-client.h>
 #include "text-input-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
+#include "fractional-scale-v1-client-protocol.h"
+#include "viewporter-client-protocol.h"
 
 struct registry_interfaces {
 	struct zwp_text_input_manager_v3 *text_input;
@@ -39,6 +41,8 @@ struct registry_interfaces {
 	struct wl_seat *seat;
 	struct wl_shm *shm;
 	struct xdg_wm_base *wm_base;
+	struct wp_fractional_scale_manager_v1 *fractional_scale;
+	struct wp_viewporter *viewporter;
 };
 
 typedef struct bsWaylandWindow {
@@ -59,6 +63,12 @@ typedef struct bsWaylandWindow {
 	struct registry_interfaces reg;
 	int configured_surface, configured_toplevel;
 	uint32_t depressed, latched, locked, group;
+	/* The buffer is in device pixels: the surface size times the
+	 * compositor's preferred scale (in 120ths), shown through a viewport. */
+	struct wp_fractional_scale_v1 *fractional_scale;
+	struct wp_viewport *viewport;
+	uint32_t scale120;
+	size_t buffer_size;
 } bWaylandWindow;
 
 static void keyboard_handle_keymap(void *data, struct wl_keyboard *kb,
@@ -276,6 +286,14 @@ static void registry_handle_global(void *data, struct wl_registry *reg,
 		interfaces->text_input = wl_registry_bind(reg, name,
 			&zwp_text_input_manager_v3_interface, version);
 	}
+	else if(strcmp(interface, "wp_fractional_scale_manager_v1") == 0){
+		interfaces->fractional_scale = wl_registry_bind(reg, name,
+			&wp_fractional_scale_manager_v1_interface, 1);
+	}
+	else if(strcmp(interface, "wp_viewporter") == 0){
+		interfaces->viewporter = wl_registry_bind(reg, name,
+			&wp_viewporter_interface, 1);
+	}
 }
 static void registry_handle_global_remove(void *data, struct wl_registry *reg,
 	uint32_t name)
@@ -320,25 +338,99 @@ static const struct wl_callback_listener frame_listener = {
 	.done = handle_surface_frame,
 };
 
+static void wayland_wnd_free_buffer(bWindow *wnd)
+{
+	bWaylandWindow *ww = wnd->private;
+	g_clear_pointer(&wnd->renderer, cairo_destroy);
+	g_clear_pointer(&ww->surf, cairo_surface_destroy);
+	g_clear_pointer(&ww->buffer, wl_buffer_destroy);
+	g_clear_pointer(&ww->pool, wl_shm_pool_destroy);
+	if(ww->pixels) munmap(ww->pixels, ww->buffer_size);
+	ww->pixels = NULL;
+	if(ww->shmfd >= 0) close(ww->shmfd);
+	ww->shmfd = -1;
+}
+
+/* A buffer of the window's size in device pixels; the renderer keeps drawing in
+ * surface units (cairo's device scale does the rest). */
+static int wayland_wnd_alloc_buffer(bWindow *wnd)
+{
+	bWaylandWindow *ww = wnd->private;
+	int bw = MAX(1, (wnd->width * (int)ww->scale120 + 60) / 120);
+	int bh = MAX(1, (wnd->height * (int)ww->scale120 + 60) / 120);
+	int stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32, bw);
+
+	ww->buffer_size = (size_t)stride * bh;
+	ww->shmfd = allocate_shm(ww->buffer_size);
+	if(ww->shmfd < 0) return -1;
+	ww->pixels = mmap(NULL, ww->buffer_size,
+		PROT_READ | PROT_WRITE,
+		MAP_SHARED, ww->shmfd, 0);
+	if(ww->pixels == MAP_FAILED){
+		g_critical("mmap: %s", strerror(errno));
+		ww->pixels = NULL;
+		return -1;
+	}
+	ww->pool = wl_shm_create_pool(ww->reg.shm, ww->shmfd,
+			ww->buffer_size);
+	if(!ww->pool) return -1;
+	ww->buffer = wl_shm_pool_create_buffer(ww->pool, 0,
+			bw, bh, stride, WL_SHM_FORMAT_ARGB8888);
+	if(!ww->buffer) return -1;
+	ww->surf = cairo_image_surface_create_for_data(ww->pixels,
+			CAIRO_FORMAT_ARGB32, bw, bh, stride);
+	if(cairo_surface_status(ww->surf) != CAIRO_STATUS_SUCCESS) return -1;
+	cairo_surface_set_device_scale(ww->surf,
+			(double)bw / wnd->width, (double)bh / wnd->height);
+	wnd->renderer = cairo_create(ww->surf);
+	if(cairo_status(wnd->renderer) != CAIRO_STATUS_SUCCESS) return -1;
+	if(ww->viewport)
+		wp_viewport_set_destination(ww->viewport,
+				wnd->width, wnd->height);
+	return 0;
+}
+
+static void fractional_scale_handle_preferred_scale(void *data,
+		struct wp_fractional_scale_v1 *fractional_scale, uint32_t scale)
+{
+	bWindow *wnd = data;
+	bWaylandWindow *ww = wnd->private;
+	if(!scale || scale == ww->scale120) return;
+	g_debug("Preferred scale of %p: %u/120", wnd, scale);
+	ww->scale120 = scale;
+	if(!ww->buffer) return; /* allocated at the new scale later */
+	wayland_wnd_free_buffer(wnd);
+	if(wayland_wnd_alloc_buffer(wnd) < 0){
+		g_warning("No buffer at scale %u/120; rendering unscaled", scale);
+		wayland_wnd_free_buffer(wnd);
+		ww->scale120 = 120;
+		if(wayland_wnd_alloc_buffer(wnd) < 0)
+			g_error("Failed to reallocate the window buffer");
+	}
+	bRequestFrame(wnd);
+}
+
+static const struct wp_fractional_scale_v1_listener fractional_scale_listener = {
+	.preferred_scale = fractional_scale_handle_preferred_scale,
+};
+
 static void wayland_wnd_destroy(bWindow *wnd)
 {
 	bWaylandWindow *ww = wnd->private;
-	int stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32,
-				wnd->width);
 	if(ww->frame_callback) wl_callback_destroy(ww->frame_callback);
 	if(ww->keyboard) wl_keyboard_destroy(ww->keyboard);
 	xkb_state_unref(wnd->xkbstate);
 	xkb_keymap_unref(ww->keymap);
 	xkb_context_unref(ww->xkbctx);
-	if(wnd->renderer) cairo_destroy(wnd->renderer);
-	if(ww->surf) cairo_surface_destroy(ww->surf);
-	if(ww->buffer) wl_buffer_destroy(ww->buffer);
-	if(ww->pool) wl_shm_pool_destroy(ww->pool);
-	if(ww->pixels) munmap(ww->pixels, stride * wnd->height);
+	wayland_wnd_free_buffer(wnd);
+	if(ww->fractional_scale) wp_fractional_scale_v1_destroy(ww->fractional_scale);
+	if(ww->viewport) wp_viewport_destroy(ww->viewport);
+	if(ww->reg.fractional_scale)
+		wp_fractional_scale_manager_v1_destroy(ww->reg.fractional_scale);
+	if(ww->reg.viewporter) wp_viewporter_destroy(ww->reg.viewporter);
 	if(ww->toplevel) xdg_toplevel_destroy(ww->toplevel);
 	if(ww->xdgsurf) xdg_surface_destroy(ww->xdgsurf);
 	if(ww->wlsurf) wl_surface_destroy(ww->wlsurf);
-	if(ww->shmfd >= 0) close(ww->shmfd);
 	if(ww->reg.text_input)
 		zwp_text_input_manager_v3_destroy(ww->reg.text_input);
 	if(ww->reg.seat) wl_seat_destroy(ww->reg.seat);
@@ -352,7 +444,6 @@ static void wayland_wnd_destroy(bWindow *wnd)
 static int wayland_wnd_init(bWindow *wnd, const char *title,
 		const char *app_id, int fullscreen, int w, int h)
 {
-	int stride;
 	struct wl_registry *reg;
 	bWaylandWindow *ww = g_malloc0(sizeof(bWaylandWindow));
 	if(!ww){
@@ -360,6 +451,8 @@ static int wayland_wnd_init(bWindow *wnd, const char *title,
 		return -1;
 	}
 	wnd->private = ww;
+	ww->shmfd = -1;
+	ww->scale120 = 120;
 
 	ww->disp = bGetWaylandDisplay(wnd->disp);
 	if(!ww->disp){
@@ -405,6 +498,17 @@ static int wayland_wnd_init(bWindow *wnd, const char *title,
 
 	ww->wlsurf = wl_compositor_create_surface(ww->reg.comp);
 	if(!ww->wlsurf) return -1;
+	/* Without a viewport the compositor scales the buffer up itself. */
+	if(ww->reg.fractional_scale && ww->reg.viewporter &&
+			!g_getenv("BANANUI_NO_FRACTIONAL_SCALE")){
+		ww->viewport = wp_viewporter_get_viewport(ww->reg.viewporter,
+				ww->wlsurf);
+		ww->fractional_scale =
+			wp_fractional_scale_manager_v1_get_fractional_scale(
+				ww->reg.fractional_scale, ww->wlsurf);
+		wp_fractional_scale_v1_add_listener(ww->fractional_scale,
+				&fractional_scale_listener, wnd);
+	}
 
 	ww->xdgsurf =
 		xdg_wm_base_get_xdg_surface(ww->reg.wm_base, ww->wlsurf);
@@ -426,31 +530,7 @@ static int wayland_wnd_init(bWindow *wnd, const char *title,
 	if(h > 0) wnd->height = h;
 	else wnd->height += h;
 
-	stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32,
-			wnd->width);
-	ww->shmfd = allocate_shm(stride * wnd->height);
-	if(ww->shmfd < 0) return -1;
-	ww->pixels = mmap(NULL, stride * wnd->height,
-		PROT_READ | PROT_WRITE,
-		MAP_SHARED, ww->shmfd, 0);
-	if(ww->pixels == MAP_FAILED){
-		g_critical("mmap: %s", strerror(errno));
-		ww->pixels = NULL;
-		return -1;
-	}
-	ww->pool = wl_shm_create_pool(ww->reg.shm, ww->shmfd,
-			stride * wnd->height);
-	if(!ww->pool) return -1;
-	ww->buffer = wl_shm_pool_create_buffer(ww->pool, 0,
-			wnd->width, wnd->height, stride,
-			WL_SHM_FORMAT_ARGB8888);
-	if(!ww->buffer) return -1;
-	ww->surf = cairo_image_surface_create_for_data(ww->pixels,
-			CAIRO_FORMAT_ARGB32, wnd->width, wnd->height,
-			stride);
-	if(!ww->surf) return -1;
-	wnd->renderer = cairo_create(ww->surf);
-	if(!wnd->renderer) return -1;
+	if(wayland_wnd_alloc_buffer(wnd) < 0) return -1;
 	wl_surface_attach(ww->wlsurf, ww->buffer, 0, 0);
 	wl_surface_damage(ww->wlsurf, 0, 0, wnd->width, wnd->height);
 	wl_surface_commit(ww->wlsurf);
