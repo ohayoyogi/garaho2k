@@ -1,6 +1,8 @@
 #!/bin/sh
 # Start micromidp for bananui-shell's end-key dialog (shell.ini [power] micromidp-dialog=true).
 #   micromidp-launch JAR
+#   micromidp-launch --suite ID --midlet ORDINAL   (an installed suite; the J2ME manager's
+#                                                  runtime.ini launcher= runs MIDlets this way)
 # The shell creates two FIFOs in the session's runtime directory: micromidp.ctl (commands
 # to micromidp) and micromidp.notify (its "[ldev] ..." notifications, on stdout). See
 # micromidp's docs/LINUX-DEVICE-LAUNCHER.md.
