@@ -41,6 +41,14 @@ struct QrtrServer {
 async fn process_ctrl_packet(ctx: &QrtrBundle, msg: &QrtrMessage) -> Result<(), ActionError> {
     let pktype: CtrlPacketType = qmi::struct_from_bytes(&msg.data[..4])?;
     if matches!(pktype, CtrlPacketType::NewServer) {
+        // The modem announces many services wroomd has no use for (and no name for).
+        let service = msg.data.get(4..8).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        if let Some(service) = service {
+            if qmi::struct_from_bytes::<QmiService>(&service.to_le_bytes()).is_err() {
+                debug!("ignoring QRTR server for unknown service {service}");
+                return Ok(());
+            }
+        }
         let server: QrtrServer = qmi::struct_from_bytes(&msg.data[4..])?;
         // Node 0 is assumed to be the modem
         if (server.instance >> 8) == 0 && server.node == 0 {
@@ -285,7 +293,8 @@ impl QmiDevice for QrtrBundle {
     fn close(&self, cid: Client) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             match self.0.with(move |q| q.senders.remove(&cid)).await {
-                Ok(None) => warn!("closing nonexistent client"),
+                // A client that only talked over QMUX has no QRTR socket.
+                Ok(None) => debug!("no QRTR socket to close for {cid:?}"),
                 Ok(Some(tx)) => match tx.unbounded_send(QrtrCmd::Close) {
                     Ok(_) => (),
                     Err(e) => warn!("sending close message failed: {e}"),

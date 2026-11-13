@@ -313,8 +313,14 @@ async fn nas_query(ctx: &BoxDevice, cid: Client) {
         nas::Req::GetSignalInfo {},
         nas::Req::GetHomeNetwork {},
     ] {
-        if let Err(e) = transaction(ctx, cid, QmiService::NAS, msg).await {
-            warn!("({cid:?}) NAS query failed: {e}");
+        match transaction(ctx, cid, QmiService::NAS, msg).await {
+            Ok(_) => (),
+            // A subscription without a card (the second slot on a single-SIM phone).
+            Err(ActionError::Qmi(qmi::Error::UimUninitialized))
+            | Err(ActionError::Qmi(qmi::Error::InformationUnavailable)) => {
+                debug!("({cid:?}) NAS query: no information")
+            }
+            Err(e) => warn!("({cid:?}) NAS query failed: {e}"),
         }
     }
 }
