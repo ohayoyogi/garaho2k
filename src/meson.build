@@ -31,6 +31,7 @@ shell_sources = files(
   'notification_manager.c',
   'settings.c',
   'standby.c',
+  'radio_status.c',
   'shell.c',
   'slot_dialog.c',
   'slot_widget.c',

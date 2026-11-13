@@ -23,6 +23,11 @@ void bsh_standby_reload(BshStandby *self);
 void bsh_standby_refresh_power(BshStandby *self);
 void bsh_standby_set_cellular(BshStandby *self, const char *operator_name,
                              int signal_percent);
+/* Wi-Fi signal 0-100 while connected, -1 otherwise. */
+void bsh_standby_set_wifi(BshStandby *self, int signal_percent);
+const char *bsh_standby_operator_name(BshStandby *self);
+int bsh_standby_cellular_signal(BshStandby *self);
+int bsh_standby_wifi_signal(BshStandby *self);
 const char *bsh_standby_shortcut(BshStandby *self, gboolean right);
 const char *bsh_standby_shortcut_label(BshStandby *self, gboolean right);
 const char *bsh_standby_power_label(BshStandby *self);

@@ -28,7 +28,8 @@ struct bsh_top_panel {
 	gulong standby_handler;
 	guint tick;
 	char *shown_clock, *shown_power;
-	bContent *clock, *power, *im_icon, *im_status;
+	const char *shown_cell, *shown_wifi;
+	bContent *clock, *power, *im_icon, *im_status, *cell, *wifi;
 };
 
 static int top_panel_render(void *param, void *data)
@@ -79,6 +80,45 @@ void set_top_panel_input_method_status(struct bsh_top_panel *p, const char *stat
 
 static gboolean clock_tick(gpointer data);
 
+/* Signal 0-100 as one of the symbolic icon levels. */
+static const char *level_icon(int signal, const char *const icons[5])
+{
+	return icons[signal <= 0 ? 0 : signal < 25 ? 1 : signal < 50 ? 2 : signal < 75 ? 3 : 4];
+}
+
+static const char *cell_icon(BshStandby *standby)
+{
+	static const char *const icons[5] = {
+		"network-cellular-signal-none-symbolic", "network-cellular-signal-weak-symbolic",
+		"network-cellular-signal-ok-symbolic", "network-cellular-signal-good-symbolic",
+		"network-cellular-signal-excellent-symbolic" };
+	int signal = standby ? bsh_standby_cellular_signal(standby) : -1;
+	if (signal >= 0) return level_icon(signal, icons);
+	/* Out of service; no modem at all shows nothing. */
+	return standby && bsh_standby_operator_name(standby)[0] ?
+		"network-cellular-offline-symbolic" : NULL;
+}
+
+static const char *wifi_icon(BshStandby *standby)
+{
+	static const char *const icons[5] = {
+		"network-wireless-signal-none-symbolic", "network-wireless-signal-weak-symbolic",
+		"network-wireless-signal-ok-symbolic", "network-wireless-signal-good-symbolic",
+		"network-wireless-signal-excellent-symbolic" };
+	int signal = standby ? bsh_standby_wifi_signal(standby) : -1;
+	return signal >= 0 ? level_icon(signal, icons) : NULL;
+}
+
+/* Only when it changed: a new icon means a relayout. */
+static gboolean set_icon(bContent *content, const char **shown, const char *icon)
+{
+	if (!content || icon == *shown) return FALSE;
+	*shown = icon;
+	if (icon) bSetIcon(content, icon, 16);
+	else bClearContent(content);
+	return TRUE;
+}
+
 static void update_status(struct bsh_top_panel *p)
 {
 	g_autoptr(GDateTime) now = g_date_time_new_now_local();
@@ -93,7 +133,9 @@ static void update_status(struct bsh_top_panel *p)
 	if (p->tick) g_source_remove(p->tick);
 	p->tick = g_timeout_add(delay + 10, clock_tick, p);
 	/* Repaint only what changed. */
-	if (!g_strcmp0(clock, p->shown_clock) && !g_strcmp0(power, p->shown_power))
+	gboolean icons = set_icon(p->cell, &p->shown_cell, cell_icon(p->standby));
+	icons |= set_icon(p->wifi, &p->shown_wifi, wifi_icon(p->standby));
+	if (!icons && !g_strcmp0(clock, p->shown_clock) && !g_strcmp0(power, p->shown_power))
 		return;
 	g_free(p->shown_clock);
 	p->shown_clock = g_strdup(clock);
@@ -132,7 +174,7 @@ void set_top_panel_standby(struct bsh_top_panel *p, BshStandby *standby)
 
 struct bsh_top_panel *create_top_panel(struct wl_output *output, int height)
 {
-	bBox *boxes[4] = { 0 };
+	bBox *boxes[6] = { 0 };
 	struct bsh_top_panel *p = g_malloc0(sizeof(struct bsh_top_panel));
 
 	p->wnd = bCreateLayerWindow("bananui-shell top panel",
@@ -149,7 +191,7 @@ struct bsh_top_panel *create_top_panel(struct wl_output *output, int height)
 
 	p->card = bBuildCard(bDefaultTheme(NULL),
 			     "shell top panel",
-			     4,
+			     6,
 			     boxes);
 	if (!p->card)
 		g_error("Failed to build top panel card");
@@ -161,6 +203,10 @@ struct bsh_top_panel *create_top_panel(struct wl_output *output, int height)
 		bAddContent(boxes[2], p->clock = bCreateEmpty());
 	if (boxes[3])
 		bAddContent(boxes[3], p->power = bCreateEmpty());
+	if (boxes[4])
+		bAddContent(boxes[4], p->cell = bCreateEmpty());
+	if (boxes[5])
+		bAddContent(boxes[5], p->wifi = bCreateEmpty());
 
 	bRegisterEventHandler(&p->wnd->redraw, top_panel_render, p);
 	bRequestFrame(p->wnd);

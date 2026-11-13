@@ -13,7 +13,7 @@ struct _BshStandby {
   char *wallpaper, *font, *date_format, *clock_format;
   char *apps[2], *labels[2], *message;
   char *operator_name, *power_label, *status_label;
-  int battery, signal;
+  int battery, signal, wifi;
   gboolean charging, contain, stopped;
   gboolean animate, animating;
   guint animation_fps, animation_seconds;
@@ -202,6 +202,8 @@ static void refresh_status(BshStandby *self)
     else if (g_str_equal(t, "gsm") || g_str_equal(t, "cdma")) network = "モバイル";
     else if (t[0]) network = "接続中";
   }
+  /* Without NetworkManager, from the radio status poll. */
+  if (!network[0] && self->wifi >= 0) network = "Wi-Fi";
   g_free(self->status_label);
   self->status_label = g_strdup_printf("%s%s", network, bt);
   changed(self);
@@ -309,7 +311,7 @@ static void bsh_standby_class_init(BshStandbyClass *klass)
 
 static void bsh_standby_init(BshStandby *self)
 {
-  self->battery = self->signal = -1;
+  self->battery = self->signal = self->wifi = -1;
   self->animating = TRUE;
   self->status_label = g_strdup("");
   self->operator_name = g_strdup("");
@@ -352,6 +354,17 @@ void bsh_standby_set_cellular(BshStandby *self, const char *operator_name, int s
   changed(self);
 }
 
+void bsh_standby_set_wifi(BshStandby *self, int signal)
+{
+  signal = signal >= 0 && signal <= 100 ? signal : -1;
+  if (self->wifi == signal) return;
+  self->wifi = signal;
+  refresh_status(self);
+}
+
+const char *bsh_standby_operator_name(BshStandby *self) { return self->operator_name; }
+int bsh_standby_cellular_signal(BshStandby *self) { return self->signal; }
+int bsh_standby_wifi_signal(BshStandby *self) { return self->wifi; }
 const char *bsh_standby_shortcut(BshStandby *self, gboolean right) { return self->apps[!!right]; }
 const char *bsh_standby_shortcut_label(BshStandby *self, gboolean right) { return self->labels[!!right]; }
 const char *bsh_standby_power_label(BshStandby *self) { return self->power_label; }

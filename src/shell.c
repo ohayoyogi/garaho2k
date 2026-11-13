@@ -451,6 +451,8 @@ bsh_shell_sleep (BshShell *shell)
                                    BSH_MONITOR_POWER_SAVE_MODE_OFF);
   wl_display_flush (shell->disp);
   set_backlight_power (FALSE);
+  if (shell->homescreen)
+    homescreen_sleep (shell->homescreen);
 }
 
 /* Read only SW_LID; do not grab input or involve logind/suspend services. */

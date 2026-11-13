@@ -1,0 +1,161 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#define G_LOG_DOMAIN "bsh-radio-status"
+#include "radio_status.h"
+#include <stdlib.h>
+#include <string.h>
+
+#define POLL_SECONDS 20
+#define MIN_INTERVAL_US (5 * G_USEC_PER_SEC)
+
+struct bsh_radio_status {
+	BshStandby *standby;
+	GCancellable *cancel;
+	guint timer;
+	gboolean active, running;
+	gint64 polled_at;
+	char *home_operator;
+};
+
+/* One process per poll. $1 set: the home operator is known, do not ask again.
+ * Only one client can have the QMI port open; if another one has it, the
+ * modem part fails and the last values stay. */
+static const char script[] =
+	"w=/usr/sbin/wpa_cli q=/usr/bin/qmicli d=/dev/wwan0qmi0\n"
+	"if [ -e /sys/class/net/wlan0 ] && [ -x $w ]; then\n"
+	"  $w -i wlan0 status | grep '^wpa_state='\n"
+	"  $w -i wlan0 signal_poll | grep '^RSSI='\n"
+	"fi\n"
+	"if [ -c $d ] && [ -x $q ]; then\n"
+	"  echo modem=1\n"
+	"  timeout 5 $q -d $d --nas-get-serving-system\n"
+	"  timeout 5 $q -d $d --nas-get-signal-info\n"
+	"  [ -n \"$1\" ] || timeout 5 $q -d $d --nas-get-home-network\n"
+	"fi\n";
+
+/* The integer after `key` (as in "RSRP: '-103 dBm'"), or `fallback`. */
+static int number_after(const char *text, const char *key, int fallback)
+{
+	const char *p = text ? strstr(text, key) : NULL;
+	return p ? atoi(p + strlen(key)) : fallback;
+}
+
+/* The quoted value after `key`, searched from `from`. */
+static char *quoted_after(const char *from, const char *key)
+{
+	const char *p = from ? strstr(from, key) : NULL;
+	if (!p) return NULL;
+	p += strlen(key);
+	const char *end = strchr(p, '\'');
+	return end ? g_strndup(p, end - p) : NULL;
+}
+
+static int percent(int value, int low, int high)
+{
+	return CLAMP((value - low) * 100 / (high - low), 0, 100);
+}
+
+static void parse(struct bsh_radio_status *r, const char *out)
+{
+	/* Wi-Fi: RSSI -90 dBm is 0 %, -50 dBm 100 %. */
+	int wifi = -1;
+	if (strstr(out, "wpa_state=COMPLETED"))
+		wifi = percent(number_after(out, "RSSI=", -90), -90, -50);
+	bsh_standby_set_wifi(r->standby, wifi);
+
+	if (!strstr(out, "modem=1")) {
+		bsh_standby_set_cellular(r->standby, "", -1);
+		return;
+	}
+	const char *home = strstr(out, "home network");
+	if (home) {
+		g_autofree char *name = quoted_after(home, "Description: '");
+		if (name && g_utf8_validate(name, -1, NULL) && name[0]) {
+			g_free(r->home_operator);
+			r->home_operator = g_steal_pointer(&name);
+		}
+	}
+	g_autofree char *state = quoted_after(out, "Registration state: '");
+	if (!state) return;	/* the port was busy: keep what is shown */
+	if (strcmp(state, "registered")) {
+		bsh_standby_set_cellular(r->standby, "圏外", -1);
+		return;
+	}
+	/* LTE: RSRP -125 dBm is 0 %, -80 dBm 100 %; otherwise RSSI -110 to -50. */
+	const char *signal = strstr(out, "signal info");
+	int rsrp = number_after(signal, "RSRP: '", 0);
+	int rssi = number_after(signal, "RSSI: '", 0);
+	int level = rsrp < 0 ? percent(rsrp, -125, -80) :
+		rssi < 0 ? percent(rssi, -110, -50) : -1;
+	bsh_standby_set_cellular(r->standby,
+		r->home_operator ? r->home_operator : "", level);
+}
+
+static void finished(GObject *source, GAsyncResult *result, gpointer data)
+{
+	g_autofree char *out = NULL;
+	g_autoptr(GError) error = NULL;
+	if (!g_subprocess_communicate_utf8_finish(G_SUBPROCESS(source), result, &out, NULL, &error)) {
+		if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
+		g_debug("radio status: %s", error->message);
+	}
+	struct bsh_radio_status *r = data;
+	r->running = FALSE;
+	if (out) parse(r, out);
+}
+
+static void poll_now(struct bsh_radio_status *r)
+{
+	if (r->running) return;
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GSubprocess) p = g_subprocess_new(
+		G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, &error,
+		"/bin/sh", "-c", script, "sh", r->home_operator ? "1" : NULL, NULL);
+	if (!p) {
+		g_debug("radio status: %s", error->message);
+		return;
+	}
+	r->running = TRUE;
+	r->polled_at = g_get_monotonic_time();
+	g_subprocess_communicate_utf8_async(p, NULL, r->cancel, finished, r);
+}
+
+static gboolean tick(gpointer data)
+{
+	poll_now(data);
+	return G_SOURCE_CONTINUE;
+}
+
+struct bsh_radio_status *bsh_radio_status_new(BshStandby *standby)
+{
+	struct bsh_radio_status *r = g_new0(struct bsh_radio_status, 1);
+	r->standby = g_object_ref(standby);
+	r->cancel = g_cancellable_new();
+	bsh_radio_status_set_active(r, TRUE);
+	return r;
+}
+
+void bsh_radio_status_set_active(struct bsh_radio_status *r, gboolean active)
+{
+	if (!r) return;
+	/* Every key wakes the shell: only the display coming on reads at once. */
+	if (active && !r->active && g_get_monotonic_time() - r->polled_at >= MIN_INTERVAL_US)
+		poll_now(r);
+	if (active && !r->timer)
+		r->timer = g_timeout_add_seconds(POLL_SECONDS, tick, r);
+	if (!active && r->timer) {
+		g_source_remove(r->timer);
+		r->timer = 0;
+	}
+	r->active = active;
+}
+
+void bsh_radio_status_free(struct bsh_radio_status *r)
+{
+	if (!r) return;
+	bsh_radio_status_set_active(r, FALSE);
+	g_cancellable_cancel(r->cancel);
+	g_object_unref(r->cancel);
+	g_object_unref(r->standby);
+	g_free(r->home_operator);
+	g_free(r);
+}

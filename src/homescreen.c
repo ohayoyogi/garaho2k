@@ -30,6 +30,7 @@
 #include "layerwindow.h"
 #include "window_manager.h"
 #include "homescreen.h"
+#include "radio_status.h"
 #include "app_launch.h"
 #include "standby.h"
 #include "notification_manager.h"
@@ -80,12 +81,15 @@ struct bsh_homescreen {
 	guint animation_timer;
 	gint64 animate_until;
 	char *pending_shortcut;
+	struct bsh_radio_status *radio;
 };
 
 static void sync_cellular(struct bsh_homescreen *hs)
 {
 	BshCellularManager *cm = bsh_cellular_manager_get_default();
 	g_autoptr(GPtrArray) slots = bsh_cellular_manager_get_sim_slots(cm);
+	/* No wroomd: the radio status poll fills the cellular state. */
+	if (!slots->len) return;
 	for (guint i = 0; i < slots->len; i++) {
 		WroomdDBusWroomdSlot *slot = g_ptr_array_index(slots, i);
 		if (!wroomd_dbus_wroomd_slot_get_card_present(slot) ||
@@ -617,9 +621,16 @@ static int homescreen_handle_key(void *param, void *data)
 	return 1;
 }
 
+/* The display went off: stop reading the radio state until it is back. */
+void homescreen_sleep(struct bsh_homescreen *hs)
+{
+	bsh_radio_status_set_active(hs->radio, FALSE);
+}
+
 /* Restart the standby animation: the screen came on, or a key was pressed. */
 void homescreen_wake(struct bsh_homescreen *hs)
 {
+	bsh_radio_status_set_active(hs->radio, TRUE);
 	guint seconds = bsh_standby_animation_seconds(hs->standby);
 	hs->animate_until = seconds ?
 		g_get_monotonic_time() + seconds * G_USEC_PER_SEC : G_MAXINT64;
@@ -912,6 +923,7 @@ struct bsh_homescreen *create_homescreen(struct wl_output *output)
 	hs->output = output;
 	hs->standby = bsh_standby_new(NULL, NULL, TRUE);
 	set_top_panel_standby(bsh_shell_get_default()->top_panel, hs->standby);
+	hs->radio = bsh_radio_status_new(hs->standby);
 	hs->standby_handler = g_signal_connect(hs->standby, "changed", G_CALLBACK(standby_changed), hs);
 
 	hs->wall_clock = gnome_wall_clock_new();
@@ -976,6 +988,7 @@ void destroy_homescreen(struct bsh_homescreen *hs)
 	g_free(hs->pending_shortcut);
 	if (hs->notification_handler && manager) g_signal_handler_disconnect(manager, hs->notification_handler);
 	g_signal_handler_disconnect(hs->standby, hs->standby_handler);
+	g_clear_pointer(&hs->radio, bsh_radio_status_free);
 	bsh_standby_stop(hs->standby);
 	g_clear_object(&hs->standby);
 	g_clear_list(&hs->pages, destroy_page);
