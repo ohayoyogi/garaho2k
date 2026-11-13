@@ -499,20 +499,17 @@ static int homescreen_handle_key(void *param, void *data)
 		}
 		else if(ev->sym == XKB_KEY_Return)
 		{
-			bTranslateCard(hs->home_card,
-					0, -hs->wnd->height, 0.2);
-			bFadeCard(hs->home_card, 0, 0.2);
-			
-			bTranslateCard(hs->apps_card,
-					0, hs->wnd->height, 0);
-			bTranslateCard(hs->apps_card, 0, 0, 0.2);
-			bFadeCard(hs->apps_card, 1, 0.2);
-			
+			/* The app list appears at once: no slide or fade. */
+			bFadeCard(hs->home_card, 0, 0);
+
+			bTranslateCard(hs->apps_card, 0, 0, 0);
+			bFadeCard(hs->apps_card, 1, 0);
+
 			if(hs->selected){
 				bAnimateCardWith(get_selected_card(hs),
 						hs->apps_card);
 			}
-			hs->animated = hs->home_card;
+			hs->animated = NULL;
 			hs->state = HOMESCREEN_APPS;
 			bRequestFrame(hs->wnd);
 		}
