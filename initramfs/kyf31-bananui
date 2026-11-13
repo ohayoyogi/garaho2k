@@ -155,13 +155,24 @@ mkdir -p "$R/run/dbus"
 if [ ! -S "$R/run/dbus/system_bus_socket" ]; then
 	chroot "$R" /usr/bin/dbus-daemon --system --fork --nopidfile
 fi
-cat > "$R/etc/bananui/phoc-kyf31.ini" <<'CONF'
+# Output scale: [display] scale= in shell.ini (the settings app writes it), 1-4,
+# fractional allowed; 2 lays the UI out 240 wide, as bananui expects.
+scale=$(awk -F= '/^\[/ { s = ($0 == "[display]") }
+	s && $1 ~ /^ *scale *$/ { v = $2; gsub(/ /, "", v) }
+	END { if (v ~ /^[0-9]+(\.[0-9]+)?$/ && v + 0 >= 1 && v + 0 <= 4) print v; else print 2 }' \
+	"$R/etc/bananui/shell.ini" 2>/dev/null) || scale=2
+# The panel is Unknown-1 under simpledrm and DSI-1 under msm-mdp3-lite.
+cat > "$R/etc/bananui/phoc-kyf31.ini" <<CONF
 [core]
 xwayland=false
 
 [output:Unknown-1]
 mode=480x854
-scale=2
+scale=$scale
+
+[output:DSI-1]
+mode=480x854
+scale=$scale
 CONF
 # Translate the stock KYF31 evdev ABI to feature-phone keysyms.
 # The vendor pound code (253) has no upstream XKB key name.
