@@ -155,6 +155,12 @@ mkdir -p "$R/run/dbus"
 if [ ! -S "$R/run/dbus/system_bus_socket" ]; then
 	chroot "$R" /usr/bin/dbus-daemon --system --fork --nopidfile
 fi
+# SIM, network state and SMS for the shell (de.abscue.obp.Wroomd). It owns the modem's
+# QMUX port, waiting for kyf31-modem to map it; nothing else may use /dev/wwan0qmi0.
+if [ -x "$R/usr/local/bin/wroomd" ] && ! pidof wroomd > /dev/null; then
+	[ ! -f "$R/tmp/wroomd.log" ] || mv -f "$R/tmp/wroomd.log" "$R/tmp/wroomd.log.1"
+	setsid chroot "$R" /usr/local/bin/wroomd > "$R/tmp/wroomd.log" 2>&1 &
+fi
 # Output scale: [display] scale= in shell.ini (the settings app writes it), 1-4,
 # fractional allowed; 2 lays the UI out 240 wide, as bananui expects.
 scale=$(awk -F= '/^\[/ { s = ($0 == "[display]") }
