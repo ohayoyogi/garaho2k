@@ -27,5 +27,12 @@ bWindow *bCreateLayerWindow(const char *namespace,
 		int margin_bottom, int margin_right,
 		unsigned int anchor, int exclusive_zone,
 		unsigned int keyboard_interactivity);
+bWindow *bCreateOpaqueLayerWindow(const char *namespace,
+		struct wl_output *output,
+		int w, int h, int layer,
+		int margin_top, int margin_left,
+		int margin_bottom, int margin_right,
+		unsigned int anchor, int exclusive_zone,
+		unsigned int keyboard_interactivity);
 
 #endif

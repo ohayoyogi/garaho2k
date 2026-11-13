@@ -18,6 +18,9 @@ struct _BshStandby {
   gboolean animate, animating;
   guint animation_fps, animation_seconds;
   cairo_surface_t *image;
+  /* The still part of the background (gradient, wallpaper, dimming) at the
+   * target's device size: an animation frame only copies it. */
+  cairo_surface_t *backdrop;
   GFileMonitor *monitor;
   GDBusProxy *network, *bluetooth;
   GCancellable *cancel;
@@ -50,6 +53,7 @@ static void load_wallpaper(BshStandby *self)
   int width, height, stride, channels;
   guchar *source, *target;
   g_clear_pointer(&self->image, cairo_surface_destroy);
+  g_clear_pointer(&self->backdrop, cairo_surface_destroy);
   if (!self->wallpaper[0])
     return;
   /* Decode at a bounded size, irrespective of the source resolution. */
@@ -117,6 +121,7 @@ void bsh_standby_reload(BshStandby *self)
   self->animation_seconds = seconds_error ? 10 : CLAMP(seconds, 0, 3600);
   mode = setting(file, "wallpaper-mode", "cover");
   self->contain = g_str_equal(mode, "contain");
+  g_clear_pointer(&self->backdrop, cairo_surface_destroy);
   for (int i = 0; i < 2; i++) {
     g_free(self->apps[i]);
     g_free(self->labels[i]);
@@ -289,6 +294,7 @@ static void standby_finalize(GObject *object)
   g_free(self->message);
   for (int i = 0; i < 2; i++) { g_free(self->apps[i]); g_free(self->labels[i]); }
   g_clear_pointer(&self->image, cairo_surface_destroy);
+  g_clear_pointer(&self->backdrop, cairo_surface_destroy);
   G_OBJECT_CLASS(bsh_standby_parent_class)->finalize(object);
 }
 
@@ -454,7 +460,7 @@ static void orbit(cairo_t *cr, int width, int height, GDateTime *now)
   cairo_restore(cr);
 }
 
-static void background(BshStandby *self, cairo_t *cr, int width, int height, GDateTime *now)
+static void backdrop(BshStandby *self, cairo_t *cr, int width, int height)
 {
   cairo_pattern_t *gradient = cairo_pattern_create_linear(0, 0, width, height);
   cairo_pattern_add_color_stop_rgb(gradient, 0, .05, .14, .23);
@@ -470,6 +476,41 @@ static void background(BshStandby *self, cairo_t *cr, int width, int height, GDa
     cairo_set_source_surface(cr, self->image, 0, 0); cairo_paint(cr);
     cairo_restore(cr);
     cairo_set_source_rgba(cr, 0, 0, 0, .28); cairo_paint(cr);
+  }
+}
+
+static void background(BshStandby *self, cairo_t *cr, int width, int height, GDateTime *now)
+{
+  cairo_surface_t *target = cairo_get_target(cr);
+  double sx, sy;
+  cairo_surface_get_device_scale(target, &sx, &sy);
+  int dw = (int)(width * sx + .5), dh = (int)(height * sy + .5);
+  if (self->backdrop) {
+    double bx, by;
+    cairo_surface_get_device_scale(self->backdrop, &bx, &by);
+    if (cairo_image_surface_get_width(self->backdrop) != dw ||
+        cairo_image_surface_get_height(self->backdrop) != dh || bx != sx || by != sy)
+      g_clear_pointer(&self->backdrop, cairo_surface_destroy);
+  }
+  if (!self->backdrop) {
+    self->backdrop = cairo_image_surface_create(CAIRO_FORMAT_RGB24, dw, dh);
+    if (cairo_surface_status(self->backdrop) == CAIRO_STATUS_SUCCESS) {
+      cairo_surface_set_device_scale(self->backdrop, sx, sy);
+      cairo_t *bcr = cairo_create(self->backdrop);
+      backdrop(self, bcr, width, height);
+      cairo_destroy(bcr);
+    } else {
+      g_clear_pointer(&self->backdrop, cairo_surface_destroy);
+    }
+  }
+  if (self->backdrop) {
+    cairo_save(cr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+    cairo_set_source_surface(cr, self->backdrop, 0, 0);
+    cairo_paint(cr);
+    cairo_restore(cr);
+  } else {
+    backdrop(self, cr, width, height);
   }
   if (self->animate && self->animating && now) orbit(cr, width, height, now);
 }

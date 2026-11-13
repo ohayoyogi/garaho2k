@@ -72,6 +72,9 @@ typedef struct bsLayerWindow {
 	struct wp_fractional_scale_v1 *fractional_scale;
 	struct wp_viewport *viewport;
 	uint32_t scale120;
+	/* Covers its whole surface: XRGB buffers (pixman copies instead of
+	 * blending) and an opaque region. */
+	int opaque;
 } bLayerWindow;
 
 static void keyboard_handle_keymap(void *data, struct wl_keyboard *kb,
@@ -338,7 +341,8 @@ static int layer_wnd_alloc_buffers(bLayerWindow *ww)
 	bWindow *wnd = ww->window;
 	int bw = MAX(1, (wnd->width * (int)ww->scale120 + 60) / 120);
 	int bh = MAX(1, (wnd->height * (int)ww->scale120 + 60) / 120);
-	int stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32, bw);
+	cairo_format_t format = ww->opaque ? CAIRO_FORMAT_RGB24 : CAIRO_FORMAT_ARGB32;
+	int stride = cairo_format_stride_for_width(format, bw);
 
 	ww->buffer_size = (size_t)stride * bh;
 	size_t pool_size = ww->buffer_size * G_N_ELEMENTS(ww->buffers);
@@ -360,11 +364,12 @@ static int layer_wnd_alloc_buffers(bLayerWindow *ww)
 		buffer->busy = 0;
 		buffer->pixels = ww->pixels + i * ww->buffer_size;
 		buffer->buffer = wl_shm_pool_create_buffer(ww->pool, i * ww->buffer_size,
-				bw, bh, stride, WL_SHM_FORMAT_ARGB8888);
+				bw, bh, stride, ww->opaque ? WL_SHM_FORMAT_XRGB8888 :
+				WL_SHM_FORMAT_ARGB8888);
 		if (!buffer->buffer) return -1;
 		wl_buffer_add_listener(buffer->buffer, &buffer_listener, buffer);
 	}
-	ww->surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, bw, bh);
+	ww->surf = cairo_image_surface_create(format, bw, bh);
 	if(cairo_surface_status(ww->surf) != CAIRO_STATUS_SUCCESS) return -1;
 	cairo_surface_set_device_scale(ww->surf,
 			(double)bw / wnd->width, (double)bh / wnd->height);
@@ -372,6 +377,14 @@ static int layer_wnd_alloc_buffers(bLayerWindow *ww)
 	if(cairo_status(wnd->renderer) != CAIRO_STATUS_SUCCESS) return -1;
 	if(ww->viewport)
 		wp_viewport_set_destination(ww->viewport, wnd->width, wnd->height);
+	if(ww->opaque){
+		struct wl_region *region = wl_compositor_create_region(ww->reg.comp);
+		if(region){
+			wl_region_add(region, 0, 0, wnd->width, wnd->height);
+			wl_surface_set_opaque_region(ww->wlsurf, region);
+			wl_region_destroy(region);
+		}
+	}
 	return 0;
 }
 
@@ -468,13 +481,13 @@ static const bWindowOps layer_wnd_ops = {
 	.get_input_method = layer_wnd_get_input_method
 };
 
-bWindow *bCreateLayerWindow(const char *namespace,
+static bWindow *create_layer_window(const char *namespace,
 		struct wl_output *output,
 		int w, int h, int layer,
 		int margin_top, int margin_left,
 		int margin_bottom, int margin_right,
 		unsigned int anchor, int exclusive_zone,
-		unsigned int keyboard_interactivity)
+		unsigned int keyboard_interactivity, int opaque)
 {
 	struct wl_registry *reg;
 	bWindow *wnd = bCreateWindow2(namespace, NULL, 0, w, h, NULL,
@@ -486,6 +499,7 @@ bWindow *bCreateLayerWindow(const char *namespace,
 	}
 	ww->shmfd = -1;
 	ww->scale120 = 120;
+	ww->opaque = opaque;
 	ww->window = wnd;
 	wnd->private = ww;
 
@@ -582,4 +596,31 @@ bWindow *bCreateLayerWindow(const char *namespace,
 destroy:
 	bDestroyWindow(wnd);
 	return NULL;
+}
+
+bWindow *bCreateLayerWindow(const char *namespace,
+		struct wl_output *output,
+		int w, int h, int layer,
+		int margin_top, int margin_left,
+		int margin_bottom, int margin_right,
+		unsigned int anchor, int exclusive_zone,
+		unsigned int keyboard_interactivity)
+{
+	return create_layer_window(namespace, output, w, h, layer, margin_top,
+			margin_left, margin_bottom, margin_right, anchor,
+			exclusive_zone, keyboard_interactivity, 0);
+}
+
+/* For a window that paints every pixel: nothing below it is blended in. */
+bWindow *bCreateOpaqueLayerWindow(const char *namespace,
+		struct wl_output *output,
+		int w, int h, int layer,
+		int margin_top, int margin_left,
+		int margin_bottom, int margin_right,
+		unsigned int anchor, int exclusive_zone,
+		unsigned int keyboard_interactivity)
+{
+	return create_layer_window(namespace, output, w, h, layer, margin_top,
+			margin_left, margin_bottom, margin_right, anchor,
+			exclusive_zone, keyboard_interactivity, 1);
 }
