@@ -98,6 +98,33 @@ for i in $(seq 1 30); do
 done
 say "modem $(cat $rp/state), sound card: $(cat /proc/asound/card0/id 2>/dev/null || echo none)"
 
+# Cellular: the modem's QMI control channel (DATA5_CNTL) and its BAM-DMUX data channel only
+# open once a Data Port Mapper client maps them, as netmgrd does on the stock system. Then
+# /dev/wwan0qmi0 (rpmsg_wwan_ctrl) and wwan0 (qcom_bam_dmux, mux channel 0) appear. The modem
+# boots in the 'shutting-down' operating mode, so it is put online to register on the network.
+# A data call is up to kyf31-wwan.
+for m in qcom_bam_dmux rpmsg_wwan_ctrl; do
+	grep -q "^$m " /proc/modules || insmod /lib/modules/$m.ko 2>/dev/null || say "insmod $m failed"
+done
+qmi() { timeout 20 chroot $R /usr/bin/qmicli "$@" 2>&1; }
+wwan_up() {
+	for i in $(seq 1 30); do
+		qmi -d qrtr://0 --dpm-noop > /dev/null && break
+		sleep 2
+	done
+	qmi -d qrtr://0 --dpm-open-port="ctrl-ep-type=bam-dmux,ctrl-ep-iface-number=0,ctrl-port-name=DATA5_CNTL,hw-data-ep-type=bam-dmux,hw-data-ep-iface-number=0,hw-data-rx-id=1,hw-data-tx-id=1" > /dev/null ||
+		{ say "DPM open port failed"; return 1; }
+	for i in $(seq 1 10); do
+		[ -e /dev/wwan0qmi0 ] && break
+		sleep 1
+	done
+	[ -e /dev/wwan0qmi0 ] || { say "no /dev/wwan0qmi0"; return 1; }
+	qmi -d /dev/wwan0qmi0 --dms-set-operating-mode=online > /dev/null || say "could not set the modem online"
+	qmi -d /dev/wwan0qmi0 --wda-set-data-format="link-layer-protocol=raw-ip" > /dev/null
+	say "QMI on /dev/wwan0qmi0, modem online"
+}
+[ -n "$rp" ] && [ "$(cat $rp/state)" = running ] && wwan_up
+
 # The sound card comes and goes with the modem (it is re-created after a modem restart, and
 # its mixer settings with it): route it again every time it appears.
 if [ "$1" != "--no-watch" ] && ! [ -e /run/kyf31-modem-watch ]; then
@@ -115,6 +142,10 @@ if [ "$1" != "--no-watch" ] && ! [ -e /run/kyf31-modem-watch ]; then
 			else
 				[ $had = 1 ] && say "sound card gone (modem restarting?)"
 				had=0
+			fi
+			# after a modem restart the QMI and data ports have to be mapped again
+			if [ $had = 1 ] && ! [ -e /dev/wwan0qmi0 ]; then
+				wwan_up || sleep 30
 			fi
 			sleep 2
 		done

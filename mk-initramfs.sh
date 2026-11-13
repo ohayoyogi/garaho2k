@@ -11,6 +11,8 @@ done
 # Audio routing/volume and the camera tools the app bridge calls
 install -m 755 "$M/kyf31-audio.sh" "$RF/bin/kyf31-audio"
 install -m 755 "$M/kyf31-modem.sh" "$RF/bin/kyf31-modem"
+# Cellular: the modules for the modem's QMI control and data ports
+install -m 644 "$M/build/drivers/net/wwan/qcom_bam_dmux.ko" "$M/build/drivers/net/wwan/rpmsg_wwan_ctrl.ko" "$RF/lib/modules/"
 install -m 755 "$M/kyf31-pixshot.sh" "$RF/bin/kyf31-pixshot"
 install -m 755 "$M/tools/kyf31-pixcam" "$RF/bin/kyf31-pixcam"
 # mm_chroot.sh exposes mainline/, but not tools/: reuse the staged launcher there.
