@@ -60,6 +60,8 @@ typedef struct bsWaylandWindow {
 	struct xkb_context *xkbctx;
 	struct wl_callback *frame_callback;
 	int in_frame_callback;
+	/* A frame requested while another surface had the keyboard: drawn on enter. */
+	int frame_deferred, was_focused;
 	struct registry_interfaces reg;
 	int configured_surface, configured_toplevel;
 	uint32_t depressed, latched, locked, group;
@@ -119,6 +121,11 @@ static void keyboard_handle_enter(void *data, struct wl_keyboard *kb,
 	if(ww->wlsurf != surface) return;
 	g_debug("Keyboard entered %p", wnd);
 	wnd->focused = 1;
+	ww->was_focused = 1;
+	if(ww->frame_deferred){
+		ww->frame_deferred = 0;
+		bRequestFrame(wnd);
+	}
 	bTriggerEventSafe(wnd->focusin, &wnd->destroy_guard, wnd);
 }
 static void keyboard_handle_leave(void *data, struct wl_keyboard *kb,
@@ -358,7 +365,8 @@ static int wayland_wnd_alloc_buffer(bWindow *wnd)
 	bWaylandWindow *ww = wnd->private;
 	int bw = MAX(1, (wnd->width * (int)ww->scale120 + 60) / 120);
 	int bh = MAX(1, (wnd->height * (int)ww->scale120 + 60) / 120);
-	int stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32, bw);
+	int stride = cairo_format_stride_for_width(CAIRO_FORMAT_RGB24, bw);
+	struct wl_region *opaque;
 
 	ww->buffer_size = (size_t)stride * bh;
 	ww->shmfd = allocate_shm(ww->buffer_size);
@@ -375,10 +383,10 @@ static int wayland_wnd_alloc_buffer(bWindow *wnd)
 			ww->buffer_size);
 	if(!ww->pool) return -1;
 	ww->buffer = wl_shm_pool_create_buffer(ww->pool, 0,
-			bw, bh, stride, WL_SHM_FORMAT_ARGB8888);
+			bw, bh, stride, WL_SHM_FORMAT_XRGB8888);
 	if(!ww->buffer) return -1;
 	ww->surf = cairo_image_surface_create_for_data(ww->pixels,
-			CAIRO_FORMAT_ARGB32, bw, bh, stride);
+			CAIRO_FORMAT_RGB24, bw, bh, stride);
 	if(cairo_surface_status(ww->surf) != CAIRO_STATUS_SUCCESS) return -1;
 	cairo_surface_set_device_scale(ww->surf,
 			(double)bw / wnd->width, (double)bh / wnd->height);
@@ -387,6 +395,16 @@ static int wayland_wnd_alloc_buffer(bWindow *wnd)
 	if(ww->viewport)
 		wp_viewport_set_destination(ww->viewport,
 				wnd->width, wnd->height);
+	/*
+	 * An app window covers its whole surface: no alpha (XRGB lets pixman copy
+	 * instead of blend) and an opaque region, so nothing below is composited.
+	 */
+	opaque = wl_compositor_create_region(ww->reg.comp);
+	if(opaque){
+		wl_region_add(opaque, 0, 0, wnd->width, wnd->height);
+		wl_surface_set_opaque_region(ww->wlsurf, opaque);
+		wl_region_destroy(opaque);
+	}
 	return 0;
 }
 
@@ -541,6 +559,17 @@ static void wayland_wnd_request_frame(bWindow *wnd)
 {
 	bWaylandWindow *ww = wnd->private;
 	if(ww->frame_callback) return;
+	/*
+	 * An app in the background (the standby, another app or a shell menu has
+	 * the keyboard) is not drawn: keep the request until the keyboard enters.
+	 * Nothing is lost, as every frame redraws the whole window. Until the window
+	 * has had the keyboard once it draws anyway: the shell uncovers a launched
+	 * app (and only then gives it the keyboard) when it has drawn.
+	 */
+	if(!wnd->focused && ww->was_focused){
+		ww->frame_deferred = 1;
+		return;
+	}
 	ww->frame_callback = wl_surface_frame(ww->wlsurf);
 	wl_callback_add_listener(ww->frame_callback, &frame_listener, wnd);
 	if(!ww->in_frame_callback){
