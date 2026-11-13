@@ -5,7 +5,7 @@ use crate::devices::{
 };
 use crate::devices::sms::Message;
 use crate::devices::ActionError;
-use log::{debug, info};
+use log::{debug, info, warn};
 use std::io::Write;
 use zbus::SignalContext;
 use std::collections::HashMap;
@@ -125,15 +125,18 @@ impl Slot {
     /// While the screen is off nothing shows the network state: with `on`, the modem stops
     /// reporting serving system, signal and operator changes (each would wake a sleeping
     /// phone). Turning it off again re-reads the current state. Calls and SMS still come in.
-    async fn set_power_save(&self, on: bool) -> Result<(), Error> {
+    ///
+    /// It returns at once: the object server would answer nothing else while waiting for
+    /// the modem, and a lost response would block it for good.
+    async fn set_power_save(&self, on: bool) {
         debug!("power save {on}");
-        self.ctx
-            .action(Action::SetPowerSave {
-                slot: self.id.clone(),
-                on,
-            })
-            .await
-            .map_err(|err| Error::Internal(err.to_string()))
+        let ctx = self.ctx.clone();
+        let slot = self.id.clone();
+        tokio::spawn(async move {
+            if let Err(e) = ctx.action(Action::SetPowerSave { slot, on }).await {
+                warn!("power save {on}: {e}");
+            }
+        });
     }
     /// A received SMS. `time` is the service centre time stamp ("YYYY-MM-DD hh:mm:ss+hh:mm");
     /// `part` is (reference, total, number) for a part of a longer message, else (0, 0, 0).
