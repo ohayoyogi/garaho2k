@@ -204,6 +204,9 @@ const QMUX_SERVICES: [QmiService; 5] = [
     QmiService::WDS,
 ];
 
+/// How many times to initialize a QMUX service, 3 seconds apart, before giving up.
+const QMUX_INIT_ATTEMPTS: u32 = 10;
+
 /// Keep the QMUX port (WROOMD_QMUX_DEVICE, by default /dev/wwan0qmi0; empty to not use
 /// one) open: it appears once a DPM client maps it and goes away with a modem restart.
 fn spawn_qmux(ctx: QrtrBundle) {
@@ -244,12 +247,32 @@ fn spawn_qmux(ctx: QrtrBundle) {
                             })
                             .await
                             .unwrap_or_default();
-                        for service in QMUX_SERVICES {
-                            if on_qrtr.contains(&service) {
-                                continue;
+                        // Right after kyf31-modem maps the port the modem may not
+                        // answer yet: retry what failed for a while, as long as the
+                        // port stays open.
+                        let mut pending: Vec<QmiService> = QMUX_SERVICES
+                            .into_iter()
+                            .filter(|service| !on_qrtr.contains(service))
+                            .collect();
+                        for attempt in 1..=QMUX_INIT_ATTEMPTS {
+                            let mut failed = Vec::new();
+                            for service in pending {
+                                if let Err(e) = ctx2.0.action(Action::QmiInitService(service)).await {
+                                    if attempt == QMUX_INIT_ATTEMPTS {
+                                        warn!("initializing {service:?} over QMUX failed: {e}");
+                                    } else {
+                                        debug!("initializing {service:?} over QMUX failed (attempt {attempt}): {e}");
+                                    }
+                                    failed.push(service);
+                                }
                             }
-                            if let Err(e) = ctx2.0.action(Action::QmiInitService(service)).await {
-                                warn!("initializing {service:?} over QMUX failed: {e}");
+                            pending = failed;
+                            if pending.is_empty() || attempt == QMUX_INIT_ATTEMPTS {
+                                break;
+                            }
+                            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                            if !matches!(ctx2.0.with(|q| q.qmux.is_some()).await, Ok(true)) {
+                                break;
                             }
                         }
                     });

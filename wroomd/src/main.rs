@@ -5,7 +5,8 @@ use zbus::ConnectionBuilder;
 // using multiple threads causes problems with QRTR sockets (they hang sometimes)
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
-    env_logger::init();
+    // Warnings unless RUST_LOG says otherwise: the log is all there is after a boot.
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
 
     let conn = ConnectionBuilder::system()?
         .name("de.abscue.obp.Wroomd")?
