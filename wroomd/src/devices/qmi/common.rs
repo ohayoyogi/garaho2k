@@ -67,18 +67,23 @@ async fn schedule_network_recovery(ctx: &BoxDevice, slot: u8) -> Result<(), Acti
         let state = ctx.state().clone();
         tokio::spawn(async move {
             if let Err(e) = state.action(Action::QmiRecoverNetworks(subs)).await {
-                warn!("加入 {subs} のデータネットワーク復旧に失敗: {e}");
+                warn!("recovering data networks of subscription {subs} failed: {e}");
             }
         });
     }
     Ok(())
 }
 
+/// How long one profile list read (with the settings of each profile) may take.
+const PROFILE_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
 async fn reload_profiles(ctx: &BoxDevice, subs: u8) -> Result<(), ActionError> {
     if !ctx.state().with(move |state| state.profile_reads.insert(subs)).await? {
         return Ok(());
     }
-    let result = async {
+    // The modem may never answer a request sent while it was still coming up; give
+    // up on it so that the guard is released and recovery can ask again.
+    let result = tokio::time::timeout(PROFILE_READ_TIMEOUT, async {
         // Recovery may run before WDS initialization has bound a secondary client.
         // An unbound client would list the primary subscription's profiles instead.
         if subs != 0 {
@@ -97,7 +102,12 @@ async fn reload_profiles(ctx: &BoxDevice, subs: u8) -> Result<(), ActionError> {
             QmiService::WDS,
             wds::Req::GetProfileList { profile_type: Some(wds::ProfileType::_3GPP) },
         ).await
-    }.await;
+    })
+    .await
+    .unwrap_or_else(|_| {
+        warn!("reading the WDS profiles of subscription {subs} timed out");
+        Err(ActionError::Other(String::from("WDS profile list timed out")))
+    });
     ctx.state().with(move |state| state.profile_reads.remove(&subs)).await?;
     result
 }
@@ -111,7 +121,7 @@ async fn recover_networks(ctx: &BoxDevice, subs: u8) -> Result<(), ActionError> 
     if !start {
         return Ok(());
     }
-    info!("加入 {subs} のデータネットワークがないため WDS プロファイルを再取得");
+    info!("subscription {subs} has no data networks, reading WDS profiles again");
     loop {
         let (mapped, missing) = ctx.state()
             .with(move |state| {
@@ -127,12 +137,12 @@ async fn recover_networks(ctx: &BoxDevice, subs: u8) -> Result<(), ActionError> 
             .await?;
         if !missing {
             if mapped {
-                info!("加入 {subs} のデータネットワークを復旧");
+                info!("data networks of subscription {subs} recovered");
             }
             return Ok(());
         }
         if let Err(e) = reload_profiles(ctx, subs).await {
-            debug!("加入 {subs} の WDS プロファイル再取得を再試行: {e}");
+            debug!("reading WDS profiles of subscription {subs} failed, retrying: {e}");
         }
         if ctx.state().with(move |state| state.needs_networks(subs)).await? {
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
@@ -834,7 +844,7 @@ async fn process_wds_resp(
                     Client::Net6(s, _) => s,
                 };
                 let profiles = profile_list.ok_or(ActionError::Other(String::from(
-                    "QMI WDS 応答にプロファイル一覧がありません",
+                    "QMI WDS response has no profile list",
                 )))?;
                 slot_from_client(&ctx, Client::Subs(subs)).await?;
                 let mut seen = HashSet::new();
