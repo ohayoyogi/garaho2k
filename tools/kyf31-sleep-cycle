@@ -1,0 +1,233 @@
+#!/usr/bin/python3
+"""Unattended suspend/resume cycles on the KYF31.
+
+Each cycle sets the PMIC RTC alarm, asks the initramfs supervisor for suspend-to-idle
+through the same FIFO the shell uses (it does not look at USB, the shell does), and
+after the wakeup records one line of JSON: how long it slept, the wakeup IRQ, the RPM
+vmin delta, the battery, the modem and the data path. The hardware watchdog is fed
+while it runs, so a hang resets the phone and leaves its log in pstore. It is the PMIC's
+(PON) watchdog: the APSS one times out without a reset (TZ keeps the bite). Both stop
+in system sleep.
+
+  kyf31-sleep-cycle [--cycles N] [--sleep A-B] [--awake A-B] [--log FILE]
+
+--sleep and --awake take seconds or a range picked at random per cycle; awake 0-2
+re-suspends right after the wakeup, as the lid did on the morning of 2026-11-15.
+"""
+import argparse, json, os, random, signal, subprocess, sys, time
+
+FIFO = "/run/bananui/power-request"
+RTC = "/sys/class/rtc/rtc0"
+BMS = "/sys/class/power_supply/pm8916-bms-vm"
+USB = "/sys/class/power_supply/smb1357/online"
+BUSYBOX = "/proc/1/root/bin/busybox"
+# RPM sleep stats (see kyf31-deep-sleep notes): vmin count, accumulated 19.2 MHz ticks.
+VMIN_COUNT, VMIN_LO, VMIN_HI = 0x29DBD4, 0x29DBE8, 0x29DBEC
+
+
+def rd(path, default=""):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def devmem(addr):
+    try:
+        out = subprocess.run([BUSYBOX, "devmem", hex(addr), "32"], capture_output=True,
+                             text=True, timeout=5).stdout
+        return int(out.strip(), 16)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return -1
+
+
+def vmin():
+    return devmem(VMIN_COUNT), (devmem(VMIN_HI) << 32) | devmem(VMIN_LO)
+
+
+def kmsg(text):
+    try:
+        with open("/dev/kmsg", "w") as f:
+            f.write(f"kyf31-sleep-cycle: {text}\n")
+    except OSError:
+        pass
+
+
+def boottime():
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+def rng(text):
+    lo, _, hi = text.partition("-")
+    return float(lo), float(hi or lo)
+
+
+class Watchdog:
+    """Feed /dev/watchdog; close it with the magic character so it stops on exit."""
+
+    def __init__(self, path):
+        self.fd = None
+        if path:
+            try:
+                self.fd = os.open(path, os.O_WRONLY)
+            except OSError as e:
+                print(f"no watchdog: {e}", file=sys.stderr)
+
+    def feed(self):
+        if self.fd is not None:
+            os.write(self.fd, b".")
+
+    def close(self):
+        if self.fd is not None:
+            os.write(self.fd, b"V")
+            os.close(self.fd)
+            self.fd = None
+
+
+def wait(wdt, secs):
+    end = time.monotonic() + secs
+    while (left := end - time.monotonic()) > 0:
+        wdt.feed()
+        time.sleep(min(5, left))
+    wdt.feed()
+
+
+def modem_state():
+    for r in sorted(os.listdir("/sys/class/remoteproc")):
+        d = f"/sys/class/remoteproc/{r}"
+        if rd(f"{d}/name").startswith("4080000"):
+            return rd(f"{d}/state")
+    return "missing"
+
+
+def data_ok():
+    r = subprocess.run(["ping", "-c1", "-W5", "-I", "wwan0", "1.1.1.1"],
+                       capture_output=True, timeout=15)
+    return r.returncode == 0
+
+
+def data_check(wdt, budget):
+    """Seconds until the data path answers again (after a modem restart it reconnects
+    on its own), or None if it does not within budget."""
+    start = time.monotonic()
+    while True:
+        wdt.feed()
+        if data_ok():
+            return round(time.monotonic() - start, 1)
+        if time.monotonic() - start > budget:
+            return None
+        time.sleep(3)
+
+
+def crash_count():
+    out = subprocess.run(["dmesg"], capture_output=True, text=True).stdout
+    return sum(1 for l in out.splitlines()
+               if "4080000.remoteproc" in l and "crash detected" in l)
+
+
+def request_suspend():
+    # O_NONBLOCK: no reader (the supervisor between two requests) is an error, not a hang.
+    fd = os.open(FIFO, os.O_WRONLY | os.O_NONBLOCK)
+    try:
+        os.write(fd, b"suspend\n")
+    finally:
+        os.close(fd)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--cycles", type=int, default=20)
+    ap.add_argument("--sleep", default="30", help="RTC alarm after N or A-B seconds")
+    ap.add_argument("--awake", default="10", help="stay awake N or A-B seconds")
+    ap.add_argument("--log", default="/root/sleep-cycle.log")
+    ap.add_argument("--unplugged-sleep", default="",
+                    help="with USB unplugged, sleep N or A-B seconds instead (power runs)")
+    ap.add_argument("--unplugged-awake", default="10")
+    ap.add_argument("--data-every", type=int, default=0,
+                    help="check the data path every N cycles (and after a modem crash)")
+    ap.add_argument("--watchdog", default="/dev/watchdog1",
+                    help="watchdog to feed (PM8916 PON, 60 s); empty for none")
+    a = ap.parse_args()
+    sleep_rng, awake_rng = rng(a.sleep), rng(a.awake)
+
+    wdt = Watchdog(a.watchdog)
+    stop = []
+    signal.signal(signal.SIGTERM, lambda *_: stop.append(1))
+    signal.signal(signal.SIGINT, lambda *_: stop.append(1))
+    log = open(a.log, "a", buffering=1)
+    pstore = sorted(os.listdir("/sys/fs/pstore")) if os.path.isdir("/sys/fs/pstore") else []
+    log.write(json.dumps({"start": time.strftime("%F %T"), "args": vars(a),
+                          "kernel": os.uname().version, "pstore": pstore}) + "\n")
+    kmsg(f"start {a.cycles} cycles")
+    crashes0 = crash_count()
+    try:
+        for n in range(1, a.cycles + 1):
+            if stop:
+                break
+            wdt.feed()
+            usb = rd(USB) == "1"
+            if a.unplugged_sleep and not usb:
+                secs = round(random.uniform(*rng(a.unplugged_sleep)))
+            else:
+                secs = round(random.uniform(*sleep_rng))
+            ok0 = int(rd("/sys/power/suspend_stats/success", "0"))
+            fail0 = int(rd("/sys/power/suspend_stats/fail", "0"))
+            vc0, vt0 = vmin()
+            mv0 = int(rd(f"{BMS}/voltage_now", "0")) // 1000
+            with open(f"{RTC}/wakealarm", "w") as f:
+                f.write("0")
+            with open(f"{RTC}/wakealarm", "w") as f:
+                f.write(f"+{secs}")
+            t0, m0 = boottime(), time.monotonic()
+            kmsg(f"cycle {n} alarm +{secs}s")
+            err = None
+            try:
+                request_suspend()
+            except OSError as e:
+                err = f"fifo: {e}"
+            # The supervisor's echo freeze returns only after the resume; the success
+            # count then moves. Give it the alarm time plus margin.
+            deadline = time.monotonic() + 30
+            while not err and int(rd("/sys/power/suspend_stats/success", "0")) == ok0:
+                if int(rd("/sys/power/suspend_stats/fail", "0")) != fail0:
+                    err = "suspend failed"
+                    break
+                if time.monotonic() > deadline:
+                    err = "no suspend"
+                    break
+                wdt.feed()
+                time.sleep(0.5)
+            wdt.feed()
+            slept = round((boottime() - t0) - (time.monotonic() - m0), 1)
+            vc1, vt1 = vmin()
+            rec = {
+                "n": n, "t": time.strftime("%T"), "alarm": secs, "slept": slept,
+                "irq": rd("/sys/power/pm_wakeup_irq", "-"),
+                "vmin_n": vc1 - vc0, "vmin_s": round((vt1 - vt0) / 19.2e6, 1),
+                "mv": [mv0, int(rd(f"{BMS}/voltage_now", "0")) // 1000],
+                "cap": rd(f"{BMS}/capacity"), "usb": rd(USB),
+                "modem": modem_state(), "crashes": crash_count() - crashes0,
+                "wroomd": subprocess.run(["pidof", "wroomd"], capture_output=True).returncode == 0,
+            }
+            if err:
+                rec["err"] = err
+            with open(f"{RTC}/wakealarm", "w") as f:
+                f.write("0")
+            awake = random.uniform(*(awake_rng if usb or not a.unplugged_sleep
+                                     else rng(a.unplugged_awake)))
+            crashed = rec["crashes"] != getattr(main, "last_crashes", 0)
+            main.last_crashes = rec["crashes"]
+            if a.data_every and (n % a.data_every == 0 or crashed):
+                rec["data_s"] = data_check(wdt, 120)
+            log.write(json.dumps(rec) + "\n")
+            print(json.dumps(rec), flush=True)
+            wait(wdt, awake)
+    finally:
+        kmsg("end")
+        log.write(json.dumps({"end": time.strftime("%F %T")}) + "\n")
+        wdt.close()
+
+
+if __name__ == "__main__":
+    main()
