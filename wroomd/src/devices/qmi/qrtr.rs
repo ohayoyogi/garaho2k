@@ -9,7 +9,7 @@ use futures::stream::{AbortHandle, Abortable, StreamExt, TryStreamExt};
 use log::{debug, error, trace, warn};
 use qmi::{self, QmiEnum, QmiStruct};
 use qrtr::{self, QrtrMessage, QrtrSocket};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 
 const QRTR_PORT_CTRL: u32 = 0xfffffffe;
@@ -165,6 +165,7 @@ pub struct QrtrDevice {
     senders: HashMap<Client, mpsc::UnboundedSender<QrtrCmd>>,
     ports: HashMap<QmiService, u32>,
     services: HashMap<u32, QmiService>,
+    initializing: HashSet<QmiService>,
 }
 
 impl QrtrDevice {
@@ -239,24 +240,24 @@ fn spawn_qmux(ctx: QrtrBundle) {
                 let ctx2 = ctx.clone();
                 let ready = move |tx: mpsc::UnboundedSender<QmuxCmd>| {
                     tokio::spawn(async move {
-                        let on_qrtr = ctx2
-                            .0
-                            .with(move |q| {
-                                q.qmux = Some(tx);
-                                q.ports.keys().copied().collect::<Vec<QmiService>>()
-                            })
-                            .await
-                            .unwrap_or_default();
+                        if ctx2.0.with(move |q| q.qmux = Some(tx)).await.is_err() {
+                            return;
+                        }
                         // Right after kyf31-modem maps the port the modem may not
                         // answer yet: retry what failed for a while, as long as the
                         // port stays open.
-                        let mut pending: Vec<QmiService> = QMUX_SERVICES
-                            .into_iter()
-                            .filter(|service| !on_qrtr.contains(service))
-                            .collect();
+                        let mut pending = QMUX_SERVICES.to_vec();
                         for attempt in 1..=QMUX_INIT_ATTEMPTS {
                             let mut failed = Vec::new();
                             for service in pending {
+                                // QRTR servers can arrive while earlier QMUX services
+                                // initialize. Their announcements already start init.
+                                match ctx2.0.with(move |q| {
+                                    q.qmux.is_some() && !q.ports.contains_key(&service)
+                                }).await {
+                                    Ok(true) => (),
+                                    _ => continue,
+                                }
                                 if let Err(e) = ctx2.0.action(Action::QmiInitService(service)).await {
                                     if attempt == QMUX_INIT_ATTEMPTS {
                                         warn!("initializing {service:?} over QMUX failed: {e}");
@@ -309,6 +310,7 @@ impl QrtrBundle {
                     senders: HashMap::new(),
                     ports: HashMap::new(),
                     services: HashMap::new(),
+                    initializing: HashSet::new(),
                 },
                 action_sender.clone(),
                 dbus_sender.clone(),
@@ -392,6 +394,18 @@ impl DeviceHandle for QrtrBundle {
                 Action::QrtrInit => {
                     spawn_qmux(self.clone());
                     self.0.clone().with(move |q| q.init(&self)).await?
+                }
+                Action::QmiInitService(service) => {
+                    // A QRTR announcement may race an already running QMUX init.
+                    if !self.0.with(move |q| q.initializing.insert(service)).await? {
+                        return Ok(());
+                    }
+                    let id = self.0.with(|q| q.id).await?;
+                    let result = super::common::action(
+                        Box::new(self.clone()), id, Action::QmiInitService(service),
+                    ).await;
+                    self.0.with(move |q| q.initializing.remove(&service)).await?;
+                    result
                 }
                 _ => {
                     let id = self.0.with(|q| q.id).await?;

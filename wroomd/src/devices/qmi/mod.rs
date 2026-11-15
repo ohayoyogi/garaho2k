@@ -1,5 +1,5 @@
 use crate::context::StateContext;
-use crate::devices::{ActionError, DeviceHandle};
+use crate::devices::{ActionError, DataNetworkID, DeviceHandle};
 use futures::future::BoxFuture;
 use std::collections::{HashMap, HashSet};
 
@@ -28,9 +28,22 @@ struct State {
     /// client hears the packet service status of the data call, not only the one that
     /// started it.
     started: HashSet<Client>,
+    /// Published networks survive service reinitialization, just like their D-Bus objects.
+    networks: HashSet<DataNetworkID>,
+    profile_reads: HashSet<u8>,
+    profile_recovery: HashSet<u8>,
     session_slots: Vec<Option<u8>>,
     slot_sessions: Vec<Option<u8>>,
     txn_id: std::num::Wrapping<u16>,
+}
+
+impl State {
+    fn needs_networks(&self, subs: u8) -> bool {
+        match self.session_slots.get(subs as usize).copied().flatten() {
+            Some(slot) => !self.networks.iter().any(|net| net.slot.slot == slot),
+            None => false,
+        }
+    }
 }
 
 trait QmiDevice: DeviceHandle {

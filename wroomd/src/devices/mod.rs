@@ -323,6 +323,7 @@ pub enum Action {
     QrtrInit,
     QmiInitService(QmiService),
     QmiReloadCardStatus,
+    QmiRecoverNetworks(u8),
     QmiReloadNetwork(u8, u8),
     QmiReloadIpConfig(self::qmi::Client),
     ActivateCard(SlotID),

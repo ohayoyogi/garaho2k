@@ -10,10 +10,14 @@ use futures::stream::{self, StreamExt, TryStreamExt};
 use ipnet::{Ipv4Net, Ipv6Net};
 use log::{debug, info, warn};
 use qmi::{check_result, QmiMessage};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 type BoxDevice = Box<dyn QmiDevice + Sync + Send>;
+
+#[cfg(test)]
+#[path = "common_tests.rs"]
+mod tests;
 
 /// WROOMD_DATA_PORT: the BAM-DMUX channel that the platform has already mapped to the
 /// modem's data port (with a DPM OpenPort that also maps the QMUX control port). Every
@@ -49,6 +53,91 @@ async fn slot_to_client(ctx: &BoxDevice, slot: u8) -> Result<Client, ActionError
         .flatten()
         .ok_or(ActionError::NotMapped)?;
     Ok(Client::Subs(index))
+}
+
+/// Readiness can be reported more than once, and before WDS can list profiles.
+async fn schedule_network_recovery(ctx: &BoxDevice, slot: u8) -> Result<(), ActionError> {
+    let subs = ctx.state()
+        .with(move |state| {
+            state.slot_sessions.get(slot as usize).copied().flatten()
+                .filter(|subs| state.needs_networks(*subs))
+        })
+        .await?;
+    if let Some(subs) = subs {
+        let state = ctx.state().clone();
+        tokio::spawn(async move {
+            if let Err(e) = state.action(Action::QmiRecoverNetworks(subs)).await {
+                warn!("加入 {subs} のデータネットワーク復旧に失敗: {e}");
+            }
+        });
+    }
+    Ok(())
+}
+
+async fn reload_profiles(ctx: &BoxDevice, subs: u8) -> Result<(), ActionError> {
+    if !ctx.state().with(move |state| state.profile_reads.insert(subs)).await? {
+        return Ok(());
+    }
+    let result = async {
+        // Recovery may run before WDS initialization has bound a secondary client.
+        // An unbound client would list the primary subscription's profiles instead.
+        if subs != 0 {
+            let subscription = match subs {
+                1 => wds::Subscription::Secondary,
+                2 => wds::Subscription::Tertiary,
+                _ => return Err(ActionError::NotMapped),
+            };
+            transaction(ctx, Client::Subs(subs), QmiService::WDS, wds::Req::BindSubscription {
+                subscription: Some(subscription),
+            }).await?;
+        }
+        transaction(
+            ctx,
+            Client::Subs(subs),
+            QmiService::WDS,
+            wds::Req::GetProfileList { profile_type: Some(wds::ProfileType::_3GPP) },
+        ).await
+    }.await;
+    ctx.state().with(move |state| state.profile_reads.remove(&subs)).await?;
+    result
+}
+
+async fn recover_networks(ctx: &BoxDevice, subs: u8) -> Result<(), ActionError> {
+    let start = ctx.state()
+        .with(move |state| {
+            state.needs_networks(subs) && state.profile_recovery.insert(subs)
+        })
+        .await?;
+    if !start {
+        return Ok(());
+    }
+    info!("加入 {subs} のデータネットワークがないため WDS プロファイルを再取得");
+    loop {
+        let (mapped, missing) = ctx.state()
+            .with(move |state| {
+                let mapped = state.session_slots.get(subs as usize).copied().flatten().is_some();
+                let missing = state.needs_networks(subs);
+                // Clear the guard with the stop decision, so a new readiness event
+                // cannot be lost between deciding to stop and releasing the guard.
+                if !missing {
+                    state.profile_recovery.remove(&subs);
+                }
+                (mapped, missing)
+            })
+            .await?;
+        if !missing {
+            if mapped {
+                info!("加入 {subs} のデータネットワークを復旧");
+            }
+            return Ok(());
+        }
+        if let Err(e) = reload_profiles(ctx, subs).await {
+            debug!("加入 {subs} の WDS プロファイル再取得を再試行: {e}");
+        }
+        if ctx.state().with(move |state| state.needs_networks(subs)).await? {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        }
+    }
 }
 
 async fn unwrap_network_client(
@@ -225,6 +314,8 @@ async fn update_serving_system(
             RS::Denied => NetworkState::Denied,
         },
     };
+    let registered = new_state == NetworkState::Registered;
+    let slot_id = slot.slot;
     ctx.state()
         .update_slot(slot, move |SlotStatus { card, network }| SlotStatus {
             card: card.clone(),
@@ -259,7 +350,11 @@ async fn update_serving_system(
                 },
             },
         })
-        .await
+        .await?;
+    if registered {
+        schedule_network_recovery(ctx, slot_id).await?;
+    }
+    Ok(())
 }
 
 /// Signal strength 0-100 from the best-known radio: LTE RSRP -125 to -80 dBm,
@@ -482,6 +577,7 @@ async fn process_card_status(
                     (
                         card_status_from_app(&card, *priorities.get(&id).unwrap_or(&0), app),
                         app.aid.clone(),
+                        matches!(app.state, uim::AppState::Ready),
                     )
                 }),
             _ => None,
@@ -491,8 +587,8 @@ async fn process_card_status(
             slot: id,
         };
         match new_card_status {
-            Some((card, aid)) => (slot, Some(card), Some(aid)),
-            None => (slot, None, None),
+            Some((card, aid, ready)) => (slot, Some(card), Some(aid), ready),
+            None => (slot, None, None, false),
         }
     });
     ctx.state()
@@ -503,7 +599,7 @@ async fn process_card_status(
         .await?;
     stream::iter(slot_updates)
         .map(Ok)
-        .try_for_each(|(slot, card, aid)| async move {
+        .try_for_each(|(slot, card, aid, ready)| async move {
             let slot_id = slot.slot;
             ctx.state()
                 .update_slot(slot, move |SlotStatus { network, .. }| SlotStatus {
@@ -518,7 +614,11 @@ async fn process_card_status(
                         None => state.aids.remove(&slot_id),
                     };
                 })
-                .await
+                .await?;
+            if ready {
+                schedule_network_recovery(ctx, slot_id).await?;
+            }
+            Ok::<(), ActionError>(())
         })
         .await?;
     Ok(())
@@ -723,68 +823,80 @@ async fn process_wds_resp(
             profile_list,
             ..
         } => {
-            process_response(&ctx, txn_id, result).await?;
-            let subs = match cid {
-                Client::Subs(s) => s,
-                Client::Net(s, _) => s,
-                Client::Net6(s, _) => s,
-            };
-            let profiles = profile_list.ok_or(ActionError::Other(String::from(
-                "QMI WDS response missing profile list",
-            )))?;
-            stream::iter(profiles)
-                .map(Ok)
-                .try_for_each(|profile| {
-                    ctx.state()
-                        .action(Action::QmiReloadNetwork(subs, profile.id.index))
-                })
-                .await
+            // Complete only after publishing the networks, so missing slot mappings
+            // and failed profile settings reach the caller. An empty list is retried
+            // by recovery while the slot still has no networks.
+            let loaded = async {
+                check_result(result.as_ref())?;
+                let subs = match cid {
+                    Client::Subs(s) => s,
+                    Client::Net(s, _) => s,
+                    Client::Net6(s, _) => s,
+                };
+                let profiles = profile_list.ok_or(ActionError::Other(String::from(
+                    "QMI WDS 応答にプロファイル一覧がありません",
+                )))?;
+                slot_from_client(&ctx, Client::Subs(subs)).await?;
+                let mut seen = HashSet::new();
+                for profile in profiles {
+                    if seen.insert(profile.id.index) {
+                        ctx.state().action(Action::QmiReloadNetwork(subs, profile.id.index)).await?;
+                    }
+                }
+                Ok(())
+            }.await;
+            ctx.state().complete(txn_id as u32, loaded).await
         }
         wds::Resp::GetProfileSettings {
             result, apn_name, ..
         } => {
-            process_response(&ctx, txn_id, result).await?;
-            let (_, net_id, port) = unwrap_network_client(&ctx, dev, cid).await?;
-            if let (Client::Net(subs, id) | Client::Net6(subs, id), Some(qmi::Unprefixed(name))) =
-                (cid, &apn_name)
-            {
-                let (key, name) = ((subs, id), name.clone());
-                ctx.state().with(move |state| state.apns.insert(key, name)).await?;
-            }
-            // This only works on platforms with bam-dmux.
-            // TODO: support QMAP for use on newer platforms
-            if mapped_data_port().is_none() {
-                transaction(
-                    &ctx,
-                    Client::Subs(0), // the client doesn't matter here
-                    QmiService::DPM,
-                    dpm::Req::OpenPort {
-                        control_ports: None,
-                        hardware_data_ports: Some(vec![dpm::HardwareDataPort {
-                            ep_id: EpId {
-                                ty: EpType::BamDmux,
-                                iface: port as u32,
-                            },
-                            rx_ep: port as u32,
-                            tx_ep: port as u32,
-                        }]),
-                        software_data_ports: None,
-                    },
-                )
-                .await?;
-            }
-            ctx.state()
-                .update_net(net_id, |net| DataNetworkStatus {
-                    apn: match apn_name {
-                        Some(qmi::Unprefixed(name)) => name,
-                        None => net.apn.clone(),
-                    },
-                    state_ipv4: net.state_ipv4.clone(),
-                    state_ipv6: net.state_ipv6.clone(),
-                    config_ipv4: net.config_ipv4.clone(),
-                    config_ipv6: net.config_ipv6.clone(),
-                })
-                .await
+            let loaded = async {
+                check_result(result.as_ref())?;
+                let (_, net_id, port) = unwrap_network_client(&ctx, dev, cid).await?;
+                if let (Client::Net(subs, id) | Client::Net6(subs, id), Some(qmi::Unprefixed(name))) =
+                    (cid, &apn_name)
+                {
+                    let (key, name) = ((subs, id), name.clone());
+                    ctx.state().with(move |state| state.apns.insert(key, name)).await?;
+                }
+                // This only works on platforms with bam-dmux.
+                // TODO: support QMAP for use on newer platforms
+                if mapped_data_port().is_none() {
+                    transaction(
+                        &ctx,
+                        Client::Subs(0), // the client doesn't matter here
+                        QmiService::DPM,
+                        dpm::Req::OpenPort {
+                            control_ports: None,
+                            hardware_data_ports: Some(vec![dpm::HardwareDataPort {
+                                ep_id: EpId {
+                                    ty: EpType::BamDmux,
+                                    iface: port as u32,
+                                },
+                                rx_ep: port as u32,
+                                tx_ep: port as u32,
+                            }]),
+                            software_data_ports: None,
+                        },
+                    )
+                    .await?;
+                }
+                ctx.state()
+                    .update_net(net_id.clone(), |net| DataNetworkStatus {
+                        apn: match apn_name {
+                            Some(qmi::Unprefixed(name)) => name,
+                            None => net.apn.clone(),
+                        },
+                        state_ipv4: net.state_ipv4.clone(),
+                        state_ipv6: net.state_ipv6.clone(),
+                        config_ipv4: net.config_ipv4.clone(),
+                        config_ipv6: net.config_ipv6.clone(),
+                    })
+                    .await?;
+                ctx.state().with(move |state| state.networks.insert(net_id)).await?;
+                Ok(())
+            }.await;
+            ctx.state().complete(txn_id as u32, loaded).await
         }
         wds::Resp::GetCurrentSettings {
             result,
@@ -1479,12 +1591,8 @@ pub(super) async fn action(ctx: BoxDevice, _dev: DeviceID, act: Action) -> Resul
                 .await
             }
             QmiService::WDS => {
-                let msg = wds::Req::GetProfileList {
-                    profile_type: Some(wds::ProfileType::_3GPP),
-                };
                 // See comments above for NAS.
-                let msg2 = msg.clone();
-                transaction(ctx, Client::Subs(0), QmiService::WDS, msg).await?;
+                reload_profiles(ctx, 0).await?;
                 transaction(
                     ctx,
                     Client::Subs(0),
@@ -1511,8 +1619,7 @@ pub(super) async fn action(ctx: BoxDevice, _dev: DeviceID, act: Action) -> Resul
                         return Ok(());
                     }
                 }
-                let msg3 = msg2.clone();
-                transaction(ctx, Client::Subs(1), QmiService::WDS, msg2).await?;
+                reload_profiles(ctx, 1).await?;
                 match transaction(
                     ctx,
                     Client::Subs(2),
@@ -1530,7 +1637,7 @@ pub(super) async fn action(ctx: BoxDevice, _dev: DeviceID, act: Action) -> Resul
                         return Ok(());
                     }
                 }
-                transaction(ctx, Client::Subs(2), QmiService::WDS, msg3).await
+                reload_profiles(ctx, 2).await
             }
             _ => Ok(()),
         },
@@ -1543,6 +1650,7 @@ pub(super) async fn action(ctx: BoxDevice, _dev: DeviceID, act: Action) -> Resul
             )
             .await
         }
+        Action::QmiRecoverNetworks(subs) => recover_networks(ctx, subs).await,
         Action::QmiReloadNetwork(subs, net_id) => {
             let cid = Client::Net(subs, net_id);
             transaction(
