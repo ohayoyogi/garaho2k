@@ -163,6 +163,11 @@ if [ -x "$R/usr/local/bin/wroomd" ] && ! pidof wroomd > /dev/null; then
 	setsid chroot "$R" /usr/bin/env $(grep -s '^WROOMD_[A-Z_]*=[^ ]*$' "$R/etc/default/wroomd") \
 		/usr/local/bin/wroomd > "$R/tmp/wroomd.log" 2>&1 &
 fi
+# Call history (contacts-app): records calls from wroomd's call objects on the system bus.
+if [ -x "$R/usr/local/bin/kyf31-calllogd" ] && ! pidof kyf31-calllogd > /dev/null; then
+	setsid chroot "$R" /usr/bin/env BANANUI_CONTACTS_DIR=/var/lib/bananui \
+		/usr/local/bin/kyf31-calllogd >> "$R/tmp/kyf31-calllogd.log" 2>&1 &
+fi
 # Output scale: [display] scale= in shell.ini (the settings app writes it), 1-4,
 # fractional allowed; 2 lays the UI out 240 wide, as bananui expects.
 scale=$(awk -F= '/^\[/ { s = ($0 == "[display]") }
@@ -228,6 +233,12 @@ for want in msm-mdp3-lite simple-framebuffer; do
 	done
 done
 export WLR_DRM_DEVICES=${main_card:-/dev/dri/card0} LC_ALL=C.UTF-8 TZ=JST-9
+# Alarms (clock app): wakes the system with CLOCK_REALTIME_ALARM and starts its ringing
+# screen on the compositor below, so it needs the session's environment (and TZ).
+if [ -x "$R/usr/local/bin/bananui-alarmd" ] && ! pidof bananui-alarmd > /dev/null; then
+	WAYLAND_DISPLAY=wayland-0 setsid chroot "$R" /usr/local/bin/bananui-alarmd \
+		>> "$R/tmp/bananui-alarmd.log" 2>&1 &
+fi
 # Keep this boot and the preceding boot, including across UI retries.
 log=$R/tmp/bananui.log
 if [ ! -e "$R/run/bananui/log-started" ]; then
