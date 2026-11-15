@@ -174,6 +174,18 @@ if [ -x "$R/usr/local/bin/kyf31-calllogd" ] && ! pidof kyf31-calllogd > /dev/nul
 	setsid chroot "$R" /usr/bin/env BANANUI_CONTACTS_DIR=/var/lib/bananui \
 		/usr/local/bin/kyf31-calllogd >> "$R/tmp/kyf31-calllogd.log" 2>&1 &
 fi
+# Call audio (callaudio): opens the modem's VoLTE voice path while a call carries audio and
+# puts the codec back afterwards; de.abscue.obp.CallAudio picks earpiece or speaker.
+if [ -x "$R/usr/local/bin/kyf31-callaudio" ] && ! pidof kyf31-callaudio > /dev/null; then
+	setsid chroot "$R" /usr/bin/env LANG=C.UTF-8 \
+		/usr/local/bin/kyf31-callaudio --card hw:0 --pcm hw:0,2 >> "$R/tmp/kyf31-callaudio.log" 2>&1 &
+fi
+# Location (gps-app): runs the modem's GNSS session only while a client holds a reference
+# (de.abscue.obp.Location), standalone mode only; raw NMEA goes to the FIFO.
+if [ -x "$R/usr/local/bin/kyf31-locd" ] && ! pidof kyf31-locd > /dev/null; then
+	setsid chroot "$R" /usr/bin/env LANG=C.UTF-8 \
+		/usr/local/bin/kyf31-locd --nmea-fifo=/run/bananui/location.nmea >> "$R/tmp/kyf31-locd.log" 2>&1 &
+fi
 # Output scale: [display] scale= in shell.ini (the settings app writes it), 1-4,
 # fractional allowed; 2 lays the UI out 240 wide, as bananui expects.
 scale=$(awk -F= '/^\[/ { s = ($0 == "[display]") }
