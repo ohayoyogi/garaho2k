@@ -339,6 +339,7 @@ pub enum Action {
         puk: String,
         new_code: String,
     },
+    SendMessage { slot: SlotID, pdus: Vec<Vec<u8>> },
     Dial {
         slot: SlotID,
         number: String,

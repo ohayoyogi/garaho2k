@@ -10,6 +10,8 @@ use std::time::Duration;
 #[derive(Default)]
 struct Modem {
     lists: VecDeque<wds::Resp>,
+    sms_errors: VecDeque<u16>,
+    sms_requests: Vec<(Option<u8>, Vec<u8>)>,
     list_requests: usize,
     ignore_list: bool,
     settings_requests: usize,
@@ -110,6 +112,25 @@ impl QmiDevice for Device {
         -> BoxFuture<'_, Result<(), ActionError>>
     {
         Box::pin(async move {
+            if service == QmiService::WMS {
+                let (txn, request) = wms::Req::from_bytes(&data)?;
+                let error = {
+                    let mut modem = self.modem.lock().unwrap();
+                    match request {
+                        wms::Req::RawSend { message, sms_on_ims } => modem.sms_requests.push((sms_on_ims, message.unwrap().data)),
+                        _ => panic!("unexpected WMS request"),
+                    }
+                    modem.sms_errors.pop_front().unwrap_or(0)
+                };
+                let device = self.clone();
+                tokio::spawn(async move {
+                    tokio::task::yield_now().await;
+                    let response = wms::Resp::RawSend { result: result(error), message_id: Some(7),
+                        cause: if error == 54 { Some(wms::CauseInfo { rp: 111, tp: 255 }) } else { None }, delivery_failure: None };
+                    process_wms_msg(device.boxed(), DeviceID::QRTR, cid, &response.to_bytes(txn).unwrap()).await.unwrap();
+                });
+                return Ok(());
+            }
             let (txn, reply) = match service {
                 QmiService::WDS => {
                     let (txn, req) = wds::Req::from_bytes(&data)?;
@@ -323,4 +344,37 @@ async fn lost_profile_reply_does_not_block_recovery_after_qmux_disconnect() {
     assert_eq!(device.modem.lock().unwrap().list_requests, 2);
     assert_eq!(device.modem.lock().unwrap().networks.len(), 1);
     pending.abort();
+}
+
+
+#[tokio::test(flavor = "current_thread")]
+async fn sms_failure_stops_remaining_parts_without_retry() {
+    let device = Device::new();
+    device.map_slot().await;
+    device.modem.lock().unwrap().sms_errors.extend([0, 54, 0]);
+    let pdus = crate::devices::sms::encode_submit("090-0000-0001", &"あ".repeat(135), 42).unwrap();
+    let outcome = device.clone().action(Action::SendMessage {
+        slot: SlotID { device: DeviceID::QRTR, slot: 0 }, pdus,
+    }).await.unwrap_err().to_string();
+    assert!(outcome.contains("1/3"), "{outcome}");
+    assert!(outcome.contains("QMI 54") && outcome.contains("111") && outcome.contains("255"), "{outcome}");
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(device.modem.lock().unwrap().sms_requests.len(), 2);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn sms_success_sends_each_part_once() {
+    let device = Device::new();
+    device.map_slot().await;
+    let pdus = crate::devices::sms::encode_submit("090-0000-0001", &"あ".repeat(135), 42).unwrap();
+    device.clone().action(Action::SendMessage {
+        slot: SlotID { device: DeviceID::QRTR, slot: 0 }, pdus: pdus.clone(),
+    }).await.unwrap();
+    let modem = device.modem.lock().unwrap();
+    assert_eq!(modem.sms_requests.len(), 3);
+    for (request, tpdu) in modem.sms_requests.iter().zip(pdus) {
+        assert_eq!(request.0, Some(1));
+        assert_eq!(request.1[0], 0);
+        assert_eq!(request.1[1..], tpdu);
+    }
 }

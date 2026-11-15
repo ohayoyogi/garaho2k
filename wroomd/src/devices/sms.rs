@@ -250,3 +250,121 @@ mod tests {
         assert_eq!(m.time, "2023-11-13 15:22:01+09:00");
     }
 }
+
+
+/// Encode an SMS-SUBMIT TPDU without an SMSC prefix. UCS-2 deliberately rejects
+/// supplementary characters rather than put UTF-16 surrogate pairs on the wire.
+/// The 8-bit concatenation header uses 153 septets or 67 UCS-2 units per part.
+pub fn encode_submit(number: &str, text: &str, reference: u8) -> Result<Vec<Vec<u8>>, String> {
+    let number: String = number.chars().filter(|c| !matches!(c, ' ' | '-' | '(' | ')')).collect();
+    let digits = number.strip_prefix('+').unwrap_or(&number);
+    if digits.is_empty() || digits.len() > 20 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("宛先は先頭の＋と20桁以内の半角数字で入力してください".into());
+    }
+    if text.is_empty() { return Err("本文を入力してください".into()); }
+    let mut encoded = Vec::<Vec<u8>>::new();
+    let mut gsm = true;
+    for c in text.chars() {
+        if c != '\x1b' {
+            if let Some(i) = GSM7.iter().position(|x| *x == c) {
+                encoded.push(vec![i as u8]); continue;
+            }
+        }
+        if let Some(i) = (0..128).find(|i| gsm7_extension(*i) == Some(c)) {
+            encoded.push(vec![0x1b, i]);
+        } else { gsm = false; break; }
+    }
+    if !gsm {
+        encoded.clear();
+        for c in text.chars() {
+            if c as u32 > 0xffff { return Err("絵文字などの補助文字は送信できません".into()); }
+            encoded.push((c as u16).to_be_bytes().to_vec());
+        }
+    }
+    let length: usize = encoded.iter().map(Vec::len).sum();
+    let multipart = length > if gsm { 160 } else { 140 };
+    let capacity = if gsm { if multipart { 153 } else { 160 } } else if multipart { 134 } else { 140 };
+    let mut chunks = vec![Vec::<u8>::new()];
+    for c in encoded {
+        if chunks.last().unwrap().len() + c.len() > capacity { chunks.push(Vec::new()); }
+        chunks.last_mut().unwrap().extend(c);
+    }
+    if chunks.len() > 255 { return Err("本文が長すぎます（最大255通）".into()); }
+    let total = chunks.len() as u8;
+    let mut pdus = Vec::new();
+    for (i, chunk) in chunks.into_iter().enumerate() {
+        // MTI=SUBMIT, no validity period, no automatic delivery-report request.
+        let mut pdu = vec![if multipart { 0x41 } else { 0x01 }, 0, digits.len() as u8,
+            if number.starts_with('+') { 0x91 } else { 0x81 }];
+        for pair in digits.as_bytes().chunks(2) {
+            pdu.push((pair[0] - b'0') | (pair.get(1).map(|b| b - b'0').unwrap_or(15) << 4));
+        }
+        pdu.extend([0, if gsm { 0 } else { 8 }]);
+        let header = if multipart { vec![5, 0, 3, reference, total, i as u8 + 1] } else { vec![] };
+        if gsm {
+            let header_septets = (header.len() * 8 + 6) / 7;
+            let septets = header_septets + chunk.len();
+            let mut ud = vec![0; (septets * 7 + 7) / 8];
+            ud[..header.len()].copy_from_slice(&header);
+            for (j, value) in chunk.into_iter().enumerate() {
+                let bit = (header_septets + j) * 7;
+                ud[bit / 8] |= value << (bit % 8);
+                if bit % 8 > 1 { ud[bit / 8 + 1] |= value >> (8 - bit % 8); }
+            }
+            pdu.push(septets as u8); pdu.extend(ud);
+        } else {
+            pdu.push((header.len() + chunk.len()) as u8); pdu.extend(header); pdu.extend(chunk);
+        }
+        pdus.push(pdu);
+    }
+    Ok(pdus)
+}
+
+#[cfg(test)]
+mod submit_tests {
+    use super::*;
+    fn hex(s: &str) -> Vec<u8> { s.split_whitespace().map(|b| u8::from_str_radix(b, 16).unwrap()).collect() }
+    const NUMBER: &str = "090-0000-0001";
+    #[test]
+    fn known_gsm_submit() {
+        assert_eq!(encode_submit(NUMBER, "hellohello", 1).unwrap()[0],
+            hex("01 00 0b 81 90 00 00 00 00 f1 00 00 0a e8 32 9b fd 46 97 d9 ec 37"));
+    }
+    #[test]
+    fn known_japanese_submit() {
+        // U+65E5 U+672C U+8A9E; semi-octet address with odd-digit F padding.
+        assert_eq!(encode_submit(NUMBER, "日本語", 1).unwrap()[0],
+            hex("01 00 0b 81 90 00 00 00 00 f1 00 08 06 65 e5 67 2c 8a 9e"));
+    }
+    #[test]
+    fn known_three_parts() {
+        let p = encode_submit(NUMBER, &"あ".repeat(135), 0x2a).unwrap();
+        assert_eq!(p.len(), 3);
+        for (i, count) in [67, 67, 1].into_iter().enumerate() {
+            let mut expected = hex("41 00 0b 81 90 00 00 00 00 f1 00 08");
+            expected.extend([(6 + count * 2) as u8, 5, 0, 3, 0x2a, 3, i as u8 + 1]);
+            expected.extend(hex("30 42").repeat(count));
+            assert_eq!(p[i], expected);
+        }
+    }
+    #[test]
+    fn gsm_udh_padding_and_extension_boundaries() {
+        let p = encode_submit(NUMBER, &"A".repeat(161), 0x2a).unwrap();
+        let mut expected = hex("41 00 0b 81 90 00 00 00 00 f1 00 00 0f 05 00 03 2a 02 02");
+        // One fill bit, then eight A septets: 82 c1 60 30 18 0c 06 01.
+        expected.extend(hex("82 c1 60 30 18 0c 06 01"));
+        assert_eq!(p[1], expected);
+        let p = encode_submit(NUMBER, &("A".repeat(152) + "^" + &"B".repeat(8)), 1).unwrap();
+        assert_eq!(p[0][12], 159); // 7 header + 152, never split ESC from its character.
+        assert_eq!(p[1][12], 17);
+        assert_eq!(encode_submit(NUMBER, &"あ".repeat(70), 1).unwrap().len(), 1);
+        assert_eq!(encode_submit(NUMBER, &"あ".repeat(71), 1).unwrap().len(), 2);
+    }
+    #[test]
+    fn rejects_invalid() {
+        for number in ["", "+", "12+34", "090;1"] { assert!(encode_submit(number, "a", 1).is_err()); }
+        assert!(encode_submit(NUMBER, "", 1).is_err());
+        assert!(encode_submit(NUMBER, "😀", 1).is_err());
+        assert!(encode_submit(NUMBER, &"あ".repeat(67 * 255 + 1), 1).is_err());
+    }
+}

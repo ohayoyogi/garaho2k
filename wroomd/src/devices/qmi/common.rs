@@ -1157,6 +1157,16 @@ async fn process_wms_msg(
         Ok((txn_id, resp)) => {
             debug!("The message is a response: {:#?}", resp);
             match resp {
+                wms::Resp::RawSend { result, message_id, cause, delivery_failure } => {
+                    let outcome = match check_result(result.as_ref()) {
+                        Ok(()) => { info!("SMS Raw Send QMI 0, message_id={message_id:?}"); Ok(()) },
+                        Err(error) => Err(ActionError::Other(format!(
+                            "QMI {} ({error}); RP={:?}; TP={:?}; delivery={delivery_failure:?}",
+                            result.as_ref().map(|r| r.error).unwrap_or(0xffff),
+                            cause.as_ref().map(|c| c.rp), cause.as_ref().map(|c| c.tp)))),
+                    };
+                    ctx.state().complete(txn_id as u32, outcome).await
+                }
                 wms::Resp::SetEventReport { result } => process_response(&ctx, txn_id, result).await,
                 wms::Resp::SendAck { result } => process_response(&ctx, txn_id, result).await,
             }
@@ -1785,6 +1795,30 @@ pub(super) async fn action(ctx: BoxDevice, _dev: DeviceID, act: Action) -> Resul
             transaction(ctx, cid, QmiService::NAS, nas_indications(!on)).await?;
             if !on {
                 nas_query(ctx, cid).await;
+            }
+            Ok(())
+        }
+        Action::SendMessage { slot, pdus } => {
+            let cid = slot_to_client(ctx, slot.slot).await?;
+            let smsc = std::env::var("WROOMD_SMS_SMSC_PREFIX").unwrap_or_else(|_| "1".into());
+            let ims = std::env::var("WROOMD_SMS_IMS").unwrap_or_else(|_| "1".into());
+            if !matches!(smsc.as_str(), "0" | "1") || !matches!(ims.as_str(), "0" | "1" | "auto") {
+                return Err(ActionError::Other("SMS 設定値が不正です".into()));
+            }
+            let total = pdus.len();
+            for (index, mut data) in pdus.into_iter().enumerate() {
+                if smsc == "1" { data.insert(0, 0); }
+                let outcome = tokio::time::timeout(std::time::Duration::from_secs(60), transaction(
+                    ctx, cid, QmiService::WMS, wms::Req::RawSend {
+                        message: Some(wms::RawMessage { data }),
+                        sms_on_ims: if ims == "auto" { None } else { Some(if ims == "1" { 1 } else { 0 }) },
+                    },
+                )).await;
+                match outcome {
+                    Ok(Ok(())) => (),
+                    Ok(Err(e)) => return Err(ActionError::Other(format!("{index}/{total}通受付済み; {e}"))),
+                    Err(_) => return Err(ActionError::Other(format!("{index}/{total}通受付済み; 次の1通は送信結果不明（60秒経過）"))),
+                }
             }
             Ok(())
         }

@@ -135,6 +135,46 @@ impl Slot {
             .await
             .map_err(|err| Error::Internal(err.to_string()))
     }
+
+    /// Return an opaque reference immediately. MessageSending precedes dispatch;
+    /// MessageSent reports the final QMI outcome. Never retry a timed-out request.
+    async fn send_message(&self, number: String, text: String,
+        #[zbus(signal_context)] sc: SignalContext<'_>) -> Result<String, Error> {
+        use std::io::Read;
+        let mut random = [0u8; 16];
+        std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut random))
+            .map_err(|e| Error::Internal(e.to_string()))?;
+        let reference: String = random.iter().map(|b| format!("{b:02x}")).collect();
+        let pdus = crate::devices::sms::encode_submit(&number, &text, random[0]).map_err(Error::Internal)?;
+        let parts = pdus.len();
+        Self::message_sending(&sc, &reference, &number, &text).await?;
+        let conn = sc.connection().clone();
+        let path = sc.path().to_owned();
+        let ctx = self.ctx.clone();
+        let slot = self.id.clone();
+        let result_ref = reference.clone();
+        tokio::spawn(async move {
+            let result = ctx.action(Action::SendMessage { slot, pdus }).await;
+            let success = result.is_ok();
+            let detail = match result {
+                Ok(()) => format!("QMI 0; {parts}/{parts}通受付済み"),
+                Err(e) => e.to_string(),
+            };
+            info!("SMS {result_ref}: {detail}");
+            if let Ok(sc) = SignalContext::new(&conn, path) {
+                if let Err(e) = Slot::message_sent(&sc, &result_ref, &number, &text, success, &detail).await {
+                    warn!("SMS result signal failed: {e}");
+                }
+            }
+        });
+        Ok(reference)
+    }
+    #[dbus_interface(signal)]
+    async fn message_sending(ctx: &SignalContext<'_>, reference: &str, number: &str, text: &str) -> zbus::Result<()>;
+    #[dbus_interface(signal)]
+    async fn message_sent(ctx: &SignalContext<'_>, reference: &str, number: &str, text: &str,
+        success: bool, detail: &str) -> zbus::Result<()>;
+
     /// While the screen is off nothing shows the network state: with `on`, the modem stops
     /// reporting serving system, signal and operator changes (each would wake a sleeping
     /// phone). Turning it off again re-reads the current state. Calls and SMS still come in.
