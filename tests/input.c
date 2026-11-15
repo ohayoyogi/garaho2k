@@ -34,7 +34,7 @@ static void input(void)
     bFocusBox(&wnd, card, inp->box);
     g_assert_cmpint(key(&wnd, XKB_KEY_BackSpace), ==, 0);
     g_assert_true(inp->active);
-    g_assert_cmpint(key(&wnd, BANANUI_KEY_SoftLeft), ==, 0);
+    g_assert_cmpint(key(&wnd, XKB_KEY_F3), ==, 0);
     g_assert_cmpstr(inp->text, ==, "\n");
     bInputMethodEvent ev = { .preedit = "東京です", .preedit_cursor_begin = 0,
                             .preedit_cursor_end = strlen("東京") };
@@ -63,7 +63,7 @@ static void input(void)
     g_assert_false(inp->active);
     bFocusBox(&wnd, card, inp->box);
     inp->flags = B_INPUT_FLAG_NONE;
-    key(&wnd, XKB_KEY_F1);
+    key(&wnd, XKB_KEY_F3);
     g_assert_cmpstr(inp->text, ==, "\n東京です");
     /* UTF-8 deletion is measured in bytes by the protocol. */
     ev = (bInputMethodEvent) { .delete_before = strlen("です") };

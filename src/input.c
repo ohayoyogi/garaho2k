@@ -274,7 +274,8 @@ static int inp_handle_keydown(void *param, void *data)
 		inp_update_cursor(inp);
 		return 0;
 	}
-	else if(ev->sym == BANANUI_KEY_SoftLeft || ev->sym == XKB_KEY_F1){
+	/* The lower-left soft key (mail on the KYF31, F3) inserts a newline. */
+	else if(ev->sym == XKB_KEY_F3){
 		if (multiline) {
 			inp_insert_text(inp, "\n");
 			inp_report_state(inp);
