@@ -20,6 +20,9 @@
 
 #include <bananui/bananui.h>
 
+/* The slider's width in the theme ("shell settings slider"). */
+#define SLIDER_WIDTH 72
+
 struct bsh_setting_brightness {
   bBox       *box;
   bBox       *iconbox;
@@ -29,11 +32,11 @@ struct bsh_setting_brightness {
   bStyleSpec  slider_fill_style;
   bContent   *icon;
   bWindow   **wnd;
-  GDBusProxy *brightness_proxy;
-  gboolean    setting_brightness;
-  int         brightness;
+  int         brightness;   /* percent, as last read */
 };
 
+/* Reads the backlight again (on opening the panel). */
+void brightness_refresh  (struct bsh_setting_brightness *brightness);
 void brightness_decrease (struct bsh_setting_brightness *brightness);
 void brightness_increase (struct bsh_setting_brightness *brightness);
 void brightness_add (bWindow                      **wnd,

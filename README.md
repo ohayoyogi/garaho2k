@@ -63,6 +63,36 @@ f2=none
 f3=none
 ```
 
+### Mobile data and airplane mode
+
+The shell keeps the radios in line with `shell.ini` and watches the file, so the
+settings app only writes it:
+
+```ini
+[cellular]
+data=true          ; start a data call on wroomd's default network (profile 1)
+apn=povo.jp        ; empty or absent: the profile's (or wroomd's default) APN
+[radio]
+airplane=false
+```
+
+While `data` is on and airplane mode is off, it starts the call with
+`Network.StartWithApn`, retries every 30 seconds until it is up (also after it
+drops) and starts it again when the APN changes. Configuring the interface is left
+to wroomd's `WROOMD_NET_HOOK`. Airplane mode soft-blocks the Wi-Fi and Bluetooth
+rfkill switches and puts the modem in low power mode (`Slot.SetRadioPower`), which
+also ends the data call; it is applied again whenever wroomd's slot appears, since
+wroomd puts the modem online when it starts. Leaving it asks the DHCP client
+(busybox udhcpc) to renew after 10 and 30 seconds, since blocking Wi-Fi drops its
+routes. The quick settings panel (opened from the standby) has an airplane mode
+row, with an on/off switch, above the brightness slider. The selected row is
+highlighted; Up selects airplane mode, where Enter toggles the switch and Left or
+Right turn it off or on. The selected slider shows arrows for Left and Right.
+
+The top panel shows transmit/receive arrows next to the signal bars while a wroomd
+network has an address. The bars themselves are the registration that calls and SMS
+use, so they stay with mobile data off.
+
 The engraved F1/F2/F3 keys send Linux KEY_F5/F6/F7. Each accepts `none` (default),
 `home` (show the standby; the apps keep running), `switcher` (list the running
 apps: the key or Down moves on, Up back, 1-9 or Enter switches, Back closes), or

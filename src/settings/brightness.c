@@ -23,157 +23,126 @@
  */
 #define G_LOG_DOMAIN "settings-brightness"
 #include "brightness.h"
+#include <fcntl.h>
+#include <stdlib.h>
+#include <sys/file.h>
+#include <unistd.h>
 
+/* The panel's slider, in percent of max_brightness, set in steps of STEP. */
+#define STEP 10
+#define MIN_PERCENT 10
 
-static void
-brightness_changed_cb (GDBusProxy *proxy,
-                       GVariant   *changed_props,
-                       GVariant   *invalidated_props,
-                       gpointer    user_data)
+static const char *backlight_root (void)
 {
-  struct bsh_setting_brightness *data = user_data;
-  unsigned int value;
-  gboolean ret;
-
-  ret = g_variant_lookup (changed_props,
-                          "Brightness",
-                          "u", &value);
-  g_return_if_fail (ret);
-  if (value > 100)
-    value = 100;
-  data->slider_fill_style.items.min_width = value;
-  if (*data->wnd) {
-    bInvalidateWithChildren (data->box);
-    bRequestFrame (*data->wnd);
-  }
+  const char *root = g_getenv ("BANANUI_BACKLIGHT_DIR");
+  return root && *root ? root : "/sys/class/backlight";
 }
 
-
-static void
-brightness_init_cb (GObject                       *source_object,
-                    GAsyncResult                  *res,
-                    struct bsh_setting_brightness *data)
+static int read_int (const char *dir, const char *name)
 {
-  g_autoptr(GError) err = NULL;
-  GVariant *var;
-  unsigned int value;
+  g_autofree char *path = g_build_filename (dir, name, NULL);
+  g_autofree char *text = NULL;
+  if (!g_file_get_contents (path, &text, NULL, NULL))
+    return -1;
+  return atoi (text);
+}
 
-  data->brightness_proxy = g_dbus_proxy_new_finish (res, &err);
-  if (data->brightness_proxy == NULL) {
-    g_warning ("Could not connect to brightness service: %s",
-               err->message);
-    return;
+/* The first backlight's brightness in percent, or -1. */
+static int read_percent (void)
+{
+  GDir *dir = g_dir_open (backlight_root (), 0, NULL);
+  const char *name;
+  int percent = -1;
+  while (dir && percent < 0 && (name = g_dir_read_name (dir))) {
+    g_autofree char *base = g_build_filename (backlight_root (), name, NULL);
+    int max = read_int (base, "max_brightness"), value = read_int (base, "brightness");
+    if (max > 0 && value >= 0)
+      percent = (int)((gint64)value * 100 / max);
   }
+  if (dir)
+    g_dir_close (dir);
+  return percent;
+}
 
-  /* Set scale to current brightness */
-  var = g_dbus_proxy_get_cached_property (data->brightness_proxy,
-                                          "Brightness");
-  if (var) {
-    g_variant_get (var, "u", &value);
-    data->setting_brightness = TRUE;
-    if (value > 100)
-      value = 100;
-    data->slider_fill_style.items.min_width = value;
-    if (*data->wnd) {
-      bInvalidateWithChildren (data->box);
-      bRequestFrame (*data->wnd);
+/* Writes every backlight, as the settings app does: under its lock, and into the
+ * shell's dim journal too when the display is dimmed, so that waking restores it. */
+static gboolean write_percent (int percent)
+{
+  g_autofree char *control = g_build_filename (g_get_user_runtime_dir (), "brightness.control.lock", NULL);
+  g_autofree char *journal = g_build_filename (g_get_user_runtime_dir (), "brightness.orig", NULL);
+  int lock = open (control, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+  if (lock < 0 || flock (lock, LOCK_EX) < 0) {
+    if (lock >= 0)
+      close (lock);
+    return FALSE;
+  }
+  GDir *dir = g_dir_open (backlight_root (), 0, NULL);
+  const char *name;
+  gboolean ok = dir != NULL;
+  while (dir && (name = g_dir_read_name (dir))) {
+    g_autofree char *base = g_build_filename (backlight_root (), name, NULL);
+    g_autofree char *path = g_build_filename (base, "brightness", NULL);
+    int max = read_int (base, "max_brightness");
+    if (max <= 0)
+      continue;
+    g_autofree char *value = g_strdup_printf ("%d", MAX (1, (int)((gint64)max * percent / 100)));
+    g_autoptr(GKeyFile) file = g_key_file_new ();
+    if (g_key_file_load_from_file (file, journal, G_KEY_FILE_NONE, NULL) &&
+        g_key_file_has_key (file, "brightness", path, NULL)) {
+      g_key_file_set_string (file, "brightness", path, value);
+      if (!g_key_file_save_to_file (file, journal, NULL)) {
+        ok = FALSE;
+        continue;
+      }
     }
-    data->setting_brightness = FALSE;
-    g_variant_unref (var);
+    if (!g_file_set_contents_full (path, value, -1, G_FILE_SET_CONTENTS_NONE, 0644, NULL))
+      ok = FALSE;
   }
-
-  g_signal_connect (data->brightness_proxy,
-                    "g-properties-changed",
-                    G_CALLBACK(brightness_changed_cb),
-                    data);
+  if (dir)
+    g_dir_close (dir);
+  close (lock);
+  return ok;
 }
 
-
-static void
-brightness_set_cb (GDBusProxy                    *proxy,
-                   GAsyncResult                  *res,
-                   struct bsh_setting_brightness *data)
+static void show (struct bsh_setting_brightness *data)
 {
-  GError *err = NULL;
-  GVariant *var;
-
-  var = g_dbus_proxy_call_finish (proxy, res, &err);
-
-  data->setting_brightness = FALSE;
-
-  if (err) {
-    g_warning ("Could not set brightness: %s", err->message);
-    g_error_free (err);
-    return;
-  }
-
-  if (var)
-    g_variant_unref (var);
+  data->slider_fill_style.items.min_width = data->brightness * SLIDER_WIDTH / 100;
+  bInvalidateWithChildren (data->box);
+  if (*data->wnd)
+    bRequestFrame (*data->wnd);
 }
-
 
 void
-brightness_set (struct bsh_setting_brightness *data, int brightness)
+brightness_refresh (struct bsh_setting_brightness *data)
 {
-  if (!data->brightness_proxy)
-    return;
+  int percent = read_percent ();
+  if (percent >= 0)
+    data->brightness = CLAMP (percent, 0, 100);
+  show (data);
+}
 
-  if (data->setting_brightness)
+static void step (struct bsh_setting_brightness *data, int delta)
+{
+  /* From the current value, rounded to a step. */
+  int current = read_percent ();
+  if (current < 0)
     return;
-
-  data->setting_brightness = TRUE;
-  g_dbus_proxy_call (data->brightness_proxy,
-                     "org.freedesktop.DBus.Properties.Set",
-                     g_variant_new (
-                         "(ssv)",
-                         "de.abscue.obp.Bananui.Backlight",
-                         "Brightness",
-                         g_variant_new ("u", brightness)),
-                     G_DBUS_CALL_FLAGS_NONE,
-                     2000,
-                     NULL,
-                     (GAsyncReadyCallback)brightness_set_cb,
-                     data);
+  int target = CLAMP ((current + STEP / 2) / STEP * STEP + delta, MIN_PERCENT, 100);
+  if (!write_percent (target))
+    g_warning ("Cannot set the brightness to %d %%", target);
+  brightness_refresh (data);
 }
 
 void
 brightness_decrease (struct bsh_setting_brightness *data)
 {
-  if (!data->brightness_proxy)
-    return;
-
-  if (data->setting_brightness)
-    return;
-
-  data->setting_brightness = TRUE;
-  g_dbus_proxy_call (data->brightness_proxy,
-                     "de.abscue.obp.Bananui.Backlight.Decrease",
-		     NULL,
-                     G_DBUS_CALL_FLAGS_NONE,
-                     2000,
-                     NULL,
-                     (GAsyncReadyCallback)brightness_set_cb,
-                     data);
+  step (data, -STEP);
 }
 
 void
 brightness_increase (struct bsh_setting_brightness *data)
 {
-  if (!data->brightness_proxy)
-    return;
-
-  if (data->setting_brightness)
-    return;
-
-  data->setting_brightness = TRUE;
-  g_dbus_proxy_call (data->brightness_proxy,
-                     "de.abscue.obp.Bananui.Backlight.Increase",
-		     NULL,
-                     G_DBUS_CALL_FLAGS_NONE,
-                     2000,
-                     NULL,
-                     (GAsyncReadyCallback)brightness_set_cb,
-                     data);
+  step (data, STEP);
 }
 
 void
@@ -181,10 +150,6 @@ brightness_add (bWindow                       **wnd,
                 bBox                          *parent,
                 struct bsh_setting_brightness *data)
 {
-  g_autoptr(GError) err = NULL;
-  g_autoptr(GDBusConnection) session_con = NULL;
-  GCancellable *cancel;
-
   data->wnd = wnd;
   data->brightness = 100;
 
@@ -193,7 +158,7 @@ brightness_add (bWindow                       **wnd,
   bAddBox (data->box,
            data->iconbox = bCreateBox("shell settings brightness icon"));
   bAddContent (data->iconbox,
-               data->icon = bCreateIcon("display-brightness-symbolic", 32));
+               data->icon = bCreateIcon("display-brightness-symbolic", 24));
   bAddBox (data->box,
            data->slider = bCreateBox("shell settings slider"));
   bAddBox (data->slider,
@@ -201,23 +166,6 @@ brightness_add (bWindow                       **wnd,
   bAddBox (data->slider,
            data->slider_handle = bCreateBox("shell settings slider handle"));
   data->slider_fill_style.override_min_width = 1;
-  data->slider_fill_style.items.min_width = data->brightness;
+  data->slider_fill_style.items.min_width = SLIDER_WIDTH;
   data->slider_fill->custom_style = &data->slider_fill_style;
-
-  session_con = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, &err);
-  if (err != NULL) {
-    g_warning ("Cannot connect to session bus: %s", err->message);
-    return;
-  }
-
-  cancel = g_cancellable_new ();
-  g_dbus_proxy_new (session_con,
-                    G_DBUS_PROXY_FLAGS_NONE,
-                    NULL,
-                    "de.abscue.obp.Bananui.Power",
-                    "/de/abscue/obp/Bananui/Backlight/display",
-                    "de.abscue.obp.Bananui.Backlight",
-                    cancel,
-                    (GAsyncReadyCallback)brightness_init_cb,
-                    data);
 }

@@ -13,16 +13,88 @@
 }
 [style shell settings slider]{
 	.[align at center]
-	.[width [100]]
-	.[max-width [100]]
+	.[width [72]]
+	.[max-width [72]]
 	.[height [10]]
 	.[max-height [10]]
-	.[margin [0] [0] [0] [20]]
+	.[margin [0] [0] [0] [10]]
 	.[background-color	[0x7F] [0x7F] [0x7F] [0xFF]]
+}
+[style shell settings toggle]{
+	.[flow ltr]
+	.[hfill]
+	.[padding [8] [8] [8] [8]]
+	.[margin [0] [6] [8] [6]]
+	.[corner-radius [8]]
+}
+[style shell settings toggle :focus]{
+	[style shell settings toggle]
+	[focus colors]
+}
+; An on/off switch: a track with a knob at the left (off) or the right (on)
+[style shell settings switch]{
+	.[flow ltr]
+	.[align at center]
+	.[width [44]]
+	.[height [24]]
+	.[corner-radius [12]]
+	.[padding [3] [3] [3] [3]]
+	.[background-color	[0x55] [0x55] [0x55] [0xFF]]
+}
+[style shell settings switch on]{
+	[style shell settings switch]
+	.[background-color	[0x34] [0xC7] [0x59] [0xFF]]
+}
+[style shell settings switch knob]{
+	.[width [18]]
+	.[height [18]]
+	.[corner-radius [9]]
+	.[background-color	[0xFF] [0xFF] [0xFF] [0xFF]]
+}
+[style shell settings switch knob on]{
+	[style shell settings switch knob]
+	.[margin [0] [0] [0] [20]]
+}
+[style shell settings brightness]{
+	.[flow ltr]
+	.[hfill]
+	.[padding [8] [4] [8] [4]]
+	.[margin [0] [6] [8] [6]]
+	.[corner-radius [8]]
+}
+[style shell settings brightness :focus]{
+	[style shell settings brightness]
+	[focus colors]
+}
+; Pushes the switch to the right end of its row
+[style shell settings gap]{
+	.[hfill]
+}
+; The arrows beside the slider, shown while it is selected
+[style shell settings arrow]{
+	.[align at center]
+	.[width [16]]
+}
+[style shell settings arrow right]{
+	[style shell settings arrow]
+	.[margin [0] [0] [0] [12]]
+}
+[style shell settings toggle icon]{
+	.[align at center]
+}
+[style shell settings toggle label]{
+	.[align at center]
+	.[margin [0] [8] [0] [8]]
+	.[font-size [14]]
 }
 [style shell settings row]{
 	.[align at center]
 	.[flow ltr]
+}
+; A row whose one box spans the width of the panel
+[style shell settings wide row]{
+	.[flow down]
+	.[hfill]
 }
 [style shell settings]{
 	.[padding [30] [0] [0] [0]]
