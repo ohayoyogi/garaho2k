@@ -9,6 +9,18 @@
     <method name="Accept" />
     <method name="Hangup" />
   </interface>
+  <interface name="de.abscue.obp.Wroomd.Network">
+    <property name="Apn" type="s" access="read" />
+    <property name="Ipv4State" type="s" access="read" />
+    <property name="Ipv6State" type="s" access="read" />
+    <property name="Ipv4" type="a{ss}" access="read" />
+    <property name="Ipv6" type="a{ss}" access="read" />
+    <method name="Start" />
+    <method name="StartWithApn">
+      <arg name="apn" direction="in" type="s" />
+    </method>
+    <method name="Stop" />
+  </interface>
   <interface name="de.abscue.obp.Wroomd.Slot">
     <property name="CardPresent" type="b" access="read" />
     <property name="Codes" type="a(s(buu))" access="read" />
@@ -30,6 +42,9 @@
       <arg name="number" direction="in" type="s" />
     </method>
     <method name="SetPowerSave">
+      <arg name="on" direction="in" type="b" />
+    </method>
+    <method name="SetRadioPower">
       <arg name="on" direction="in" type="b" />
     </method>
     <method name="Unblock">

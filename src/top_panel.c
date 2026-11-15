@@ -20,6 +20,7 @@
 #include <bananui/bananui.h>
 #include "top_panel.h"
 #include "layerwindow.h"
+#include "cellular_manager.h"
 
 struct bsh_top_panel {
 	bWindow *wnd;
@@ -28,8 +29,9 @@ struct bsh_top_panel {
 	gulong standby_handler;
 	guint tick;
 	char *shown_clock, *shown_power;
-	const char *shown_cell, *shown_wifi;
-	bContent *clock, *power, *im_icon, *im_status, *cell, *wifi;
+	const char *shown_cell, *shown_wifi, *shown_data;
+	gulong data_handler;
+	bContent *clock, *power, *im_icon, *im_status, *cell, *wifi, *data;
 };
 
 static int top_panel_render(void *param, void *data)
@@ -92,11 +94,23 @@ static const char *cell_icon(BshStandby *standby)
 		"network-cellular-signal-none-symbolic", "network-cellular-signal-weak-symbolic",
 		"network-cellular-signal-ok-symbolic", "network-cellular-signal-good-symbolic",
 		"network-cellular-signal-excellent-symbolic" };
+	if (bsh_cellular_manager_get_airplane_mode(bsh_cellular_manager_get_default()))
+		return "airplane-mode-symbolic";
 	int signal = standby ? bsh_standby_cellular_signal(standby) : -1;
 	if (signal >= 0) return level_icon(signal, icons);
 	/* Out of service; no modem at all shows nothing. */
 	return standby && bsh_standby_operator_name(standby)[0] ?
 		"network-cellular-offline-symbolic" : NULL;
+}
+
+/* Arrows while mobile data is up; with data off the bars still show the
+ * registration that calls and SMS use. */
+static const char *data_icon(void)
+{
+	BshCellularManager *cm = bsh_cellular_manager_get_default();
+	return !bsh_cellular_manager_get_airplane_mode(cm) &&
+		bsh_cellular_manager_get_data_active(cm) ?
+		"network-transmit-receive-symbolic" : NULL;
 }
 
 static const char *wifi_icon(BshStandby *standby)
@@ -135,6 +149,7 @@ static void update_status(struct bsh_top_panel *p)
 	/* Repaint only what changed. */
 	gboolean icons = set_icon(p->cell, &p->shown_cell, cell_icon(p->standby));
 	icons |= set_icon(p->wifi, &p->shown_wifi, wifi_icon(p->standby));
+	icons |= set_icon(p->data, &p->shown_data, data_icon());
 	if (!icons && !g_strcmp0(clock, p->shown_clock) && !g_strcmp0(power, p->shown_power))
 		return;
 	g_free(p->shown_clock);
@@ -162,6 +177,11 @@ static void standby_changed(BshStandby *standby, struct bsh_top_panel *p)
 	update_status(p);
 }
 
+static void data_changed(GObject *object, GParamSpec *pspec, struct bsh_top_panel *p)
+{
+	update_status(p);
+}
+
 void set_top_panel_standby(struct bsh_top_panel *p, BshStandby *standby)
 {
 	if (!p) return;
@@ -174,7 +194,7 @@ void set_top_panel_standby(struct bsh_top_panel *p, BshStandby *standby)
 
 struct bsh_top_panel *create_top_panel(struct wl_output *output, int height)
 {
-	bBox *boxes[6] = { 0 };
+	bBox *boxes[7] = { 0 };
 	struct bsh_top_panel *p = g_malloc0(sizeof(struct bsh_top_panel));
 
 	p->wnd = bCreateLayerWindow("bananui-shell top panel",
@@ -191,7 +211,7 @@ struct bsh_top_panel *create_top_panel(struct wl_output *output, int height)
 
 	p->card = bBuildCard(bDefaultTheme(NULL),
 			     "shell top panel",
-			     6,
+			     7,
 			     boxes);
 	if (!p->card)
 		g_error("Failed to build top panel card");
@@ -207,6 +227,10 @@ struct bsh_top_panel *create_top_panel(struct wl_output *output, int height)
 		bAddContent(boxes[4], p->cell = bCreateEmpty());
 	if (boxes[5])
 		bAddContent(boxes[5], p->wifi = bCreateEmpty());
+	if (boxes[6])
+		bAddContent(boxes[6], p->data = bCreateEmpty());
+	p->data_handler = g_signal_connect(bsh_cellular_manager_get_default(), "notify::data-active",
+					   G_CALLBACK(data_changed), p);
 
 	bRegisterEventHandler(&p->wnd->redraw, top_panel_render, p);
 	bRequestFrame(p->wnd);
@@ -218,6 +242,7 @@ void destroy_top_panel(struct bsh_top_panel *p)
 {
 	if (p->tick) g_source_remove(p->tick);
 	if (p->standby_handler) g_signal_handler_disconnect(p->standby, p->standby_handler);
+	if (p->data_handler) g_signal_handler_disconnect(bsh_cellular_manager_get_default(), p->data_handler);
 	g_clear_object(&p->standby);
 	g_free(p->shown_clock);
 	g_free(p->shown_power);

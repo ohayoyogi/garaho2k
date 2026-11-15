@@ -173,6 +173,8 @@
 	[put [#\n 1] endbox]
 	[box ["fill"]]
 	[endbox]
+	[box ["shell top panel item"]] ; mobile data up
+	[put [#\n 6] endbox]
 	[box ["shell top panel item"]] ; cellular signal
 	[put [#\n 4] endbox]
 	[box ["shell top panel item"]] ; Wi-Fi signal

@@ -35,5 +35,9 @@ void                bsh_cellular_manager_set_power_save  (BshCellularManager   *
                                                           gboolean              on);
 void                bsh_cellular_manager_hangup_calls    (BshCellularManager   *self);
 void                bsh_cellular_manager_accept_calls    (BshCellularManager   *self);
+gboolean            bsh_cellular_manager_get_airplane_mode (BshCellularManager *self);
+gboolean            bsh_cellular_manager_get_data_active (BshCellularManager *self);
+gboolean            bsh_cellular_manager_set_airplane_mode (BshCellularManager *self,
+                                                            gboolean            on);
 
 G_END_DECLS
