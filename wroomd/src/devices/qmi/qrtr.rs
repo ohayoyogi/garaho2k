@@ -196,11 +196,12 @@ impl QrtrDevice {
 }
 
 /// Services used over QMUX when they have no QRTR server, in this order.
-const QMUX_SERVICES: [QmiService; 4] = [
+const QMUX_SERVICES: [QmiService; 5] = [
     QmiService::UIM,
     QmiService::NAS,
     QmiService::Voice,
     QmiService::WMS,
+    QmiService::WDS,
 ];
 
 /// Keep the QMUX port (WROOMD_QMUX_DEVICE, by default /dev/wwan0qmi0; empty to not use

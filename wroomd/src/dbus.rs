@@ -36,6 +36,19 @@ enum Error {
     InvalidCode(String),
 }
 
+/// Run an action that waits for the modem in its own task, so that a D-Bus method can
+/// return at once: zbus answers nothing else on the object server while a method call is
+/// pending, and a lost modem response would block it for good. A failure is logged.
+fn spawn_action(ctx: &StateContext<()>, act: Action) {
+    let ctx = ctx.clone();
+    tokio::spawn(async move {
+        let what = format!("{act:?}");
+        if let Err(e) = ctx.action(act).await {
+            warn!("{what}: {e}");
+        }
+    });
+}
+
 pub struct Slot {
     ctx: StateContext<()>,
     id: SlotID,
@@ -130,13 +143,14 @@ impl Slot {
     /// the modem, and a lost response would block it for good.
     async fn set_power_save(&self, on: bool) {
         debug!("power save {on}");
-        let ctx = self.ctx.clone();
-        let slot = self.id.clone();
-        tokio::spawn(async move {
-            if let Err(e) = ctx.action(Action::SetPowerSave { slot, on }).await {
-                warn!("power save {on}: {e}");
-            }
-        });
+        spawn_action(&self.ctx, Action::SetPowerSave { slot: self.id.clone(), on });
+    }
+    /// Turn the radio off (the modem in low power mode, as in airplane mode) or on again.
+    /// Data calls end with it. This turns the whole modem, not just this slot.
+    /// It returns at once, like SetPowerSave; a failure is only logged.
+    async fn set_radio_power(&self, on: bool) {
+        debug!("radio power {on}");
+        spawn_action(&self.ctx, Action::SetRadioPower { slot: self.id.clone(), on });
     }
     /// A received SMS. `time` is the service centre time stamp ("YYYY-MM-DD hh:mm:ss+hh:mm");
     /// `part` is (reference, total, number) for a part of a longer message, else (0, 0, 0).
@@ -413,6 +427,55 @@ pub async fn remove_call(conn: &Connection, id: &CallID) -> zbus::Result<()> {
     Ok(())
 }
 
+/// WROOMD_NET_HOOK: a program that configures the interfaces of data networks. wroomd
+/// runs it, one call at a time and in order, whenever a network's state or addresses
+/// change, with the network's object path as its argument and the state in the
+/// environment: WROOMD_APN and IPV4_/IPV6_ STATE, INTERFACE, ADDRESS (with the prefix
+/// length), GATEWAY and DNS. Unset values are empty.
+fn run_net_hook(path: &str, status: &DataNetworkStatus) {
+    use std::sync::mpsc::{channel, Sender};
+    use std::sync::{Mutex, OnceLock};
+    type Job = (String, Vec<(&'static str, String)>);
+    static HOOK: OnceLock<Option<Mutex<Sender<Job>>>> = OnceLock::new();
+    let hook = HOOK.get_or_init(|| {
+        let program = std::env::var("WROOMD_NET_HOOK").ok().filter(|p| !p.is_empty())?;
+        let (tx, rx) = channel::<Job>();
+        std::thread::spawn(move || {
+            for (path, env) in rx {
+                match std::process::Command::new(&program).arg(&path).envs(env).status() {
+                    Ok(st) if st.success() => debug!("network hook for {path} done"),
+                    Ok(st) => warn!("network hook for {path} failed: {st}"),
+                    Err(e) => warn!("cannot run network hook {program}: {e}"),
+                }
+            }
+        });
+        Some(Mutex::new(tx))
+    });
+    let Some(tx) = hook else { return };
+    fn opt(v: Option<impl ToString>) -> String {
+        v.map(|v| v.to_string()).unwrap_or_default()
+    }
+    let (v4, v6) = (&status.config_ipv4, &status.config_ipv6);
+    let env = vec![
+        ("WROOMD_APN", status.apn.clone()),
+        ("IPV4_STATE", status.state_ipv4.to_string()),
+        ("IPV4_INTERFACE", opt(v4.ifname.as_ref())),
+        ("IPV4_ADDRESS", opt(v4.addr)),
+        ("IPV4_GATEWAY", opt(v4.gateway)),
+        ("IPV4_DNS", opt(v4.dns)),
+        ("IPV6_STATE", status.state_ipv6.to_string()),
+        ("IPV6_INTERFACE", opt(v6.ifname.as_ref())),
+        ("IPV6_ADDRESS", opt(v6.addr)),
+        ("IPV6_GATEWAY", opt(v6.gateway)),
+        ("IPV6_DNS", opt(v6.dns)),
+    ];
+    if let Ok(tx) = tx.lock() {
+        if tx.send((path.to_owned(), env)).is_err() {
+            warn!("network hook thread is gone");
+        }
+    }
+}
+
 pub struct Network {
     ctx: StateContext<()>,
     id: DataNetworkID,
@@ -421,13 +484,18 @@ pub struct Network {
 
 #[dbus_interface(name = "de.abscue.obp.Wroomd.Network")]
 impl Network {
-    async fn start(&self) -> Result<(), Error> {
-        self.ctx
-            .action(Action::StartNetwork(self.id.clone()))
-            .await
-            .map_err(|err| Error::Internal(err.to_string()))
+    /// Start the network. It returns at once (see Slot.SetPowerSave): Ipv4State and
+    /// Ipv6State tell whether the call came up, and a failure is only logged.
+    async fn start(&self) {
+        spawn_action(&self.ctx, Action::StartNetwork(self.id.clone(), None));
     }
-    async fn stop(&mut self) -> Result<(), Error> {
+    /// Start the network with this APN instead of the profile's (an empty one keeps it),
+    /// returning at once like Start.
+    async fn start_with_apn(&self, apn: String) {
+        let apn = Some(apn).filter(|apn| !apn.is_empty());
+        spawn_action(&self.ctx, Action::StartNetwork(self.id.clone(), apn));
+    }
+    async fn stop(&mut self, #[zbus(signal_context)] sc: SignalContext<'_>) -> Result<(), Error> {
         self.ctx
             .action(Action::StopNetwork(self.id.clone()))
             .await
@@ -437,6 +505,12 @@ impl Network {
             apn: self.status.apn.clone(),
             ..Default::default()
         };
+        run_net_hook(&fmt_path(&self.id), &self.status);
+        // The clients are gone, so no indication will report this.
+        let _ = self.ipv4_state_changed(&sc).await;
+        let _ = self.ipv6_state_changed(&sc).await;
+        let _ = self.ipv4_changed(&sc).await;
+        let _ = self.ipv6_changed(&sc).await;
         Ok(())
     }
     #[dbus_interface(property)]
@@ -519,6 +593,9 @@ pub async fn update_net(
             }
 
             iface.status = new.resolve_ports(ports);
+            if ipv4_state_changed || ipv6_state_changed || ipv4_changed || ipv6_changed {
+                run_net_hook(&path, &iface.status);
+            }
             if apn_changed {
                 iface.apn_changed(sc).await?;
             }

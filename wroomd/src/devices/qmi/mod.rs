@@ -1,7 +1,7 @@
 use crate::context::StateContext;
 use crate::devices::{ActionError, DeviceHandle};
 use futures::future::BoxFuture;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 mod common;
 mod qmux;
@@ -22,6 +22,12 @@ struct State {
     aids: HashMap<u8, Vec<u8>>,
     ports: HashMap<(u8, u8), u8>,
     last_used_port: u8,
+    /// APN of each (subscription, profile), as the modem reports it.
+    apns: HashMap<(u8, u8), String>,
+    /// Network clients that asked for a data call and have not seen it end. Every WDS
+    /// client hears the packet service status of the data call, not only the one that
+    /// started it.
+    started: HashSet<Client>,
     session_slots: Vec<Option<u8>>,
     slot_sessions: Vec<Option<u8>>,
     txn_id: std::num::Wrapping<u16>,

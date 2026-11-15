@@ -15,6 +15,20 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 
 type BoxDevice = Box<dyn QmiDevice + Sync + Send>;
 
+/// WROOMD_DATA_PORT: the BAM-DMUX channel that the platform has already mapped to the
+/// modem's data port (with a DPM OpenPort that also maps the QMUX control port). Every
+/// network then uses that channel, and wroomd does not remap ports itself.
+fn mapped_data_port() -> Option<u8> {
+    static PORT: std::sync::OnceLock<Option<u8>> = std::sync::OnceLock::new();
+    *PORT.get_or_init(|| std::env::var("WROOMD_DATA_PORT").ok()?.trim().parse().ok())
+}
+
+/// WROOMD_DEFAULT_APN: the APN to request for a profile that has none (on some modems
+/// the default profile is empty and a call on it fails).
+fn default_apn() -> Option<String> {
+    std::env::var("WROOMD_DEFAULT_APN").ok().filter(|apn| !apn.is_empty())
+}
+
 async fn slot_from_client(ctx: &BoxDevice, cid: Client) -> Result<u8, ActionError> {
     let subs = match cid {
         Client::Subs(s) => s,
@@ -45,7 +59,10 @@ async fn unwrap_network_client(
     let (subs, family, net_id) = match cid {
         Client::Net(subs, net_id) => (subs, wds::IpFamily::Ipv4, net_id),
         Client::Net6(subs, net_id) => (subs, wds::IpFamily::Ipv6, net_id),
-        _ => panic!("unwrap_network_client called on non-network client"),
+        _ => {
+            debug!("WDS message for {cid:?}, which has no network");
+            return Err(ActionError::NotMapped);
+        }
     };
     let (slot, port) = ctx
         .state()
@@ -53,6 +70,11 @@ async fn unwrap_network_client(
             let slot = state.session_slots.get(subs as usize).copied().flatten();
             let port = match state.ports.get(&(subs, net_id)) {
                 Some(port) => *port,
+                None if mapped_data_port().is_some() => {
+                    let port = mapped_data_port().unwrap_or_default();
+                    state.ports.insert((subs, net_id), port);
+                    port
+                }
                 None => {
                     let port = state.last_used_port + 1;
                     state.ports.insert((subs, net_id), port);
@@ -723,26 +745,34 @@ async fn process_wds_resp(
         } => {
             process_response(&ctx, txn_id, result).await?;
             let (_, net_id, port) = unwrap_network_client(&ctx, dev, cid).await?;
+            if let (Client::Net(subs, id) | Client::Net6(subs, id), Some(qmi::Unprefixed(name))) =
+                (cid, &apn_name)
+            {
+                let (key, name) = ((subs, id), name.clone());
+                ctx.state().with(move |state| state.apns.insert(key, name)).await?;
+            }
             // This only works on platforms with bam-dmux.
             // TODO: support QMAP for use on newer platforms
-            transaction(
-                &ctx,
-                Client::Subs(0), // the client doesn't matter here
-                QmiService::DPM,
-                dpm::Req::OpenPort {
-                    control_ports: None,
-                    hardware_data_ports: Some(vec![dpm::HardwareDataPort {
-                        ep_id: EpId {
-                            ty: EpType::BamDmux,
-                            iface: port as u32,
-                        },
-                        rx_ep: port as u32,
-                        tx_ep: port as u32,
-                    }]),
-                    software_data_ports: None,
-                },
-            )
-            .await?;
+            if mapped_data_port().is_none() {
+                transaction(
+                    &ctx,
+                    Client::Subs(0), // the client doesn't matter here
+                    QmiService::DPM,
+                    dpm::Req::OpenPort {
+                        control_ports: None,
+                        hardware_data_ports: Some(vec![dpm::HardwareDataPort {
+                            ep_id: EpId {
+                                ty: EpType::BamDmux,
+                                iface: port as u32,
+                            },
+                            rx_ep: port as u32,
+                            tx_ep: port as u32,
+                        }]),
+                        software_data_ports: None,
+                    },
+                )
+                .await?;
+            }
             ctx.state()
                 .update_net(net_id, |net| DataNetworkStatus {
                     apn: match apn_name {
@@ -758,6 +788,7 @@ async fn process_wds_resp(
         }
         wds::Resp::GetCurrentSettings {
             result,
+            dns,
             ip_addr,
             ip_gateway,
             ip_netmask,
@@ -779,7 +810,7 @@ async fn process_wds_resp(
                             _ => None,
                         },
                         gateway: ip_gateway.map(build_ipv4_addr),
-                        dns: None,
+                        dns: dns.map(build_ipv4_addr),
                     }),
                     None,
                 ),
@@ -838,10 +869,24 @@ async fn process_wds_ind(
 ) -> Result<(), ActionError> {
     let (_txn_id, msg) = wds::Ind::from_bytes(data)?;
     debug!("The message is an indication: {:#?}", msg);
+    // The subscription's own WDS client (profile list, broadcasts) has no network.
+    if !matches!(cid, Client::Net(_, _) | Client::Net6(_, _)) {
+        return Ok(());
+    }
+    let started = ctx.state().with(move |state| state.started.contains(&cid)).await?;
     if let wds::Ind::PacketServiceStatus {
         status: Some(st), ..
     } = msg
     {
+        // All networks hear about the one data call: only the network that started it
+        // takes it up, while an end of the call is news to any of them.
+        let idle = network_state_from_status(st.clone()) == DataNetworkState::Idle;
+        if !started && !idle {
+            return Ok(());
+        }
+        if idle {
+            ctx.state().with(move |state| state.started.remove(&cid)).await?;
+        }
         match unwrap_network_client(&ctx, dev, cid).await? {
             (wds::IpFamily::Ipv4, id, _) => {
                 ctx.state()
@@ -861,12 +906,10 @@ async fn process_wds_ind(
             }
         }
     }
-    match cid {
-        Client::Net(_, _) | Client::Net6(_, _) => {
-            ctx.state().action(Action::QmiReloadIpConfig(cid)).await
-        }
-        _ => Ok(()),
+    if !started {
+        return Ok(());
     }
+    ctx.state().action(Action::QmiReloadIpConfig(cid)).await
 }
 
 async fn process_dms_msg(
@@ -1145,7 +1188,9 @@ async fn transaction(
     ctx.state().wait(txn_id as u32).await
 }
 
-async fn start_network(ctx: &BoxDevice, cid: Client) -> Result<(), ActionError> {
+/// Start a data call on a network client. The APN is `apn` if given, else the profile's,
+/// else WROOMD_DEFAULT_APN when the profile has none.
+async fn start_network(ctx: &BoxDevice, cid: Client, apn: Option<String>) -> Result<(), ActionError> {
     let (subs_index, family, net_id) = match cid {
         Client::Net(subs, net_id) => (subs, wds::IpFamily::Ipv4, net_id),
         Client::Net6(subs, net_id) => (subs, wds::IpFamily::Ipv6, net_id),
@@ -1157,11 +1202,15 @@ async fn start_network(ctx: &BoxDevice, cid: Client) -> Result<(), ActionError> 
         2 => Ok(wds::Subscription::Tertiary),
         _ => Err(ActionError::NotMapped),
     }?;
-    let port = ctx
+    let (port, profile_apn) = ctx
         .state()
-        .with(move |state| state.ports.get(&(subs_index, net_id)).copied())
-        .await?
-        .ok_or(ActionError::NotMapped)?;
+        .with(move |state| {
+            let apn = state.apns.get(&(subs_index, net_id)).cloned().unwrap_or_default();
+            (state.ports.get(&(subs_index, net_id)).copied(), apn)
+        })
+        .await?;
+    let port = port.ok_or(ActionError::NotMapped)?;
+    let apn = apn.or_else(|| if profile_apn.is_empty() { default_apn() } else { None });
     transaction(
         ctx,
         cid,
@@ -1205,15 +1254,21 @@ async fn start_network(ctx: &BoxDevice, cid: Client) -> Result<(), ActionError> 
         },
     )
     .await?;
-    transaction(
+    ctx.state().with(move |state| state.started.insert(cid)).await?;
+    let result = transaction(
         ctx,
         cid,
         QmiService::WDS,
         wds::Req::StartNetwork {
+            apn: apn.map(qmi::Unprefixed),
             profile_index_3gpp: Some(net_id),
         },
     )
-    .await
+    .await;
+    if result.is_err() {
+        ctx.state().with(move |state| state.started.remove(&cid)).await?;
+    }
+    result
 }
 
 pub(super) async fn action(ctx: BoxDevice, _dev: DeviceID, act: Action) -> Result<(), ActionError> {
@@ -1477,7 +1532,11 @@ pub(super) async fn action(ctx: BoxDevice, _dev: DeviceID, act: Action) -> Resul
                 cid,
                 QmiService::WDS,
                 wds::Req::GetCurrentSettings {
-                    requested_settings: Some(wds::REQUEST_IP_ADDRESS | wds::REQUEST_GATEWAY_INFO),
+                    requested_settings: Some(
+                        wds::REQUEST_DNS_ADDRESS
+                            | wds::REQUEST_IP_ADDRESS
+                            | wds::REQUEST_GATEWAY_INFO,
+                    ),
                 },
             )
             .await
@@ -1608,7 +1667,32 @@ pub(super) async fn action(ctx: BoxDevice, _dev: DeviceID, act: Action) -> Resul
             )
             .await
         }
-        Action::StartNetwork(net) => {
+        Action::SetRadioPower { slot, on } => {
+            let mode = if on { dms::OperatingMode::Online } else { dms::OperatingMode::LowPower };
+            transaction(ctx, Client::Subs(0), QmiService::DMS, dms::Req::SetOperatingMode {
+                mode: Some(mode),
+            })
+            .await?;
+            // In power save the modem sends no NAS indications, so the slot would keep
+            // showing the network it had: say it is gone, or ask what there is now.
+            if on {
+                nas_query(ctx, slot_to_client(ctx, slot.slot).await?).await;
+                Ok(())
+            } else {
+                ctx.state()
+                    .update_slot(slot, |SlotStatus { card, network }| SlotStatus {
+                        card: card.clone(),
+                        network: NetworkStatus {
+                            signal: 0,
+                            state: NetworkState::Unavailable,
+                            technology: NetworkTechnology::None,
+                            ..network.clone()
+                        },
+                    })
+                    .await
+            }
+        }
+        Action::StartNetwork(net, apn) => {
             let net_id: u8 = net.network;
             let subs = ctx
                 .state()
@@ -1632,8 +1716,8 @@ pub(super) async fn action(ctx: BoxDevice, _dev: DeviceID, act: Action) -> Resul
             )
             .await?;
             let (r1, r2) = tokio::join!(
-                start_network(ctx, Client::Net(subs, net_id)),
-                start_network(ctx, Client::Net6(subs, net_id)),
+                start_network(ctx, Client::Net(subs, net_id), apn.clone()),
+                start_network(ctx, Client::Net6(subs, net_id), apn),
             );
             match &r1 {
                 Ok(_) => (),

@@ -346,9 +346,15 @@ pub enum Action {
         slot: SlotID,
         on: bool,
     },
+    /// Radio on (the modem online) or off (low power, as in airplane mode).
+    SetRadioPower {
+        slot: SlotID,
+        on: bool,
+    },
     Accept(CallID),
     Hangup(CallID),
-    StartNetwork(DataNetworkID),
+    /// Start a data network, with the APN to use instead of the profile's, if any.
+    StartNetwork(DataNetworkID, Option<String>),
     StopNetwork(DataNetworkID),
 }
 

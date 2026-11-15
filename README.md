@@ -50,6 +50,30 @@ After reloading the D-Bus configuration and starting wroomd, you can get more in
 # ip -6 a add <ipv6_address> dev <interface_name>
 ```
 
+`Network.StartWithApn "<apn>"` starts the call with that APN instead of the profile's (the
+`Apn` property stays the profile's APN).
+`Start`, `StartWithApn` and `Slot.SetRadioPower` return at once; `Ipv4State` and `Ipv6State`
+tell whether the call came up, and a failure is only logged.
+
+### Settings from the environment
+
+ - `WROOMD_QMUX_DEVICE`: the QMUX control port for services that have no QRTR server
+   (default `/dev/wwan0qmi0`; empty to use QRTR only).
+ - `WROOMD_DATA_PORT=<n>`: the platform has already mapped the modem's data port to
+   BAM-DMUX channel `n` (with a DPM OpenPort that also maps the control port). Every network
+   then uses that channel, and wroomd does not send DPM OpenPort itself.
+ - `WROOMD_DEFAULT_APN=<apn>`: the APN to request for a profile that has none.
+ - `WROOMD_NET_HOOK=<program>`: run whenever a network's state or addresses change, one call
+   at a time and in order, with the network's object path as its argument and `WROOMD_APN`,
+   `IPV4_STATE`, `IPV4_INTERFACE`, `IPV4_ADDRESS` (with prefix length), `IPV4_GATEWAY`,
+   `IPV4_DNS` and the same for `IPV6_` in the environment, so that it can configure the
+   interface.
+
+### Airplane mode
+```console
+# gdbus call -y -d de.abscue.obp.Wroomd -o /de/abscue/obp/Wroomd/qrtr/0 -m de.abscue.obp.Wroomd.Slot.SetRadioPower false # modem in low power mode
+```
+
 ### Voice calls
 ```console
 # gdbus call -y -d de.abscue.obp.Wroomd -o /de/abscue/obp/Wroomd/qrtr/0 -m de.abscue.obp.Wroomd.Slot.Dial "+123456789"
