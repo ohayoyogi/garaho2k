@@ -1,0 +1,7 @@
+# wroomd settings, passed by the initramfs kyf31-bananui (only WROOMD_*=value lines).
+# kyf31-modem maps the modem's control and data ports (BAM-DMUX channel 0 = wwan0).
+WROOMD_DATA_PORT=0
+# Profile 1, the modem's default, has no APN; a call on it fails without one.
+WROOMD_DEFAULT_APN=povo.jp
+# Puts a data network's address on wwan0 and takes it off again.
+WROOMD_NET_HOOK=/usr/local/libexec/kyf31-wroomd-net
