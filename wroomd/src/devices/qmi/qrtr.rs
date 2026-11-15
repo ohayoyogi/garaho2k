@@ -281,6 +281,11 @@ fn spawn_qmux(ctx: QrtrBundle) {
                     warn!("QMUX port {path}: {e}");
                 }
                 let _ = ctx.0.with(|q| q.qmux = None).await;
+                if let Ok(dev) = ctx.0.with(|q| q.id).await {
+                    if let Err(e) = super::common::drop_data_calls(Box::new(ctx.clone()), dev).await {
+                        warn!("ending data calls after losing QMUX failed: {e}");
+                    }
+                }
             }
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
         }

@@ -912,6 +912,38 @@ async fn process_wds_ind(
     ctx.state().action(Action::QmiReloadIpConfig(cid)).await
 }
 
+/// The QMUX port went away with a modem restart: the data calls it carried are gone,
+/// and no indication says so. Report them ended, as an end of the call would.
+pub(super) async fn drop_data_calls(ctx: BoxDevice, dev: DeviceID) -> Result<(), ActionError> {
+    let started: Vec<Client> = ctx
+        .state()
+        .with(|state| state.started.drain().collect())
+        .await?;
+    for cid in started {
+        match unwrap_network_client(&ctx, dev, cid).await {
+            Ok((wds::IpFamily::Ipv4, id, _)) => {
+                ctx.state()
+                    .update_net(id, move |net| DataNetworkStatus {
+                        state_ipv4: DataNetworkState::Idle,
+                        ..net.clone()
+                    })
+                    .await?
+            }
+            Ok((wds::IpFamily::Ipv6, id, _)) => {
+                ctx.state()
+                    .update_net(id, move |net| DataNetworkStatus {
+                        state_ipv6: DataNetworkState::Idle,
+                        ..net.clone()
+                    })
+                    .await?
+            }
+            Err(e) => warn!("cannot end data call of {cid:?}: {e}"),
+        }
+        info!("data call of {cid:?} ended with the QMUX port");
+    }
+    Ok(())
+}
+
 async fn process_dms_msg(
     ctx: BoxDevice,
     dev: DeviceID,
