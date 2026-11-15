@@ -155,6 +155,12 @@ mkdir -p "$R/run/dbus"
 if [ ! -S "$R/run/dbus/system_bus_socket" ]; then
 	chroot "$R" /usr/bin/dbus-daemon --system --fork --nopidfile
 fi
+# SMS storage (messages-app): keeps received and sent messages from wroomd's signals, so it
+# starts first.
+if [ -x "$R/usr/local/bin/kyf31-smsd" ] && ! pidof kyf31-smsd > /dev/null; then
+	setsid chroot "$R" /usr/bin/env LANG=C.UTF-8 BANANUI_SMS_DIR=/var/lib/bananui \
+		/usr/local/bin/kyf31-smsd >> "$R/tmp/kyf31-smsd.log" 2>&1 &
+fi
 # SIM, network state and SMS for the shell (de.abscue.obp.Wroomd). It owns the modem's
 # QMUX port, waiting for kyf31-modem to map it; nothing else may use /dev/wwan0qmi0.
 if [ -x "$R/usr/local/bin/wroomd" ] && ! pidof wroomd > /dev/null; then
