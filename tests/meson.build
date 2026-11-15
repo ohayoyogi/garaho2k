@@ -19,3 +19,7 @@ executable('test-layer-presentation', 'test-layer-presentation.c',
   '../src/layerwindow.c', '../src/util.c', wl_proto_sources,
   include_directories: include_directories('../src', '../protocols'),
   dependencies: shell_deps)
+
+text_edit_test = executable('test-text-edit', 'test-text-edit.c', '../src/text_edit.c',
+  include_directories: include_directories('../src'), dependencies: gio)
+test('text-edit-phrases-and-hold', text_edit_test)

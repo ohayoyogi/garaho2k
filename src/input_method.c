@@ -34,6 +34,7 @@
 #include "top_panel.h"
 #include "homescreen.h"
 #include "input_method.h"
+#include "text_edit.h"
 #include "text-input-unstable-v3-client-protocol.h"
 #include "input_key_names.h"
 #include "layerwindow.h"
@@ -96,6 +97,11 @@ struct bsh_input_method {
 	bWindow *candidate_window;
 	unsigned int candidate_idle;
 	bool candidate_creating;
+	ImTextEdit edit;
+	ImClearHold clear_hold;
+	guint clear_timer;
+	uint32_t content_hint;
+	bool conversion_commit, have_surrounding;
 };
 
 #define RELEASE_KEY (1U << 31)
@@ -278,6 +284,8 @@ static void im_commit(struct bsh_input_method *im)
 static void im_commit_text(struct bsh_input_method *im, const char *text)
 {
 	g_debug("commit_text %s", text);
+	if (im->have_surrounding)
+		im_text_edit_insert(&im->edit, text, im->conversion_commit);
 	zwp_input_method_v2_commit_string(im->input_method, text);
 }
 
@@ -632,14 +640,14 @@ static int im_candidates_render(void *param, void *data)
 
 	if (!im->segments) {
 		header = g_strdup_printf("予測 %d/%u", selected + 1, im->candidates->len);
-		hint = im->prediction_active ? "↑↓ 予測  OK 確定  Back 戻る" : "↑ 予測を選択  ↓ 変換";
+		hint = im->prediction_active ? "↑↓ 予測  決定 確定  クリア 削除" : "↑ 予測を選択  ↓ 変換";
 	} else if (im->segment == im->segments->len) {
 		header = g_strdup_printf("全体 後変換  候補 %d/%u", selected + 1, im->candidates->len);
-		hint = im->segments->len ? "↑↓ 候補  ← 文節  OK 確定" : "↑↓ 候補  OK 確定";
+		hint = im->segments->len ? "↑↓ 候補  ← 文節  決定 確定" : "↑↓ 候補  決定 確定";
 	} else {
 		header = g_strdup_printf("文節 %d/%u   候補 %d/%u",
 				im->segment + 1, im->segments->len, selected + 1, im->candidates->len);
-		hint = im->segments->len > 1 ? "↑↓ 候補  ←→ 文節/全体" : "↑↓ 候補  OK 確定";
+		hint = im->segments->len > 1 ? "↑↓ 候補  ←→ 文節/全体" : "↑↓ 候補  決定 確定";
 	}
 
 	cairo_set_source_rgb(cr, 0.08, 0.08, 0.08);
@@ -821,7 +829,20 @@ static void im_kana_commit(struct bsh_input_method *im)
 		return;
 	text = im_kana_text(im, &begin, &end);
 	im_remove_preedit(im);
-	im_commit_text(im, text);
+	/* One engine segment is one deletion phrase; send one standard commit
+	 * transaction per segment, since commit_string replaces a pending string. */
+	if (im->segments && im->segment < im->segments->len && !im->prediction_active) {
+		im->conversion_commit = true;
+		for (guint i = 0; i < im->segments->len; i++) {
+			im_commit_text(im, g_ptr_array_index(im->segments, i));
+			im_commit(im);
+		}
+		im->conversion_commit = false;
+	} else {
+		im->conversion_commit = im->prediction_active || im->segments != NULL;
+		im_commit_text(im, text);
+		im->conversion_commit = false;
+	}
 	g_free(text);
 	if (im->prediction_active) {
 		struct im_candidate *candidate = g_ptr_array_index(im->candidates, im->candidate_cursor);
@@ -1047,6 +1068,90 @@ static bool im_handle_kana_key(struct bsh_input_method *im, uint32_t key, bool d
 		im_kana_commit(im);
 		if (key == KEY_ENTER)
 			return true;
+	}
+	return false;
+}
+
+static guint32 im_clear_now(void)
+{
+	return (guint32)(g_get_monotonic_time() / 1000);
+}
+
+static void im_clear_delete(struct bsh_input_method *im, bool phrase)
+{
+	if (im->reading->len) {
+		/* Conversion cancellation retains the reading for a character deletion. */
+		im_kana_stop_conversion(im);
+		im_kana_fix_pending(im);
+		if (phrase)
+			im_kana_reset(im);
+		else
+			im_kana_delete_last(im);
+		im_kana_reading_changed(im);
+	} else if (im->current_char) {
+		im->current_char = im->current_chars = NULL;
+		im->next_state &= ~IM_FLAG_PENDING_AFFECTS_CASE;
+		im_remove_preedit(im);
+		im_commit(im);
+	} else {
+		if (!im->have_surrounding) return;
+		guint bytes = im_text_edit_delete(&im->edit, phrase);
+		if (!bytes) return;
+		zwp_input_method_v2_delete_surrounding_text(im->input_method, bytes, 0);
+		im_commit(im);
+	}
+}
+
+static void im_clear_cancel(struct bsh_input_method *im)
+{
+	if (im->clear_timer) g_source_remove(im->clear_timer);
+	im->clear_timer = 0;
+	im->clear_hold = (ImClearHold) { 0 };
+}
+
+static gboolean im_clear_timeout(gpointer data)
+{
+	struct bsh_input_method *im = data;
+	if (im_clear_tick(&im->clear_hold, im_clear_now()))
+		im_clear_delete(im, true);
+	return G_SOURCE_CONTINUE;
+}
+
+static bool im_editing_key(struct bsh_input_method *im, uint32_t key, bool down)
+{
+	if (!(im->next_state & IM_FLAG_EDITING) ||
+			(im->next_state & IM_FLAG_VIRTUAL_POINTER)) return false;
+	if (key == KEY_BACKSPACE) {
+		if (down) {
+			if (im_clear_press(&im->clear_hold, im_clear_now()))
+				im->clear_timer = g_timeout_add(50, im_clear_timeout, im);
+		} else {
+			int action = im_clear_release(&im->clear_hold, im_clear_now());
+			im_clear_cancel(im);
+			if (action) im_clear_delete(im, action == 2);
+		}
+		return true;
+	}
+	if (key == KEY_KBD_LCD_MENU1 || key == KEY_F1) {
+		if (down && (im->content_hint & ZWP_TEXT_INPUT_V3_CONTENT_HINT_MULTILINE)) {
+			im_kana_commit(im);
+			if (im->current_char) {
+				im_commit_pending(im);
+				im_commit(im);
+			}
+			im_remove_preedit(im);
+			im_commit_text(im, "\n");
+			im_commit(im);
+		}
+		return true;
+	}
+	if (key == KEY_ENTER && im->current_char) {
+		if (down) {
+			im_remove_preedit(im);
+			im_commit_pending(im);
+			im_commit(im);
+		}
+		return true;
 	}
 	return false;
 }
@@ -1487,7 +1592,7 @@ static int im_symbols_render(void *param, void *data)
 	bWindow *wnd = im->symbols_window;
 	cairo_t *cr = wnd->renderer;
 	int page = im->symbol_cursor / 12;
-	char *header = g_strdup_printf("記号 %d/5   # 次頁   Back 戻る", page + 1);
+	char *header = g_strdup_printf("記号 %d/5   # 次頁   クリア 戻る", page + 1);
 	cairo_set_source_rgb(cr, .08, .08, .08);
 	cairo_paint(cr);
 	cairo_set_source_rgb(cr, 1, 1, 1);
@@ -1951,7 +2056,9 @@ static void keyboard_handle_key(void *data,
 		kana = action_key & KANA_KEY;
 		ret = action_key & RELEASE_KEY;
 		action_key &= ~(KANA_KEY | RELEASE_KEY);
-		if (action_key == KEY_POWER)
+		if (action_key == KEY_BACKSPACE)
+			ret |= im_editing_key(im, action_key, false);
+		else if (action_key == KEY_POWER)
 			ret |= im_power_key(im, action_key, false);
 		else if (!kana)
 			ret |= im_handle_key(im, time, action_key, false);
@@ -1967,6 +2074,7 @@ static void keyboard_handle_key(void *data,
 		kana = im_power_key(im, action_key, down) ||
 			im_symbols_key(im, action_key, down) ||
 			im_shortcut_key(im, action_key, down) ||
+			im_editing_key(im, action_key, down) ||
 			(down && im_handle_post_key(im, key, action_key)) ||
 			im_handle_kana_key(im, action_key, down);
 		ret = kana || im_handle_key(im, time, action_key, down);
@@ -2033,6 +2141,10 @@ static void handle_activate(void *data, struct zwp_input_method_v2 *input_method
 	struct bsh_input_method *im = data;
 
 	g_debug("activate");
+	im_clear_cancel(im);
+	im_text_edit_focus(&im->edit);
+	im->have_surrounding = false;
+	im->content_hint = 0;
 	im->mode_initialized = false;
 	im_kana_reset(im);
 	im->current_char = im->current_chars = NULL;
@@ -2045,6 +2157,7 @@ static void im_deactivated(struct bsh_input_method *im)
 {
 	BshShell *shell = bsh_shell_get_default();
 
+	im_clear_cancel(im);
 	im_symbols_close(im);
 	im_kana_reset(im);
 	im->current_state = im->next_state = 0;
@@ -2080,14 +2193,16 @@ static void handle_surrounding_text(void *data,
 	if(!(im->next_state & IM_FLAG_EDITING))
 		return;
 
-	if(!g_utf8_validate(text, 0, NULL)){
+	if(!g_utf8_validate(text, -1, NULL)){
 		g_warning("Invalid UTF8 surrounding text");
 		return;
 	}
-	if(cursor > strlen(text)){
+	if(cursor > strlen(text) || (text[cursor] & 0xc0) == 0x80){
 		g_warning("Invalid cursor");
 		return;
 	}
+	im->have_surrounding = true;
+	im_text_edit_surrounding(&im->edit, text, cursor);
 	if(!(im->next_state & IM_FLAG_PENDING_AFFECTS_CASE))
 	{
 		if(cursor == 0){
@@ -2096,7 +2211,7 @@ static void handle_surrounding_text(void *data,
 		}
 		else {
 			gunichar uch;
-			const char *ch = text + cursor - 1;
+			const char *ch = g_utf8_prev_char(text + cursor);
 			uch = g_utf8_get_char(ch);
 			while(ch != text &&
 				!want_autolowercase(uch) &&
@@ -2129,6 +2244,7 @@ static void handle_content_type(void *data,
 		uint32_t hint, uint32_t purpose)
 {
 	struct bsh_input_method *im = data;
+	im->content_hint = hint;
 	/* Default once per activation. Repeated hints must preserve a user's # mode. */
 	if (im->mode_initialized || !(im->next_state & IM_FLAG_EDITING)) return;
 	im->mode_initialized = true;
@@ -2158,7 +2274,7 @@ static void handle_unavailable(void *data, struct zwp_input_method_v2 *input_met
 {
 	struct bsh_input_method *im = data;
 
-	im_kana_reset(im);
+	im_clear_cancel(im);	im_kana_reset(im);
 	im->current_state = im->next_state = 0;
 	im->current_char = im->current_chars = NULL;
 	g_warning("Could not register as input method");
@@ -2179,6 +2295,7 @@ struct bsh_input_method *create_input_method(void)
 	BshWayland *wl = bsh_wayland_get_default();
 	struct bsh_input_method *im = g_new0(struct bsh_input_method, 1);
 
+	im_text_edit_init(&im->edit);
 	im->reading = g_string_new(NULL);
 	im->kana_taps = g_array_new(FALSE, FALSE, sizeof(struct im_kana_tap));
 	im->pressed_keys = g_hash_table_new(g_direct_hash, g_direct_equal);

@@ -24,6 +24,7 @@ shell_sources = files(
   'dialer.c',
   'homescreen.c',
   'input_method.c',
+  'text_edit.c',
   'launch_context.c',
   'layerwindow.c',
   'micromidp_ctl.c',
