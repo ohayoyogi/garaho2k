@@ -13,6 +13,10 @@ install -m 755 "$M/kyf31-audio.sh" "$RF/bin/kyf31-audio"
 install -m 755 "$M/kyf31-modem.sh" "$RF/bin/kyf31-modem"
 # Cellular: the modem's QMI/data ports (modules) and the data-call holder kyf31-wwan runs
 install -m 644 "$M/build/drivers/net/wwan/qcom_bam_dmux.ko" "$M/build/drivers/net/wwan/rpmsg_wwan_ctrl.ko" "$RF/lib/modules/"
+# Venus video decoding (kyf31-modem loads them once the firmware is in place)
+install -m 644 "$M/build/drivers/media/v4l2-core/v4l2-mem2mem.ko" \
+	"$M/build/drivers/media/platform/qcom/venus/venus-core.ko" \
+	"$M/build/drivers/media/platform/qcom/venus/venus-dec.ko" "$RF/lib/modules/"
 install -m 644 "$M/tools/kyf31-wds.py" "$RF/bin/kyf31-wds.py"
 install -m 755 "$M/kyf31-pixshot.sh" "$RF/bin/kyf31-pixshot"
 install -m 755 "$M/tools/kyf31-pixcam" "$RF/bin/kyf31-pixcam"

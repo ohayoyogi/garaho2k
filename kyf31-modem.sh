@@ -67,17 +67,25 @@ if ! pidof tqftpserv >/dev/null; then
 fi
 sleep 1
 
-# Firmware search path: the firmware partition's image/, plus the WCNSS (Wi-Fi/Bluetooth)
-# calibration from the system partition
+# Firmware search path: the firmware partition's image/, plus from the system partition the
+# WCNSS (Wi-Fi/Bluetooth) calibration, the Venus video firmware and the Adreno 304 microcode
 FW=/run/fw
 if [ ! -e $FW/wlan/prima/WCNSS_qcom_wlan_nv.bin ]; then
 	mkdir -p $FW/wlan/prima /mnt/system
 	for f in /firmware/image/*; do ln -sf $f $FW/; done
-	mount -t ext4 -o ro $(part system) /mnt/system &&
-		cp /mnt/system/etc/firmware/wlan/prima/WCNSS_qcom_wlan_nv.bin $FW/wlan/prima/ &&
+	if mount -t ext4 -o ro $(part system) /mnt/system; then
+		cp /mnt/system/etc/firmware/wlan/prima/WCNSS_qcom_wlan_nv.bin $FW/wlan/prima/
+		for f in venus.mbn a300_pm4.fw a300_pfp.fw; do
+			cp /mnt/system/etc/firmware/$f $FW/ || say "no $f on the system partition"
+		done
 		umount /mnt/system
+	fi
 fi
 echo -n $FW > /sys/module/firmware_class/parameters/path
+# Venus (hardware H.264 decoding): its probe boots the firmware, so only now
+for m in v4l2-mem2mem venus-core venus-dec; do
+	grep -q "^$(echo $m | tr - _) " /proc/modules || insmod /lib/modules/$m.ko 2>/dev/null || say "insmod $m failed"
+done
 [ $R = $L ] || grep -q " $R/run/fw " /proc/mounts || mount -o bind $FW $R/run/fw
 
 # Remote processors by name: their numbers depend on the probe order
