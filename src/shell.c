@@ -348,7 +348,7 @@ static void maybe_suspend(gint64 since, guint after)
 /* An app that shows something to watch (the TV) writes its pid to
  * $XDG_RUNTIME_DIR/keep-awake/<name>; while that process lives, the display
  * does not dim or blank. Files left by dead processes are removed. */
-static gboolean keep_awake_held(void)
+static gboolean keep_awake_held(gboolean *alarm)
 {
   g_autofree char *path = g_build_filename(g_get_user_runtime_dir(), "keep-awake", NULL);
   GDir *dir = g_dir_open(path, 0, NULL);
@@ -361,7 +361,10 @@ static gboolean keep_awake_held(void)
     if (!g_file_get_contents(file, &text, NULL, NULL)) continue;
     gint64 pid = g_ascii_strtoll(text, NULL, 10);
     if (pid > 0 && pid <= G_MAXINT && (kill((pid_t)pid, 0) == 0 || errno == EPERM))
-      held = TRUE;
+      {
+        held = TRUE;
+        if (g_str_equal(name, "bananui-alarm")) *alarm = TRUE;
+      }
     else
       g_unlink(file);
   }
@@ -385,9 +388,13 @@ static gboolean idle_check(gpointer data)
     }
     return G_SOURCE_CONTINUE;
   }
-  /* Once blanked (the user closed it with the power key), the display stays dark. */
+  /* An alarm may wake the open display; ordinary inhibitors only keep it lit. */
+  gboolean alarm = FALSE;
+  gboolean held = keep_awake_held(&alarm);
+  if (alarm && idle_blank)
+    bsh_shell_wake(shell);
   if (bsh_cellular_manager_has_calls(bsh_cellular_manager_get_default()) ||
-      (!idle_blank && keep_awake_held())) {
+      (!idle_blank && held)) {
     brightness_restore();
     idle_since = g_get_monotonic_time();
     return G_SOURCE_CONTINUE;
