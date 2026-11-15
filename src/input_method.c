@@ -1132,7 +1132,8 @@ static bool im_editing_key(struct bsh_input_method *im, uint32_t key, bool down)
 		}
 		return true;
 	}
-	if (key == KEY_KBD_LCD_MENU1 || key == KEY_F1) {
+	/* The lower-left soft key (mail, KEY_F3) inserts a newline, as on feature phones. */
+	if (key == KEY_F3) {
 		if (down && (im->content_hint & ZWP_TEXT_INPUT_V3_CONTENT_HINT_MULTILINE)) {
 			im_kana_commit(im);
 			if (im->current_char) {
