@@ -29,7 +29,9 @@
 #include <fcntl.h>
 #include <glob.h>
 #include <glib-unix.h>
+#include <glib/gstdio.h>
 #include <linux/input.h>
+#include <signal.h>
 #include <sys/ioctl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -343,6 +345,30 @@ static void maybe_suspend(gint64 since, guint after)
   if (fd >= 0) close(fd);
 }
 
+/* An app that shows something to watch (the TV) writes its pid to
+ * $XDG_RUNTIME_DIR/keep-awake/<name>; while that process lives, the display
+ * does not dim or blank. Files left by dead processes are removed. */
+static gboolean keep_awake_held(void)
+{
+  g_autofree char *path = g_build_filename(g_get_user_runtime_dir(), "keep-awake", NULL);
+  GDir *dir = g_dir_open(path, 0, NULL);
+  gboolean held = FALSE;
+  const char *name;
+  if (!dir) return FALSE;
+  while ((name = g_dir_read_name(dir))) {
+    g_autofree char *file = g_build_filename(path, name, NULL);
+    g_autofree char *text = NULL;
+    if (!g_file_get_contents(file, &text, NULL, NULL)) continue;
+    gint64 pid = g_ascii_strtoll(text, NULL, 10);
+    if (pid > 0 && pid <= G_MAXINT && (kill((pid_t)pid, 0) == 0 || errno == EPERM))
+      held = TRUE;
+    else
+      g_unlink(file);
+  }
+  g_dir_close(dir);
+  return held;
+}
+
 static gboolean idle_check(gpointer data)
 {
   reload_power_config();
@@ -359,7 +385,9 @@ static gboolean idle_check(gpointer data)
     }
     return G_SOURCE_CONTINUE;
   }
-  if (bsh_cellular_manager_has_calls(bsh_cellular_manager_get_default())) {
+  /* Once blanked (the user closed it with the power key), the display stays dark. */
+  if (bsh_cellular_manager_has_calls(bsh_cellular_manager_get_default()) ||
+      (!idle_blank && keep_awake_held())) {
     brightness_restore();
     idle_since = g_get_monotonic_time();
     return G_SOURCE_CONTINUE;

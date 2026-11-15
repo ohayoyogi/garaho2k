@@ -49,6 +49,11 @@ to `power-request`; the supervisor then enters suspend-to-idle. It does not ask
 during a call (it then holds the `bananui-call` kernel wake lock), while a USB
 host is attached, within 5 seconds of a resume or 15 seconds of its last request. Sleeping a closed phone is left to the supervisor's side.
 
+An app that should keep the display on while it runs (the TV) writes its pid to
+`$XDG_RUNTIME_DIR/keep-awake/<name>`. While that process is alive the display
+does not dim or blank; once the user blanks it with the power key it stays dark.
+The shell removes files whose process is gone.
+
 Configure `~/.config/bananui/shell.ini`, or `/etc/bananui/shell.ini` if the user
 file is absent. Missing settings use defaults; zero disables each timeout.
 
