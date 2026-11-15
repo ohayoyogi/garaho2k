@@ -12,7 +12,7 @@ struct _BshStandby {
   char *config_path, *power_path;
   char *wallpaper, *font, *date_format, *clock_format;
   char *apps[2], *labels[2], *message;
-  char *operator_name, *power_label, *status_label;
+  char *operator_name, *technology, *power_label, *status_label;
   int battery, signal, wifi;
   gboolean charging, contain, stopped;
   gboolean animate, animating;
@@ -292,7 +292,7 @@ static void standby_finalize(GObject *object)
   g_free(self->config_path); g_free(self->power_path);
   g_free(self->wallpaper); g_free(self->font);
   g_free(self->date_format); g_free(self->clock_format);
-  g_free(self->operator_name); g_free(self->power_label); g_free(self->status_label);
+  g_free(self->operator_name); g_free(self->technology); g_free(self->power_label); g_free(self->status_label);
   g_free(self->message);
   for (int i = 0; i < 2; i++) { g_free(self->apps[i]); g_free(self->labels[i]); }
   g_clear_pointer(&self->image, cairo_surface_destroy);
@@ -362,6 +362,18 @@ void bsh_standby_set_wifi(BshStandby *self, int signal)
   refresh_status(self);
 }
 
+/* The radio technology of the registered network, as wroomd names it ("lte",
+ * "umts", ...), or NULL when unknown. */
+void bsh_standby_set_cellular_technology(BshStandby *self, const char *technology)
+{
+  if (technology && (!*technology || !strcmp(technology, "none"))) technology = NULL;
+  if (!g_strcmp0(self->technology, technology)) return;
+  g_free(self->technology);
+  self->technology = g_strdup(technology);
+  changed(self);
+}
+
+const char *bsh_standby_cellular_technology(BshStandby *self) { return self->technology; }
 const char *bsh_standby_operator_name(BshStandby *self) { return self->operator_name; }
 int bsh_standby_cellular_signal(BshStandby *self) { return self->signal; }
 int bsh_standby_wifi_signal(BshStandby *self) { return self->wifi; }

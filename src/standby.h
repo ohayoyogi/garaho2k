@@ -27,6 +27,8 @@ void bsh_standby_set_cellular(BshStandby *self, const char *operator_name,
 void bsh_standby_set_wifi(BshStandby *self, int signal_percent);
 const char *bsh_standby_operator_name(BshStandby *self);
 int bsh_standby_cellular_signal(BshStandby *self);
+void bsh_standby_set_cellular_technology(BshStandby *self, const char *technology);
+const char *bsh_standby_cellular_technology(BshStandby *self);
 int bsh_standby_wifi_signal(BshStandby *self);
 const char *bsh_standby_shortcut(BshStandby *self, gboolean right);
 const char *bsh_standby_shortcut_label(BshStandby *self, gboolean right);

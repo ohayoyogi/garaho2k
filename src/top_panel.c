@@ -17,6 +17,7 @@
  */
 #define G_LOG_DOMAIN "bsh-top-panel"
 
+#include <string.h>
 #include <bananui/bananui.h>
 #include "top_panel.h"
 #include "layerwindow.h"
@@ -28,10 +29,10 @@ struct bsh_top_panel {
 	BshStandby *standby;
 	gulong standby_handler;
 	guint tick;
-	char *shown_clock, *shown_power;
+	char *shown_clock, *shown_power, *shown_tech;
 	const char *shown_cell, *shown_wifi, *shown_data;
 	gulong data_handler;
-	bContent *clock, *power, *im_icon, *im_status, *cell, *wifi, *data;
+	bContent *clock, *power, *im_icon, *im_status, *cell, *wifi, *data, *tech;
 };
 
 static int top_panel_render(void *param, void *data)
@@ -113,6 +114,18 @@ static const char *data_icon(void)
 		"network-transmit-receive-symbolic" : NULL;
 }
 
+/* The generation of the network the data call runs on, next to its arrows. */
+static const char *data_label(BshStandby *standby)
+{
+	const char *t = standby && data_icon() ? bsh_standby_cellular_technology(standby) : NULL;
+	if (!t) return NULL;
+	if (!strcmp(t, "lte")) return "4G";
+	if (!strcmp(t, "umts") || !strcmp(t, "hsdpa") || !strcmp(t, "hsupa") || !strcmp(t, "hspa+"))
+		return "3G";
+	if (!strcmp(t, "gprs") || !strcmp(t, "edge") || !strcmp(t, "gsm")) return "2G";
+	return NULL;
+}
+
 static const char *wifi_icon(BshStandby *standby)
 {
 	static const char *const icons[5] = {
@@ -150,6 +163,14 @@ static void update_status(struct bsh_top_panel *p)
 	gboolean icons = set_icon(p->cell, &p->shown_cell, cell_icon(p->standby));
 	icons |= set_icon(p->wifi, &p->shown_wifi, wifi_icon(p->standby));
 	icons |= set_icon(p->data, &p->shown_data, data_icon());
+	const char *tech = data_label(p->standby);
+	if (p->tech && g_strcmp0(tech, p->shown_tech)) {
+		g_free(p->shown_tech);
+		p->shown_tech = g_strdup(tech);
+		if (tech) bSetText(p->tech, tech);
+		else bClearContent(p->tech);
+		icons = TRUE;
+	}
 	if (!icons && !g_strcmp0(clock, p->shown_clock) && !g_strcmp0(power, p->shown_power))
 		return;
 	g_free(p->shown_clock);
@@ -194,7 +215,7 @@ void set_top_panel_standby(struct bsh_top_panel *p, BshStandby *standby)
 
 struct bsh_top_panel *create_top_panel(struct wl_output *output, int height)
 {
-	bBox *boxes[7] = { 0 };
+	bBox *boxes[8] = { 0 };
 	struct bsh_top_panel *p = g_malloc0(sizeof(struct bsh_top_panel));
 
 	p->wnd = bCreateLayerWindow("bananui-shell top panel",
@@ -211,7 +232,7 @@ struct bsh_top_panel *create_top_panel(struct wl_output *output, int height)
 
 	p->card = bBuildCard(bDefaultTheme(NULL),
 			     "shell top panel",
-			     7,
+			     8,
 			     boxes);
 	if (!p->card)
 		g_error("Failed to build top panel card");
@@ -229,6 +250,8 @@ struct bsh_top_panel *create_top_panel(struct wl_output *output, int height)
 		bAddContent(boxes[5], p->wifi = bCreateEmpty());
 	if (boxes[6])
 		bAddContent(boxes[6], p->data = bCreateEmpty());
+	if (boxes[7])
+		bAddContent(boxes[7], p->tech = bCreateEmpty());
 	p->data_handler = g_signal_connect(bsh_cellular_manager_get_default(), "notify::data-active",
 					   G_CALLBACK(data_changed), p);
 
@@ -246,6 +269,7 @@ void destroy_top_panel(struct bsh_top_panel *p)
 	g_clear_object(&p->standby);
 	g_free(p->shown_clock);
 	g_free(p->shown_power);
+	g_free(p->shown_tech);
 	bDestroyWindow(p->wnd);
 	bDestroyCard(p->card);
 	g_free(p);

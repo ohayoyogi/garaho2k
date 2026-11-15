@@ -98,9 +98,12 @@ static void sync_cellular(struct bsh_homescreen *hs)
 		bsh_standby_set_cellular(hs->standby,
 			registered ? wroomd_dbus_wroomd_slot_get_network_operator(slot) : "圏外",
 			registered ? (int)wroomd_dbus_wroomd_slot_get_signal(slot) : -1);
+		bsh_standby_set_cellular_technology(hs->standby,
+			registered ? wroomd_dbus_wroomd_slot_get_network_technology(slot) : NULL);
 		return;
 	}
 	bsh_standby_set_cellular(hs->standby, "", -1);
+	bsh_standby_set_cellular_technology(hs->standby, NULL);
 }
 
 static void standby_changed(BshStandby *standby, struct bsh_homescreen *hs)

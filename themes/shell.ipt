@@ -233,6 +233,11 @@
 	[default font]
 	.[font-size [14]]
 }
+[style shell top panel tech]{
+	.[align at center]
+	.[margin [0] [0] [0] [2]]
+	.[font-size [11]]
+}
 [style shell top panel power]{
 	.[align at center]
 	.[margin [0] [4] [0] [4]]
@@ -245,6 +250,8 @@
 	[put [#\n 1] endbox]
 	[box ["fill"]]
 	[endbox]
+	[box ["shell top panel tech"]] ; network generation (4G) while data is up
+	[put [#\n 7] endbox]
 	[box ["shell top panel item"]] ; mobile data up
 	[put [#\n 6] endbox]
 	[box ["shell top panel item"]] ; cellular signal
