@@ -11,6 +11,7 @@ use std::time::Duration;
 struct Modem {
     lists: VecDeque<wds::Resp>,
     list_requests: usize,
+    ignore_list: bool,
     settings_requests: usize,
     port_requests: usize,
     settings_error: bool,
@@ -116,6 +117,9 @@ impl QmiDevice for Device {
                     let reply = match req {
                         wds::Req::GetProfileList { .. } => {
                             modem.list_requests += 1;
+                            if std::mem::take(&mut modem.ignore_list) {
+                                return Ok(());
+                            }
                             modem.lists.pop_front().unwrap_or_else(|| profiles(0, Some(&[1])))
                         }
                         wds::Req::GetProfileSettings { .. } => {
@@ -301,4 +305,22 @@ async fn secondary_profiles_require_subscription_binding() {
     assert!(reload_profiles(&device.boxed(), 1).await.is_err());
     assert_eq!(device.modem.lock().unwrap().list_requests, 0);
     assert!(device.modem.lock().unwrap().networks.is_empty());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn lost_profile_reply_does_not_block_recovery_after_qmux_disconnect() {
+    let device = Device::new();
+    device.map_slot().await;
+    device.modem.lock().unwrap().ignore_list = true;
+    let pending = tokio::spawn(device.clone().action(Action::QmiRecoverNetworks(0)));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while device.modem.lock().unwrap().list_requests == 0 {
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+    drop_data_calls(device.boxed(), DeviceID::QRTR).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), recover_networks(&device.boxed(), 0)).await.unwrap().unwrap();
+    assert_eq!(device.modem.lock().unwrap().list_requests, 2);
+    assert_eq!(device.modem.lock().unwrap().networks.len(), 1);
+    pending.abort();
 }

@@ -1029,7 +1029,10 @@ async fn process_wds_ind(
 pub(super) async fn drop_data_calls(ctx: BoxDevice, dev: DeviceID) -> Result<(), ActionError> {
     let started: Vec<Client> = ctx
         .state()
-        .with(|state| state.started.drain().collect())
+        .with(|state| {
+            state.reset_discovery();
+            state.started.drain().collect()
+        })
         .await?;
     for cid in started {
         match unwrap_network_client(&ctx, dev, cid).await {

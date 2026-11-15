@@ -38,6 +38,11 @@ struct State {
 }
 
 impl State {
+    fn reset_discovery(&mut self) {
+        self.profile_reads.clear();
+        self.profile_recovery.clear();
+    }
+
     fn needs_networks(&self, subs: u8) -> bool {
         match self.session_slots.get(subs as usize).copied().flatten() {
             Some(slot) => !self.networks.iter().any(|net| net.slot.slot == slot),

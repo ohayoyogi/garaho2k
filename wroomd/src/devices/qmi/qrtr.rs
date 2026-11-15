@@ -40,7 +40,7 @@ struct QrtrServer {
 
 async fn process_ctrl_packet(ctx: &QrtrBundle, msg: &QrtrMessage) -> Result<(), ActionError> {
     let pktype: CtrlPacketType = qmi::struct_from_bytes(&msg.data[..4])?;
-    if matches!(pktype, CtrlPacketType::NewServer) {
+    if matches!(pktype, CtrlPacketType::NewServer | CtrlPacketType::DelServer) {
         // The modem announces many services wroomd has no use for (and no name for).
         let service = msg.data.get(4..8).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
         if let Some(service) = service {
@@ -52,6 +52,22 @@ async fn process_ctrl_packet(ctx: &QrtrBundle, msg: &QrtrMessage) -> Result<(), 
         let server: QrtrServer = qmi::struct_from_bytes(&msg.data[4..])?;
         // Node 0 is assumed to be the modem
         if (server.instance >> 8) == 0 && server.node == 0 {
+            if matches!(pktype, CtrlPacketType::DelServer) {
+                let service = server.service;
+                let removed = ctx.0.with(move |state| {
+                    if state.ports.get(&service) != Some(&server.port) {
+                        return false;
+                    }
+                    state.ports.remove(&service);
+                    state.services.remove(&server.port);
+                    state.initializing.remove(&service);
+                    true
+                }).await?;
+                if removed && service == QmiService::WDS {
+                    ctx.1.with(|state| state.reset_discovery()).await?;
+                }
+                return Ok(());
+            }
             let action = Action::QmiInitService(server.service);
             ctx.0
                 .with(move |state| {
@@ -281,7 +297,10 @@ fn spawn_qmux(ctx: QrtrBundle) {
                 if let Err(e) = qmux::run(&path, ready, msg_tx.clone()).await {
                     warn!("QMUX port {path}: {e}");
                 }
-                let _ = ctx.0.with(|q| q.qmux = None).await;
+                let _ = ctx.0.with(|q| {
+                    q.qmux = None;
+                    q.initializing.clear();
+                }).await;
                 if let Ok(dev) = ctx.0.with(|q| q.id).await {
                     if let Err(e) = super::common::drop_data_calls(Box::new(ctx.clone()), dev).await {
                         warn!("ending data calls after losing QMUX failed: {e}");
@@ -413,5 +432,48 @@ impl DeviceHandle for QrtrBundle {
                 }
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::devices::{DataNetworkID, SlotID};
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn removed_wds_server_releases_discovery_without_removing_networks() {
+        let (actions, _action_rx) = mpsc::unbounded();
+        let (events, _event_rx) = mpsc::unbounded();
+        let ctx = QrtrBundle::new(DeviceID::QRTR, actions, events);
+        ctx.0.with(|state| {
+            state.ports.insert(QmiService::WDS, 1);
+            state.services.insert(1, QmiService::WDS);
+            state.initializing.insert(QmiService::WDS);
+        }).await.unwrap();
+        ctx.1.with(|state| {
+            state.profile_reads.insert(0);
+            state.profile_recovery.insert(0);
+            state.networks.insert(DataNetworkID {
+                slot: SlotID { device: DeviceID::QRTR, slot: 0 },
+                network: 1,
+            });
+        }).await.unwrap();
+        let removed_server = |port| {
+            let mut data = CtrlPacketType::DelServer.to_bytes().unwrap();
+            data.extend(QrtrServer {
+                service: QmiService::WDS, instance: 0, node: 0, port,
+            }.to_bytes().unwrap());
+            QrtrMessage { node: 0, port: QRTR_PORT_CTRL, data }
+        };
+        // A delayed deletion of an older server must leave its replacement alone.
+        process_ctrl_packet(&ctx, &removed_server(2)).await.unwrap();
+        assert!(ctx.0.with(|state| state.initializing.contains(&QmiService::WDS)).await.unwrap());
+        process_ctrl_packet(&ctx, &removed_server(1)).await.unwrap();
+        assert!(ctx.0.with(|state| {
+            state.ports.is_empty() && state.services.is_empty() && state.initializing.is_empty()
+        }).await.unwrap());
+        assert!(ctx.1.with(|state| {
+            state.profile_reads.is_empty() && state.profile_recovery.is_empty() && state.networks.len() == 1
+        }).await.unwrap());
     }
 }
