@@ -11,6 +11,13 @@
 !/tools/*.py
 !/tools/*.sh
 !/tools/armhf-cross.txt
+!/tools/kyf31-isdbt/
+/tools/kyf31-isdbt/kyf31-isdbt
+/tools/kyf31-isdbt/tests/test-names
+*.o
+!/tools/kyf31-wroomd-net
+!/tools/wroomd.default
+!/tools/kyf31-sleep-cycle
 !/standalone/
 /standalone/*
 !/standalone/out/
