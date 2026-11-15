@@ -125,6 +125,7 @@ bContent *bCreateEmpty(void)
 	if(!widget) return NULL;
 	widget->self = NULL;
 	widget->lt = NULL;
+	widget->text_attrs = NULL;
 	widget->type = B_CONTENT_TYPE_EMPTY;
 	widget->imgscale = 1;
 	widget->svgwidth = 0;
@@ -411,6 +412,7 @@ static void computeTextLayouts(bContent *text, cairo_t *cr)
 	pango_layout_set_font_description(text->lt,
 		text->font);
 	pango_layout_set_text(text->lt, text->text, -1);
+	pango_layout_set_attributes(text->lt, text->text_attrs);
 	switch(text->self->owner->computed.style.content_alignment){
 		case B_ALIGN_START:
 			pango_layout_set_alignment(
@@ -1166,6 +1168,7 @@ void bRenderBox(cairo_t *cr, bBox *box, double top, double left)
 
 static void freeCont(bContent *cont)
 {
+	g_clear_pointer(&cont->text_attrs, pango_attr_list_unref);
 	switch(cont->type){
 		case B_CONTENT_TYPE_TEXT:
 			if(cont->lt){

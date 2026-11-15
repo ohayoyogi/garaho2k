@@ -33,6 +33,7 @@ typedef struct bsWaylandInputMethod {
 	bInputFlags flags;
 	char *text;
 	int cursor, anchor;
+	int preedit_cursor_begin, preedit_cursor_end;
 } bWaylandInputMethod;
 
 static void wayland_im_report_saved(bInputMethod *im);
@@ -75,6 +76,8 @@ static void text_input_handle_preedit_string(void *data,
 	g_assert(ti == wim->text_input);
 	g_free(wim->preedit);
 	wim->preedit = g_strdup(text);
+	wim->preedit_cursor_begin = cursor_begin;
+	wim->preedit_cursor_end = cursor_end;
 }
 
 static void text_input_handle_commit_string(void *data,
@@ -109,6 +112,8 @@ static void text_input_handle_done(void *data,
 		.commit_string = wim->commit_string,
 		.delete_before = wim->delete_before,
 		.delete_after = wim->delete_after,
+		.preedit_cursor_begin = wim->preedit_cursor_begin,
+		.preedit_cursor_end = wim->preedit_cursor_end,
 		.im = im
 	};
 	g_assert(ti == wim->text_input);

@@ -46,7 +46,6 @@ static void inp_delete_text(bInputWidget *inp, int new_cursor, unsigned int afte
 	memmove(inp->text + new_cursor, inp->text + end, textlen - end + 1);
 	inp->cursor = new_cursor;
 	inp->curx = -1; /* invalidate horizontal offset */
-	inp_report_state(inp);
 }
 
 static void inp_update(bInputWidget *inp)
@@ -75,7 +74,28 @@ static void inp_update(bInputWidget *inp)
 				inp->preedit, preedit_size);
 		}
 		bSetText(inp->cont, displayed_text);
-		inp->cont->cursor = inp->cursor + preedit_size;
+		PangoAttrList *attrs = pango_attr_list_new();
+		int begin = CLAMP(inp->preedit_cursor_begin, 0, preedit_size);
+		int end = CLAMP(inp->preedit_cursor_end, 0, preedit_size);
+		/* Protocol offsets are bytes; never put a Pango cursor inside UTF-8. */
+		while (begin > 0 && inp->preedit && (inp->preedit[begin] & 0xc0) == 0x80) begin--;
+		while (end > 0 && inp->preedit && (inp->preedit[end] & 0xc0) == 0x80) end--;
+		if (preedit_size) {
+			PangoAttribute *underline = pango_attr_underline_new(PANGO_UNDERLINE_SINGLE);
+			underline->start_index = inp->cursor;
+			underline->end_index = inp->cursor + preedit_size;
+			pango_attr_list_insert(attrs, underline);
+			if (begin != end) {
+				PangoAttribute *active = pango_attr_underline_new(PANGO_UNDERLINE_DOUBLE);
+				active->start_index = inp->cursor + MIN(begin, end);
+				active->end_index = inp->cursor + MAX(begin, end);
+				pango_attr_list_change(attrs, active);
+			}
+		}
+		inp->cont->text_attrs = attrs;
+		inp->cont->cursor = inp->cursor + begin;
+		inp->cont->cursor_visible = inp->active &&
+			(!preedit_size || inp->preedit_cursor_begin >= 0);
 		/* The application may prevent the redraw to save resources. */
 		if(bTriggerEvent(inp->change, displayed_text)){
 			if(inp->wnd) bRequestFrame(inp->wnd);
@@ -192,7 +212,6 @@ static void inp_insert_text(bInputWidget *inp, const char *new_text)
 	memcpy(inp->text + inp->cursor, new_text, insertlen);
 	inp->cursor += insertlen;
 	inp->curx = -1; /* invalidate horizontal offset */
-	inp_report_state(inp);
 }
 
 static int inp_handle_keydown(void *param, void *data)
@@ -201,13 +220,15 @@ static int inp_handle_keydown(void *param, void *data)
 	bKeyEvent *ev = param;
 	int multiline = inp->flags &
 		(B_INPUT_FLAG_MULTILINE | B_INPUT_FLAG_MULTILINE_WRAP);
+	if (!inp->active) return 1;
 	/* inp_navigate_* returns -1 when there is nowhere to navigate */
 	if(ev->sym == XKB_KEY_BackSpace){
 		int new_cursor = inp_navigate_prev(inp->text, inp->cursor);
 		g_debug("Delete -> %d", new_cursor);
 		if (new_cursor < 0)
-			return 1;
+			return 0;
 		inp_delete_text(inp, new_cursor, 0);
+		inp_report_state(inp);
 		inp_update(inp);
 		return 0;
 	}
@@ -253,9 +274,19 @@ static int inp_handle_keydown(void *param, void *data)
 		inp_update_cursor(inp);
 		return 0;
 	}
-	else if(multiline && ev->sym == XKB_KEY_Return){
-		inp_insert_text(inp, "\n");
-		inp_update(inp);
+	else if(ev->sym == BANANUI_KEY_SoftLeft || ev->sym == XKB_KEY_F1){
+		if (multiline) {
+			inp_insert_text(inp, "\n");
+			inp_report_state(inp);
+			inp_update(inp);
+		}
+		return 0;
+	}
+	else if(ev->sym == XKB_KEY_Return){
+		/* The IME consumes Return when it commits a composition. Keep the
+		 * card focused on its container so rendering cannot auto-focus us. */
+		if (inp->preedit && *inp->preedit) return 0;
+		bFocusBox(inp->wnd, inp->card, inp->card->box);
 		return 0;
 	}
 	return 1;
@@ -285,6 +316,9 @@ static int inp_handle_update(void *param, void *data)
 	g_debug("- preedit: %s\n", ev->preedit ? ev->preedit : "(none)");
 	g_free(inp->preedit);
 	inp->preedit = g_strdup(ev->preedit);
+	inp->preedit_cursor_begin = ev->preedit_cursor_begin;
+	inp->preedit_cursor_end = ev->preedit_cursor_end;
+	inp_report_state(inp);
 	inp_update(inp);
 	return 1;
 }
@@ -295,6 +329,7 @@ static int inp_focus_handler(void *param, void *data)
 	bInputWidget *inp = data;
 	if(inp->wnd) return 1;
 	inp->wnd = ev->wnd;
+	inp->card = ev->card;
 	inp->im = bGetInputMethod(inp->wnd);
 	inp_report_state(inp);
 	inp_ime_enable(inp);
@@ -320,6 +355,7 @@ static int inp_unfocus_handler(void *param, void *data)
 	inp_ime_disable(inp);
 	g_clear_pointer(&inp->im, bDestroyInputMethod);
 	inp->wnd = NULL;
+	inp->card = NULL;
 	return 1;
 }
 

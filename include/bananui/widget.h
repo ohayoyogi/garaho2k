@@ -378,6 +378,7 @@ typedef struct bsContent {
 	};
 	double width, height;
 	struct bsWidgetListItem *self;
+	PangoAttrList *text_attrs;
 } bContent;
 
 /**

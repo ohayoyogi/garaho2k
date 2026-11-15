@@ -63,6 +63,8 @@ typedef struct bsInputWidget {
 	char *style_name, *focused_style_name;
 
 	bContent *cont;
+	struct bsCard *card;
+	int preedit_cursor_begin, preedit_cursor_end;
 } bInputWidget;
 
 /**

@@ -75,6 +75,8 @@ typedef struct bsInputMethodEvent {
 	bInputMethod *im;
 	char *preedit, *commit_string;
 	unsigned int delete_before, delete_after;
+	/* UTF-8 byte offsets in preedit; -1 hides the cursor. */
+	int preedit_cursor_begin, preedit_cursor_end;
 } bInputMethodEvent;
 
 bInputMethod *bCreateWaylandInputMethod(struct wl_display *disp,

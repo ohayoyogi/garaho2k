@@ -94,3 +94,4 @@ if get_option('gtk_doc')
 endif
 subdir('examples')
 subdir('themes')
+subdir('tests')
