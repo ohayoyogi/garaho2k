@@ -91,12 +91,12 @@ void fake_init(Fake *f)
     const char *names[] = {
         "RX1 MIX1 INP1", "RX2 MIX1 INP1", "RX3 MIX1 INP1", "RX3 MIX1 INP2",
         "SPK DAC Switch", "EAR_S", "HPHL", "HPHR", "RDAC2 MUX", "RX1 Digital Volume",
-        "RX3 Digital Volume", "DEC1 MUX", "CIC1 MUX", "ADC1 Volume",
+        "RX3 Digital Volume", "DEC1 MUX", "CIC1 MUX", "ADC1 Volume", "TX1 Digital Volume",
         "PRI_MI2S_RX Audio Mixer MultiMedia1", "PRI_MI2S_RX Voice Mixer VoLTE", "VoLTE Capture Mixer TERT_MI2S_TX"
     };
     for (guint i = 0; i < G_N_ELEMENTS(names); i++) {
         gint64 values[] = { 20 + i, 50 + i };
-        if (i >= 15) values[0] = values[1] = 0;
+        if (i >= 16) values[0] = values[1] = 0;
         GVariant *v = g_variant_ref_sink(g_variant_new_fixed_array(G_VARIANT_TYPE_INT64, values, 2, sizeof(gint64)));
         g_hash_table_insert(f->controls, g_strdup(names[i]), v);
         g_hash_table_insert(f->original, g_strdup(names[i]), g_variant_ref(v));

@@ -4,10 +4,14 @@
 static const char *codec[] = {
     "RX1 MIX1 INP1", "RX2 MIX1 INP1", "RX3 MIX1 INP1", "RX3 MIX1 INP2",
     "SPK DAC Switch", "EAR_S", "HPHL", "HPHR", "RDAC2 MUX",
-    "RX1 Digital Volume", "RX3 Digital Volume", "DEC1 MUX", "CIC1 MUX", "ADC1 Volume"
+    "RX1 Digital Volume", "RX3 Digital Volume", "DEC1 MUX", "CIC1 MUX", "ADC1 Volume",
+    "TX1 Digital Volume"
 };
 #define DOWNLINK "PRI_MI2S_RX Voice Mixer VoLTE"
 #define UPLINK "VoLTE Capture Mixer TERT_MI2S_TX"
+/* Mute in the codec: with the uplink mixer off the modem sends no uplink voice and the
+ * network drops the call about 15 s later. 84 is 0 dB, 0 is the muted minimum. */
+#define TX_GAIN "TX1 Digital Volume"
 struct Audio {
     AudioBackend *backend;
     gboolean connected, changed, configured, speaker, muted;
@@ -52,7 +56,7 @@ gboolean audio_apply(Audio *a, const char *output, gboolean muted, guint volume,
                 !set(a, "EAR_S", "Switch", 0, error)) return FALSE;
         }
     }
-    if ((!a->configured || muted != a->muted) && !set(a, UPLINK, NULL, !muted, error)) return FALSE;
+    if ((!a->configured || muted != a->muted) && !set(a, TX_GAIN, NULL, muted ? 0 : 84, error)) return FALSE;
     a->configured = TRUE;
     a->speaker = speaker;
     a->muted = muted;
@@ -103,7 +107,8 @@ gboolean audio_open(Audio *a, const char *output, gboolean muted, guint volume, 
         !set(a, "CIC1 MUX", "AMIC", 0, error) ||
         !set(a, "ADC1 Volume", NULL, 6, error) ||
         !audio_apply(a, output, muted, volume, error) ||
-        !set(a, DOWNLINK, NULL, 1, error) || !b->start(b->data, error)) goto fail;
+        !set(a, DOWNLINK, NULL, 1, error) || !set(a, UPLINK, NULL, 1, error) ||
+        !b->start(b->data, error)) goto fail;
     return TRUE;
 fail:
     /* Keep the original failure; close still attempts every rollback. */

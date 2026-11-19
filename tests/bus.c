@@ -221,14 +221,18 @@ static void test_calls(void)
         setting("SetVolume", g_variant_new("(u)", volume));
         g_assert_cmpint(fake_value(&f, "RX3 Digital Volume"), ==, volume ? 84 - (10-volume)*4 : 0);
     }
+    g_assert_cmpint(fake_value(&f, "TX1 Digital Volume"), ==, 84);
     setting("SetMuted", g_variant_new("(b)", TRUE));
-    g_assert_cmpint(fake_value(&f, "VoLTE Capture Mixer TERT_MI2S_TX"), ==, 0);
+    /* The uplink stays routed so that the modem keeps sending (silent) voice. */
+    g_assert_cmpint(fake_value(&f, "TX1 Digital Volume"), ==, 0);
+    g_assert_cmpint(fake_value(&f, "VoLTE Capture Mixer TERT_MI2S_TX"), ==, 1);
     g_assert_cmpint(fake_value(&f, "PRI_MI2S_RX Voice Mixer VoLTE"), ==, 1);
     assert_properties(TRUE, "speaker", TRUE, 10);
     setting("SetOutput", g_variant_new("(s)", "earpiece"));
     g_assert_cmpint(fake_value(&f, "SPK DAC Switch"), ==, 0);
     g_assert_cmpint(fake_value(&f, "EAR_S"), ==, 3);
     setting("SetMuted", g_variant_new("(b)", FALSE));
+    g_assert_cmpint(fake_value(&f, "TX1 Digital Volume"), ==, 84);
     g_assert_cmpint(fake_value(&f, "VoLTE Capture Mixer TERT_MI2S_TX"), ==, 1);
     g_autoptr(GVariant) invalid = request(CALLAUDIO_NAME, "SetOutput", g_variant_new("(s)", "invalid"), FALSE);
     g_clear_pointer(&invalid, g_variant_unref);
