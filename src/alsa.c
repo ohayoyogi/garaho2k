@@ -196,6 +196,17 @@ static gboolean configure(snd_pcm_t *pcm, GError **error)
         (rc = snd_pcm_hw_params_set_rate(pcm, params, rate, 0)) < 0 ||
         (rc = snd_pcm_hw_params(pcm, params)) < 0)
         return failure(error, "通話PCMを設定できません", rc);
+    /* Hostless: the DSP carries the audio and nothing is written or read. ALSA refuses
+     * to start an empty playback stream (EPIPE) unless the stop threshold is the
+     * boundary, which also keeps either stream from stopping on an xrun. */
+    snd_pcm_sw_params_t *sw;
+    snd_pcm_sw_params_alloca(&sw);
+    snd_pcm_uframes_t boundary;
+    if ((rc = snd_pcm_sw_params_current(pcm, sw)) < 0 ||
+        (rc = snd_pcm_sw_params_get_boundary(sw, &boundary)) < 0 ||
+        (rc = snd_pcm_sw_params_set_stop_threshold(pcm, sw, boundary)) < 0 ||
+        (rc = snd_pcm_sw_params(pcm, sw)) < 0)
+        return failure(error, "通話PCMを設定できません", rc);
     return TRUE;
 }
 static gboolean start(gpointer data, GError **error)
