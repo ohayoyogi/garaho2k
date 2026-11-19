@@ -44,6 +44,12 @@ struct _BshCall {
   bCard                *card;
   bContent             *type, *number, *state;
   LfbEvent             *fb;
+  bSoftkeyPanel        *sk;
+  GDBusProxy           *audio;
+  guint                 audio_watch, timer;
+  gint64                active_since, elapsed;
+  gboolean              was_active;
+
 };
 
 G_DEFINE_TYPE (BshCall, bsh_call, G_TYPE_OBJECT)
@@ -68,6 +74,128 @@ bsh_call_get_property (GObject *object,
 }
 
 
+static gboolean
+incoming_ringing (BshCall *self)
+{
+  return g_strcmp0 (wroomd_dbus_wroomd_call_get_state (self->call), "ringing") == 0 &&
+         g_strcmp0 (wroomd_dbus_wroomd_call_get_direction (self->call), "incoming") == 0;
+}
+
+static gboolean
+audio_controls (BshCall *self)
+{
+  const char *state = wroomd_dbus_wroomd_call_get_state (self->call);
+  return g_strcmp0 (state, "active") == 0 ||
+    (g_strcmp0 (wroomd_dbus_wroomd_call_get_direction (self->call), "outgoing") == 0 &&
+     (g_strcmp0 (state, "initializing") == 0 || g_strcmp0 (state, "ringing") == 0));
+}
+
+static void
+update_display (BshCall *self)
+{
+  const char *state, *direction, *label = "不明";
+  g_autofree char *text = NULL;
+  g_autoptr(GVariant) output = NULL, muted = NULL, volume = NULL;
+  gboolean ready;
+  gint64 seconds;
+
+  if (!self->call) return;
+  state = wroomd_dbus_wroomd_call_get_state (self->call);
+  direction = wroomd_dbus_wroomd_call_get_direction (self->call);
+  if (g_strcmp0 (state, "initializing") == 0)
+    label = g_strcmp0 (direction, "outgoing") == 0 ? "発信中" : "着信中";
+  else if (g_strcmp0 (state, "ringing") == 0)
+    label = g_strcmp0 (direction, "incoming") == 0 ? "着信中" : "呼出中";
+  else if (g_strcmp0 (state, "waiting") == 0) label = "着信中";
+  else if (g_strcmp0 (state, "active") == 0) label = "通話中";
+  else if (g_strcmp0 (state, "hold") == 0) label = "保留中";
+  else if (g_strcmp0 (state, "ending") == 0) label = "終了";
+  if (self->audio) {
+    output = g_dbus_proxy_get_cached_property (self->audio, "Output");
+    muted = g_dbus_proxy_get_cached_property (self->audio, "Muted");
+    volume = g_dbus_proxy_get_cached_property (self->audio, "Volume");
+  }
+  ready = output && muted && volume &&
+    g_variant_is_of_type (output, G_VARIANT_TYPE_STRING) &&
+    g_variant_is_of_type (muted, G_VARIANT_TYPE_BOOLEAN) &&
+    g_variant_is_of_type (volume, G_VARIANT_TYPE_UINT32);
+  seconds = (self->elapsed + (self->was_active ? g_get_monotonic_time () - self->active_since : 0)) / G_USEC_PER_SEC;
+  if (self->was_active)
+    text = g_strdup_printf ("%s  %02" G_GINT64_FORMAT ":%02" G_GINT64_FORMAT, label, seconds / 60, seconds % 60);
+  else
+    text = g_strdup (label);
+  if (ready && audio_controls (self)) {
+    char *old = g_steal_pointer (&text);
+    text = g_strdup_printf ("%s\n音量 %u/10%s%s", old,
+                            g_variant_get_uint32 (volume),
+                            g_variant_get_boolean (muted) ? "  消音中" : "",
+                            g_str_equal (g_variant_get_string (output, NULL), "speaker") ? "\nスピーカー" : "\n受話口");
+    g_free (old);
+  }
+  if (self->state) {
+    bSetText (self->state, text);
+    bInvalidateWithChildren (self->card->box);
+  }
+  if (self->sk) {
+    if (incoming_ringing (self)) bSetSoftkeyText (self->sk, "応答", "", "拒否");
+    else if (ready && audio_controls (self))
+      bSetSoftkeyText (self->sk, g_variant_get_boolean (muted) ? "消音解除" : "消音", "",
+                       g_str_equal (g_variant_get_string (output, NULL), "speaker") ? "受話口" : "スピーカー");
+    else bSetSoftkeyText (self->sk, "", "", "");
+  }
+  if (self->wnd) bRequestFrame (self->wnd);
+}
+
+static gboolean
+timer_cb (gpointer data)
+{
+  update_display (data);
+  return G_SOURCE_CONTINUE;
+}
+
+static void
+audio_changed (GDBusProxy *proxy, GVariant *changed, GStrv invalidated, BshCall *self)
+{
+  update_display (self);
+}
+
+static void
+audio_appeared (GDBusConnection *connection, const char *name, const char *owner, gpointer data)
+{
+  BshCall *self = data;
+  g_autoptr(GError) error = NULL;
+  g_clear_object (&self->audio);
+  self->audio = g_dbus_proxy_new_sync (connection, G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START,
+                                      NULL, owner, "/de/abscue/obp/CallAudio",
+                                      "de.abscue.obp.CallAudio", NULL, &error);
+  if (!self->audio) g_warning ("Cannot connect to CallAudio: %s", error->message);
+  else g_signal_connect (self->audio, "g-properties-changed", G_CALLBACK (audio_changed), self);
+  update_display (self);
+}
+
+static void
+audio_vanished (GDBusConnection *connection, const char *name, gpointer data)
+{
+  BshCall *self = data;
+  g_clear_object (&self->audio);
+  update_display (self);
+}
+
+static void
+audio_call_done (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr(GError) error = NULL;
+  g_autoptr(GVariant) reply = g_dbus_proxy_call_finish (G_DBUS_PROXY (source), result, &error);
+  if (!reply) g_warning ("CallAudio request failed: %s", error->message);
+}
+
+static void
+audio_call (BshCall *self, const char *method, GVariant *args)
+{
+  g_dbus_proxy_call (self->audio, method, args, G_DBUS_CALL_FLAGS_NONE, -1,
+                     NULL, audio_call_done, NULL);
+}
+
 static void
 properties_changed_cb (WroomdDBusWroomdCall *call,
                        GVariant             *changed,
@@ -79,17 +207,22 @@ properties_changed_cb (WroomdDBusWroomdCall *call,
 
   if (self->number)
     bSetText (self->number, wroomd_dbus_wroomd_call_get_number (self->call));
-  if (self->state)
-    bSetText (self->state, state);
+  gboolean active = g_strcmp0 (state, "active") == 0;
+  if (active != self->was_active) {
+    if (active) self->active_since = g_get_monotonic_time ();
+    else self->elapsed += g_get_monotonic_time () - self->active_since;
+    self->was_active = active;
+  }
+  update_display (self);
 
   if (0 == strcmp (state, "ringing") && 0 == strcmp (direction, "incoming") &&
       !self->fb) {
     self->fb = lfb_event_new ("phone-incoming-call");
     lfb_event_set_timeout (self->fb, 0);
     lfb_event_trigger_feedback_async (self->fb, NULL, NULL, NULL);
-  } else if (self->fb) {
+  } else if (!(0 == g_strcmp0 (state, "ringing") && 0 == g_strcmp0 (direction, "incoming")) && self->fb) {
     lfb_event_end_feedback_async (self->fb, NULL, NULL, NULL);
-    g_object_unref (self->fb);
+    g_clear_object (&self->fb);
   }
 
   bRequestFrame (self->wnd);
@@ -126,6 +259,17 @@ bsh_call_dispose (GObject *object)
 {
   BshCall *self = BSH_CALL (object);
 
+  if (self->audio_watch) g_bus_unwatch_name (self->audio_watch);
+  self->audio_watch = 0;
+  if (self->timer) g_source_remove (self->timer);
+  self->timer = 0;
+  g_clear_object (&self->audio);
+  if (self->fb) {
+    lfb_event_end_feedback_async (self->fb, NULL, NULL, NULL);
+    g_clear_object (&self->fb);
+  }
+  g_clear_pointer (&self->sk, bDestroySoftkeyPanel);
+  g_clear_object (&self->call);
   callcounter_decrease ();
   g_clear_pointer (&self->wnd, bDestroyWindow);
   g_clear_pointer (&self->card, bDestroyCard);
@@ -189,14 +333,36 @@ call_handle_key (void *param, void *data)
   BshCall *self = data;
   bKeyEvent *ev = param;
 
-  if (0 == strcmp (wroomd_dbus_wroomd_call_get_state (self->call), "ringing") &&
-      0 == strcmp (wroomd_dbus_wroomd_call_get_direction (self->call), "incoming")) {
-    if (ev->sym == BANANUI_KEY_Call)
+  if (incoming_ringing (self)) {
+    if (ev->sym == BANANUI_KEY_Call || ev->sym == BANANUI_KEY_SoftLeft)
       bsh_call_accept (self);
-  }
-
-  if (ev->sym == BANANUI_KEY_EndCall || ev->sym == BANANUI_KEY_Back)
+    else if (ev->sym == BANANUI_KEY_Back || ev->sym == BANANUI_KEY_SoftRight ||
+             ev->sym == BANANUI_KEY_EndCall)
+      bsh_call_hangup (self);
+  } else if (ev->sym == BANANUI_KEY_EndCall) {
     bsh_call_hangup (self);
+  } else if (self->audio && audio_controls (self)) {
+    g_autoptr(GVariant) value = NULL;
+    if (ev->sym == BANANUI_KEY_SoftLeft) {
+      value = g_dbus_proxy_get_cached_property (self->audio, "Muted");
+      if (value && g_variant_is_of_type (value, G_VARIANT_TYPE_BOOLEAN))
+        audio_call (self, "SetMuted", g_variant_new ("(b)", !g_variant_get_boolean (value)));
+    } else if (ev->sym == BANANUI_KEY_SoftRight) {
+      value = g_dbus_proxy_get_cached_property (self->audio, "Output");
+      if (value && g_variant_is_of_type (value, G_VARIANT_TYPE_STRING))
+        audio_call (self, "SetOutput", g_variant_new ("(s)",
+          g_str_equal (g_variant_get_string (value, NULL), "speaker") ? "earpiece" : "speaker"));
+    } else if (ev->sym == XKB_KEY_Up || ev->sym == XKB_KEY_Down) {
+      value = g_dbus_proxy_get_cached_property (self->audio, "Volume");
+      if (value && g_variant_is_of_type (value, G_VARIANT_TYPE_UINT32)) {
+        guint volume = g_variant_get_uint32 (value);
+        if (ev->sym == XKB_KEY_Up && volume < 10) volume++;
+        else if (ev->sym == XKB_KEY_Down && volume > 0) volume--;
+        else return 0;
+        audio_call (self, "SetVolume", g_variant_new ("(u)", volume));
+      }
+    }
+  }
 
   return 0;
 }
@@ -208,6 +374,7 @@ call_render (void *param, void *data)
   BshCall *self = data;
 
   bRenderCard (self->wnd, self->card);
+  if (self->sk) bRenderCard (self->wnd, self->sk->card);
 
   return 1;
 }
@@ -221,7 +388,7 @@ bsh_call_init (BshCall *self)
                            "shell call",
                            3, boxes);
   if (boxes[0])
-    bAddContent (boxes[0], self->type = bCreateText("Voice call"));
+    bAddContent (boxes[0], self->type = bCreateText("音声通話"));
   if (boxes[1])
     bAddContent (boxes[1], self->number = bCreateText(""));
   if (boxes[2])
@@ -244,6 +411,11 @@ bsh_call_init (BshCall *self)
     bRequestFrame (self->wnd);
   }
 
+  self->sk = bCreateSoftkeyPanel ();
+  self->timer = g_timeout_add_seconds (1, timer_cb, self);
+  self->audio_watch = g_bus_watch_name (g_getenv ("BANANUI_CALLAUDIO_SESSION_BUS") ? G_BUS_TYPE_SESSION : G_BUS_TYPE_SYSTEM,
+                                       "de.abscue.obp.CallAudio", G_BUS_NAME_WATCHER_FLAGS_NONE,
+                                       audio_appeared, audio_vanished, self, NULL);
   callcounter_increase ();
   bsh_shell_wake (bsh_shell_get_default ());
 }
