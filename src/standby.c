@@ -14,7 +14,7 @@ struct _BshStandby {
   char *apps[2], *labels[2], *message;
   char *operator_name, *technology, *power_label, *status_label;
   int battery, signal, wifi;
-  gboolean charging, contain, stopped;
+  gboolean charging, full, contain, stopped;
   gboolean animate, animating;
   guint animation_fps, animation_seconds;
   cairo_surface_t *image;
@@ -154,7 +154,7 @@ void bsh_standby_refresh_power(BshStandby *self)
   g_autoptr(GDir) directory = g_dir_open(self->power_path, 0, NULL);
   const char *name;
   int capacity = -1;
-  gboolean charging = FALSE;
+  gboolean charging = FALSE, full = FALSE;
   /* Only a present Battery device is eligible. Never substitute AC/USB capacity. */
   while (directory && (name = g_dir_read_name(directory))) {
     g_autofree char *path = g_build_filename(self->power_path, name, NULL);
@@ -171,12 +171,14 @@ void bsh_standby_refresh_power(BshStandby *self)
       continue;
     capacity = parsed;
     charging = !g_strcmp0(status, "Charging");
+    full = !g_strcmp0(status, "Full");
     break;
   }
-  if (self->battery == capacity && self->charging == charging && self->power_label)
+  if (self->battery == capacity && self->charging == charging && self->full == full && self->power_label)
     return;
   self->battery = capacity;
   self->charging = charging;
+  self->full = full;
   g_free(self->power_label);
   self->power_label = capacity < 0 ? g_strdup("電池 --") :
     g_strdup_printf("%d%%%s", capacity, charging ? " 充電中" : "");
@@ -324,7 +326,9 @@ BshStandby *bsh_standby_new(const char *config_path, const char *power_path,
   g_autofree char *user_path = g_build_filename(g_get_user_config_dir(), "bananui", "home.ini", NULL);
   self->config_path = g_strdup(config_path ? config_path :
     (g_file_test(user_path, G_FILE_TEST_EXISTS) ? user_path : "/etc/bananui/home.ini"));
-  self->power_path = g_strdup(power_path ? power_path : "/sys/class/power_supply");
+  const char *test_power_path = g_getenv("BANANUI_TEST_POWER_SUPPLY_DIR");
+  self->power_path = g_strdup(power_path ? power_path :
+    (test_power_path && *test_power_path ? test_power_path : "/sys/class/power_supply"));
   bsh_standby_reload(self);
   bsh_standby_refresh_power(self);
   if (watch_system) {
@@ -382,6 +386,25 @@ const char *bsh_standby_shortcut_label(BshStandby *self, gboolean right) { retur
 const char *bsh_standby_power_label(BshStandby *self) { return self->power_label; }
 const char *bsh_standby_status_label(BshStandby *self) { return self->status_label; }
 int bsh_standby_battery_percent(BshStandby *self) { return self->battery; }
+const char *bsh_standby_battery_icon(BshStandby *self)
+{
+  static const char *const normal[] = {
+    "battery-level-0-symbolic", "battery-level-10-symbolic", "battery-level-20-symbolic",
+    "battery-level-30-symbolic", "battery-level-40-symbolic", "battery-level-50-symbolic",
+    "battery-level-60-symbolic", "battery-level-70-symbolic", "battery-level-80-symbolic",
+    "battery-level-90-symbolic", "battery-level-100-symbolic" };
+  static const char *const charging[] = {
+    "battery-level-0-charging-symbolic", "battery-level-10-charging-symbolic",
+    "battery-level-20-charging-symbolic", "battery-level-30-charging-symbolic",
+    "battery-level-40-charging-symbolic", "battery-level-50-charging-symbolic",
+    "battery-level-60-charging-symbolic", "battery-level-70-charging-symbolic",
+    "battery-level-80-charging-symbolic", "battery-level-90-charging-symbolic",
+    "battery-level-100-charged-symbolic" };
+  if (self->battery < 0) return "battery-missing-symbolic";
+  if (self->full) return "battery-level-100-charged-symbolic";
+  int level = (self->battery + 5) / 10;
+  return self->charging ? charging[level] : normal[level];
+}
 guint bsh_standby_animation_seconds(BshStandby *self) { return self->animation_seconds; }
 
 void bsh_standby_set_animating(BshStandby *self, gboolean animating)

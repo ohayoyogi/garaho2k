@@ -30,9 +30,9 @@ struct bsh_top_panel {
 	gulong standby_handler;
 	guint tick;
 	char *shown_clock, *shown_power, *shown_tech;
-	const char *shown_cell, *shown_wifi, *shown_data;
+	const char *shown_cell, *shown_wifi, *shown_data, *shown_battery;
 	gulong data_handler;
-	bContent *clock, *power, *im_icon, *im_status, *cell, *wifi, *data, *tech;
+	bContent *clock, *power, *battery_icon, *im_icon, *im_status, *cell, *wifi, *data, *tech;
 };
 
 static int top_panel_render(void *param, void *data)
@@ -139,7 +139,7 @@ static const char *wifi_icon(BshStandby *standby)
 /* Only when it changed: a new icon means a relayout. */
 static gboolean set_icon(bContent *content, const char **shown, const char *icon)
 {
-	if (!content || icon == *shown) return FALSE;
+	if (!content || !g_strcmp0(icon, *shown)) return FALSE;
 	*shown = icon;
 	if (icon) bSetIcon(content, icon, 16);
 	else bClearContent(content);
@@ -151,7 +151,8 @@ static void update_status(struct bsh_top_panel *p)
 	g_autoptr(GDateTime) now = g_date_time_new_now_local();
 	g_autofree char *clock = p->standby ? bsh_standby_format_clock(p->standby, now) :
 		g_date_time_format(now, "%H:%M");
-	const char *power = p->standby ? bsh_standby_power_label(p->standby) : "電池 --";
+	int percent = p->standby ? bsh_standby_battery_percent(p->standby) : -1;
+	g_autofree char *power = percent >= 0 ? g_strdup_printf("%d%%", percent) : NULL;
 	gboolean seconds = p->standby && bsh_standby_clock_has_seconds(p->standby);
 	/* Wake for the next second or the next minute, whichever the clock shows. */
 	int ms = g_date_time_get_microsecond(now) / 1000;
@@ -163,6 +164,8 @@ static void update_status(struct bsh_top_panel *p)
 	gboolean icons = set_icon(p->cell, &p->shown_cell, cell_icon(p->standby));
 	icons |= set_icon(p->wifi, &p->shown_wifi, wifi_icon(p->standby));
 	icons |= set_icon(p->data, &p->shown_data, data_icon());
+	icons |= set_icon(p->battery_icon, &p->shown_battery,
+		p->standby ? bsh_standby_battery_icon(p->standby) : "battery-missing-symbolic");
 	const char *tech = data_label(p->standby);
 	if (p->tech && g_strcmp0(tech, p->shown_tech)) {
 		g_free(p->shown_tech);
@@ -173,14 +176,19 @@ static void update_status(struct bsh_top_panel *p)
 	}
 	if (!icons && !g_strcmp0(clock, p->shown_clock) && !g_strcmp0(power, p->shown_power))
 		return;
-	g_free(p->shown_clock);
-	p->shown_clock = g_strdup(clock);
-	g_free(p->shown_power);
-	p->shown_power = g_strdup(power);
-	if (p->clock)
-		bSetText(p->clock, clock);
-	if (p->power)
-		bSetText(p->power, power);
+	if (g_strcmp0(clock, p->shown_clock)) {
+		g_free(p->shown_clock);
+		p->shown_clock = g_strdup(clock);
+		if (p->clock) bSetText(p->clock, clock);
+	}
+	if (g_strcmp0(power, p->shown_power)) {
+		g_free(p->shown_power);
+		p->shown_power = g_strdup(power);
+		if (p->power) {
+			if (power) bSetText(p->power, power);
+			else bClearContent(p->power);
+		}
+	}
 	bInvalidateWithChildren(p->card->box);
 	bRequestFrame(p->wnd);
 }
@@ -242,8 +250,10 @@ struct bsh_top_panel *create_top_panel(struct wl_output *output, int height)
 		bAddContent(boxes[1], p->im_status = bCreateEmpty());
 	if (boxes[2])
 		bAddContent(boxes[2], p->clock = bCreateEmpty());
-	if (boxes[3])
+	if (boxes[3]) {
+		bAddContent(boxes[3], p->battery_icon = bCreateEmpty());
 		bAddContent(boxes[3], p->power = bCreateEmpty());
+	}
 	if (boxes[4])
 		bAddContent(boxes[4], p->cell = bCreateEmpty());
 	if (boxes[5])

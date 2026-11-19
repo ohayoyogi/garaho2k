@@ -17,6 +17,7 @@ static void test_power(void)
 {
   g_autoptr(BshStandby) model = bsh_standby_new("/not-present/home.ini", fixture, FALSE);
   g_assert_cmpint(bsh_standby_battery_percent(model), ==, -1);
+  g_assert_cmpstr(bsh_standby_battery_icon(model), ==, "battery-missing-symbolic");
   write_attribute("usb", "type", "USB\n");
   write_attribute("usb", "capacity", "100\n");
   write_attribute("battery", "type", "Battery\n");
@@ -30,6 +31,21 @@ static void test_power(void)
   bsh_standby_refresh_power(model);
   g_assert_cmpint(bsh_standby_battery_percent(model), ==, 73);
   g_assert_nonnull(strstr(bsh_standby_power_label(model), "充電中"));
+  const struct { const char *capacity, *status, *icon; } cases[] = {
+    { "57", "Discharging", "battery-level-60-symbolic" },
+    { "57", "Charging", "battery-level-60-charging-symbolic" },
+    { "100", "Full", "battery-level-100-charged-symbolic" },
+    { "8", "Discharging", "battery-level-10-symbolic" },
+    { "14", "Not charging", "battery-level-10-symbolic" },
+    { "15", "Discharging", "battery-level-20-symbolic" },
+    { "100", "Charging", "battery-level-100-charged-symbolic" },
+  };
+  for (guint i = 0; i < G_N_ELEMENTS(cases); i++) {
+    write_attribute("battery", "capacity", cases[i].capacity);
+    write_attribute("battery", "status", cases[i].status);
+    bsh_standby_refresh_power(model);
+    g_assert_cmpstr(bsh_standby_battery_icon(model), ==, cases[i].icon);
+  }
   const char *invalid[] = { "101", "-2", "32percent", "", "9999999999999999999999" };
   for (guint i = 0; i < G_N_ELEMENTS(invalid); i++) {
     write_attribute("battery", "capacity", invalid[i]);
