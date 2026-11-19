@@ -227,6 +227,23 @@ xkb_symbols "basic" {
     key <FK07> { [ F7 ] };
 };
 KEYMAP
+# The evdev rules append +inet(evdev) after the layout, and it maps <I239> and <POWR> back to
+# XF86Send and XF86PowerOff. Apply the call keys once more after it (libxkbcommon reads
+# /etc/xkb before the system tree).
+mkdir -p "$R/etc/xkb/rules" "$R/etc/xkb/symbols"
+cat > "$R/etc/xkb/symbols/kyf31-phone" <<'KEYMAP'
+default partial alphanumeric_keys
+xkb_symbols "basic" {
+    key <I239> { [ XF86PickupPhone ] };
+    key <POWR> { [ XF86HangupPhone ] };
+};
+KEYMAP
+cat > "$R/etc/xkb/rules/evdev" <<'RULES'
+! include %S/evdev
+
+! layout = symbols
+  kyf31 = +kyf31-phone
+RULES
 export XKB_DEFAULT_LAYOUT=kyf31
 # Keep fbcon from drawing over the compositor.
 for v in /sys/class/vtconsole/vtcon*/bind; do
