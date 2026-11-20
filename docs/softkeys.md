@@ -1,0 +1,57 @@
+# System soft keys
+
+The shell reserves a constant-height bottom strip on the primary output using a
+TOP layer-shell surface and a positive exclusive zone. The four cells correspond
+to F1, F2, F3 and F4, in reading order; the centre shape represents Enter and
+has no text. Shell overlay screens retain their own controls. Ordinary apps get
+the smaller usable area; unmodified apps receive an empty bar. The candidate
+window and subdisplay are independent of the bar.
+
+## Wire protocol, version 1
+
+Connect an AF_UNIX SOCK_STREAM socket to `$XDG_RUNTIME_DIR/bananui-softkeys`.
+The stream consists of UTF-8 lines ending in LF, at most 4096 bytes before LF.
+Clients must send `hello 1 APP_ID` first, where APP_ID is the exact xdg-toplevel
+app_id and contains no whitespace or control characters. It is not changed to
+identify a window. Commands after hello are:
+
+* `title TEXT` sets the optional exact xdg-toplevel title.
+* `labels TL<TAB>TR<TAB>BL<TAB>BR` replaces all four labels; empty fields clear cells.
+* `clear` clears all four labels.
+* `bye` closes the connection.
+
+In TEXT and labels, encode backslash as `\\`, tab as `\t`, LF as `\n`, and CR as
+`\r`. Other backslash escapes and invalid UTF-8 are errors. Lines exceeding the
+limit, malformed commands, and invalid hello terminate the connection. A client
+must not depend on replies or focus notifications. Closing the connection drops
+its labels. Clients must handle partial writes and SIGPIPE, close on window
+teardown, and reconnect and resend hello, title and labels after a shell restart.
+
+The shell chooses among connections for the activated foreign toplevel's app_id.
+If any has a title equal to that toplevel's title, only matching connections are
+eligible; otherwise all connections with that app_id are eligible. The most
+recent label update wins among eligible connections. No activated toplevel or no
+matching connection means four empty labels. With identical app_id and title,
+or without matching titles, independent windows cannot be distinguished; the
+most recent update is an approximation. This protocol is for cooperating local
+clients and does not authenticate ownership of an app_id.
+
+A non-GLib client can use socket/connect, snprintf and a bounded UTF-8 escaping
+routine, then write all bytes in a loop (handling EINTR and a closed socket).
+For example, connect, send `hello 1 example-app\n`, optionally
+`title Example\n`, and `labels 戻る\t設定\t\t\n`; on a screen change send
+another labels line, and close the socket when the window goes away. This does
+not require Wayland extensions or an extra library.
+
+## Library and priorities
+
+`bSetSystemSoftkeys` associates a persistent connection with a `bWindow`, sends
+the window's existing app_id and title and replaces all four labels. It returns
+false when the shell socket is unavailable so an app can retain an in-window
+fallback. The old `bSoftkeyPanel` API and structure are unchanged. The library
+owns connection cleanup with the window and retries after a lost connection.
+
+The input method does not override labels in version 1. A future internal IME
+override can take precedence over the selected app while composing, then reveal
+the saved app labels when composition ends, without changing the client wire
+protocol.

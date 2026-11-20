@@ -109,3 +109,5 @@ number and phone fields start in 12. The left softkey opens the symbol grid:
 D-pad selects, # changes page, Enter commits, Back or left softkey cancels.
 Pages contain ASCII punctuation, Japanese symbols, and kaomoji. The right
 softkey retains Japanese post-conversion. Star retains kana voicing behavior.
+
+The shell's system soft-key protocol is described in [docs/softkeys.md](docs/softkeys.md).
