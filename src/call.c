@@ -397,7 +397,7 @@ bsh_call_init (BshCall *self)
   self->wnd = bCreateLayerWindow ("bananui-shell call",
                                   NULL, 0, 0, /* FIXME: get output from shell */
                                   ZWLR_LAYER_SHELL_V1_LAYER_TOP,
-                                  -30, 0, 0, 0,
+                                  -30, 0, -40, 0,
                                   ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
                                   ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
                                   ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT |

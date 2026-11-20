@@ -309,7 +309,7 @@ bsh_slot_dialog_show (BshSlotDialog *self)
   self->wnd = bCreateLayerWindow ("bananui-shell slot dialog",
                                   self->output, 0, 0,
                                   ZWLR_LAYER_SHELL_V1_LAYER_TOP,
-                                  -30, 0, 0, 0,
+                                  -30, 0, -40, 0,
                                   ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
                                   ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
                                   ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT |

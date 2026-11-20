@@ -44,6 +44,7 @@
 #include "launch_context.h"
 #include "settings.h"
 #include "top_panel.h"
+#include "system_softkeys.h"
 #include "window_manager.h"
 
 #define BANANUI_SHELL_APP_ID "de.abscue.obp.Bananui.Shell"
@@ -72,6 +73,8 @@ initialize_ui (BshShell *shell)
     g_object_unref (shell->dialer);
   if (shell->top_panel)
     destroy_top_panel (shell->top_panel);
+  if (shell->system_softkeys)
+    system_softkeys_destroy (shell->system_softkeys);
   if (shell->homescreen)
     destroy_homescreen (shell->homescreen);
   if (shell->settings)
@@ -83,6 +86,9 @@ initialize_ui (BshShell *shell)
   shell->top_panel = create_top_panel (shell->primary_monitor->wl_output, 30);
   if (!shell->top_panel)
     g_error ("Failed to initialize top panel");
+  shell->system_softkeys = system_softkeys_create (shell->primary_monitor->wl_output);
+  if (!shell->system_softkeys)
+    g_error ("Failed to initialize system softkeys");
   shell->homescreen = create_homescreen (shell->primary_monitor->wl_output);
   if (!shell->homescreen)
     g_error ("Failed to initialize homescreen");

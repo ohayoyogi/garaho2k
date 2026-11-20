@@ -40,6 +40,7 @@ shell_sources = files(
   'slot_dialog.c',
   'slot_widget.c',
   'top_panel.c',
+  'system_softkeys.c',
   'util.c',
   'window_manager.c',
 ) + [
