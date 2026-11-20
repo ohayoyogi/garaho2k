@@ -2,6 +2,11 @@
 #define G_LOG_DOMAIN "bsh-standby"
 #include "standby.h"
 #include <gdk-pixbuf/gdk-pixbuf.h>
+#include <errno.h>
+#include <glib-unix.h>
+#include <linux/netlink.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <pango/pangocairo.h>
 #include <math.h>
 #include <stdint.h>
@@ -25,6 +30,9 @@ struct _BshStandby {
   GDBusProxy *network, *bluetooth;
   GCancellable *cancel;
   guint poll, message_timeout;
+  /* Kernel uevents of the power supplies, so plugging in shows at once */
+  int uevent_fd;
+  guint uevent_watch, uevent_delay;
 };
 
 G_DEFINE_TYPE(BshStandby, bsh_standby, G_TYPE_OBJECT)
@@ -238,6 +246,50 @@ static gboolean poll_power(gpointer data)
   return G_SOURCE_CONTINUE;
 }
 
+static gboolean uevent_refresh(gpointer data)
+{
+  BshStandby *self = data;
+  self->uevent_delay = 0;
+  bsh_standby_refresh_power(self);
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean uevent_ready(int fd, GIOCondition condition, gpointer data)
+{
+  BshStandby *self = data;
+  char buffer[4096];
+  gboolean power = FALSE;
+  ssize_t length;
+  while ((length = recv(fd, buffer, sizeof(buffer) - 1, MSG_DONTWAIT)) > 0) {
+    buffer[length] = 0;
+    /* NUL-separated "action@devpath", then KEY=value lines */
+    for (char *line = buffer; line < buffer + length; line += strlen(line) + 1)
+      if (g_str_equal(line, "SUBSYSTEM=power_supply"))
+        power = TRUE;
+  }
+  if (condition & (G_IO_ERR | G_IO_HUP)) {
+    self->uevent_watch = 0;
+    return G_SOURCE_REMOVE;
+  }
+  /* A plug-in sends a burst (USB, charger, battery): read the state once it settles */
+  if (power && !self->uevent_delay)
+    self->uevent_delay = g_timeout_add(300, uevent_refresh, self);
+  return G_SOURCE_CONTINUE;
+}
+
+static void watch_uevents(BshStandby *self)
+{
+  struct sockaddr_nl address = { .nl_family = AF_NETLINK, .nl_groups = 1 };
+  int fd = socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_KOBJECT_UEVENT);
+  if (fd < 0 || bind(fd, (struct sockaddr *)&address, sizeof(address)) < 0) {
+    g_debug("No kernel uevents, polling the battery only: %s", g_strerror(errno));
+    if (fd >= 0) close(fd);
+    return;
+  }
+  self->uevent_fd = fd;
+  self->uevent_watch = g_unix_fd_add(fd, G_IO_IN | G_IO_ERR | G_IO_HUP, uevent_ready, self);
+}
+
 static void config_changed(GFileMonitor *monitor, GFile *file, GFile *other,
                             GFileMonitorEvent event, BshStandby *self)
 {
@@ -272,6 +324,9 @@ void bsh_standby_stop(BshStandby *self)
 {
   self->stopped = TRUE;
   if (self->poll) { g_source_remove(self->poll); self->poll = 0; }
+  if (self->uevent_watch) { g_source_remove(self->uevent_watch); self->uevent_watch = 0; }
+  if (self->uevent_delay) { g_source_remove(self->uevent_delay); self->uevent_delay = 0; }
+  if (self->uevent_fd >= 0) { close(self->uevent_fd); self->uevent_fd = -1; }
   if (self->message_timeout) { g_source_remove(self->message_timeout); self->message_timeout = 0; }
   if (self->monitor) g_file_monitor_cancel(self->monitor);
   if (self->cancel) g_cancellable_cancel(self->cancel);
@@ -314,6 +369,7 @@ static void bsh_standby_class_init(BshStandbyClass *klass)
 static void bsh_standby_init(BshStandby *self)
 {
   self->battery = self->signal = self->wifi = -1;
+  self->uevent_fd = -1;
   self->animating = TRUE;
   self->status_label = g_strdup("");
   self->operator_name = g_strdup("");
@@ -338,6 +394,8 @@ BshStandby *bsh_standby_new(const char *config_path, const char *power_path,
     if (self->monitor)
       g_signal_connect(self->monitor, "changed", G_CALLBACK(config_changed), self);
     self->poll = g_timeout_add_seconds(30, poll_power, self);
+    if (!g_getenv("BANANUI_TEST_POWER_SUPPLY_DIR"))
+      watch_uevents(self);
     self->cancel = g_cancellable_new();
     g_dbus_proxy_new_for_bus(G_BUS_TYPE_SYSTEM, G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START,
       NULL, "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager",
