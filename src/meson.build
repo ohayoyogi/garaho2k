@@ -22,6 +22,7 @@ shell_sources = files(
   'call.c',
   'call_counter.c',
   'cellular_manager.c',
+  'cellular_icon.c',
   'shell_ini.c',
   'dialer.c',
   'homescreen.c',

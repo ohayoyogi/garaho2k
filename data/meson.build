@@ -44,3 +44,5 @@ configure_file(
   install: true,
   install_dir: waylandsessiondir
 )
+
+install_subdir('cellular-icons', install_dir: get_option('cellular_icon_dir'), strip_directory: true)

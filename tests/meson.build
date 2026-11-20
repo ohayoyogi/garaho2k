@@ -39,3 +39,10 @@ test('softkey-server', softkey_server_test)
 
 executable('mock-wroomd-call', 'mock-wroomd-call.c', wroomd_dbus_sources,
   include_directories: include_directories('../src/dbus'), dependencies: gio)
+cellular_icon_test = executable('test-cellular-icon', 'test-cellular-icon.c',
+  '../src/cellular_icon.c', include_directories: include_directories('../src'), dependencies: gio)
+test('cellular-icon', cellular_icon_test)
+
+executable('top-panel-preview', 'top-panel-preview.c', '../src/cellular_icon.c',
+  '../src/layerwindow.c', '../src/util.c', wl_proto_sources,
+  include_directories: include_directories('../src', '../protocols'), dependencies: shell_deps)

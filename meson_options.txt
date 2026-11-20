@@ -4,3 +4,7 @@ option('compositor',
 option('superd',
        type: 'boolean', value: false,
        description: 'Use superd as the session supervisor')
+
+option('cellular_icon_dir',
+       type: 'string', value: '/usr/share/icons/Adwaita/symbolic/status',
+       description: 'Adwaita status directory used by the bananui icon loader')

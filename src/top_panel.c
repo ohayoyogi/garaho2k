@@ -22,6 +22,7 @@
 #include "top_panel.h"
 #include "layerwindow.h"
 #include "cellular_manager.h"
+#include "cellular_icon.h"
 
 struct bsh_top_panel {
 	bWindow *wnd;
@@ -29,10 +30,10 @@ struct bsh_top_panel {
 	BshStandby *standby;
 	gulong standby_handler;
 	guint tick;
-	char *shown_clock, *shown_power, *shown_tech;
-	const char *shown_cell, *shown_wifi, *shown_data, *shown_battery;
+	char *shown_clock, *shown_power;
+	const char *shown_cell, *shown_wifi, *shown_battery;
 	gulong data_handler;
-	bContent *clock, *power, *battery_icon, *im_icon, *im_status, *cell, *wifi, *data, *tech;
+	bContent *clock, *power, *battery_icon, *im_icon, *im_status, *cell, *wifi;
 };
 
 static int top_panel_render(void *param, void *data)
@@ -91,39 +92,12 @@ static const char *level_icon(int signal, const char *const icons[5])
 
 static const char *cell_icon(BshStandby *standby)
 {
-	static const char *const icons[5] = {
-		"network-cellular-signal-none-symbolic", "network-cellular-signal-weak-symbolic",
-		"network-cellular-signal-ok-symbolic", "network-cellular-signal-good-symbolic",
-		"network-cellular-signal-excellent-symbolic" };
-	if (bsh_cellular_manager_get_airplane_mode(bsh_cellular_manager_get_default()))
-		return "airplane-mode-symbolic";
-	int signal = standby ? bsh_standby_cellular_signal(standby) : -1;
-	if (signal >= 0) return level_icon(signal, icons);
-	/* Out of service; no modem at all shows nothing. */
-	return standby && bsh_standby_operator_name(standby)[0] ?
-		"network-cellular-offline-symbolic" : NULL;
-}
-
-/* Arrows while mobile data is up; with data off the bars still show the
- * registration that calls and SMS use. */
-static const char *data_icon(void)
-{
 	BshCellularManager *cm = bsh_cellular_manager_get_default();
-	return !bsh_cellular_manager_get_airplane_mode(cm) &&
-		bsh_cellular_manager_get_data_active(cm) ?
-		"network-transmit-receive-symbolic" : NULL;
-}
-
-/* The generation of the network the data call runs on, next to its arrows. */
-static const char *data_label(BshStandby *standby)
-{
-	const char *t = standby && data_icon() ? bsh_standby_cellular_technology(standby) : NULL;
-	if (!t) return NULL;
-	if (!strcmp(t, "lte")) return "4G";
-	if (!strcmp(t, "umts") || !strcmp(t, "hsdpa") || !strcmp(t, "hsupa") || !strcmp(t, "hspa+"))
-		return "3G";
-	if (!strcmp(t, "gprs") || !strcmp(t, "edge") || !strcmp(t, "gsm")) return "2G";
-	return NULL;
+	return bsh_cellular_icon(bsh_cellular_manager_get_airplane_mode(cm),
+		standby ? bsh_standby_cellular_signal(standby) : -1,
+		standby && bsh_standby_operator_name(standby)[0],
+		bsh_cellular_manager_get_data_active(cm),
+		standby ? bsh_standby_cellular_technology(standby) : NULL);
 }
 
 static const char *wifi_icon(BshStandby *standby)
@@ -163,17 +137,8 @@ static void update_status(struct bsh_top_panel *p)
 	/* Repaint only what changed. */
 	gboolean icons = set_icon(p->cell, &p->shown_cell, cell_icon(p->standby));
 	icons |= set_icon(p->wifi, &p->shown_wifi, wifi_icon(p->standby));
-	icons |= set_icon(p->data, &p->shown_data, data_icon());
 	icons |= set_icon(p->battery_icon, &p->shown_battery,
 		p->standby ? bsh_standby_battery_icon(p->standby) : "battery-missing-symbolic");
-	const char *tech = data_label(p->standby);
-	if (p->tech && g_strcmp0(tech, p->shown_tech)) {
-		g_free(p->shown_tech);
-		p->shown_tech = g_strdup(tech);
-		if (tech) bSetText(p->tech, tech);
-		else bClearContent(p->tech);
-		icons = TRUE;
-	}
 	if (!icons && !g_strcmp0(clock, p->shown_clock) && !g_strcmp0(power, p->shown_power))
 		return;
 	if (g_strcmp0(clock, p->shown_clock)) {
@@ -258,10 +223,6 @@ struct bsh_top_panel *create_top_panel(struct wl_output *output, int height)
 		bAddContent(boxes[4], p->cell = bCreateEmpty());
 	if (boxes[5])
 		bAddContent(boxes[5], p->wifi = bCreateEmpty());
-	if (boxes[6])
-		bAddContent(boxes[6], p->data = bCreateEmpty());
-	if (boxes[7])
-		bAddContent(boxes[7], p->tech = bCreateEmpty());
 	p->data_handler = g_signal_connect(bsh_cellular_manager_get_default(), "notify::data-active",
 					   G_CALLBACK(data_changed), p);
 
@@ -279,7 +240,6 @@ void destroy_top_panel(struct bsh_top_panel *p)
 	g_clear_object(&p->standby);
 	g_free(p->shown_clock);
 	g_free(p->shown_power);
-	g_free(p->shown_tech);
 	bDestroyWindow(p->wnd);
 	bDestroyCard(p->card);
 	g_free(p);
