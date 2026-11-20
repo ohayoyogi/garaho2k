@@ -6,7 +6,7 @@ typedef struct { GMainLoop *loop; const char *path; guint opens, closes; InputDi
 static gboolean open_dialog(const InputDialogRequest *r, const char *app, gpointer data)
 {
   Fixture *f = data;
-  g_assert_cmpstr(app, ==, "example.test");
+  g_assert_cmpstr(app, ==, "test-dialog");
   g_assert_cmpstr(r->title, ==, "題");
   f->opens++;
   return TRUE;
@@ -51,8 +51,10 @@ static gpointer worker(gpointer data)
   g_autoptr(GSocketConnection) a = connect_client(f->path), b = connect_client(f->path);
   g_autoptr(GDataInputStream) ai = g_data_input_stream_new(g_io_stream_get_input_stream(G_IO_STREAM(a)));
   g_autoptr(GDataInputStream) bi = g_data_input_stream_new(g_io_stream_get_input_stream(G_IO_STREAM(b)));
-  send_line(a, "hello 1 example.test\n"); expect_line(ai, "hello 1");
-  send_line(b, "hello 1 example.test\n"); expect_line(bi, "hello 1");
+  send_line(a, "hello 1 test-dialog\n"); expect_line(ai, "hello 1");
+  send_line(a, "edit 3 invalid - 0\t題\t\n"); expect_line(ai, "err 3 syntax");
+  send_line(a, "unknown 8\n"); expect_line(ai, "err 8 unknown");
+  send_line(b, "hello 1 test-dialog\n"); expect_line(bi, "hello 1");
   send_line(a, "edit 4 any - 0\t題\tかな\n"); expect_line(ai, "open 4");
   send_line(b, "edit 9 number - 3\t題\t123\n"); expect_line(bi, "busy 9");
   send_line(b, "cancel 4\n"); expect_line(bi, "err 4 unknown");
@@ -69,6 +71,13 @@ static gpointer worker(gpointer data)
   expect_line(ai, expected);
   send_line(a, "edit 6 any - 0\t題\t\n"); expect_line(ai, "open 6");
   send_line(a, "cancel 6\n"); expect_line(ai, "cancelled 6");
+  g_autoptr(GSocketConnection) long_client = connect_client(f->path);
+  g_autoptr(GDataInputStream) long_in = g_data_input_stream_new(g_io_stream_get_input_stream(G_IO_STREAM(long_client)));
+  send_line(long_client, "hello 1 test-dialog\n"); expect_line(long_in, "hello 1");
+  g_autofree char *long_line = g_malloc0(8194);
+  memset(long_line, 'x', 8192); long_line[8192] = '\n';
+  memcpy(long_line, "edit 55 any - 0\t\t", strlen("edit 55 any - 0\t\t"));
+  send_line(long_client, long_line); expect_line(long_in, "err 55 too-long");
   g_main_context_invoke(NULL, stop_loop, f->loop);
   return NULL;
 }

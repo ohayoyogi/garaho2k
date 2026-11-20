@@ -1,4 +1,5 @@
 #include <glib.h>
+#include <string.h>
 #include "input_dialog_protocol.h"
 
 static void parse(void)
@@ -11,21 +12,32 @@ static void parse(void)
   g_autofree char *escaped = input_dialog_escape(r.text);
   g_assert_cmpstr(escaped, ==, "あ\\n\\\\😀");
   input_dialog_request_clear(&r);
+  g_assert_true(input_dialog_parse_edit("edit 2 any - 0\t題\t行\r末", &r));
+  g_assert_cmpstr(r.text, ==, "行\r末");
+  input_dialog_request_clear(&r);
   g_assert_false(input_dialog_parse_edit("edit 1 any - 0\tx\tbad\\q", &r));
   g_assert_false(input_dialog_parse_edit("edit 1 bogus - 0\tx\ty", &r));
   g_assert_false(input_dialog_parse_edit("edit 1 any unknown 0\tx\ty", &r));
   g_assert_false(input_dialog_parse_edit("edit -1 any - 0\tx\ty", &r));
   g_assert_false(input_dialog_parse_edit("edit 1 any - 0\tx\ty\tz", &r));
+  g_assert_false(input_dialog_parse_edit("edit 1 any - 4294967296\tx\ty", &r));
+  g_autofree char *long_line = g_malloc0(8200);
+  memset(long_line, 'x', 8199);
+  g_assert_false(input_dialog_parse_edit(long_line, &r));
 }
 static void filter(void)
 {
   g_autofree char *a = input_dialog_filter("あ😀い", "any", 3);
   g_autofree char *b = input_dialog_filter("1あ2+3", "phone", 2);
   g_autofree char *c = input_dialog_filter("-1.2a", "decimal", 0);
+  g_autofree char *d = input_dialog_filter("😀a", "any", 1);
+  g_autofree char *e = input_dialog_filter("a09-1", "number", 0);
   g_assert_cmpstr(a, ==, "あ😀");
   g_assert_cmpuint(input_dialog_utf16_length(a), ==, 3);
   g_assert_cmpstr(b, ==, "12");
   g_assert_cmpstr(c, ==, "-1.2");
+  g_assert_cmpstr(d, ==, "");
+  g_assert_cmpstr(e, ==, "091");
 }
 static void state(void)
 {

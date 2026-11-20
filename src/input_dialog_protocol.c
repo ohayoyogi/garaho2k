@@ -56,7 +56,7 @@ gboolean input_dialog_parse_edit(const char *line, InputDialogRequest *r)
   static const char *purposes[] = {"any", "email", "number", "phone", "url", "decimal", NULL};
   static const char *allowed_hints[] = {"password", "sensitive", "no-predict", "caps-sentence", "caps-word", "caps-all", NULL};
   *r = (InputDialogRequest){0};
-  if (strlen(line) > 8191 || !g_utf8_validate(line, -1, NULL) || strchr(line, '\n') || strchr(line, '\r')) return FALSE;
+  if (strlen(line) > 8191 || !g_utf8_validate(line, -1, NULL) || strchr(line, '\n')) return FALSE;
   fields = g_strsplit(line, "\t", -1);
   if (g_strv_length(fields) != 3) return FALSE;
   words = g_strsplit(fields[0], " ", -1);

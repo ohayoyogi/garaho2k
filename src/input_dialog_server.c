@@ -118,7 +118,19 @@ static gboolean read_ready(GSocket *socket, GIOCondition condition, gpointer dat
   if (n <= 0) { g_clear_error(&error); client_free(c); return G_SOURCE_REMOVE; }
   for (gssize i = 0; i < n; i++) {
     if (buf[i] == '\0' || (buf[i] != '\n' && c->input->len >= 8191)) {
-      reply(c, "err 0 too-long\n"); c->closing = TRUE;
+      guint64 id = 0;
+      g_autofree char *partial = c->input->len ?
+        g_strndup((const char *)c->input->data, c->input->len) : g_strdup("");
+      char *token = strchr(partial, ' ');
+      if (token) {
+        token++;
+        char *end = strpbrk(token, " \t");
+        if (end) *end = 0;
+        get_id(token, &id);
+      }
+      g_autofree char *message = g_strdup_printf("err %" G_GUINT64_FORMAT " %s\n", id,
+                                                 buf[i] ? "too-long" : "syntax");
+      reply(c, message); c->closing = TRUE;
       g_source_unref(c->read_source); c->read_source = NULL;
       return G_SOURCE_REMOVE;
     }
