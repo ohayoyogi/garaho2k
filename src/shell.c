@@ -45,6 +45,7 @@
 #include "settings.h"
 #include "top_panel.h"
 #include "system_softkeys.h"
+#include "softkey_server.h"
 #include "window_manager.h"
 
 #define BANANUI_SHELL_APP_ID "de.abscue.obp.Bananui.Shell"
@@ -67,14 +68,20 @@ notify_ready (BshShell *shell)
 }
 
 static void
+softkey_labels_changed (const char *const labels[4], void *data)
+{
+  BshShell *shell = data;
+  system_softkeys_set (shell->system_softkeys, labels);
+}
+
+static void
 initialize_ui (BshShell *shell)
 {
   if (shell->dialer)
     g_object_unref (shell->dialer);
   if (shell->top_panel)
     destroy_top_panel (shell->top_panel);
-  if (shell->system_softkeys)
-    system_softkeys_destroy (shell->system_softkeys);
+  g_clear_pointer (&shell->system_softkeys, system_softkeys_destroy);
   if (shell->homescreen)
     destroy_homescreen (shell->homescreen);
   if (shell->settings)
@@ -89,6 +96,7 @@ initialize_ui (BshShell *shell)
   shell->system_softkeys = system_softkeys_create (shell->primary_monitor->wl_output);
   if (!shell->system_softkeys)
     g_error ("Failed to initialize system softkeys");
+  softkey_server_refresh (shell->softkey_server);
   shell->homescreen = create_homescreen (shell->primary_monitor->wl_output);
   if (!shell->homescreen)
     g_error ("Failed to initialize homescreen");
@@ -608,6 +616,7 @@ static void app_activate(GApplication *app, BshShell *shell)
 	find_new_primary_monitor(shell);
 
 	initialize_ui(shell);
+	shell->softkey_server = softkey_server_create (softkey_labels_changed, shell);
 
 	shell->launch_context = bsh_launch_context_new();
 	if(!shell->launch_context)

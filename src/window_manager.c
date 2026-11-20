@@ -27,11 +27,12 @@
 #include "homescreen.h"
 #include "app_launch.h"
 #include "input_method.h"
+#include "softkey_server.h"
 
 struct wm_toplevel {
 	struct bsh_window_manager *wm;
 	struct zwlr_foreign_toplevel_handle_v1 *handle;
-	char *app_id;
+	char *app_id, *title;
 	GList *link;
 	unsigned int activated : 1;
 	unsigned int mapped : 1;
@@ -43,11 +44,26 @@ struct bsh_window_manager {
 	GList *toplevels;
 };
 
+static void update_softkey_focus(struct bsh_window_manager *wm)
+{
+    BshShell *shell = bsh_shell_get_default();
+    for (GList *l = wm->toplevels; l; l = l->next) {
+        struct wm_toplevel *top = l->data;
+        if (top->activated && top->mapped) {
+            softkey_server_focus(shell->softkey_server, top->app_id, top->title);
+            return;
+        }
+    }
+    softkey_server_focus(shell->softkey_server, NULL, NULL);
+}
+
 static void handle_toplevel_title(void *data,
 		struct zwlr_foreign_toplevel_handle_v1 *handle,
 		const char *title)
 {
-	g_debug("Toplevel title: %s", title);
+	struct wm_toplevel *toplevel = data;
+	g_free(toplevel->title);
+	toplevel->title = g_strdup(title);
 }
 
 static void handle_toplevel_app_id(void *data,
@@ -101,6 +117,7 @@ static void handle_toplevel_done(void *data,
     gboolean first = !toplevel->mapped;
     gboolean pending = bsh_app_launch_pending();
     toplevel->mapped = TRUE;
+    update_softkey_focus(toplevel->wm);
 	bsh_app_launch_mapped(toplevel->app_id);
     /* External launches should also reveal their newly mapped window. During
      * a tracked launch only its matching window may uncover the home screen. */
@@ -118,6 +135,7 @@ static void handle_toplevel_closed(void *data,
 	struct bsh_window_manager *wm = toplevel->wm;
 
 	wm->toplevels = g_list_delete_link(wm->toplevels, toplevel->link);
+	update_softkey_focus(wm);
 	zwlr_foreign_toplevel_handle_v1_destroy(handle);
 	if(toplevel->activated){
 		GList *tl;
@@ -139,6 +157,7 @@ static void handle_toplevel_closed(void *data,
 		}
 	}
 	g_free(toplevel->app_id);
+	g_free(toplevel->title);
 	g_free(toplevel);
 	homescreen_refresh(shell->homescreen);
 }

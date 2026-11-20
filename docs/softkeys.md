@@ -4,8 +4,8 @@ The shell reserves a constant-height bottom strip on the primary output using a
 TOP layer-shell surface and a positive exclusive zone. The four cells correspond
 to F1, F2, F3 and F4, in reading order; the centre shape represents Enter and
 has no text. Shell overlay screens retain their own controls. Ordinary apps get
-the smaller usable area; unmodified apps receive an empty bar. The candidate
-window and subdisplay are independent of the bar.
+the smaller usable area; unmodified apps receive an empty bar. The existing IME candidate overlay may cover the bar while visible; the
+subdisplay is independent of the bar.
 
 ## Wire protocol, version 1
 
@@ -30,7 +30,7 @@ teardown, and reconnect and resend hello, title and labels after a shell restart
 The shell chooses among connections for the activated foreign toplevel's app_id.
 If any has a title equal to that toplevel's title, only matching connections are
 eligible; otherwise all connections with that app_id are eligible. The most
-recent label update wins among eligible connections. No activated toplevel or no
+recent hello, title, clear, or labels update wins among eligible connections. No activated toplevel or no
 matching connection means four empty labels. With identical app_id and title,
 or without matching titles, independent windows cannot be distinguished; the
 most recent update is an approximation. This protocol is for cooperating local
@@ -43,15 +43,24 @@ For example, connect, send `hello 1 example-app\n`, optionally
 another labels line, and close the socket when the window goes away. This does
 not require Wayland extensions or an extra library.
 
+The server accepts up to 64 simultaneous connections and restricts the socket
+to the runtime-directory owner. It does not send responses.
+
 ## Library and priorities
 
 `bSetSystemSoftkeys` associates a persistent connection with a `bWindow`, sends
 the window's existing app_id and title and replaces all four labels. It returns
 false when the shell socket is unavailable so an app can retain an in-window
 fallback. The old `bSoftkeyPanel` API and structure are unchanged. The library
-owns connection cleanup with the window and retries after a lost connection.
+owns connection cleanup with the window and retries on the next API call after a lost connection.
 
 The input method does not override labels in version 1. A future internal IME
 override can take precedence over the selected app while composing, then reveal
 the saved app labels when composition ends, without changing the client wire
 protocol.
+
+The current library ignores later xdg-toplevel size changes after the first
+configure. Changing this safely requires managing buffers still in compositor
+use and testing resize while a frame is pending; it is left unchanged here.
+The fixed bar is present before apps map. Fullscreen clients and the existing
+IME candidate exclusive zone still need verification on the target compositor.

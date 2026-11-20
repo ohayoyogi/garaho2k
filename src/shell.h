@@ -38,6 +38,7 @@ typedef struct _BshShell
 	struct bsh_startup_tracker *startup_tracker;
 	struct bsh_top_panel *top_panel;
 	struct bsh_system_softkeys *system_softkeys;
+	struct softkey_server *softkey_server;
 	struct bsh_virtual_keyboard *virtual_keyboard;
 	struct bsh_window_manager *window_manager;
 	BshDialer *dialer;

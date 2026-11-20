@@ -28,3 +28,11 @@ battery_policy_test = executable('test-battery-policy', 'test-battery-policy.c',
   '../src/battery_policy.c', include_directories: include_directories('../src'),
   dependencies: gio)
 test('battery-policy', battery_policy_test)
+
+softkey_protocol_test = executable('test-softkey-protocol', 'test-softkey-protocol.c',
+  '../src/softkey_protocol.c', include_directories: include_directories('../src'), dependencies: gio)
+test('softkey-protocol', softkey_protocol_test)
+softkey_server_test = executable('test-softkey-server', 'test-softkey-server.c',
+  '../src/softkey_protocol.c', '../src/softkey_server.c',
+  include_directories: include_directories('../src'), dependencies: gio)
+test('softkey-server', softkey_server_test)

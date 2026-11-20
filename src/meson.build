@@ -41,6 +41,8 @@ shell_sources = files(
   'slot_widget.c',
   'top_panel.c',
   'system_softkeys.c',
+  'softkey_protocol.c',
+  'softkey_server.c',
   'util.c',
   'window_manager.c',
 ) + [
