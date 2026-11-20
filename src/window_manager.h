@@ -43,4 +43,6 @@ gboolean window_manager_app_active(struct bsh_window_manager *wm, const char *de
 gboolean window_manager_focused_app_id_is(struct bsh_window_manager *wm,
 		const char *app_id);
 
+gboolean window_manager_focus_app_id(struct bsh_window_manager *wm, const char *app_id);
+
 #endif

@@ -35,6 +35,7 @@
 #include "homescreen.h"
 #include "power_request.h"
 #include "input_method.h"
+#include "input_dialog.h"
 #include "text_edit.h"
 #include "text-input-unstable-v3-client-protocol.h"
 #include "input_key_names.h"
@@ -284,7 +285,7 @@ static void im_commit(struct bsh_input_method *im)
 
 static void im_commit_text(struct bsh_input_method *im, const char *text)
 {
-	g_debug("commit_text %s", text);
+	/* Text can be sensitive; do not log input contents. */
 	if (im->have_surrounding)
 		im_text_edit_insert(&im->edit, text, im->conversion_commit);
 	zwp_input_method_v2_commit_string(im->input_method, text);
@@ -321,7 +322,6 @@ static void im_update_preedit(struct bsh_input_method *im, const char *chars)
 		im->current_state = im->next_state;
 		im->current_char = im->current_chars = chars;
 	}
-	g_debug("update_preedit %s", im->current_char);
 	uch = g_utf8_get_char(im->current_char);
 	g_unichar_to_utf8(uch, preedit);
 	zwp_input_method_v2_set_preedit_string(im->input_method, preedit,
@@ -660,7 +660,8 @@ static int im_candidates_render(void *param, void *data)
 		int index = first + row;
 		int y = 20 + row * 24;
 		struct im_candidate *candidate = g_ptr_array_index(im->candidates, index);
-		char *text = g_strdup_printf("%d  %s", index + 1, candidate->text);
+		char *text = g_strdup_printf("%d  %s", index + 1,
+			(im->content_hint & ZWP_TEXT_INPUT_V3_CONTENT_HINT_HIDDEN_TEXT) ? "●●●" : candidate->text);
 		if (index == selected && (im->segments || im->prediction_active)) {
 			cairo_set_source_rgb(cr, 0.2, 0.35, 0.65);
 			cairo_rectangle(cr, 0, y, wnd->width, 24);
@@ -778,7 +779,7 @@ static gboolean im_prediction_update(gpointer data)
 	GPtrArray *candidates;
 
 	im->prediction_timeout = 0;
-	if (!im->reading->len || im->segments || im->prediction_active ||
+	if (!input_dialog_predictions_allowed() || !im->reading->len || im->segments || im->prediction_active ||
 			!(im->next_state & IM_FLAG_EDITING) || !(im->next_state & IM_FLAG_KANA) ||
 			(im->next_state & (IM_FLAG_DISABLED | IM_FLAG_VIRTUAL_POINTER | IM_FLAG('z'))))
 		return G_SOURCE_REMOVE;
@@ -845,11 +846,12 @@ static void im_kana_commit(struct bsh_input_method *im)
 		im->conversion_commit = false;
 	}
 	g_free(text);
-	if (im->prediction_active) {
+	if (im->prediction_active && !(im->content_hint & ZWP_TEXT_INPUT_V3_CONTENT_HINT_SENSITIVE_DATA)) {
 		struct im_candidate *candidate = g_ptr_array_index(im->candidates, im->candidate_cursor);
 		if (anthy_commit_prediction(im->anthy, candidate->anthy_index) < 0)
 			g_warning("Could not learn committed prediction");
-	} else if (im->segments && im->segment < im->segments->len) {
+	} else if (!(im->content_hint & ZWP_TEXT_INPUT_V3_CONTENT_HINT_SENSITIVE_DATA) &&
+	           im->segments && im->segment < im->segments->len) {
 		/* Anthy 0.4 learns prediction history when the final segment is committed.
 		 * Generated whole-reading candidates have no corresponding engine index. */
 		for (unsigned int i = 0; i < im->segments->len; i++) {
@@ -925,7 +927,7 @@ static void im_kana_variant(struct bsh_input_method *im)
 				p = g_utf8_next_char(p);
 				if (!*p)
 					p = variants[i];
-				g_debug("kana variant U+%04X -> U+%04X", ch, g_utf8_get_char(p));
+				/* Do not log input characters. */
 				/* A variant changes the glyph, not the digit or tap count. */
 				g_string_truncate(im->reading, last - im->reading->str);
 				g_string_append_unichar(im->reading, g_utf8_get_char(p));
@@ -2047,7 +2049,9 @@ static void keyboard_handle_key(void *data,
 		kana = action_key & KANA_KEY;
 		ret = action_key & RELEASE_KEY;
 		action_key &= ~(KANA_KEY | RELEASE_KEY);
-		if (action_key == KEY_BACKSPACE)
+		if (input_dialog_ime_key(action_key, false, im->current_char || im->reading->len))
+			ret = true;
+		else if (action_key == KEY_BACKSPACE)
 			ret |= im_editing_key(im, action_key, false);
 		else if (action_key == KEY_POWER)
 			ret |= im_power_key(im, action_key, false);
@@ -2062,7 +2066,8 @@ static void keyboard_handle_key(void *data,
 			im_commit_pending(im);
 			im_commit(im);
 		}
-		kana = im_power_key(im, action_key, down) ||
+		kana = input_dialog_ime_key(action_key, down, im->current_char || im->reading->len) ||
+			im_power_key(im, action_key, down) ||
 			im_symbols_key(im, action_key, down) ||
 			im_shortcut_key(im, action_key, down) ||
 			im_editing_key(im, action_key, down) ||

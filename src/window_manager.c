@@ -417,3 +417,18 @@ gboolean window_manager_app_active(struct bsh_window_manager *wm, const char *de
     }
     return FALSE;
 }
+
+gboolean window_manager_focus_app_id(struct bsh_window_manager *wm, const char *app_id)
+{
+  if (!wm || !app_id) return FALSE;
+  for (GList *l = wm->toplevels; l; l = l->next) {
+    struct wm_toplevel *top = l->data;
+    if (!top->closing && top->mapped && g_strcmp0(top->app_id, app_id) == 0) {
+      zwlr_foreign_toplevel_handle_v1_activate(top->handle,
+          bsh_wayland_get_wl_seat(bsh_wayland_get_default()));
+      wl_display_flush(bsh_shell_get_default()->disp);
+      return TRUE;
+    }
+  }
+  return FALSE;
+}

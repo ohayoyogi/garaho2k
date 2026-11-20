@@ -16,7 +16,7 @@ executable('standby-preview', 'standby-preview.c', '../src/standby.c',
   dependencies: standby_dependencies)
 
 executable('test-layer-presentation', 'test-layer-presentation.c',
-  '../src/layerwindow.c', '../src/util.c', wl_proto_sources,
+  '../src/layerwindow.c', '../src/dialog_input_method.c', '../src/util.c', wl_proto_sources,
   include_directories: include_directories('../src', '../protocols'),
   dependencies: shell_deps)
 

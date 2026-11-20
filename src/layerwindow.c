@@ -61,6 +61,7 @@ typedef struct bsLayerWindow {
 	int shmfd;
 	struct zwlr_layer_surface_v1 *layersurf;
 	struct wl_keyboard *keyboard;
+	bInputMethod *prepared_input_method;
 	struct xkb_keymap *keymap;
 	struct xkb_context *xkbctx;
 	struct wl_callback *frame_callback;
@@ -417,6 +418,7 @@ static void layer_wnd_destroy(bWindow *wnd)
 	bLayerWindow *ww = wnd->private;
 	if(ww->frame_callback) wl_callback_destroy(ww->frame_callback);
 	if(ww->keyboard) wl_keyboard_destroy(ww->keyboard);
+	if(ww->prepared_input_method) bDestroyInputMethod(ww->prepared_input_method);
 	if(wnd->xkbstate) xkb_state_unref(wnd->xkbstate);
 	if(ww->keymap) xkb_keymap_unref(ww->keymap);
 	if(ww->xkbctx) xkb_context_unref(ww->xkbctx);
@@ -463,13 +465,19 @@ static void layer_wnd_request_frame(bWindow *wnd)
 	}
 }
 
+extern bInputMethod *bsh_create_dialog_input_method(struct wl_display *, struct zwp_text_input_v3 *, uint32_t, uint32_t);
+
 static bInputMethod *layer_wnd_get_input_method(bWindow *wnd)
 {
 	struct zwp_text_input_v3 *text_input;
 	bLayerWindow *ww = wnd->private;
 	if(!ww->reg.text_input) return NULL;
-	text_input = zwp_text_input_manager_v3_get_text_input(
-				ww->reg.text_input,
+	if (ww->prepared_input_method) {
+		bInputMethod *im = ww->prepared_input_method;
+		ww->prepared_input_method = NULL;
+		return im;
+	}
+	text_input = zwp_text_input_manager_v3_get_text_input(ww->reg.text_input,
 				ww->reg.seat);
 	return bCreateWaylandInputMethod(ww->disp, text_input);
 }
@@ -487,7 +495,8 @@ static bWindow *create_layer_window(const char *namespace,
 		int margin_top, int margin_left,
 		int margin_bottom, int margin_right,
 		unsigned int anchor, int exclusive_zone,
-		unsigned int keyboard_interactivity, int opaque)
+		unsigned int keyboard_interactivity, int opaque, int prepare_text_input,
+		uint32_t hint, uint32_t purpose)
 {
 	struct wl_registry *reg;
 	bWindow *wnd = bCreateWindow2(namespace, NULL, 0, w, h, NULL,
@@ -538,6 +547,20 @@ static bWindow *create_layer_window(const char *namespace,
 	}
 	if(!ww->reg.text_input){
 		g_warning("No text input method.");
+		if (prepare_text_input) goto destroy;
+	}
+	/* Phoc associates text inputs when the surface gains focus. Create this
+	 * object before mapping so that the focus event cannot overtake it. */
+	if (prepare_text_input) {
+		struct zwp_text_input_v3 *text_input =
+			zwp_text_input_manager_v3_get_text_input(ww->reg.text_input, ww->reg.seat);
+		if (!text_input) goto destroy;
+		ww->prepared_input_method = bsh_create_dialog_input_method(ww->disp,
+			text_input, hint, purpose);
+		if (!ww->prepared_input_method) {
+			zwp_text_input_v3_destroy(text_input);
+			goto destroy;
+		}
 	}
 
 	if(keyboard_interactivity && (ww->reg.capabilities & WL_SEAT_CAPABILITY_KEYBOARD)) {
@@ -608,7 +631,7 @@ bWindow *bCreateLayerWindow(const char *namespace,
 {
 	return create_layer_window(namespace, output, w, h, layer, margin_top,
 			margin_left, margin_bottom, margin_right, anchor,
-			exclusive_zone, keyboard_interactivity, 0);
+			exclusive_zone, keyboard_interactivity, 0, 0, 0, 0);
 }
 
 /* For a window that paints every pixel: nothing below it is blended in. */
@@ -622,5 +645,14 @@ bWindow *bCreateOpaqueLayerWindow(const char *namespace,
 {
 	return create_layer_window(namespace, output, w, h, layer, margin_top,
 			margin_left, margin_bottom, margin_right, anchor,
-			exclusive_zone, keyboard_interactivity, 1);
+			exclusive_zone, keyboard_interactivity, 1, 0, 0, 0);
+}
+
+/* Create text input before mapping the layer surface. */
+bWindow *bCreateTextInputLayerWindow(const char *namespace, struct wl_output *output,
+        int layer, int margin_top, unsigned int anchor, unsigned int keyboard_interactivity,
+        uint32_t hint, uint32_t purpose)
+{
+    return create_layer_window(namespace, output, 0, 0, layer, margin_top, 0, 0, 0,
+            anchor, 0, keyboard_interactivity, 0, 1, hint, purpose);
 }

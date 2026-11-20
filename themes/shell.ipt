@@ -395,3 +395,29 @@
 		[put [#\n 2] endbox]
 	[endbox]
 }
+
+[style shell input dialog]{
+  .[padding [8] [8] [30] [8]]
+  [default font]
+  [default colors]
+}
+[style shell input dialog title]{
+  .[hfill]
+  .[padding [4] [4] [8] [4]]
+}
+[style shell input dialog edit]{
+  .[hfill]
+  .[vfill]
+}
+[style shell input dialog count]{
+  .[hfill]
+  .[padding [5] [4] [5] [4]]
+}
+[build shell input dialog]{
+  [box ["shell input dialog title"]]
+  [put [#\n 0] endbox]
+  [box ["shell input dialog edit"]]
+  [put [#\n 1] endbox]
+  [box ["shell input dialog count"]]
+  [put [#\n 2] endbox]
+}

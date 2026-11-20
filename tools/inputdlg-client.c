@@ -1,10 +1,12 @@
 #include <gio/gio.h>
 #include <stdio.h>
+#include <locale.h>
 #include <string.h>
 #include "input_dialog_protocol.h"
 
 int main(int argc, char **argv)
 {
+  setlocale(LC_ALL, "");
   if (argc < 5 || argc > 7) {
     g_printerr("使い方: inputdlg-client 種類 最大長 題名 初期値 [ヒント [アプリID]]\n");
     return 2;
@@ -30,7 +32,9 @@ int main(int argc, char **argv)
   g_clear_pointer(&line, g_free);
   if (!g_output_stream_write_all(out, edit, strlen(edit), NULL, NULL, &error)) goto fail;
   while ((line = g_data_input_stream_read_line(in, NULL, NULL, &error))) {
-    g_print("%s\n", line);
+    fputs(line, stdout);
+    fputc('\n', stdout);
+    fflush(stdout);
     gboolean finished = !g_str_has_prefix(line, "open ");
     g_clear_pointer(&line, g_free);
     if (finished) return 0;

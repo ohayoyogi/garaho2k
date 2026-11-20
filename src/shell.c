@@ -47,6 +47,7 @@
 #include "system_softkeys.h"
 #include "softkey_server.h"
 #include "window_manager.h"
+#include "input_dialog.h"
 
 #define BANANUI_SHELL_APP_ID "de.abscue.obp.Bananui.Shell"
 
@@ -493,6 +494,7 @@ bsh_shell_wake (BshShell *shell)
 void
 bsh_shell_sleep (BshShell *shell)
 {
+  input_dialog_cancel ();
   g_debug ("Suspending shell...");
   if (!blank_since)
     blank_since = g_get_monotonic_time();
@@ -631,6 +633,7 @@ static void app_activate(GApplication *app, BshShell *shell)
 	if(!shell->notification_manager)
 		g_error("Failed to initialize notification manager");
 
+	input_dialog_start(shell);
 	homescreen_show(shell->homescreen);
 	notify_ready(shell);
 	watch_lid(shell);
@@ -711,6 +714,8 @@ int main(int argc, char **argv)
 {
 	BshShell shell = {};
 
+	/* Client protocol traces include text-input surrounding text. */
+	g_unsetenv("WAYLAND_DEBUG");
 	default_shell = &shell;
 
 	lfb_init ("de.abscue.obp.Bananui.Shell", NULL);
@@ -732,5 +737,7 @@ int main(int argc, char **argv)
 	g_signal_connect(shell.app, "handle-local-options",
 			G_CALLBACK(app_command_line), &shell);
 
-	return g_application_run(shell.app, argc, argv);
+	int result = g_application_run(shell.app, argc, argv);
+	input_dialog_shutdown();
+	return result;
 }

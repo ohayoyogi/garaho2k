@@ -21,6 +21,7 @@
 #define LIBFEEDBACK_USE_UNSTABLE_API
 
 #include "call.h"
+#include "input_dialog.h"
 
 #include <bananui/bananui.h>
 #include <libfeedback.h>
@@ -384,6 +385,7 @@ static void
 bsh_call_init (BshCall *self)
 {
   bBox *boxes[3];
+  input_dialog_cancel ();
   self->card = bBuildCard (bDefaultTheme (NULL),
                            "shell call",
                            3, boxes);

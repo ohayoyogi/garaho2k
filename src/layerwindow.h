@@ -18,6 +18,8 @@
 #ifndef _LAYERWINDOW_H_
 #define _LAYERWINDOW_H_
 
+#include <bananui/window.h>
+#include <stdint.h>
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 
 bWindow *bCreateLayerWindow(const char *namespace,
@@ -34,5 +36,9 @@ bWindow *bCreateOpaqueLayerWindow(const char *namespace,
 		int margin_bottom, int margin_right,
 		unsigned int anchor, int exclusive_zone,
 		unsigned int keyboard_interactivity);
+
+bWindow *bCreateTextInputLayerWindow(const char *namespace, struct wl_output *output,
+    int layer, int margin_top, unsigned int anchor, unsigned int keyboard_interactivity,
+    uint32_t hint, uint32_t purpose);
 
 #endif
