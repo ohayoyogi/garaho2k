@@ -46,3 +46,7 @@ test('cellular-icon', cellular_icon_test)
 executable('top-panel-preview', 'top-panel-preview.c', '../src/cellular_icon.c',
   '../src/layerwindow.c', '../src/util.c', wl_proto_sources,
   include_directories: include_directories('../src', '../protocols'), dependencies: shell_deps)
+input_dialog_protocol_test = executable('test-input-dialog-protocol',
+  'test-input-dialog-protocol.c', '../src/input_dialog_protocol.c',
+  include_directories: include_directories('../src'), dependencies: gio)
+test('input-dialog-protocol', input_dialog_protocol_test)
