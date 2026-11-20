@@ -97,7 +97,7 @@
 	.[hfill]
 }
 [style shell settings]{
-	.[padding [30] [0] [0] [0]]
+	.[padding [0] [0] [0] [0]]
 	.[background-color	[0x00] [0x00] [0x00] [0xFF]]
 	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
 	[default font]
@@ -192,7 +192,7 @@
 	[put [#\n 0] endbox]
 }
 [style shell call head]{
-	.[padding [30] [0] [0] [0]]
+	.[padding [0] [0] [0] [0]]
 	.[vfill]
 	.[hfill]
 	.[background-color	[0x00] [0x7F] [0x00] [0xFF]]
@@ -289,7 +289,7 @@
 [style shell overview]{
 	.[background-color	[0x00] [0x00] [0x00] [0x7F]]
 	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
-	.[padding [30] [0] [0] [0]]
+	.[padding [0] [0] [0] [0]]
 	[default font]
 }
 [style shell overview hint]{
@@ -306,7 +306,7 @@
 [style shell applist]{
 	.[text at center]
 	.[hfill]
-	.[padding [31] [0] [0] [0]]
+	.[padding [1] [0] [0] [0]]
 	.[font-size [19]]
 	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
 	[default font]
@@ -328,7 +328,7 @@
 }
 [style shell applist apps]{
 	.[align at center]
-	.[margin [80] [0] [38] [0]]
+	.[margin [50] [0] [38] [0]]
 	.[vfill]
 }
 [build shell applist page]{
