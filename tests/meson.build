@@ -36,3 +36,6 @@ softkey_server_test = executable('test-softkey-server', 'test-softkey-server.c',
   '../src/softkey_protocol.c', '../src/softkey_server.c',
   include_directories: include_directories('../src'), dependencies: gio)
 test('softkey-server', softkey_server_test)
+
+executable('mock-wroomd-call', 'mock-wroomd-call.c', wroomd_dbus_sources,
+  include_directories: include_directories('../src/dbus'), dependencies: gio)

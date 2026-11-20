@@ -65,3 +65,12 @@ configure. Changing this safely requires managing buffers still in compositor
 use and testing resize while a frame is pending; it is left unchanged here.
 The fixed bar is present before apps map. Fullscreen clients and the existing
 IME candidate exclusive zone still need verification on the target compositor.
+
+## Isolated incoming-call fixture
+
+`tests/mock-wroomd-call` owns the Wroomd name on the **session** bus and exports
+one incoming ringing call without a modem. `BANANUI_FAKE_CALL_NUMBER` supplies
+an optional fictitious display number. Run it in a fresh `dbus-run-session` and
+point only the test shell's `DBUS_SYSTEM_BUS_ADDRESS` at that session bus. Do
+not connect the fixture to the real system bus. The fixture implements display
+state only; it cannot place, answer, or reject a real call.

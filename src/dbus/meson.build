@@ -34,8 +34,10 @@ generated_dbus_sources += gnome.gdbus_codegen('notify-dbus',
                                               interface_prefix: 'org.freedesktop',
                                               namespace: 'BshNotifyDBus')
 
-generated_dbus_sources += gnome.gdbus_codegen('wroomd-dbus',
+wroomd_dbus_sources = gnome.gdbus_codegen('wroomd-dbus',
                                               'de.abscue.obp.Wroomd.xml',
                                               object_manager: true,
                                               interface_prefix: 'de.abscue.obp',
                                               namespace: 'WroomdDBus')
+
+generated_dbus_sources += wroomd_dbus_sources
