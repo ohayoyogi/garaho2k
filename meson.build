@@ -57,3 +57,5 @@ subdir('protocols')
 subdir('src')
 subdir('themes')
 subdir('tests')
+
+subdir('tools')

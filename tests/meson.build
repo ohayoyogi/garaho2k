@@ -50,3 +50,8 @@ input_dialog_protocol_test = executable('test-input-dialog-protocol',
   'test-input-dialog-protocol.c', '../src/input_dialog_protocol.c',
   include_directories: include_directories('../src'), dependencies: gio)
 test('input-dialog-protocol', input_dialog_protocol_test)
+
+input_dialog_server_test = executable('test-input-dialog-server',
+  'test-input-dialog-server.c', '../src/input_dialog_server.c', '../src/input_dialog_protocol.c',
+  include_directories: include_directories('../src'), dependencies: gio)
+test('input-dialog-server', input_dialog_server_test, timeout: 30)
