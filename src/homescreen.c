@@ -785,13 +785,13 @@ static int homescreen_open(struct bsh_homescreen *hs)
 	/* The standby paints every pixel; the overview over an app does not. */
 	hs->wnd = (hs->active ? bCreateOpaqueLayerWindow : bCreateLayerWindow)(
 			"bananui-shell homescreen",
-			hs->output, 0, 0, ZWLR_LAYER_SHELL_V1_LAYER_TOP,
-			-30, 0, -40, 0,
+			hs->output, 0, 0, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY,
+			30, 0, 0, 0,
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT |
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM,
-			0, 1);
+			-1, 1);
 	hs->opening = false;
 	if(!hs->wnd){
 		g_critical("Failed to open homescreen window");

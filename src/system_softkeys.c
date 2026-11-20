@@ -40,6 +40,7 @@ static int render(void *param, void *data)
     }
     pango_font_description_free(font);
     g_object_unref(layout);
+    cairo_new_path(cr);
     cairo_arc(cr, half, row, 13, 0, 2 * G_PI);
     cairo_set_source_rgb(cr, .22, .27, .32); cairo_fill_preserve(cr);
     cairo_set_source_rgb(cr, .75, .8, .84); cairo_stroke(cr);

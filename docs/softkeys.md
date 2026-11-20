@@ -3,7 +3,8 @@
 The shell reserves a constant-height bottom strip on the primary output using a
 TOP layer-shell surface and a positive exclusive zone. The four cells correspond
 to F1, F2, F3 and F4, in reading order; the centre shape represents Enter and
-has no text. Shell overlay screens retain their own controls. Ordinary apps get
+has no text. Home, settings, dialer, call and slot screens use the OVERLAY layer below
+the top panel and retain their own controls. Ordinary apps get
 the smaller usable area; unmodified apps receive an empty bar. The existing IME candidate overlay may cover the bar while visible; the
 subdisplay is independent of the bar.
 
