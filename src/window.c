@@ -29,6 +29,7 @@
 #include <glib.h>
 #include <xkbcommon/xkbcommon.h>
 #include <bananui/window.h>
+#include "systemsoftkeys-private.h"
 #include <wayland-client.h>
 #include "text-input-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
@@ -691,6 +692,7 @@ bWindow *bCreateWindow2(const char *title, const char *app_id,
 		bDestroyWindow(wnd);
 		return NULL;
 	}
+	bSystemSoftkeysInit(wnd, app_id, title);
 	g_debug("Create window %p", wnd);
 	return wnd;
 }
@@ -714,6 +716,7 @@ bWindow *bCreateSizedWindow(const char *title, const char *app_id,
 void bDestroyWindow(bWindow *wnd)
 {
 	bEventHandler *destroy = wnd->destroy_guard;
+	bSystemSoftkeysDestroy(wnd);
 	g_debug("Destroy window %p", wnd);
 	if (wnd->private)
 		wnd->ops->destroy(wnd);

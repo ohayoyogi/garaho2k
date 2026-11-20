@@ -8,6 +8,7 @@ bananui_sources = [
   'script.c',
   'settings.c',
   'softkey.c',
+  'systemsoftkeys.c',
   'utils.c',
   'widget.c',
   'window.c',

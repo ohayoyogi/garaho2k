@@ -24,6 +24,7 @@
 #include <bananui/window.h>
 #include <bananui/card.h>
 #include <bananui/softkey.h>
+#include <bananui/systemsoftkeys.h>
 #include <bananui/keys.h>
 #include <bananui/button.h>
 #include <bananui/input.h>
