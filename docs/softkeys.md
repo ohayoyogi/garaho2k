@@ -74,3 +74,8 @@ an optional fictitious display number. Run it in a fresh `dbus-run-session` and
 point only the test shell's `DBUS_SYSTEM_BUS_ADDRESS` at that session bus. Do
 not connect the fixture to the real system bus. The fixture implements display
 state only; it cannot place, answer, or reject a real call.
+
+`tests/mock-call-shot.sh` wraps this fixture in a private session bus and a
+headless compositor. It refuses to run as root so the test shell cannot acquire
+real kernel wake locks. It requires phoc and grim and takes the fixture binary,
+headless phoc configuration, shell binary and output image as arguments.
