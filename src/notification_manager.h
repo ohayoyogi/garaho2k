@@ -39,6 +39,8 @@ typedef struct {
   BshNotificationManager *manager;
 } BshStoredNotification;
 
+void bsh_notification_manager_add_battery_warning(BshNotificationManager *self, const char *message);
+
 guint bsh_notification_manager_count(BshNotificationManager *self);
 const BshStoredNotification *bsh_notification_manager_get(BshNotificationManager *self, guint index);
 void bsh_notification_manager_dismiss(BshNotificationManager *self, guint id);

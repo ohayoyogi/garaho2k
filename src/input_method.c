@@ -33,6 +33,7 @@
 #include "settings.h"
 #include "top_panel.h"
 #include "homescreen.h"
+#include "power_request.h"
 #include "input_method.h"
 #include "text_edit.h"
 #include "text-input-unstable-v3-client-protocol.h"
@@ -1550,18 +1551,7 @@ static bool im_power_key(struct bsh_input_method *im, uint32_t key, bool down)
 	} else if (key == KEY_ENTER || key == KEY_BACKSPACE || key == KEY_ESC) {
 		if (key == KEY_ENTER && im->power_choice < 2) {
 			const char *request = im->power_choice ? "reboot\n" : "poweroff\n";
-			char *path = g_build_filename(g_get_user_runtime_dir(), "power-request", NULL);
-			int fd = open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
-			struct stat st;
-			if (fd >= 0 && (fstat(fd, &st) < 0 || !S_ISFIFO(st.st_mode))) {
-				close(fd);
-				fd = -1;
-				errno = EINVAL;
-			}
-			if (fd < 0 || write(fd, request, strlen(request)) != (ssize_t)strlen(request))
-				g_warning("Power request failed: %s", g_strerror(errno));
-			if (fd >= 0) close(fd);
-			g_free(path);
+			bsh_power_request(request);
 		}
 		g_clear_pointer(&im->power_window, bDestroyWindow);
 	}

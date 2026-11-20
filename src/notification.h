@@ -31,4 +31,6 @@ void             bsh_notification_set (BshNotification *self,
                                        const char *body,
                                        const char *icon);
 
+void bsh_notification_extend (BshNotification *self, guint seconds);
+
 G_END_DECLS

@@ -88,7 +88,7 @@ emit_to_client (BshNotificationManager *self,
   GDBusConnection *connection =
     g_dbus_interface_skeleton_get_connection (G_DBUS_INTERFACE_SKELETON (self));
 
-  if (connection)
+  if (connection && entry->sender)
     g_dbus_connection_emit_signal (connection, entry->sender,
                                   "/org/freedesktop/Notifications",
                                   "org.freedesktop.Notifications",
@@ -109,6 +109,27 @@ close_entry (BshNotificationManager *self, guint id, guint reason)
     g_signal_emit (self, changed_signal, 0);
     return;
   }
+}
+
+
+void
+bsh_notification_manager_add_battery_warning(BshNotificationManager *self, const char *message)
+{
+  if (self->entries->len >= MAX_NOTIFICATIONS) {
+    BshStoredNotification *oldest = g_ptr_array_index(self->entries, self->entries->len - 1);
+    close_entry(self, oldest->id, 4);
+  }
+  BshStoredNotification *entry = g_new0(BshStoredNotification, 1);
+  do { self->last_id++; } while (!self->last_id || find_entry(self, self->last_id));
+  entry->id = self->last_id;
+  entry->manager = self;
+  entry->app_name = g_strdup("電池");
+  entry->summary = g_strdup(message);
+  entry->body = g_strdup("");
+  entry->desktop_entry = g_strdup("");
+  entry->actions = g_new0(char *, 1);
+  g_ptr_array_insert(self->entries, 0, entry);
+  g_signal_emit(self, changed_signal, 0);
 }
 
 

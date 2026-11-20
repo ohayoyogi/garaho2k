@@ -124,6 +124,14 @@ feedback_started (GObject *source, GAsyncResult *result, gpointer data)
 }
 
 
+void
+bsh_notification_extend (BshNotification *self, guint seconds)
+{
+  if (self->timeout) g_source_remove (self->timeout);
+  self->timeout = g_timeout_add_seconds_once (seconds, fadeout_popup, self);
+}
+
+
 static void
 bsh_notification_constructed (GObject *object)
 {

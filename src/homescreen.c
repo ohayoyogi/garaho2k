@@ -18,6 +18,8 @@
 #define G_LOG_DOMAIN "bsh-homescreen"
 
 #include <stdbool.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <gio/gdesktopappinfo.h>
 #define GNOME_DESKTOP_USE_UNSTABLE_API
 #include <libgnome-desktop/gnome-wall-clock.h>
@@ -35,6 +37,10 @@
 #include "standby.h"
 #include "notification_manager.h"
 #include "top_panel.h"
+#include "battery_policy.h"
+#include "power_request.h"
+#include "shell_ini.h"
+#include "notification.h"
 
 #define NUM_APP_COLUMNS 3
 #define NUM_APP_ROWS_PER_PAGE 4
@@ -82,7 +88,121 @@ struct bsh_homescreen {
 	gint64 animate_until;
 	char *pending_shortcut;
 	struct bsh_radio_status *radio;
+	BshBatteryPolicy battery_policy;
+	guint battery_timer, battery_start, battery_popup_timer;
+	BshNotification *battery_critical_popup;
 };
+
+static void battery_wake_lock(gboolean hold)
+{
+  if (g_getenv("BANANUI_TEST_POWER_SUPPLY_DIR")) return;
+  const char *path = hold ? "/sys/power/wake_lock" : "/sys/power/wake_unlock";
+  int fd = open(path, O_WRONLY | O_CLOEXEC);
+  if (fd < 0) { g_debug("Battery wake lock unavailable"); return; }
+  if (write(fd, "bananui-low-battery", 19) != 19)
+    g_debug("Battery wake lock write failed");
+  close(fd);
+}
+
+static gboolean battery_popup_free(gpointer data)
+{
+  g_object_unref(data);
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean battery_critical_popup_free(gpointer data)
+{
+  struct bsh_homescreen *hs = data;
+  hs->battery_popup_timer = 0;
+  g_clear_object(&hs->battery_critical_popup);
+  return G_SOURCE_REMOVE;
+}
+
+static void battery_popup(struct bsh_homescreen *hs, gboolean low5, gboolean critical)
+{
+  BshNotification *popup = bsh_notification_new("battery-low", FALSE);
+  const char *summary = critical ? "電池残量がありません" :
+    low5 ? "まもなく電源オフ" : "電池残量が少ない";
+  const char *body = critical ? "電源を切ります" :
+    low5 ? "充電してください（5%）" : "充電してください（15%）";
+  bsh_notification_set(popup, summary, body, "battery-level-10-symbolic");
+  if (critical) {
+    bsh_notification_extend(popup, 10);
+    hs->battery_critical_popup = popup;
+    hs->battery_popup_timer = g_timeout_add_seconds(12, battery_critical_popup_free, hs);
+  } else {
+    g_timeout_add_seconds(6, battery_popup_free, popup);
+  }
+}
+
+static gboolean battery_poweroff(gpointer data)
+{
+  struct bsh_homescreen *hs = data;
+  hs->battery_timer = 0;
+  /* Re-read immediately before requesting poweroff, including charger state. */
+  bsh_standby_refresh_power(hs->standby);
+  if (hs->battery_policy.pending) {
+    hs->battery_policy.pending = FALSE;
+    hs->battery_policy.requested = TRUE;
+    if (!g_getenv("BANANUI_TEST_POWER_SUPPLY_DIR")) {
+      if (!bsh_power_request("poweroff\n")) {
+        hs->battery_policy.requested = FALSE;
+        hs->battery_policy.have_first = FALSE;
+      }
+    } else {
+      g_message("Test power supply: poweroff request suppressed");
+    }
+  }
+  battery_wake_lock(FALSE);
+  return G_SOURCE_REMOVE;
+}
+
+static void battery_sample(BshStandby *standby, int capacity, gboolean charging,
+                           struct bsh_homescreen *hs)
+{
+  g_autofree char *path = bsh_shell_ini_path();
+  g_autoptr(GKeyFile) file = g_key_file_new();
+  g_autoptr(GError) error = NULL;
+  g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, NULL);
+  gboolean enabled = g_key_file_get_boolean(file, "power", "critical-poweroff", &error);
+  if (error) { enabled = TRUE; g_clear_error(&error); }
+  int threshold = g_key_file_get_integer(file, "power", "critical-percent", &error);
+  if (error || threshold < 0 || threshold > 100) threshold = 2;
+  guint actions = bsh_battery_policy_sample(&hs->battery_policy, capacity, charging,
+                                            enabled, threshold, g_get_monotonic_time());
+  if (actions & BSH_BATTERY_CANCEL) {
+    if (hs->battery_timer) { g_source_remove(hs->battery_timer); hs->battery_timer = 0; }
+    battery_wake_lock(FALSE);
+    if (hs->battery_popup_timer) { g_source_remove(hs->battery_popup_timer); hs->battery_popup_timer = 0; }
+    g_clear_object(&hs->battery_critical_popup);
+    bsh_standby_message(standby, "電源オフを取り消しました");
+  }
+  if (actions & (BSH_BATTERY_WARN15 | BSH_BATTERY_WARN5 | BSH_BATTERY_START)) {
+    const char *message = actions & BSH_BATTERY_START ? "電池残量がありません。電源を切ります" :
+      actions & BSH_BATTERY_WARN5 ? "まもなく電源が切れます。充電してください（5%）" :
+      "電池残量が少なくなっています（15%）";
+    bsh_shell_wake(bsh_shell_get_default());
+    BshNotificationManager *manager = bsh_shell_get_default()->notification_manager;
+    if (manager && (actions & BSH_BATTERY_WARN15))
+      bsh_notification_manager_add_battery_warning(manager, "電池残量が少なくなっています（15%）");
+    if (manager && (actions & BSH_BATTERY_WARN5))
+      bsh_notification_manager_add_battery_warning(manager, "まもなく電源が切れます。充電してください（5%）");
+    battery_popup(hs, !!(actions & BSH_BATTERY_WARN5), !!(actions & BSH_BATTERY_START));
+    bsh_standby_message(standby, message);
+  }
+  if (actions & BSH_BATTERY_START) {
+    battery_wake_lock(TRUE);
+    hs->battery_timer = g_timeout_add_seconds(10, battery_poweroff, hs);
+  }
+}
+
+static gboolean battery_initial_sample(gpointer data)
+{
+  struct bsh_homescreen *hs = data;
+  hs->battery_start = 0;
+  bsh_standby_refresh_power(hs->standby);
+  return G_SOURCE_REMOVE;
+}
 
 static void sync_cellular(struct bsh_homescreen *hs)
 {
@@ -929,7 +1049,10 @@ struct bsh_homescreen *create_homescreen(struct wl_output *output)
 	struct bsh_homescreen *hs = g_new0(struct bsh_homescreen, 1);
 
 	hs->output = output;
+	battery_wake_lock(FALSE);
 	hs->standby = bsh_standby_new(NULL, NULL, TRUE);
+	g_signal_connect(hs->standby, "power-sample", G_CALLBACK(battery_sample), hs);
+	hs->battery_start = g_idle_add(battery_initial_sample, hs);
 	set_top_panel_standby(bsh_shell_get_default()->top_panel, hs->standby);
 	hs->radio = bsh_radio_status_new(hs->standby);
 	hs->standby_handler = g_signal_connect(hs->standby, "changed", G_CALLBACK(standby_changed), hs);
@@ -988,6 +1111,10 @@ struct bsh_homescreen *create_homescreen(struct wl_output *output)
 void destroy_homescreen(struct bsh_homescreen *hs)
 {
 	stop_animation(hs);
+	if (hs->battery_start) g_source_remove(hs->battery_start);
+	if (hs->battery_timer) { g_source_remove(hs->battery_timer); battery_wake_lock(FALSE); }
+	if (hs->battery_popup_timer) g_source_remove(hs->battery_popup_timer);
+	g_clear_object(&hs->battery_critical_popup);
 	BshCellularManager *cm = bsh_cellular_manager_get_default();
 	if (hs->toast_timer) g_source_remove(hs->toast_timer);
 	g_free(hs->toast);

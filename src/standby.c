@@ -36,7 +36,7 @@ struct _BshStandby {
 };
 
 G_DEFINE_TYPE(BshStandby, bsh_standby, G_TYPE_OBJECT)
-static guint changed_signal;
+static guint changed_signal, power_sample_signal;
 
 static void changed(BshStandby *self)
 {
@@ -182,6 +182,7 @@ void bsh_standby_refresh_power(BshStandby *self)
     full = !g_strcmp0(status, "Full");
     break;
   }
+  g_signal_emit(self, power_sample_signal, 0, capacity, charging || full);
   if (self->battery == capacity && self->charging == charging && self->full == full && self->power_label)
     return;
   self->battery = capacity;
@@ -362,6 +363,8 @@ static void bsh_standby_class_init(BshStandbyClass *klass)
   GObjectClass *object_class = G_OBJECT_CLASS(klass);
   object_class->dispose = standby_dispose;
   object_class->finalize = standby_finalize;
+  power_sample_signal = g_signal_new("power-sample", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST,
+                                     0, NULL, NULL, NULL, G_TYPE_NONE, 2, G_TYPE_INT, G_TYPE_BOOLEAN);
   changed_signal = g_signal_new("changed", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST,
                                 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
 }

@@ -23,3 +23,8 @@ executable('test-layer-presentation', 'test-layer-presentation.c',
 text_edit_test = executable('test-text-edit', 'test-text-edit.c', '../src/text_edit.c',
   include_directories: include_directories('../src'), dependencies: gio)
 test('text-edit-phrases-and-hold', text_edit_test)
+
+battery_policy_test = executable('test-battery-policy', 'test-battery-policy.c',
+  '../src/battery_policy.c', include_directories: include_directories('../src'),
+  dependencies: gio)
+test('battery-policy', battery_policy_test)
