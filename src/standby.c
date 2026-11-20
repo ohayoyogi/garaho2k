@@ -642,7 +642,7 @@ void bsh_standby_draw(BshStandby *self, cairo_t *cr, int width, int height,
   g_autofree char *date = g_date_time_format(now, self->date_format);
   g_autofree char *notices = notice_count ? g_strdup_printf("新着通知  %u件", notice_count) :
                                            g_strdup("新着通知はありません");
-  double y = height - 146;
+  double y = height - 110;
   cairo_save(cr);
   background(self, cr, width, height, now);
   cairo_set_source_rgb(cr, .78, .87, .93);
@@ -657,9 +657,8 @@ void bsh_standby_draw(BshStandby *self, cairo_t *cr, int width, int height,
   cairo_set_source_rgb(cr, 1, 1, 1);
   text(self, cr, notice_count ? latest_summary : "↑ 通知一覧   ↓ 設定", 20,
        y + 36, width - 40, 12, PANGO_ALIGN_LEFT, FALSE, 1);
-  text(self, cr, self->message ? self->message : "決定キーでメニュー", 10,
-       height - 57, width - 20, 12, PANGO_ALIGN_CENTER, FALSE, 1);
-  footer(self, cr, width, height, self->labels[0], "メニュー", self->labels[1]);
+  if (self->message)
+    text(self, cr, self->message, 10, height - 28, width - 20, 12, PANGO_ALIGN_CENTER, FALSE, 1);
   cairo_restore(cr);
 }
 
