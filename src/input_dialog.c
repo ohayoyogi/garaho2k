@@ -231,7 +231,7 @@ static gboolean open_dialog(const InputDialogRequest *r, const char *app_id, gpo
   d->input->cursor = strlen(r->text);
   bSetInputText(d->input, r->text);
   d->wnd = bCreateTextInputLayerWindow("bananui input dialog",
-      d->shell->primary_monitor->wl_output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, 0,
+      d->shell->primary_monitor->wl_output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, 30,
       ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
       ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT, 1, hint, purpose);
   if (!d->wnd) goto fail;

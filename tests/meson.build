@@ -43,7 +43,7 @@ cellular_icon_test = executable('test-cellular-icon', 'test-cellular-icon.c',
   '../src/cellular_icon.c', include_directories: include_directories('../src'), dependencies: gio)
 test('cellular-icon', cellular_icon_test)
 
-executable('top-panel-preview', 'top-panel-preview.c', '../src/cellular_icon.c',
+executable('top-panel-preview', 'top-panel-preview.c', '../src/cellular_icon.c', '../src/dialog_input_method.c',
   '../src/layerwindow.c', '../src/util.c', wl_proto_sources,
   include_directories: include_directories('../src', '../protocols'), dependencies: shell_deps)
 input_dialog_protocol_test = executable('test-input-dialog-protocol',

@@ -654,5 +654,5 @@ bWindow *bCreateTextInputLayerWindow(const char *namespace, struct wl_output *ou
         uint32_t hint, uint32_t purpose)
 {
     return create_layer_window(namespace, output, 0, 0, layer, margin_top, 0, 0, 0,
-            anchor, 0, keyboard_interactivity, 0, 1, hint, purpose);
+            anchor, -1, keyboard_interactivity, 0, 1, hint, purpose);
 }
