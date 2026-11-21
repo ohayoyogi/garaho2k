@@ -4,11 +4,25 @@
 #include <math.h>
 #include "layerwindow.h"
 #include "system_softkeys.h"
+#include "softkey_layer_policy.h"
 
 struct bsh_system_softkeys {
     bWindow *window;
     char *labels[4];
+    void *focused_layer;
+    int layer;
 };
+
+static void layer_focus(bWindow *window, int focused, void *data)
+{
+    struct bsh_system_softkeys *bar = data;
+    int layer = softkey_layer_focus(&bar->focused_layer, window, focused)
+        ? ZWLR_LAYER_SHELL_V1_LAYER_TOP : ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
+    if (layer != bar->layer) {
+        bar->layer = layer;
+        bLayerSetLayer(bar->window, layer);
+    }
+}
 
 static int render(void *param, void *data)
 {
@@ -55,6 +69,8 @@ struct bsh_system_softkeys *system_softkeys_create(struct wl_output *output)
         ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
         ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT, BSH_SOFTKEY_HEIGHT, 0);
     if (!bar->window) { g_free(bar); return NULL; }
+    bar->layer = ZWLR_LAYER_SHELL_V1_LAYER_TOP;
+    bLayerSetFocusCallback(layer_focus, bar);
     bRegisterEventHandler(&bar->window->redraw, render, bar);
     bRequestFrame(bar->window);
     return bar;
@@ -76,6 +92,7 @@ void system_softkeys_set(struct bsh_system_softkeys *bar, const char *const labe
 void system_softkeys_destroy(struct bsh_system_softkeys *bar)
 {
     if (!bar) return;
+    bLayerSetFocusCallback(NULL, NULL);
     bDestroyWindow(bar->window);
     for (int i = 0; i < 4; i++) g_free(bar->labels[i]);
     g_free(bar);

@@ -1,7 +1,8 @@
 # System soft keys
 
 The shell reserves a constant-height bottom strip on the primary output using a
-TOP layer-shell surface and a positive exclusive zone. The four cells correspond
+layer-shell surface and a positive exclusive zone. It uses OVERLAY while an app
+has focus and TOP while a shell layer has keyboard focus. The four cells correspond
 to F1, F2, F3 and F4, in reading order; the centre shape represents Enter and
 has no text. Home, settings, dialer, call and slot screens use the OVERLAY layer below
 the top panel and retain their own controls. Ordinary apps get
@@ -63,8 +64,10 @@ protocol.
 The current library ignores later xdg-toplevel size changes after the first
 configure. Changing this safely requires managing buffers still in compositor
 use and testing resize while a frame is pending; it is left unchanged here.
-The fixed bar is present before apps map. Fullscreen clients and the existing
-IME candidate exclusive zone still need verification on the target compositor.
+The fixed bar is present before apps map. In phoc, fullscreen clients cover TOP
+and ignore the exclusive zone; clients using this bar must reserve the bottom
+40 logical pixels in their own drawing. Verify overlay interactions on the
+target compositor.
 
 ## Isolated incoming-call fixture
 

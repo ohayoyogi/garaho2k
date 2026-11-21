@@ -78,6 +78,23 @@ typedef struct bsLayerWindow {
 	int opaque;
 } bLayerWindow;
 
+static bLayerFocusCallback layer_focus_callback;
+static void *layer_focus_data;
+
+void bLayerSetFocusCallback(bLayerFocusCallback callback, void *data)
+{
+	layer_focus_callback = callback;
+	layer_focus_data = data;
+}
+
+void bLayerSetLayer(bWindow *wnd, int layer)
+{
+	bLayerWindow *ww = wnd->private;
+	zwlr_layer_surface_v1_set_layer(ww->layersurf, layer);
+	wl_surface_commit(ww->wlsurf);
+	wl_display_flush(ww->disp);
+}
+
 static void keyboard_handle_keymap(void *data, struct wl_keyboard *kb,
 		uint32_t format, int32_t fd, uint32_t size)
 {
@@ -119,6 +136,7 @@ static void keyboard_handle_enter(void *data, struct wl_keyboard *kb,
 	if(ww->wlsurf != surface) return;
 	g_debug("Keyboard entered %p", wnd);
 	wnd->focused = 1;
+	if (layer_focus_callback) layer_focus_callback(wnd, 1, layer_focus_data);
 	bTriggerEventSafe(wnd->focusin, &wnd->destroy_guard, wnd);
 }
 static void keyboard_handle_leave(void *data, struct wl_keyboard *kb,
@@ -129,6 +147,7 @@ static void keyboard_handle_leave(void *data, struct wl_keyboard *kb,
 	if(ww->wlsurf != surface) return;
 	g_debug("Keyboard left %p", wnd);
 	wnd->focused = 0;
+	if (layer_focus_callback) layer_focus_callback(wnd, 0, layer_focus_data);
 	bStopKeyRepeat(wnd);
 	bTriggerEventSafe(wnd->focusout, &wnd->destroy_guard, wnd);
 }
@@ -416,6 +435,8 @@ static const struct wp_fractional_scale_v1_listener fractional_scale_listener = 
 static void layer_wnd_destroy(bWindow *wnd)
 {
 	bLayerWindow *ww = wnd->private;
+	if (wnd->focused && layer_focus_callback)
+		layer_focus_callback(wnd, 0, layer_focus_data);
 	if(ww->frame_callback) wl_callback_destroy(ww->frame_callback);
 	if(ww->keyboard) wl_keyboard_destroy(ww->keyboard);
 	if(ww->prepared_input_method) bDestroyInputMethod(ww->prepared_input_method);

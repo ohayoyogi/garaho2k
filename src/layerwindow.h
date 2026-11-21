@@ -22,6 +22,10 @@
 #include <stdint.h>
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 
+typedef void (*bLayerFocusCallback)(bWindow *window, int focused, void *data);
+void bLayerSetFocusCallback(bLayerFocusCallback callback, void *data);
+void bLayerSetLayer(bWindow *window, int layer);
+
 bWindow *bCreateLayerWindow(const char *namespace,
 		struct wl_output *output,
 		int w, int h, int layer,
