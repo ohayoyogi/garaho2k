@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <bananui/bananui.h>
+#include <bananui/systemsoftkeys.h>
 #include "alarm.h"
 #include <locale.h>
 
@@ -332,7 +333,19 @@ static gboolean refresh(gpointer data)
 static int render(void *param, void *data)
 {
     Clock *app = data;
-    bRenderMenu(app->menu);
+    gboolean list = app->menu->current == app->list_view;
+    const char *left = app->ringing ? "停止" : list ? "追加" : "戻る";
+    const char *right = app->ringing ? "スヌーズ" : list ? (selected_id(app) ? "入／切" : "") : "保存";
+    gboolean system_bar = bSetSystemSoftkeys(app->wnd, left, right, "", "");
+    bMenuView *view = app->menu->current;
+    view->card->style.override_pad_b = system_bar;
+    view->card->style.items.pad_b = 0;
+    if (system_bar) {
+        /* All menu transitions in this app are instantaneous. */
+        app->menu->prev = NULL;
+        bRenderCard(app->wnd, view->card);
+        if (view->header) bRenderCard(app->wnd, view->header);
+    } else bRenderMenu(app->menu);
     return 1;
 }
 
