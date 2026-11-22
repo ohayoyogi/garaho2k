@@ -55,6 +55,18 @@ async fn slot_to_client(ctx: &BoxDevice, slot: u8) -> Result<Client, ActionError
     Ok(Client::Subs(index))
 }
 
+async fn apply_nas_power_save(ctx: &BoxDevice, subs: u8) -> Result<(), ActionError> {
+    let (slot, on) = ctx.state().with(move |state| {
+        let slot = state.session_slots.get(subs as usize).copied().flatten();
+        (slot, slot.and_then(|slot| state.power_save.get(&slot).copied()).unwrap_or(false))
+    }).await?;
+    transaction(ctx, Client::Subs(subs), QmiService::NAS, nas_indications(!on)).await?;
+    if let Some(slot) = slot {
+        info!("NAS power save applied: slot {slot}, on={on}");
+    }
+    Ok(())
+}
+
 /// Readiness can be reported more than once, and before WDS can list profiles.
 async fn schedule_network_recovery(ctx: &BoxDevice, slot: u8) -> Result<(), ActionError> {
     let subs = ctx.state()
@@ -1352,7 +1364,13 @@ async fn transaction(
         })
         .await?;
     ctx.send_msg(cid, service, msg.to_bytes(txn_id)?).await?;
-    ctx.state().wait(txn_id as u32).await
+    if service == QmiService::NAS {
+        // A lost modem response must not hold the NAS power-save lock forever.
+        tokio::time::timeout(std::time::Duration::from_secs(15), ctx.state().wait(txn_id as u32))
+            .await.map_err(|_| ActionError::Other("NAS response timed out".into()))?
+    } else {
+        ctx.state().wait(txn_id as u32).await
+    }
 }
 
 /// Start a data call on a network client. The APN is `apn` if given, else the profile's,
@@ -1454,11 +1472,11 @@ pub(super) async fn action(ctx: BoxDevice, _dev: DeviceID, act: Action) -> Resul
                 .await
             }
             QmiService::NAS => {
-                let msg = nas_indications(true);
+                let lock = ctx.state().with(|state| state.nas_power_lock.clone()).await?;
+                let _guard = lock.lock().await;
                 // The order here is important.
                 // 1. Initialize client 1.
-                let msg2 = msg.clone();
-                transaction(ctx, Client::Subs(0), QmiService::NAS, msg).await?;
+                apply_nas_power_save(ctx, 0).await?;
 
                 // 2. Try binding the primary subscription.
                 //    If this fails, we use the primary client as-is.
@@ -1493,8 +1511,7 @@ pub(super) async fn action(ctx: BoxDevice, _dev: DeviceID, act: Action) -> Resul
                     }
                 }
                 // 4. If this succeeds, initialize client 2.
-                let msg3 = msg2.clone();
-                transaction(ctx, Client::Subs(1), QmiService::NAS, msg2).await?;
+                apply_nas_power_save(ctx, 1).await?;
                 nas_query(ctx, Client::Subs(1)).await;
 
                 // 5. Do the same with client 3 and the tertiary subscription.
@@ -1516,7 +1533,7 @@ pub(super) async fn action(ctx: BoxDevice, _dev: DeviceID, act: Action) -> Resul
                         return Ok(());
                     }
                 }
-                transaction(ctx, Client::Subs(2), QmiService::NAS, msg3).await
+                apply_nas_power_save(ctx, 2).await
             }
             QmiService::UIM => {
                 transaction(
@@ -1791,6 +1808,9 @@ pub(super) async fn action(ctx: BoxDevice, _dev: DeviceID, act: Action) -> Resul
             .await
         }
         Action::SetPowerSave { slot, on } => {
+            let lock = ctx.state().with(|state| state.nas_power_lock.clone()).await?;
+            let _guard = lock.lock().await;
+            ctx.state().with(move |state| state.power_save.insert(slot.slot, on)).await?;
             let cid = slot_to_client(ctx, slot.slot).await?;
             transaction(ctx, cid, QmiService::NAS, nas_indications(!on)).await?;
             if !on {

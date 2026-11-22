@@ -32,6 +32,8 @@ struct State {
     networks: HashSet<DataNetworkID>,
     profile_reads: HashSet<u8>,
     profile_recovery: HashSet<u8>,
+    power_save: HashMap<u8, bool>,
+    nas_power_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
     session_slots: Vec<Option<u8>>,
     slot_sessions: Vec<Option<u8>>,
     txn_id: std::num::Wrapping<u16>,

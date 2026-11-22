@@ -9,6 +9,8 @@ use std::time::Duration;
 
 #[derive(Default)]
 struct Modem {
+    nas_indications: Vec<(Client, u8, u8, u8)>,
+    nas_queries: usize,
     lists: VecDeque<wds::Resp>,
     sms_errors: VecDeque<u16>,
     sms_requests: Vec<(Option<u8>, Vec<u8>)>,
@@ -112,6 +114,27 @@ impl QmiDevice for Device {
         -> BoxFuture<'_, Result<(), ActionError>>
     {
         Box::pin(async move {
+            if service == QmiService::NAS {
+                let (txn, request) = nas::Req::from_bytes(&data)?;
+                let error = {
+                    let mut modem = self.modem.lock().unwrap();
+                    match request {
+                        nas::Req::RegisterIndications { serving_system_events, signal_info, current_plmn_name, .. } => {
+                            modem.nas_indications.push((cid, serving_system_events.unwrap(), signal_info.unwrap(), current_plmn_name.unwrap()));
+                            0
+                        }
+                        nas::Req::BindSubscription { subscription: Some(Subscription::Tertiary) } => 3,
+                        nas::Req::BindSubscription { .. } => 0,
+                        _ => { modem.nas_queries += 1; 0 }
+                    }
+                };
+                let device = self.clone();
+                tokio::spawn(async move {
+                    tokio::task::yield_now().await;
+                    process_response(&device.boxed(), txn, result(error)).await.unwrap();
+                });
+                return Ok(());
+            }
             if service == QmiService::WMS {
                 let (txn, request) = wms::Req::from_bytes(&data)?;
                 let error = {
@@ -377,4 +400,39 @@ async fn sms_success_sends_each_part_once() {
         assert_eq!(request.1[0], 0);
         assert_eq!(request.1[1..], tpdu);
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn nas_power_save_survives_reinitialization_per_slot() {
+    let device = Device::new();
+    device.state.with(|state| {
+        state.session_slots = vec![Some(1), Some(0)];
+        state.slot_sessions = vec![Some(1), Some(0)];
+    }).await.unwrap();
+    let slot = |slot| SlotID { device: DeviceID::QRTR, slot };
+    let set = |slot, on| Action::SetPowerSave { slot, on };
+    let init = || Action::QmiInitService(QmiService::NAS);
+    action(device.boxed(), DeviceID::QRTR, init()).await.unwrap();
+    action(device.boxed(), DeviceID::QRTR, set(slot(0), true)).await.unwrap();
+    action(device.boxed(), DeviceID::QRTR, init()).await.unwrap();
+    assert_eq!(&device.modem.lock().unwrap().nas_indications[..], &[
+        (Client::Subs(0), 1, 1, 1), (Client::Subs(1), 1, 1, 1),
+        (Client::Subs(1), 0, 0, 0),
+        (Client::Subs(0), 1, 1, 1), (Client::Subs(1), 0, 0, 0),
+    ]);
+    let queries = device.modem.lock().unwrap().nas_queries;
+    action(device.boxed(), DeviceID::QRTR, set(slot(0), false)).await.unwrap();
+    assert_eq!(device.modem.lock().unwrap().nas_queries, queries + 4);
+    action(device.boxed(), DeviceID::QRTR, set(slot(1), true)).await.unwrap();
+    action(device.boxed(), DeviceID::QRTR, init()).await.unwrap();
+    assert_eq!(&device.modem.lock().unwrap().nas_indications[5..], &[
+        (Client::Subs(1), 1, 1, 1), (Client::Subs(0), 0, 0, 0),
+        (Client::Subs(0), 0, 0, 0), (Client::Subs(1), 1, 1, 1),
+    ]);
+    action(device.boxed(), DeviceID::QRTR, set(slot(1), false)).await.unwrap();
+    action(device.boxed(), DeviceID::QRTR, init()).await.unwrap();
+    let modem = device.modem.lock().unwrap();
+    assert_eq!(&modem.nas_indications[modem.nas_indications.len()-2..], &[
+        (Client::Subs(0), 1, 1, 1), (Client::Subs(1), 1, 1, 1),
+    ]);
 }
