@@ -1,8 +1,16 @@
 diff --git a/src/fbd-dev-led.c b/src/fbd-dev-led.c
-index 2008e97..22a7a40 100644
+index 2008e97..0b93b6c 100644
 --- a/src/fbd-dev-led.c
 +++ b/src/fbd-dev-led.c
-@@ -53,17 +53,8 @@ fbd_dev_led_probe_default (FbdDevLed *led, GError **error)
+@@ -38,6 +38,7 @@ typedef struct _FbdDevLedPrivate {
+ 
+   int                 priority;
+   FbdFeedbackLedColor color;
++  gboolean            has_timer;  /* read once: the trigger file shows the list only then */
+ } FbdDevLedPrivate;
+ 
+ 
+@@ -53,17 +54,8 @@ fbd_dev_led_probe_default (FbdDevLed *led, GError **error)
    FbdDevLedPrivate *priv = fbd_dev_led_get_instance_private (led);
    const gchar *name, *path;
    gboolean success = FALSE;
@@ -20,17 +28,77 @@ index 2008e97..22a7a40 100644
    for (int i = 0; i <= FBD_FEEDBACK_LED_COLOR_RGB; i++) {
      g_autofree char *color = NULL;
      g_autofree char *enum_name = NULL;
-@@ -135,7 +126,9 @@ fbd_dev_led_start_periodic_default (FbdDevLed *led,
+@@ -121,6 +113,29 @@ fbd_dev_led_supports_color_default (FbdDevLed           *led,
+ }
+ 
+ 
++static gboolean
++led_has_trigger (const char *triggers, const char *name)
++{
++  g_auto (GStrv) words = NULL;
++
++  if (!triggers)
++    return FALSE;
++  words = g_strsplit_set (triggers, " \n", -1);
++  for (int i = 0; words[i]; i++) {
++    const char *w = words[i];
++    gsize n = strlen (w);
++
++    if (n >= 2 && w[0] == '[' && w[n - 1] == ']') {
++      if (n - 2 == strlen (name) && strncmp (w + 1, name, n - 2) == 0)
++        return TRUE;
++    } else if (g_strcmp0 (w, name) == 0) {
++      return TRUE;
++    }
++  }
++  return FALSE;
++}
++
++
+ static gboolean
+ fbd_dev_led_start_periodic_default (FbdDevLed *led,
+                                     guint      max_brightness_percentage,
+@@ -135,7 +150,30 @@ fbd_dev_led_start_periodic_default (FbdDevLed *led,
    priv = fbd_dev_led_get_instance_private (led);
  
    max =  priv->max_brightness * (max_brightness_percentage / 100.0);
 -  if (freq) {
++  /*
++   * Prefer the timer trigger: it goes through the driver's blink_set(), so a controller with
++   * a blink sequencer (KYF31's LV5216) blinks in hardware and keeps blinking while the system
++   * sleeps. The pattern trigger always steps in software, and kernel timers stop in s2idle.
++   */
++  if (freq && freq <= 1000 * 1000 && priv->has_timer) {
++    guint half = MAX (1000u * 1000u / freq / 2u, 1u);
++    g_autofree gchar *str = g_strdup_printf ("%u", half);
++    g_autoptr (GError) err = NULL;
++
++    g_debug ("Freq %d mHz, Brightness: %d%%, timer blink %u ms", freq, max_brightness_percentage,
++             half);
++    /* Light first: the driver blinks at the current brightness. */
++    if (fbd_dev_led_set_brightness (led, (gint)max) &&
++        fbd_udev_set_sysfs_path_attr_as_string (priv->dev, "trigger", "timer", &err) &&
++        fbd_udev_set_sysfs_path_attr_as_string (priv->dev, "delay_on", str, &err) &&
++        fbd_udev_set_sysfs_path_attr_as_string (priv->dev, "delay_off", str, &err))
++      return TRUE;
++    g_debug ("Timer blink unavailable, trying the pattern trigger: %s",
++             err ? err->message : "brightness");
++  }
 +  if (freq && g_strstr_len (g_udev_device_get_sysfs_attr (priv->dev, "trigger") ?: "", -1, "pattern")) {
 +    if (!fbd_udev_set_sysfs_path_attr_as_string (priv->dev, "trigger", "pattern", NULL))
 +      return fbd_dev_led_set_brightness (led, (gint)max);
      g_autofree gchar *str = NULL;
      g_autoptr (GError) err = NULL;
      gdouble t;
+@@ -169,6 +207,8 @@ fbd_dev_led_set_property (GObject      *object,
+   switch (property_id) {
+   case PROP_DEV:
+     priv->dev = g_value_dup_object (value);
++    priv->has_timer = priv->dev &&
++      led_has_trigger (g_udev_device_get_sysfs_attr (priv->dev, "trigger"), "timer");
+     break;
+   default:
+     G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
 diff --git a/src/fbd-dev-leds.c b/src/fbd-dev-leds.c
 index 634961b..3ccbc8c 100644
 --- a/src/fbd-dev-leds.c
@@ -788,7 +856,7 @@ index 655d05a..fd79626 100644
    g_main_loop_unref (loop);
  }
 diff --git a/tests/test-fbd-dev-led.c b/tests/test-fbd-dev-led.c
-index afa0207..a640d8f 100644
+index afa0207..925561f 100644
 --- a/tests/test-fbd-dev-led.c
 +++ b/tests/test-fbd-dev-led.c
 @@ -7,6 +7,10 @@
@@ -802,7 +870,7 @@ index afa0207..a640d8f 100644
  #include "fbd-dev-led-flash.h"
  #include "fbd-dev-led-multicolor.h"
  #include "fbd-dev-led-qcom.h"
-@@ -159,6 +163,77 @@ test_fbd_dev_led_qcom_multicolor (FbdUmockdevFixture *fixture, gconstpointer unu
+@@ -159,6 +163,114 @@ test_fbd_dev_led_qcom_multicolor (FbdUmockdevFixture *fixture, gconstpointer unu
  }
  
  
@@ -877,15 +945,54 @@ index afa0207..a640d8f 100644
 +  g_rmdir (state);
 +}
 +
++static void
++test_timer_blink (FbdUmockdevFixture *fixture, gconstpointer unused)
++{
++  g_autofree char *state = g_dir_make_tmp ("feedbackd-timer-XXXXXX", NULL);
++  const char *dev = "/sys/devices/platform/led-controller/leds/rgb:status";
++  g_autofree char *trigger = g_build_filename (dev, "trigger", NULL);
++  g_autofree char *on = g_build_filename (dev, "delay_on", NULL);
++  g_autofree char *off = g_build_filename (dev, "delay_off", NULL);
++  g_autofree char *v = NULL;
++  g_autoptr (GError) error = NULL;
++  g_autoptr (FbdDevLeds) leds = NULL;
++  FbdLedRgbColor blue = { 0, 0, 255 };
++  int owner;
++
++  /* A controller that offers the timer trigger (and no pattern trigger). */
++  umockdev_testbed_set_attribute (fixture->testbed, dev, "trigger", "[none] timer heartbeat");
++  umockdev_testbed_set_attribute (fixture->testbed, dev, "delay_on", "0");
++  umockdev_testbed_set_attribute (fixture->testbed, dev, "delay_off", "0");
++  g_setenv ("FEEDBACKD_LED_STATE_DIR", state, TRUE);
++  leds = fbd_dev_leds_new (&error);
++  g_assert_no_error (error);
++  /* 500 mHz: 1 s on, 1 s off. */
++  g_assert_true (fbd_dev_leds_start_periodic (leds, &owner, FBD_FEEDBACK_LED_COLOR_RGB, &blue, 100, 500, 10));
++  g_assert_true (g_file_get_contents (trigger, &v, NULL, NULL));
++  g_assert_cmpstr (v, ==, "timer");
++  g_clear_pointer (&v, g_free);
++  g_assert_true (g_file_get_contents (on, &v, NULL, NULL));
++  g_assert_cmpstr (v, ==, "1000");
++  g_clear_pointer (&v, g_free);
++  g_assert_true (g_file_get_contents (off, &v, NULL, NULL));
++  g_assert_cmpstr (v, ==, "1000");
++  g_assert_true (fbd_dev_leds_stop (leds, &owner));
++  g_clear_object (&leds);
++  g_unsetenv ("FEEDBACKD_LED_STATE_DIR");
++  g_rmdir (state);
++}
++
  gint
  main (gint argc, gchar *argv[])
  {
-@@ -180,5 +255,8 @@ main (gint argc, gchar *argv[])
+@@ -180,5 +292,10 @@ main (gint argc, gchar *argv[])
                           test_fbd_dev_led_qcom_multicolor,
                           "led-qcom-multicolor");
  
 +  FBD_UMOCKDEV_TEST_ADD ("/feedbackd/fbd/dev/led/shared", test_shared_led, "led-multicolor");
 +
 +  FBD_UMOCKDEV_TEST_ADD ("/feedbackd/fbd/dev/led/recovery", test_shared_led_recovery, "led-multicolor");
++
++  FBD_UMOCKDEV_TEST_ADD ("/feedbackd/fbd/dev/led/timer", test_timer_blink, "led-multicolor");
    return g_test_run();
  }

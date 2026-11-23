@@ -111,14 +111,14 @@
           "event-name": "x-kyf31-unread-message",
           "type": "Led",
           "color": "#0000ff",
-          "frequency": 0,
+          "frequency": 500,
           "priority": 50
         },
         {
           "event-name": "x-kyf31-missed-call",
           "type": "Led",
           "color": "#ffffff",
-          "frequency": 0,
+          "frequency": 500,
           "priority": 60
         },
         {
