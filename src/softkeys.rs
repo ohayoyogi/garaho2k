@@ -85,6 +85,7 @@ pub struct SoftKeys {
     dirty: bool,
     foreground: bool,
     retry: Instant,
+    retry_delay: Duration,
 }
 impl Default for SoftKeys {
     fn default() -> Self {
@@ -96,6 +97,7 @@ impl Default for SoftKeys {
             dirty: true,
             foreground: true,
             retry: Instant::now(),
+            retry_delay: Duration::from_secs(1),
         }
     }
 }
@@ -119,7 +121,8 @@ impl SoftKeys {
         self.pending.clear();
         self.written = 0;
         self.dirty = true;
-        self.retry = now + Duration::from_secs(1);
+        self.retry = now + self.retry_delay;
+        self.retry_delay = (self.retry_delay * 2).min(Duration::from_secs(30));
     }
     /// Socket readiness and retry deadline for the frontend poll loop.
     pub fn poll_interest(&self) -> Option<(RawFd, bool)> {
@@ -172,7 +175,10 @@ impl SoftKeys {
                     self.disconnect(now);
                     return;
                 }
-                Ok(n) => self.written += n,
+                Ok(n) => {
+                    self.written += n;
+                    self.retry_delay = Duration::from_secs(1);
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => {
