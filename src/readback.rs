@@ -1,0 +1,100 @@
+use anyhow::{Context, Result};
+use ruffle_render_wgpu::wgpu;
+
+/// Reusable GPU-to-CPU transfer buffer. Rows retain wgpu's required alignment.
+pub struct Readback {
+    buffer: wgpu::Buffer,
+    stride: u32,
+    size: wgpu::Extent3d,
+    mapped: std::sync::Arc<std::sync::atomic::AtomicU8>,
+}
+
+impl Readback {
+    pub fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
+        let stride = aligned_stride(width);
+        let size = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("frame readback"),
+            size: u64::from(stride) * u64::from(height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        Self {
+            buffer,
+            stride,
+            size,
+            mapped: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0)),
+        }
+    }
+
+    pub fn copy<R>(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        texture: &wgpu::Texture,
+        use_pixels: impl FnOnce(&[u8], usize) -> R,
+    ) -> Result<R> {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &self.buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(self.stride),
+                    rows_per_image: None,
+                },
+            },
+            self.size,
+        );
+        let submission = queue.submit(Some(encoder.finish()));
+        let slice = self.buffer.slice(..);
+        use std::sync::atomic::Ordering;
+        self.mapped.store(0, Ordering::Relaxed);
+        let status = self.mapped.clone();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            status.store(if result.is_ok() { 1 } else { 2 }, Ordering::Release);
+        });
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(submission),
+                timeout: None,
+            })
+            .context("GPU の待機に失敗しました")?;
+        anyhow::ensure!(
+            self.mapped.load(Ordering::Acquire) == 1,
+            "GPU の読み戻しに失敗しました"
+        );
+        let mapped = slice
+            .get_mapped_range()
+            .context("GPU の読み戻しに失敗しました")?;
+        let result = use_pixels(&mapped, self.stride as usize);
+        drop(mapped);
+        self.buffer.unmap();
+        Ok(result)
+    }
+}
+
+fn aligned_stride(width: u32) -> u32 {
+    (width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn aligns_rows_for_wgpu() {
+        assert_eq!(aligned_stride(1), 256);
+        assert_eq!(aligned_stride(64), 256);
+        assert_eq!(aligned_stride(65), 512);
+    }
+}

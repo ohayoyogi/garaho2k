@@ -1,3 +1,5 @@
+mod readback;
+
 use anyhow::{Context, Result, bail};
 use ruffle_core::{PlayerBuilder, limits::ExecutionLimit, tag_utils::movie_from_path};
 use ruffle_render_wgpu::{
@@ -11,7 +13,8 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let (mut display, mut frames, mut dump, mut scale, mut path) =
-        ("wayland".to_string(), None, None, 1u32, None);
+        ("wayland".to_string(), None, None, 2u32, None);
+    let mut stats = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--display" => display = args.next().context("--display の値がありません")?,
@@ -28,7 +31,7 @@ fn main() -> Result<()> {
                 ))
             }
             "--scale" => scale = args.next().context("--scale の値がありません")?.parse()?,
-            "--stats" => {}
+            "--stats" => stats = true,
             "--help" | "-h" => {
                 println!(
                     "使い方: flashlite-player --display none --frames N --dump DIR [--scale 1|2] FILE.swf"
@@ -66,28 +69,70 @@ fn main() -> Result<()> {
     let fps = movie.frame_rate().to_f64();
     let width = (movie.width().to_pixels() * scale as f64).round() as u32;
     let height = (movie.height().to_pixels() * scale as f64).round() as u32;
-    let target = TextureTarget::new(&descriptors.device, (width, height))
+    let mut target = TextureTarget::new(&descriptors.device, (width, height))
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    target.buffer = None;
+    let readback = readback::Readback::new(&descriptors.device, width, height);
+    let mut rgba = vec![0u8; (width * height * 4) as usize];
     let player = PlayerBuilder::new()
         .with_renderer(
-            WgpuRenderBackend::new(descriptors, target)
+            WgpuRenderBackend::new(descriptors.clone(), target)
                 .map_err(|e| anyhow::anyhow!(e.to_string()))?,
         )
         .with_movie(movie)
         .with_viewport_dimensions(width, height, scale as f64)
         .build();
+    let mut render_time = std::time::Duration::ZERO;
+    let mut stats_at = Instant::now();
     for i in 0..frames {
+        let frame_start = Instant::now();
         let mut p = player.lock().unwrap();
         p.preload(&mut ExecutionLimit::none());
         p.run_frame();
         p.render();
         let renderer =
             <dyn std::any::Any>::downcast_mut::<WgpuRenderBackend<TextureTarget>>(p.renderer_mut())
-                .unwrap();
-        renderer
-            .capture_frame()
-            .context("フレームの読み戻しに失敗しました")?
-            .save(dump.join(format!("{i:04}.png")))?;
+                .context("描画装置を取得できません")?;
+        let texture = renderer.texture_target().get_texture();
+        readback.copy(
+            &descriptors.device,
+            &descriptors.queue,
+            &texture,
+            |pixels, stride| {
+                for (dst, src) in rgba
+                    .chunks_exact_mut(width as usize * 4)
+                    .zip(pixels.chunks_exact(stride))
+                {
+                    dst.copy_from_slice(&src[..width as usize * 4]);
+                }
+            },
+        )?;
+        render_time += frame_start.elapsed();
+        if stats && stats_at.elapsed().as_secs() >= 10 {
+            eprintln!(
+                "{} フレーム、描画と読み戻し平均 {:.2} ms、RSS {}",
+                i + 1,
+                render_time.as_secs_f64() * 1000.0 / (i + 1) as f64,
+                rss()
+            );
+            stats_at = Instant::now();
+        }
+        // PNG stores straight alpha; the render target is premultiplied.
+        for pixel in rgba.chunks_exact_mut(4) {
+            let a = u32::from(pixel[3]);
+            if a != 0 && a != 255 {
+                for c in &mut pixel[..3] {
+                    *c = (u32::from(*c) * 255 / a).min(255) as u8;
+                }
+            }
+        }
+        image::save_buffer(
+            dump.join(format!("{i:04}.png")),
+            &rgba,
+            width,
+            height,
+            image::ColorType::Rgba8,
+        )?;
     }
     eprintln!(
         "{} フレーム、動画 {:.2} fps、経過 {:.2} 秒",
@@ -95,5 +140,23 @@ fn main() -> Result<()> {
         fps,
         start.elapsed().as_secs_f64()
     );
+    if stats && frames > 0 {
+        eprintln!(
+            "描画と読み戻し平均 {:.2} ms/frame、RSS {}",
+            render_time.as_secs_f64() * 1000.0 / frames as f64,
+            rss()
+        );
+    }
     Ok(())
+}
+
+fn rss() -> String {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with("VmRSS:"))
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "不明".into())
 }
