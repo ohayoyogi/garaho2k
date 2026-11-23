@@ -7,8 +7,8 @@ from swfgen.avm1 import Assembler, record
 def action(a): return tag(12, a.assemble())
 def setval(a, name, val): return a.push(name,val).op('set_variable')
 def fs(a, name, command, *args):
-    # Arguments are pushed in reverse order, followed by count and command.
-    a.push(name, *reversed(args), len(args), command).op('fscommand2').op('set_variable')
+    # Push arguments last-to-first, then command and count including the command.
+    a.push(name, *reversed(args), command, len(args) + 1).op('fscommand2').op('set_variable')
     return a
 
 def anim():
@@ -35,7 +35,7 @@ def keys():
     for i,v in enumerate(variables):
         t += [edit(100+i,v,235,13,v+':'),place(100+i,100+i,3,i*13)]
     a=Assembler(); setval(a,'key','press a key')
-    for var,cmd,args in [('fullscreen','FullScreen',(True,)),('softkeys','SetSoftKeys',('Menu','Back')),('battery','GetBatteryLevel',()),('maxbattery','GetMaxBatteryLevel',()),('signal','GetSignalLevel',()),('day','GetDateDay',()),('hour','GetTimeHours',()),('language','GetLanguage',()),('platform','GetPlatform',()),('device','GetDevice',()),('vibrate','Vibrate',(1,)),('quality','SetQuality',('low',))]: fs(a,var,cmd,*args)
+    for var,cmd,args in [('fullscreen','FullScreen',(True,)),('softkeys','SetSoftKeys',('Menu','Back')),('battery','GetBatteryLevel',()),('maxbattery','GetMaxBatteryLevel',()),('signal','GetSignalLevel',()),('day','GetDateDay',()),('hour','GetTimeHours',()),('language_status','GetLanguage',('language',)),('platform_status','GetPlatform',('platform',)),('device_status','GetDevice',('device',)),('vibrate','StartVibrate',(100,0,1)),('stopvibrate','StopVibrate',()),('quality','SetQuality',('low',))]: fs(a,var,cmd,*args)
     a.push('version','$version').op('get_variable').op('set_variable')
     for cap in caps: a.push('display'+cap,cap).op('get_variable').op('set_variable')
     t.extend((action(a),tag(1)))

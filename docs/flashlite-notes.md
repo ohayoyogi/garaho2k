@@ -20,11 +20,12 @@ All commands and signatures in this table are from memory, unverified. Results m
 | GetSignalLevel | none | Signal level |
 | GetDateDay | none | Day of month, exact convention uncertain |
 | GetTimeHours, GetTimeMinutes | none | Clock components |
-| GetLanguage, GetPlatform, GetDevice | none | Device identity or locale |
-| Vibrate | 1 | Vibrator; argument units and signature uncertain |
+| GetLanguage, GetPlatform, GetDevice | output variable name | Device identity or locale |
+| StartVibrate | on time, off time, repeat | Start vibrator |
+| StopVibrate | none | Stop vibrator |
 | SetQuality | low | Rendering quality |
 
-The SWF4 corpus emits action 0x2D with arguments pushed in reverse order, then the argument count, then command name. It leaves the resulting stack value in a variable. This ordering follows the task's specified Flash Lite stack convention; it is **not independently verified** here. Whether the count includes the command, the exact ordering of multiple arguments, argument types, and which commands exist on a given player all require device testing. The SWF7 file instead calls global `fscommand2` with ActionCallFunction; that calling convention is distinct from emitting 0x2D.
+The SWF4 corpus pushes arguments last-to-first, then the command, then the count including the command. The SWF7 file calls global `fscommand2` with ActionCallFunction instead.
 
 The legacy globals `_capSMS`, `_capMMS`, `_capStreamSound`, `_capMIDI`, `_capSMAF`, `_capMFi`, `_capMP3`, `_capEmail`, and `_capLoadData` are handset capability probes, from memory, unverified. They may be missing or have device-specific representations. `$version` is conventionally a player/version string, but exact Flash Lite formatting is unverified. `System.capabilities.version` is used in the AS2 sample; player support is unverified.
 

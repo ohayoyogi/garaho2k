@@ -16,6 +16,11 @@ class CorpusTest(unittest.TestCase):
                 self.assertEqual(frames,1 if name in ('fl11_keys.swf','fl2_as2.swf') else 60)
                 self.assertEqual(parse(b'CWS'+data[3:8]+zlib.compress(data[8:])),(version,length,fps,frames,tags))
                 with self.assertRaises(ValueError): parse(data[:-1])
+    def test_fscommand2_stack_order(self):
+        a = Assembler()
+        make_corpus.fs(a, 'result', 'SetSoftKeys', 'left', 'right')
+        self.assertIn("push 'result', 'right', 'left', 'SetSoftKeys', 3", disassemble(a.assemble())[0])
+
     def test_assembler_branches_and_pool(self):
         a=Assembler().pool('hello').label('start').push(('constant',0),42,True,None).branch('if','end').branch('jump','start').label('end')
         data=a.assemble(); listing=disassemble(data)
