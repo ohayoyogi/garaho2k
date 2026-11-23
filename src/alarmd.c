@@ -28,6 +28,13 @@ static gint64 test_at, ring_started, ui_retry_at;
 static guint revision, ring_seconds = 300, ring_source;
 static GPid player_pid, ui_pid;
 static char ring_time[32];
+static GDBusConnection *feedback_bus;
+static GCancellable *feedback_cancel;
+static guint feedback_id, feedback_deadline, feedback_generation, feedback_watch;
+static gboolean fallback_active;
+
+static void feedback_start(void);
+static void feedback_stop(void);
 
 static void wake_lock(gboolean acquire)
 {
@@ -113,6 +120,182 @@ static void vibrator_play(int value)
         g_warning("振動を変更できません: %s", g_strerror(errno));
 }
 
+/* Resolve the live shell on each ring; alarmd outlives the session bus. */
+static char *feedback_address(void)
+{
+    const char *proc_root = no_wake ? g_getenv("BANANUI_ALARM_TEST_PROC") : NULL;
+    if (!proc_root) proc_root = "/proc";
+    g_autoptr(GDir) proc = g_dir_open(proc_root, 0, NULL);
+    const char *name;
+    while (proc && (name = g_dir_read_name(proc))) {
+        if (!g_ascii_isdigit(name[0])) continue;
+        char *end;
+        g_ascii_strtoull(name, &end, 10);
+        if (*end) continue;
+        g_autofree char *exe = g_build_filename(proc_root, name, "exe", NULL);
+        g_autofree char *target = g_file_read_link(exe, NULL);
+        if (g_strcmp0(target, "/usr/local/libexec/bananui-shell") != 0) continue;
+        g_autofree char *path = g_build_filename(proc_root, name, "environ", NULL);
+        g_autofree char *contents = NULL;
+        gsize length = 0;
+        if (!g_file_get_contents(path, &contents, &length, NULL)) continue;
+        for (gsize i = 0; i < length;) {
+            gsize remaining = length - i;
+            gsize n = strnlen(contents + i, remaining);
+            if (n == remaining) break;
+            if (g_str_has_prefix(contents + i, "DBUS_SESSION_BUS_ADDRESS="))
+                return g_strdup(contents + i + strlen("DBUS_SESSION_BUS_ADDRESS="));
+            i += n + 1;
+        }
+    }
+    return NULL;
+}
+
+typedef struct { GDBusConnection *bus; guint id; } FeedbackResult;
+static void feedback_result_free(gpointer data)
+{
+    FeedbackResult *result = data;
+    if (!result) return;
+    g_clear_object(&result->bus);
+    g_free(result);
+}
+
+static void feedback_worker(GTask *task, gpointer source, gpointer data, GCancellable *cancel)
+{
+    g_autofree char *address = feedback_address();
+    if (!address || !*address) {
+        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "セッションバスが見つかりません");
+        return;
+    }
+    g_autoptr(GError) error = NULL;
+    GDBusConnection *bus = g_dbus_connection_new_for_address_sync(address,
+        G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT | G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
+        NULL, cancel, &error);
+    if (!bus) { g_task_return_error(task, g_steal_pointer(&error)); return; }
+    g_dbus_connection_set_exit_on_close(bus, FALSE);
+    g_autoptr(GVariant) reply = g_dbus_connection_call_sync(bus, "org.sigxcpu.Feedback",
+        "/org/sigxcpu/Feedback", "org.sigxcpu.Feedback", "TriggerFeedback",
+        g_variant_new("(ss@a{sv}i)", "org.bananui.Clock", "alarm-clock-elapsed",
+                      g_variant_new_array(G_VARIANT_TYPE("{sv}"), NULL, 0), 0),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 700, cancel, &error);
+    if (!reply) {
+        g_object_unref(bus);
+        g_task_return_error(task, g_steal_pointer(&error));
+        return;
+    }
+    FeedbackResult *result = g_new0(FeedbackResult, 1);
+    result->bus = bus;
+    g_variant_get(reply, "(u)", &result->id);
+    g_task_return_pointer(task, result, feedback_result_free);
+}
+
+static void feedback_fallback(void)
+{
+    if (!ringing || fallback_active) return;
+    fallback_active = TRUE;
+    vibrator_find();
+    vibrator_play(1);
+}
+
+static gboolean feedback_expired(gpointer data)
+{
+    feedback_deadline = 0;
+    if (feedback_cancel) g_cancellable_cancel(feedback_cancel);
+    feedback_fallback();
+    return G_SOURCE_REMOVE;
+}
+
+static void feedback_closed(GDBusConnection *bus, gboolean remote, GError *error, gpointer data)
+{
+    if (bus != feedback_bus) return;
+    feedback_id = 0;
+    feedback_watch = 0;
+    g_clear_object(&feedback_bus);
+    feedback_fallback();
+}
+
+static void feedback_owner_changed(GDBusConnection *bus, const char *sender,
+                                   const char *path, const char *interface,
+                                   const char *signal, GVariant *parameters, gpointer data)
+{
+    const char *name, *old_owner, *new_owner;
+    g_variant_get(parameters, "(&s&s&s)", &name, &old_owner, &new_owner);
+    if (*old_owner && !*new_owner && bus == feedback_bus) {
+        if (feedback_watch) g_dbus_connection_signal_unsubscribe(bus, feedback_watch);
+        feedback_watch = 0;
+        g_signal_handlers_disconnect_by_func(bus, feedback_closed, NULL);
+        g_dbus_connection_close(bus, NULL, NULL, NULL);
+        g_clear_object(&feedback_bus);
+        feedback_id = 0;
+        feedback_fallback();
+    }
+}
+
+static void feedback_ready(GObject *source, GAsyncResult *async, gpointer data)
+{
+    guint generation = GPOINTER_TO_UINT(data);
+    g_autoptr(GError) error = NULL;
+    FeedbackResult *result = g_task_propagate_pointer(G_TASK(async), &error);
+    if (generation != feedback_generation || !ringing || fallback_active) {
+        feedback_result_free(result);
+        return;
+    }
+    if (feedback_deadline) { g_source_remove(feedback_deadline); feedback_deadline = 0; }
+    g_clear_object(&feedback_cancel);
+    if (!result) {
+        g_warning("フィードバックを開始できません: %s", error->message);
+        feedback_fallback();
+        return;
+    }
+    feedback_bus = g_steal_pointer(&result->bus);
+    feedback_id = result->id;
+    feedback_result_free(result);
+    g_signal_connect(feedback_bus, "closed", G_CALLBACK(feedback_closed), NULL);
+    feedback_watch = g_dbus_connection_signal_subscribe(feedback_bus, "org.freedesktop.DBus",
+        "org.freedesktop.DBus", "NameOwnerChanged", "/org/freedesktop/DBus",
+        "org.sigxcpu.Feedback", G_DBUS_SIGNAL_FLAGS_NONE, feedback_owner_changed, NULL, NULL);
+    if (g_dbus_connection_is_closed(feedback_bus)) feedback_closed(feedback_bus, TRUE, NULL, NULL);
+}
+
+static void feedback_start(void)
+{
+    fallback_active = FALSE;
+    feedback_generation++;
+    feedback_cancel = g_cancellable_new();
+    GTask *task = g_task_new(NULL, feedback_cancel, feedback_ready, GUINT_TO_POINTER(feedback_generation));
+    g_task_set_return_on_cancel(task, FALSE);
+    g_task_run_in_thread(task, feedback_worker);
+    g_object_unref(task);
+    feedback_deadline = g_timeout_add(900, feedback_expired, NULL);
+}
+
+static void feedback_ended(GObject *source, GAsyncResult *async, gpointer data)
+{
+    g_autoptr(GError) error = NULL;
+    g_autoptr(GVariant) reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), async, &error);
+    /* Releasing the private connection also ends any event if the call failed. */
+    g_dbus_connection_close(G_DBUS_CONNECTION(source), NULL, NULL, NULL);
+}
+
+static void feedback_stop(void)
+{
+    feedback_generation++;
+    if (feedback_deadline) { g_source_remove(feedback_deadline); feedback_deadline = 0; }
+    if (feedback_cancel) g_cancellable_cancel(feedback_cancel);
+    g_clear_object(&feedback_cancel);
+    if (feedback_bus) {
+        g_signal_handlers_disconnect_by_func(feedback_bus, feedback_closed, NULL);
+        if (feedback_watch) g_dbus_connection_signal_unsubscribe(feedback_bus, feedback_watch);
+        feedback_watch = 0;
+        g_dbus_connection_call(feedback_bus, "org.sigxcpu.Feedback", "/org/sigxcpu/Feedback",
+            "org.sigxcpu.Feedback", "EndFeedback", g_variant_new("(u)", feedback_id), NULL,
+            G_DBUS_CALL_FLAGS_NONE, 700, NULL, feedback_ended, NULL);
+        g_clear_object(&feedback_bus);
+    }
+    feedback_id = 0;
+    fallback_active = FALSE;
+}
+
 static void player_exited(GPid pid, gint status, gpointer data)
 {
     /* Also terminate descendants left behind by a custom player command. */
@@ -154,6 +337,7 @@ static void stop_ring(gboolean snooze)
     if (ring_source) { g_source_remove(ring_source); ring_source = 0; }
     revision++;
     if (player_pid) kill(-player_pid, SIGKILL);
+    feedback_stop();
     vibrator_play(0);
     if (vibrator >= 0) {
         ioctl(vibrator, EVIOCRMFF, effect_id);
@@ -215,7 +399,7 @@ static void start_ring(void)
         g_warning("画面の点灯を要求できません: %s", error->message);
         g_clear_error(&error);
     }
-    vibrator_find();
+    feedback_start();
     ring_tick(NULL);
     ring_source = g_timeout_add_seconds(1, ring_tick, NULL);
 }
