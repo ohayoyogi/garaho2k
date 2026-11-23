@@ -1,0 +1,650 @@
+use anyhow::{Context, Result, bail};
+use flashlite_player::{
+    input::{Key, RightSoftKey, descriptor, from_keysym},
+    pacing::FramePacer,
+    pixels::letterbox,
+    softkeys::SoftKeys,
+};
+use memmap2::MmapMut;
+use ruffle_core::{
+    Player,
+    events::{LogicalKey, PlayerEvent},
+};
+use std::sync::{Arc, Mutex};
+use std::{
+    ffi::{CString, c_char, c_int, c_void},
+    os::fd::{AsFd, AsRawFd, FromRawFd},
+    time::{Duration, Instant},
+};
+use wayland_client::{
+    Connection, Dispatch, QueueHandle, WEnum, delegate_noop,
+    protocol::{
+        wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_shm,
+        wl_shm_pool, wl_surface,
+    },
+};
+use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+
+#[link(name = "xkbcommon")]
+unsafe extern "C" {
+    fn xkb_context_new(flags: c_int) -> *mut c_void;
+    fn xkb_context_unref(p: *mut c_void);
+    fn xkb_keymap_new_from_string(
+        c: *mut c_void,
+        s: *const c_char,
+        format: c_int,
+        flags: c_int,
+    ) -> *mut c_void;
+    fn xkb_keymap_unref(p: *mut c_void);
+    fn xkb_state_new(p: *mut c_void) -> *mut c_void;
+    fn xkb_state_unref(p: *mut c_void);
+    fn xkb_state_key_get_one_sym(p: *mut c_void, key: u32) -> u32;
+    fn xkb_keymap_key_repeats(p: *mut c_void, key: u32) -> c_int;
+    fn xkb_state_update_mask(p: *mut c_void, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32)
+    -> u32;
+}
+struct Xkb {
+    context: *mut c_void,
+    map: *mut c_void,
+    state: *mut c_void,
+}
+impl Xkb {
+    fn new() -> Self {
+        unsafe {
+            Self {
+                context: xkb_context_new(0),
+                map: std::ptr::null_mut(),
+                state: std::ptr::null_mut(),
+            }
+        }
+    }
+    fn load(&mut self, bytes: &[u8]) {
+        unsafe {
+            if !self.state.is_null() {
+                xkb_state_unref(self.state);
+                self.state = std::ptr::null_mut();
+            }
+            if !self.map.is_null() {
+                xkb_keymap_unref(self.map);
+                self.map = std::ptr::null_mut();
+            }
+            if let Ok(s) = CString::new(bytes.strip_suffix(&[0]).unwrap_or(bytes)) {
+                self.map = xkb_keymap_new_from_string(self.context, s.as_ptr(), 1, 0);
+                if !self.map.is_null() {
+                    self.state = xkb_state_new(self.map);
+                }
+            }
+        }
+    }
+    fn sym(&self, key: u32) -> u32 {
+        unsafe {
+            if self.state.is_null() {
+                0
+            } else {
+                xkb_state_key_get_one_sym(self.state, key + 8)
+            }
+        }
+    }
+    fn repeats(&self, key: u32) -> bool {
+        unsafe { !self.map.is_null() && xkb_keymap_key_repeats(self.map, key + 8) != 0 }
+    }
+}
+impl Drop for Xkb {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.state.is_null() {
+                xkb_state_unref(self.state)
+            }
+            if !self.map.is_null() {
+                xkb_keymap_unref(self.map)
+            }
+            if !self.context.is_null() {
+                xkb_context_unref(self.context)
+            }
+        }
+    }
+}
+
+struct Buffer {
+    proxy: wl_buffer::WlBuffer,
+    map: MmapMut,
+    busy: bool,
+    width: i32,
+    height: i32,
+}
+pub struct State {
+    surface: Option<wl_surface::WlSurface>,
+    shm: Option<wl_shm::WlShm>,
+    wm: Option<xdg_wm_base::XdgWmBase>,
+    xdg: Option<xdg_surface::XdgSurface>,
+    top: Option<xdg_toplevel::XdgToplevel>,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
+    buffers: [Option<Buffer>; 2],
+    width: i32,
+    height: i32,
+    configured: bool,
+    running: bool,
+    pacer: FramePacer,
+    render_at: Instant,
+    xkb: Xkb,
+    player: Arc<Mutex<Player>>,
+    repeat: Option<(u32, Instant)>,
+    rate: i32,
+    delay: i32,
+    right: RightSoftKey,
+    soft: SoftKeys,
+}
+impl State {
+    fn init(&mut self, q: &QueueHandle<Self>) {
+        if self.xdg.is_none() && self.surface.is_some() && self.wm.is_some() {
+            let s = self.surface.as_ref().unwrap();
+            let x = self.wm.as_ref().unwrap().get_xdg_surface(s, q, ());
+            let t = x.get_toplevel(q, ());
+            t.set_app_id("flashlite-player".into());
+            t.set_title("flashlite-player".into());
+            t.set_fullscreen(None);
+            s.commit();
+            self.xdg = Some(x);
+            self.top = Some(t);
+        }
+    }
+    fn key(&mut self, sym: u32, down: bool) {
+        let Some(key) = from_keysym(sym) else { return };
+        if key == Key::End {
+            if down {
+                self.running = false;
+            }
+            return;
+        }
+        let Some(descriptor) = descriptor(sym) else {
+            return;
+        };
+        let logical = descriptor.logical_key;
+        let mut p = self.player.lock().unwrap();
+        p.handle_event(if down {
+            PlayerEvent::KeyDown { key: descriptor }
+        } else {
+            PlayerEvent::KeyUp { key: descriptor }
+        });
+        if down {
+            if let LogicalKey::Character(c) = logical {
+                p.handle_event(PlayerEvent::TextInput { codepoint: c });
+            }
+        }
+    }
+    fn allocate(&mut self, i: usize, q: &QueueHandle<Self>) -> Result<()> {
+        let w = self.width.saturating_mul(2);
+        let h = self.height.saturating_mul(2);
+        anyhow::ensure!(
+            w > 0 && h > 0 && w <= 8192 && h <= 8192,
+            "invalid surface size"
+        );
+        let size = w as usize * h as usize * 4;
+        let name = CString::new("flashlite-shm")?;
+        let fd = unsafe { libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let file = unsafe { std::fs::File::from_raw_fd(fd) };
+        file.set_len(size as u64)?;
+        let map = unsafe { MmapMut::map_mut(&file)? };
+        let pool = self
+            .shm
+            .as_ref()
+            .unwrap()
+            .create_pool(file.as_fd(), size as i32, q, ());
+        let proxy = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Xrgb8888, q, i);
+        pool.destroy();
+        self.buffers[i] = Some(Buffer {
+            proxy,
+            map,
+            busy: false,
+            width: w,
+            height: h,
+        });
+        Ok(())
+    }
+    pub fn present(
+        &mut self,
+        q: &QueueHandle<Self>,
+        pixels: &[u8],
+        stride: usize,
+        sw: usize,
+        sh: usize,
+    ) -> Result<bool> {
+        let Some(i) = self
+            .buffers
+            .iter()
+            .position(|b| b.as_ref().is_none_or(|b| !b.busy))
+        else {
+            return Ok(false);
+        };
+        if self.buffers[i]
+            .as_ref()
+            .is_none_or(|b| b.width != self.width * 2 || b.height != self.height * 2)
+        {
+            if let Some(b) = self.buffers[i].take() {
+                b.proxy.destroy();
+            }
+            self.allocate(i, q)?;
+        }
+        let b = self.buffers[i].as_mut().unwrap();
+        letterbox(
+            pixels,
+            sw,
+            sh,
+            stride,
+            &mut b.map,
+            b.width as usize,
+            b.height as usize,
+        );
+        let surface = self.surface.as_ref().unwrap();
+        surface.set_buffer_scale(2);
+        surface.attach(Some(&b.proxy), 0, 0);
+        surface.damage(0, 0, self.width, self.height);
+        surface.frame(q, ());
+        surface.commit();
+        b.busy = true;
+        self.pacer.presented(self.render_at);
+        Ok(true)
+    }
+}
+impl Dispatch<wl_registry::WlRegistry, ()> for State {
+    fn event(
+        s: &mut Self,
+        r: &wl_registry::WlRegistry,
+        e: wl_registry::Event,
+        _: &(),
+        _: &Connection,
+        q: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global {
+            name,
+            interface,
+            version,
+        } = e
+        {
+            match interface.as_str() {
+                "wl_compositor" => {
+                    let c =
+                        r.bind::<wl_compositor::WlCompositor, _, _>(name, version.min(4), q, ());
+                    s.surface = Some(c.create_surface(q, ()));
+                    s.init(q);
+                }
+                "wl_shm" => s.shm = Some(r.bind(name, 1, q, ())),
+                "xdg_wm_base" => {
+                    s.wm = Some(r.bind(name, version.min(6), q, ()));
+                    s.init(q);
+                }
+                "wl_seat" => {
+                    r.bind::<wl_seat::WlSeat, _, _>(name, version.min(7), q, ());
+                }
+                _ => (),
+            }
+        }
+    }
+}
+delegate_noop!(State: ignore wl_compositor::WlCompositor);
+delegate_noop!(State: ignore wl_surface::WlSurface);
+delegate_noop!(State: ignore wl_shm::WlShm);
+delegate_noop!(State: ignore wl_shm_pool::WlShmPool);
+impl Dispatch<wl_buffer::WlBuffer, usize> for State {
+    fn event(
+        s: &mut Self,
+        _: &wl_buffer::WlBuffer,
+        e: wl_buffer::Event,
+        i: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_buffer::Event::Release = e {
+            if let Some(b) = s.buffers[*i].as_mut() {
+                b.busy = false;
+            }
+        }
+    }
+}
+impl Dispatch<wl_callback::WlCallback, ()> for State {
+    fn event(
+        s: &mut Self,
+        _: &wl_callback::WlCallback,
+        _: wl_callback::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        s.pacer.callback();
+    }
+}
+impl Dispatch<xdg_wm_base::XdgWmBase, ()> for State {
+    fn event(
+        _: &mut Self,
+        w: &xdg_wm_base::XdgWmBase,
+        e: xdg_wm_base::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_wm_base::Event::Ping { serial } = e {
+            w.pong(serial)
+        }
+    }
+}
+impl Dispatch<xdg_surface::XdgSurface, ()> for State {
+    fn event(
+        s: &mut Self,
+        x: &xdg_surface::XdgSurface,
+        e: xdg_surface::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = e {
+            x.ack_configure(serial);
+            if !s.configured {
+                s.pacer.callback();
+            }
+            s.configured = true;
+        }
+    }
+}
+impl Dispatch<xdg_toplevel::XdgToplevel, ()> for State {
+    fn event(
+        s: &mut Self,
+        _: &xdg_toplevel::XdgToplevel,
+        e: xdg_toplevel::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match e {
+            xdg_toplevel::Event::Close => s.running = false,
+            xdg_toplevel::Event::Configure {
+                width,
+                height,
+                states,
+            } => {
+                if width > 0 && height > 0 {
+                    s.width = width;
+                    s.height = height;
+                }
+                let suspended = states
+                    .chunks_exact(4)
+                    .any(|v| u32::from_ne_bytes(v.try_into().unwrap()) == 9);
+                s.pacer.set_suspended(suspended, Instant::now());
+            }
+            _ => (),
+        }
+    }
+}
+impl Dispatch<wl_seat::WlSeat, ()> for State {
+    fn event(
+        s: &mut Self,
+        seat: &wl_seat::WlSeat,
+        e: wl_seat::Event,
+        _: &(),
+        _: &Connection,
+        q: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities {
+            capabilities: WEnum::Value(c),
+        } = e
+        {
+            if c.contains(wl_seat::Capability::Keyboard) {
+                if s.keyboard.is_none() {
+                    s.keyboard = Some(seat.get_keyboard(q, ()));
+                }
+            } else if let Some(k) = s.keyboard.take() {
+                k.release();
+                s.repeat = None;
+                s.right.cancel();
+            }
+        }
+    }
+}
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
+    fn event(
+        s: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        e: wl_keyboard::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match e {
+            wl_keyboard::Event::Keymap {
+                format: WEnum::Value(wl_keyboard::KeymapFormat::XkbV1),
+                fd,
+                size,
+            } => {
+                use std::io::Read;
+                let mut file = std::fs::File::from(fd);
+                let mut v = Vec::new();
+                if file.by_ref().take(size as u64).read_to_end(&mut v).is_ok() {
+                    s.xkb.load(&v)
+                }
+            }
+            wl_keyboard::Event::Modifiers {
+                mods_depressed,
+                mods_latched,
+                mods_locked,
+                group,
+                ..
+            } => unsafe {
+                if !s.xkb.state.is_null() {
+                    xkb_state_update_mask(
+                        s.xkb.state,
+                        mods_depressed,
+                        mods_latched,
+                        mods_locked,
+                        0,
+                        0,
+                        group,
+                    );
+                }
+            },
+            wl_keyboard::Event::Enter { .. } => {
+                s.soft.set_foreground(true);
+                s.player
+                    .lock()
+                    .unwrap()
+                    .handle_event(PlayerEvent::FocusGained);
+            }
+            wl_keyboard::Event::Leave { .. } => {
+                s.soft.set_foreground(false);
+                s.repeat = None;
+                s.right.cancel();
+                s.player
+                    .lock()
+                    .unwrap()
+                    .handle_event(PlayerEvent::FocusLost);
+            }
+            wl_keyboard::Event::RepeatInfo { rate, delay } => {
+                s.rate = rate;
+                s.delay = delay;
+                if rate <= 0 {
+                    s.repeat = None;
+                }
+            }
+            wl_keyboard::Event::Key {
+                key,
+                state: WEnum::Value(v),
+                ..
+            } => {
+                let down = v == wl_keyboard::KeyState::Pressed;
+                let sym = s.xkb.sym(key);
+                s.key(sym, down);
+                if sym == 0xffbf {
+                    if down {
+                        s.right.press(Instant::now());
+                    } else if s.right.release(Instant::now()) {
+                        s.running = false;
+                    }
+                }
+                if down && s.rate > 0 && s.xkb.repeats(key) {
+                    s.repeat = Some((
+                        key,
+                        Instant::now() + Duration::from_millis(s.delay.max(0) as u64),
+                    ));
+                } else if !down && s.repeat.is_some_and(|(k, _)| k == key) {
+                    s.repeat = None;
+                }
+            }
+            _ => (),
+        }
+    }
+}
+
+pub fn run(
+    player: Arc<Mutex<Player>>,
+    fps: f64,
+    mut render: impl FnMut(&mut State, &QueueHandle<State>) -> Result<bool>,
+    stats: bool,
+) -> Result<()> {
+    let conn = Connection::connect_to_env().context("Wayland 接続に失敗")?;
+    let mut queue = conn.new_event_queue();
+    let q = queue.handle();
+    conn.display().get_registry(&q, ());
+    let now = Instant::now();
+    let mut s = State {
+        surface: None,
+        shm: None,
+        wm: None,
+        xdg: None,
+        top: None,
+        keyboard: None,
+        buffers: [None, None],
+        width: 240,
+        height: 427,
+        configured: false,
+        running: true,
+        pacer: FramePacer::new(fps, now),
+        render_at: now,
+        xkb: Xkb::new(),
+        player,
+        repeat: None,
+        rate: 25,
+        delay: 600,
+        right: RightSoftKey::default(),
+        soft: SoftKeys::default(),
+    };
+    queue.roundtrip(&mut s)?;
+    if s.surface.is_none() || s.shm.is_none() || s.wm.is_none() {
+        bail!("Wayland globals missing")
+    };
+    let mut count = 0u64;
+    let mut sum = Duration::ZERO;
+    let mut max = Duration::ZERO;
+    let mut last = Instant::now();
+    while s.running {
+        queue.dispatch_pending(&mut s)?;
+        let now = Instant::now();
+        s.soft.dispatch(now);
+        if s.right.deadline().is_some_and(|t| now >= t) {
+            break;
+        }
+        if let Some((key, at)) = s.repeat {
+            if now >= at {
+                let sym = s.xkb.sym(key);
+                s.key(sym, true);
+                s.repeat = Some((
+                    key,
+                    now + Duration::from_secs_f64(1.0 / s.rate.clamp(1, 1000) as f64),
+                ));
+            }
+        }
+        if s.configured
+            && s.pacer.wait(now) == Some(Duration::ZERO)
+            && s.buffers.iter().any(|b| b.as_ref().is_none_or(|b| !b.busy))
+        {
+            let start = Instant::now();
+            s.render_at = start;
+            if render(&mut s, &q)? {
+                let elapsed = start.elapsed();
+                count += 1;
+                sum += elapsed;
+                max = max.max(elapsed);
+            }
+        }
+        if stats && last.elapsed() >= Duration::from_secs(10) {
+            eprintln!(
+                "fps {:.1}, frame mean {:.2} ms, max {:.2} ms, {}",
+                count as f64 / last.elapsed().as_secs_f64(),
+                sum.as_secs_f64() * 1000.0 / count.max(1) as f64,
+                max.as_secs_f64() * 1000.0,
+                super::rss()
+            );
+            count = 0;
+            sum = Duration::ZERO;
+            max = Duration::ZERO;
+            last = Instant::now();
+        }
+        let mut timeout = if s.buffers.iter().any(|b| b.as_ref().is_none_or(|b| !b.busy)) {
+            s.pacer.wait(Instant::now())
+        } else {
+            None
+        };
+        for t in [
+            s.repeat.map(|x| x.1),
+            s.right.deadline(),
+            s.soft.retry_deadline(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let d = t.saturating_duration_since(Instant::now());
+            timeout = Some(timeout.map_or(d, |x| x.min(d)));
+        }
+        if stats {
+            let d = (last + Duration::from_secs(10)).saturating_duration_since(Instant::now());
+            timeout = Some(timeout.map_or(d, |x| x.min(d)));
+        }
+        if let Some(guard) = queue.prepare_read() {
+            let want_write = match conn.flush() {
+                Ok(()) => false,
+                Err(wayland_client::backend::WaylandError::Io(e))
+                    if e.kind() == std::io::ErrorKind::WouldBlock =>
+                {
+                    true
+                }
+                Err(e) => return Err(e.into()),
+            };
+            let mut pfds = [
+                libc::pollfd {
+                    fd: conn.as_fd().as_raw_fd(),
+                    events: libc::POLLIN | if want_write { libc::POLLOUT } else { 0 },
+                    revents: 0,
+                },
+                libc::pollfd {
+                    fd: -1,
+                    events: 0,
+                    revents: 0,
+                },
+            ];
+            if let Some((fd, write)) = s.soft.poll_interest() {
+                pfds[1].fd = fd;
+                pfds[1].events = libc::POLLIN | if write { libc::POLLOUT } else { 0 };
+            }
+            let ms = timeout.map_or(-1, |d| {
+                d.as_millis()
+                    .saturating_add(u128::from(d.subsec_nanos() % 1_000_000 != 0))
+                    .min(i32::MAX as u128) as i32
+            });
+            let n = unsafe { libc::poll(pfds.as_mut_ptr(), 2, ms) };
+            if n < 0 {
+                drop(guard);
+                if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+                    return Err(std::io::Error::last_os_error().into());
+                }
+            } else if pfds[0].revents & libc::POLLIN != 0 {
+                guard.read()?;
+            } else {
+                drop(guard);
+                if pfds[0].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+                    bail!("Wayland disconnected")
+                }
+            }
+        }
+    }
+    Ok(())
+}

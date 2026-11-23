@@ -1,7 +1,11 @@
 mod readback;
+#[cfg(feature = "wayland")]
+mod wayland;
 
 use anyhow::{Context, Result, bail};
-use ruffle_core::{PlayerBuilder, limits::ExecutionLimit, tag_utils::movie_from_path};
+use ruffle_core::{
+    FloatDuration, PlayerBuilder, limits::ExecutionLimit, tag_utils::movie_from_path,
+};
 use ruffle_render_wgpu::{
     backend::{WgpuRenderBackend, create_wgpu_instance, request_adapter_and_device},
     descriptors::Descriptors,
@@ -13,7 +17,7 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let (mut display, mut frames, mut dump, mut scale, mut path) =
-        ("wayland".to_string(), None, None, 2u32, None);
+        ("wayland".to_string(), None, None, 1u32, None);
     let mut stats = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -34,7 +38,7 @@ fn main() -> Result<()> {
             "--stats" => stats = true,
             "--help" | "-h" => {
                 println!(
-                    "使い方: flashlite-player --display none --frames N --dump DIR [--scale 1|2] FILE.swf"
+                    "使い方: flashlite-player [--display wayland|none] [--scale 1|2] [--stats] [--frames N --dump DIR] FILE.swf"
                 );
                 return Ok(());
             }
@@ -43,16 +47,15 @@ fn main() -> Result<()> {
             _ => bail!("ファイルは一つだけ指定してください"),
         }
     }
-    if display != "none" {
-        bail!("Wayland 表示は未実装です");
+    if display != "none" && display != "wayland" {
+        bail!("不明なディスプレイ: {display}");
     }
     if scale != 1 && scale != 2 {
         bail!("倍率は 1 または 2 を指定してください");
     }
-    let frames = frames.context("--frames を指定してください")?;
-    let dump = dump.context("--dump を指定してください")?;
+
     let path = path.context("SWF ファイルを指定してください")?;
-    std::fs::create_dir_all(&dump)?;
+
     let start = Instant::now();
     let backends = wgpu::Backends::GL;
     let instance = create_wgpu_instance(backends, wgpu::BackendOptions::default(), None);
@@ -79,16 +82,55 @@ fn main() -> Result<()> {
             WgpuRenderBackend::new(descriptors.clone(), target)
                 .map_err(|e| anyhow::anyhow!(e.to_string()))?,
         )
+        .with_autoplay(true)
         .with_movie(movie)
         .with_viewport_dimensions(width, height, scale as f64)
         .build();
+    if display == "wayland" {
+        #[cfg(feature = "wayland")]
+        {
+            let playback = player.clone();
+            return wayland::run(
+                player,
+                fps,
+                move |state, q| {
+                    let mut p = playback.lock().unwrap();
+                    p.preload(&mut ExecutionLimit::none());
+                    p.tick(FloatDuration::from_secs(1.0 / fps.clamp(1.0, 120.0)));
+                    p.render();
+                    let renderer = <dyn std::any::Any>::downcast_mut::<
+                        WgpuRenderBackend<TextureTarget>,
+                    >(p.renderer_mut())
+                    .context("描画装置を取得できません")?;
+                    let texture = renderer.texture_target().get_texture();
+                    readback.copy(
+                        &descriptors.device,
+                        &descriptors.queue,
+                        &texture,
+                        |pixels, stride| {
+                            state.present(q, pixels, stride, width as usize, height as usize)
+                        },
+                    )?
+                },
+                stats,
+            );
+        }
+        #[cfg(not(feature = "wayland"))]
+        bail!("Wayland feature is disabled");
+    }
+    let frames = frames.context("--frames を指定してください")?;
+    let dump = dump.context("--dump を指定してください")?;
+    std::fs::create_dir_all(&dump)?;
     let mut render_time = std::time::Duration::ZERO;
     let mut stats_at = Instant::now();
+    let mut interval_frames = 0u32;
+    let mut interval_time = std::time::Duration::ZERO;
+    let mut interval_max = std::time::Duration::ZERO;
     for i in 0..frames {
         let frame_start = Instant::now();
         let mut p = player.lock().unwrap();
         p.preload(&mut ExecutionLimit::none());
-        p.run_frame();
+        p.tick(FloatDuration::from_secs(1.0 / fps.clamp(1.0, 120.0)));
         p.render();
         let renderer =
             <dyn std::any::Any>::downcast_mut::<WgpuRenderBackend<TextureTarget>>(p.renderer_mut())
@@ -107,14 +149,22 @@ fn main() -> Result<()> {
                 }
             },
         )?;
-        render_time += frame_start.elapsed();
+        let elapsed = frame_start.elapsed();
+        render_time += elapsed;
+        interval_time += elapsed;
+        interval_max = interval_max.max(elapsed);
+        interval_frames += 1;
         if stats && stats_at.elapsed().as_secs() >= 10 {
             eprintln!(
-                "{} フレーム、描画と読み戻し平均 {:.2} ms、RSS {}",
-                i + 1,
-                render_time.as_secs_f64() * 1000.0 / (i + 1) as f64,
+                "fps {:.1}, frame mean {:.2} ms, max {:.2} ms, {}",
+                interval_frames as f64 / stats_at.elapsed().as_secs_f64(),
+                interval_time.as_secs_f64() * 1000.0 / interval_frames as f64,
+                interval_max.as_secs_f64() * 1000.0,
                 rss()
             );
+            interval_frames = 0;
+            interval_time = std::time::Duration::ZERO;
+            interval_max = std::time::Duration::ZERO;
             stats_at = Instant::now();
         }
         // PNG stores straight alpha; the render target is premultiplied.

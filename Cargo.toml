@@ -11,5 +11,10 @@ image = { version = "0.25.10", default-features = false, features = ["png"] }
 ruffle_core = { path = "../ruffle-player/core", features = ["default_font"] }
 ruffle_render_wgpu = { path = "../ruffle-player/render/wgpu" }
 
+wayland-client = { version = "0.31", optional = true }
+wayland-protocols = { version = "0.32", features = ["client"], optional = true }
+memmap2 = { version = "0.9", optional = true }
+
 [features]
-default = []
+default = ["wayland"]
+wayland = ["dep:wayland-client", "dep:wayland-protocols", "dep:memmap2"]
