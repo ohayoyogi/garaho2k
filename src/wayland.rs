@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
 use flashlite_player::{
-    input::{Key, RightSoftKey, descriptor, from_keysym},
+    input::{Key, RightSoftKey, descriptor, from_keysym, phone_key},
     pacing::FramePacer,
     pixels::letterbox,
     softkeys::SoftKeys,
@@ -128,6 +128,7 @@ pub struct State {
     render_at: Instant,
     xkb: Xkb,
     player: Arc<Mutex<Player>>,
+    flash_lite: bool,
     repeat: Option<(u32, Instant)>,
     rate: i32,
     delay: i32,
@@ -153,6 +154,14 @@ impl State {
         if key == Key::End {
             if down {
                 self.running = false;
+            }
+            return;
+        }
+        if self.flash_lite {
+            // The core maps handset keys to what Flash Lite content sees (keyPress, Key codes,
+            // ExtendedKey, D-pad focus) and drops soft keys until SetSoftKeys.
+            if let Some(k) = phone_key(&key) {
+                self.player.lock().unwrap().handle_phone_key(k, down);
             }
             return;
         }
@@ -501,6 +510,7 @@ pub fn run(
     mut render: impl FnMut(&mut State, &QueueHandle<State>) -> Result<bool>,
     stats: bool,
     requests: flashlite_player::flashlite::SharedRequests,
+    flash_lite: bool,
 ) -> Result<()> {
     let conn = Connection::connect_to_env().context("Wayland 接続に失敗")?;
     let mut queue = conn.new_event_queue();
@@ -523,6 +533,7 @@ pub fn run(
         render_at: now,
         xkb: Xkb::new(),
         player,
+        flash_lite,
         repeat: None,
         rate: 25,
         delay: 600,

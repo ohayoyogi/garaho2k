@@ -97,6 +97,8 @@ fn main() -> Result<()> {
     let profile_choice = flashlite::resolve(profile_choice, swf_version);
     let requests = flashlite::SharedRequests::default();
     let mut builder = PlayerBuilder::new();
+    #[cfg_attr(not(feature = "wayland"), allow(unused_variables))]
+    let flash_lite = profile_choice != flashlite::ProfileChoice::None;
     if let Some(profile) = flashlite::profile(profile_choice, audio_backend.is_some()) {
         eprintln!("Flash Lite: {profile_choice:?}（SWF {swf_version}）、$version {}", profile.version);
         builder = builder.with_flash_lite(profile).with_fs_command2_provider(Box::new(
@@ -144,6 +146,7 @@ fn main() -> Result<()> {
                 },
                 stats,
                 requests,
+                flash_lite,
             );
         }
         #[cfg(not(feature = "wayland"))]

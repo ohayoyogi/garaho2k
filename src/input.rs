@@ -33,6 +33,30 @@ pub fn from_keysym(sym: u32) -> Option<Key> {
         _ => return None,
     })
 }
+/// The Flash Lite handset key for a logical key; `None` for keys the player handles itself.
+pub fn phone_key(key: &Key) -> Option<ruffle_core::PhoneKey> {
+    use ruffle_core::PhoneKey as P;
+    Some(match key {
+        Key::Character(c @ '0'..='9') => P::Digit(*c as u8 - b'0'),
+        Key::Character('*') => P::Star,
+        Key::Character('#') => P::Pound,
+        Key::Character(_) => return None,
+        Key::Up => P::Up,
+        Key::Down => P::Down,
+        Key::Left => P::Left,
+        Key::Right => P::Right,
+        Key::Enter => P::Select,
+        Key::PageUp => P::SoftLeft,
+        Key::PageDown => P::SoftRight,
+        Key::Backspace => P::Clear,
+        // F3..F7 (mail, browser, engraved F1-F3) become SOFT3..SOFT7.
+        Key::Function(n @ 3..=7) => P::Soft(*n),
+        Key::Function(_) => return None,
+        Key::Call => P::Send,
+        Key::End => P::End,
+    })
+}
+
 /// Build Ruffle's logical and distinct physical key identities from a phone keysym.
 pub fn descriptor(sym: u32) -> Option<ruffle_core::events::KeyDescriptor> {
     use ruffle_core::events::{
@@ -84,6 +108,20 @@ mod tests {
         assert_eq!(from_keysym(0xff52), Some(Key::Up));
         assert_eq!(from_keysym(0x100811be), Some(Key::End));
         assert_eq!(from_keysym(0), None);
+    }
+
+    #[test]
+    fn handset_keys() {
+        use ruffle_core::PhoneKey as P;
+        assert_eq!(phone_key(&Key::Character('7')), Some(P::Digit(7)));
+        assert_eq!(phone_key(&Key::Character('*')), Some(P::Star));
+        assert_eq!(phone_key(&Key::Character('#')), Some(P::Pound));
+        assert_eq!(phone_key(&Key::Enter), Some(P::Select));
+        assert_eq!(phone_key(&Key::PageUp), Some(P::SoftLeft));
+        assert_eq!(phone_key(&Key::PageDown), Some(P::SoftRight));
+        assert_eq!(phone_key(&Key::Function(3)), Some(P::Soft(3)));
+        assert_eq!(phone_key(&Key::Function(8)), None);
+        assert_eq!(phone_key(&Key::Call), Some(P::Send));
         let a = descriptor('1' as u32).unwrap();
         let b = descriptor('2' as u32).unwrap();
         assert_ne!(a.physical_key, b.physical_key);
