@@ -1,7 +1,7 @@
 #!/bin/sh
+export EGL_PLATFORM=surfaceless
 if [ -e /dev/dri/renderD128 ]; then
     export LD_LIBRARY_PATH="/usr/local/mesa-a304/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export MESA_LOADER_DRIVER_OVERRIDE=msm
-    export EGL_PLATFORM=surfaceless
 fi
 exec /usr/local/bin/flashlite-player "$@"
