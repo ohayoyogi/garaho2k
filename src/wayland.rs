@@ -500,6 +500,7 @@ pub fn run(
     fps: f64,
     mut render: impl FnMut(&mut State, &QueueHandle<State>) -> Result<bool>,
     stats: bool,
+    requests: flashlite_player::flashlite::SharedRequests,
 ) -> Result<()> {
     let conn = Connection::connect_to_env().context("Wayland 接続に失敗")?;
     let mut queue = conn.new_event_queue();
@@ -538,6 +539,23 @@ pub fn run(
     let mut last = Instant::now();
     while s.running {
         queue.dispatch_pending(&mut s)?;
+        {
+            // FSCommand2 requests from the content (made while the player ran a frame).
+            let mut r = requests.lock().unwrap();
+            match r.soft_keys.take() {
+                Some(Some((left, right))) => s.soft.set_labels(&left, &right),
+                Some(None) => s.soft.set_labels("メニュー", "終了"),
+                None => {}
+            }
+            if let Some(q) = r.quality.take() {
+                s.player.lock().unwrap().set_quality(q);
+            }
+            // Always full screen already; nothing to do for FullScreen.
+            r.fullscreen = None;
+            if r.quit {
+                break;
+            }
+        }
         let now = Instant::now();
         s.soft.dispatch(now);
         if s.right.deadline().is_some_and(|t| now >= t) {

@@ -1,3 +1,5 @@
+#[cfg(feature = "alsa")]
+mod audio;
 mod readback;
 #[cfg(feature = "wayland")]
 mod wayland;
@@ -12,6 +14,7 @@ use ruffle_render_wgpu::{
     target::TextureTarget,
     wgpu,
 };
+use flashlite_player::{device, flashlite};
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 fn main() -> Result<()> {
@@ -19,6 +22,10 @@ fn main() -> Result<()> {
     let (mut display, mut frames, mut dump, mut scale, mut path) =
         ("wayland".to_string(), None, None, 1u32, None);
     let mut stats = false;
+    let mut profile_choice = flashlite::ProfileChoice::Auto;
+    // Audio is opt-in: with no dmix on the phone an open ALSA PCM is exclusive and would
+    // keep ringtones and call audio from opening the device.
+    let mut audio = "none".to_string();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--display" => display = args.next().context("--display の値がありません")?,
@@ -36,9 +43,17 @@ fn main() -> Result<()> {
             }
             "--scale" => scale = args.next().context("--scale の値がありません")?.parse()?,
             "--stats" => stats = true,
+            "--profile" => {
+                profile_choice = args
+                    .next()
+                    .context("--profile の値がありません")?
+                    .parse()
+                    .map_err(|e: String| anyhow::anyhow!(e))?
+            }
+            "--audio" => audio = args.next().context("--audio の値がありません")?,
             "--help" | "-h" => {
                 println!(
-                    "使い方: flashlite-player [--display wayland|none] [--scale 1|2] [--stats] [--frames N --dump DIR] FILE.swf"
+                    "使い方: flashlite-player [--display wayland|none] [--scale 1|2] [--profile auto|fl11|fl21|fl30|none] [--audio none|alsa[:DEVICE]] [--stats] [--frames N --dump DIR] FILE.swf"
                 );
                 return Ok(());
             }
@@ -70,6 +85,7 @@ fn main() -> Result<()> {
     let descriptors = Arc::new(Descriptors::new(instance, adapter, device, queue));
     let movie = movie_from_path(&path, None).map_err(|e| anyhow::anyhow!(e.to_string()))?;
     let fps = movie.frame_rate().to_f64();
+    let swf_version = movie.version();
     let width = (movie.width().to_pixels() * scale as f64).round() as u32;
     let height = (movie.height().to_pixels() * scale as f64).round() as u32;
     let mut target = TextureTarget::new(&descriptors.device, (width, height))
@@ -77,7 +93,21 @@ fn main() -> Result<()> {
     target.buffer = None;
     let readback = readback::Readback::new(&descriptors.device, width, height);
     let mut rgba = vec![0u8; (width * height * 4) as usize];
-    let player = PlayerBuilder::new()
+    let audio_backend = open_audio(&audio)?;
+    let profile_choice = flashlite::resolve(profile_choice, swf_version);
+    let requests = flashlite::SharedRequests::default();
+    let mut builder = PlayerBuilder::new();
+    if let Some(profile) = flashlite::profile(profile_choice, audio_backend.is_some()) {
+        eprintln!("Flash Lite: {profile_choice:?}（SWF {swf_version}）、$version {}", profile.version);
+        builder = builder.with_flash_lite(profile).with_fs_command2_provider(Box::new(
+            flashlite::Provider::new(device::Kyf31Device::new(), requests.clone()),
+        ));
+    }
+    #[cfg(feature = "alsa")]
+    if let Some(a) = audio_backend {
+        builder = builder.with_audio(a);
+    }
+    let player = builder
         .with_renderer(
             WgpuRenderBackend::new(descriptors.clone(), target)
                 .map_err(|e| anyhow::anyhow!(e.to_string()))?,
@@ -113,6 +143,7 @@ fn main() -> Result<()> {
                     )?
                 },
                 stats,
+                requests,
             );
         }
         #[cfg(not(feature = "wayland"))]
@@ -198,6 +229,36 @@ fn main() -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(feature = "alsa")]
+fn open_audio(spec: &str) -> Result<Option<audio::AlsaAudio>> {
+    match spec {
+        "none" => Ok(None),
+        s if s == "alsa" || s.starts_with("alsa:") => {
+            let dev = s.strip_prefix("alsa:").unwrap_or("default");
+            match audio::AlsaAudio::open(dev) {
+                Ok(a) => Ok(Some(a)),
+                Err(e) => {
+                    eprintln!("音声を使えません（無音で続けます）: {e:#}");
+                    Ok(None)
+                }
+            }
+        }
+        s => bail!("不明な音声出力: {s}"),
+    }
+}
+
+#[cfg(not(feature = "alsa"))]
+fn open_audio(spec: &str) -> Result<Option<()>> {
+    match spec {
+        "none" => Ok(None),
+        s if s == "alsa" || s.starts_with("alsa:") => {
+            eprintln!("音声: alsa 機能なしでビルドされています（無音）");
+            Ok(None)
+        }
+        s => bail!("不明な音声出力: {s}"),
+    }
 }
 
 fn rss() -> String {
