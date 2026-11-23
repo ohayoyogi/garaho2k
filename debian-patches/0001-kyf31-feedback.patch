@@ -1,0 +1,891 @@
+diff --git a/src/fbd-dev-led.c b/src/fbd-dev-led.c
+index 2008e97..22a7a40 100644
+--- a/src/fbd-dev-led.c
++++ b/src/fbd-dev-led.c
+@@ -53,17 +53,8 @@ fbd_dev_led_probe_default (FbdDevLed *led, GError **error)
+   FbdDevLedPrivate *priv = fbd_dev_led_get_instance_private (led);
+   const gchar *name, *path;
+   gboolean success = FALSE;
+-  const char *pattern;
+ 
+   name = g_udev_device_get_name (priv->dev);
+-  pattern = g_udev_device_get_sysfs_attr (priv->dev, LED_PATTERN_ATTR);
+-  if (!pattern) {
+-    g_set_error (error,
+-                 G_FILE_ERROR, G_FILE_ERROR_FAILED,
+-                 "LED %s can't use patterns", name);
+-    return FALSE;
+-  }
+-
+   for (int i = 0; i <= FBD_FEEDBACK_LED_COLOR_RGB; i++) {
+     g_autofree char *color = NULL;
+     g_autofree char *enum_name = NULL;
+@@ -135,7 +126,9 @@ fbd_dev_led_start_periodic_default (FbdDevLed *led,
+   priv = fbd_dev_led_get_instance_private (led);
+ 
+   max =  priv->max_brightness * (max_brightness_percentage / 100.0);
+-  if (freq) {
++  if (freq && g_strstr_len (g_udev_device_get_sysfs_attr (priv->dev, "trigger") ?: "", -1, "pattern")) {
++    if (!fbd_udev_set_sysfs_path_attr_as_string (priv->dev, "trigger", "pattern", NULL))
++      return fbd_dev_led_set_brightness (led, (gint)max);
+     g_autofree gchar *str = NULL;
+     g_autoptr (GError) err = NULL;
+     gdouble t;
+diff --git a/src/fbd-dev-leds.c b/src/fbd-dev-leds.c
+index 634961b..3ccbc8c 100644
+--- a/src/fbd-dev-leds.c
++++ b/src/fbd-dev-leds.c
+@@ -20,6 +20,10 @@
+ #include "fbd-udev.h"
+ 
+ #include <gio/gio.h>
++#include <fcntl.h>
++#include <unistd.h>
++#include <glib/gstdio.h>
++#include "fbd-dev-led-priv.h"
+ 
+ #define LED_SUBSYSTEM            "leds"
+ 
+@@ -36,6 +40,7 @@ typedef struct _FbdDevLeds {
+ 
+   GUdevClient *client;
+   GSList      *leds;
++  GHashTable  *active;
+ } FbdDevLeds;
+ 
+ static void initable_iface_init (GInitableIface *iface);
+@@ -44,6 +49,110 @@ G_DEFINE_TYPE_WITH_CODE (FbdDevLeds, fbd_dev_leds, G_TYPE_OBJECT,
+                          G_IMPLEMENT_INTERFACE (G_TYPE_INITABLE, initable_iface_init));
+ 
+ 
++typedef struct {
++  gpointer owner;
++  FbdDevLed *led;
++  FbdFeedbackLedColor color;
++  FbdLedRgbColor rgb;
++  guint brightness, freq, priority;
++} LedRequest;
++
++/* Sysfs files must be written in place, never replaced with a rename. */
++static gboolean
++write_attr (const char *dir, const char *attr, const char *value)
++{
++  g_autofree char *path = g_build_filename (dir, attr, NULL);
++  int fd = open (path, O_WRONLY | O_CLOEXEC | O_TRUNC);
++  gsize len = strlen (value);
++  gboolean ok = fd >= 0 && write (fd, value, len) == (ssize_t)len;
++  if (fd >= 0) close (fd);
++  return ok;
++}
++
++static char *
++state_path (const char *dir)
++{
++  g_autofree char *hash = g_compute_checksum_for_string (G_CHECKSUM_SHA256, dir, -1);
++  const char *state_dir = g_getenv ("FEEDBACKD_LED_STATE_DIR");
++  return g_build_filename (state_dir ? state_dir : "/run/feedbackd", hash, NULL);
++}
++
++static gboolean
++restore_led (FbdDevLed *led)
++{
++  const char *dir = g_udev_device_get_sysfs_path (fbd_dev_led_get_device (led));
++  g_autofree char *file = state_path (dir);
++  g_autoptr (GKeyFile) state = g_key_file_new ();
++  g_autofree char *trigger = NULL, *brightness = NULL, *intensity = NULL;
++  gboolean ok = TRUE;
++
++  if (!g_file_test (file, G_FILE_TEST_EXISTS)) return TRUE;
++  if (!g_key_file_load_from_file (state, file, 0, NULL)) return FALSE;
++  trigger = g_key_file_get_string (state, "led", "trigger", NULL);
++  brightness = g_key_file_get_string (state, "led", "brightness", NULL);
++  intensity = g_key_file_get_string (state, "led", "multi_intensity", NULL);
++  if (!trigger || !brightness) return FALSE;
++  /* Disable our trigger before restoring the values, then restore its owner. */
++  ok &= write_attr (dir, "trigger", "none");
++  if (intensity) ok &= write_attr (dir, "multi_intensity", intensity);
++  ok &= write_attr (dir, "brightness", brightness);
++  ok &= write_attr (dir, "trigger", trigger);
++  if (ok) g_unlink (file);
++  else g_warning ("Failed to restore LED %s; retaining state", dir);
++  return ok;
++}
++
++static gboolean
++save_led (FbdDevLed *led)
++{
++  const char *dir = g_udev_device_get_sysfs_path (fbd_dev_led_get_device (led));
++  g_autofree char *file = state_path (dir), *trigger = NULL, *brightness = NULL;
++  g_autofree char *intensity = NULL, *path = NULL, *data = NULL;
++  g_autoptr (GKeyFile) state = g_key_file_new ();
++  char *start, *end;
++  if (!restore_led (led)) return FALSE;
++  path = g_build_filename (dir, "trigger", NULL);
++  if (!g_file_get_contents (path, &trigger, NULL, NULL)) return FALSE;
++  start = strchr (trigger, '['); end = start ? strchr (start, ']') : NULL;
++  if (!end) return FALSE;
++  *end = 0;
++  g_key_file_set_string (state, "led", "trigger", start + 1);
++  g_free (path); path = g_build_filename (dir, "brightness", NULL);
++  if (!g_file_get_contents (path, &brightness, NULL, NULL)) return FALSE;
++  g_key_file_set_string (state, "led", "brightness", g_strstrip (brightness));
++  g_free (path); path = g_build_filename (dir, "multi_intensity", NULL);
++  if (g_file_get_contents (path, &intensity, NULL, NULL))
++    g_key_file_set_string (state, "led", "multi_intensity", g_strstrip (intensity));
++  {
++    g_autofree char *parent = g_path_get_dirname (file);
++    if (g_mkdir_with_parents (parent, 0700) < 0) return FALSE;
++  }
++  data = g_key_file_to_data (state, NULL, NULL);
++  if (!g_file_set_contents (file, data, -1, NULL)) return FALSE;
++  if (!write_attr (dir, "trigger", "none")) {
++    restore_led (led);
++    return FALSE;
++  }
++  return TRUE;
++}
++
++static gboolean
++render_led (FbdDevLeds *self, FbdDevLed *led)
++{
++  GHashTableIter iter;
++  gpointer value;
++  LedRequest *best = NULL;
++  g_hash_table_iter_init (&iter, self->active);
++  while (g_hash_table_iter_next (&iter, NULL, &value)) {
++    LedRequest *r = value;
++    if (r->led == led && (!best || r->priority > best->priority)) best = r;
++  }
++  if (!best) return restore_led (led);
++  write_attr (g_udev_device_get_sysfs_path (fbd_dev_led_get_device (led)), "trigger", "none");
++  return fbd_dev_led_set_color (led, best->color, &best->rgb) &&
++    fbd_dev_led_start_periodic (led, best->brightness, best->freq);
++}
++
+ static FbdDevLed *
+ find_led_by_color (FbdDevLeds *self, FbdFeedbackLedColor color)
+ {
+@@ -146,8 +255,10 @@ initable_init (GInitable    *initable,
+ 
+     led = probe_led (dev, &err);
+ 
+-    if (led)
++    if (led) {
++      restore_led (led);
+       usable_leds = g_slist_append (usable_leds, led);
++    }
+   }
+ 
+   /* TODO: listen for new leds via udev events */
+@@ -174,6 +285,9 @@ fbd_dev_leds_dispose (GObject *object)
+ {
+   FbdDevLeds *self = FBD_DEV_LEDS (object);
+ 
++  for (GSList *l = self->leds; l; l = l->next)
++    restore_led (l->data);
++  g_clear_pointer (&self->active, g_hash_table_unref);
+   g_clear_object (&self->client);
+   g_slist_free_full (self->leds, (GDestroyNotify)g_object_unref);
+   self->leds = NULL;
+@@ -192,6 +306,7 @@ fbd_dev_leds_class_init (FbdDevLedsClass *klass)
+ static void
+ fbd_dev_leds_init (FbdDevLeds *self)
+ {
++  self->active = g_hash_table_new_full (g_direct_hash, g_direct_equal, NULL, g_free);
+ }
+ 
+ FbdDevLeds *
+@@ -214,41 +329,41 @@ fbd_dev_leds_new (GError **error)
+  * Start periodic feedback.
+  */
+ gboolean
+-fbd_dev_leds_start_periodic (FbdDevLeds          *self,
+-                             FbdFeedbackLedColor  color,
+-                             FbdLedRgbColor      *rgb,
+-                             guint                max_brightness_percentage,
+-                             guint                freq)
++fbd_dev_leds_start_periodic (FbdDevLeds *self, gpointer owner,
++                             FbdFeedbackLedColor color, FbdLedRgbColor *rgb,
++                             guint brightness, guint freq, guint priority)
+ {
+-  FbdDevLed *led;
+-
+-  g_return_val_if_fail (FBD_IS_DEV_LEDS (self), FALSE);
+-  g_return_val_if_fail (max_brightness_percentage <= 100.0, FALSE);
+-  led = find_led_by_color (self, color);
+-  if (!led) {
+-    g_warning_once ("No usable led found");
++  FbdDevLed *led = find_led_by_color (self, color);
++  GHashTableIter iter;
++  gpointer value;
++  gboolean taken = FALSE;
++  LedRequest *r;
++  if (!led) return FALSE;
++  g_hash_table_iter_init (&iter, self->active);
++  while (g_hash_table_iter_next (&iter, NULL, &value))
++    if (((LedRequest *)value)->led == led) taken = TRUE;
++  if (!taken && !save_led (led)) return FALSE;
++  r = g_new0 (LedRequest, 1);
++  *r = (LedRequest) { owner, led, color, *rgb, brightness, freq, priority };
++  g_hash_table_replace (self->active, owner, r);
++  if (!render_led (self, led)) {
++    g_hash_table_remove (self->active, owner);
++    render_led (self, led);
+     return FALSE;
+   }
+-
+-  fbd_dev_led_set_color (led, color, rgb);
+-
+-  return fbd_dev_led_start_periodic (led, max_brightness_percentage, freq);
++  return TRUE;
+ }
+ 
+ gboolean
+-fbd_dev_leds_stop (FbdDevLeds *self, FbdFeedbackLedColor color)
++fbd_dev_leds_stop (FbdDevLeds *self, gpointer owner)
+ {
++  LedRequest *r = g_hash_table_lookup (self->active, owner);
+   FbdDevLed *led;
+-
+-  g_return_val_if_fail (FBD_IS_DEV_LEDS (self), FALSE);
+-
+-  led = find_led_by_color (self, color);
+-  if (!led) {
+-    g_warning_once ("No usable led found");
+-    return FALSE;
+-  }
+-
+-  return fbd_dev_led_set_brightness (led, 0);
++  if (!r) return FALSE;
++  led = r->led;
++  g_hash_table_remove (self->active, owner);
++  render_led (self, led);
++  return TRUE;
+ }
+ 
+ /**
+diff --git a/src/fbd-dev-leds.h b/src/fbd-dev-leds.h
+index 368ec2c..72e81f7 100644
+--- a/src/fbd-dev-leds.h
++++ b/src/fbd-dev-leds.h
+@@ -17,12 +17,10 @@ G_BEGIN_DECLS
+ G_DECLARE_FINAL_TYPE (FbdDevLeds, fbd_dev_leds, FBD, DEV_LEDS, GObject);
+ 
+ FbdDevLeds *fbd_dev_leds_new (GError **error);
+-gboolean    fbd_dev_leds_start_periodic (FbdDevLeds          *self,
+-                                         FbdFeedbackLedColor  color,
+-                                         FbdLedRgbColor      *rgb,
+-                                         guint                max_brighness,
+-                                         guint                freq);
+-gboolean    fbd_dev_leds_stop (FbdDevLeds *self, FbdFeedbackLedColor color);
++gboolean    fbd_dev_leds_start_periodic (FbdDevLeds *self, gpointer owner,
++                                         FbdFeedbackLedColor color, FbdLedRgbColor *rgb,
++                                         guint brightness, guint freq, guint priority);
++gboolean    fbd_dev_leds_stop (FbdDevLeds *self, gpointer owner);
+ gboolean    fbd_dev_leds_has_led (FbdDevLeds *self, FbdFeedbackLedColor color);
+ 
+ G_END_DECLS
+diff --git a/src/fbd-feedback-led.c b/src/fbd-feedback-led.c
+index 71553dd..fb94af4 100644
+--- a/src/fbd-feedback-led.c
++++ b/src/fbd-feedback-led.c
+@@ -241,18 +241,17 @@ fbd_feedback_led_run (FbdFeedbackBase *base)
+   FbdFeedbackManager *manager = fbd_feedback_manager_get_default ();
+   FbdDevLeds *dev = fbd_feedback_manager_get_dev_leds (manager);
+   FbdFeedbackLedColor color;
+-  FbdLedRgbColor rgb;
++  FbdLedRgbColor rgb = { 0 };
+ 
+   g_return_if_fail (FBD_IS_DEV_LEDS (dev));
+   g_debug ("Periodic led feedback: max brightness: %d, freq: %d", self->max_brightness, self->frequency);
+ 
+   color = color_string_to_color (self->color, self->prefer_flash, &rgb);
+-  /* FIXME: handle priority */
+   fbd_dev_leds_start_periodic (dev,
+-                               color,
++                               self, color,
+                                &rgb,
+                                self->max_brightness,
+-                               self->frequency);
++                               self->frequency, self->priority);
+ }
+ 
+ 
+@@ -262,11 +261,8 @@ fbd_feedback_led_end (FbdFeedbackBase *base)
+   FbdFeedbackLed *self = FBD_FEEDBACK_LED (base);
+   FbdFeedbackManager *manager = fbd_feedback_manager_get_default ();
+   FbdDevLeds *dev = fbd_feedback_manager_get_dev_leds (manager);
+-  FbdFeedbackLedColor color;
+-
+-  color = color_string_to_color (self->color, self->prefer_flash, NULL);
+   if (dev)
+-    fbd_dev_leds_stop (dev, color);
++    fbd_dev_leds_stop (dev, self);
+   fbd_feedback_base_done (FBD_FEEDBACK_BASE (self));
+ }
+ 
+diff --git a/src/fbd-feedback-manager.c b/src/fbd-feedback-manager.c
+index 5b1e34c..75a7f2e 100644
+--- a/src/fbd-feedback-manager.c
++++ b/src/fbd-feedback-manager.c
+@@ -563,6 +563,14 @@ fbd_feedback_manager_dispose (GObject *object)
+ {
+   FbdFeedbackManager *self = FBD_FEEDBACK_MANAGER (object);
+ 
++  if (self->events) {
++    GList *events = g_hash_table_get_values (self->events);
++    for (GList *l = events; l; l = l->next)
++      g_object_ref (l->data);
++    for (GList *l = events; l; l = l->next)
++      fbd_event_end_feedbacks (l->data);
++    g_list_free_full (events, g_object_unref);
++  }
+   g_clear_object (&self->haptic_manager);
+ 
+   g_clear_object (&self->settings);
+diff --git a/src/fbd-feedback-vibra-pattern.c b/src/fbd-feedback-vibra-pattern.c
+index db5bea8..2ab438c 100644
+--- a/src/fbd-feedback-vibra-pattern.c
++++ b/src/fbd-feedback-vibra-pattern.c
+@@ -179,7 +179,7 @@ fbd_feedback_vibra_pattern_get_property (GObject    *object,
+ static void on_timer_expired (gpointer data);
+ 
+ 
+-static void
++static gboolean
+ do_pattern_step (FbdFeedbackVibraPattern *self)
+ {
+   FbdFeedbackManager *manager = fbd_feedback_manager_get_default ();
+@@ -203,13 +203,15 @@ do_pattern_step (FbdFeedbackVibraPattern *self)
+     double max_strength = fbd_feedback_vibra_get_max_strength (FBD_FEEDBACK_VIBRA (self));
+ 
+     magnitude = MIN (magnitude, max_strength);
+-    fbd_dev_vibra_rumble (dev, magnitude, duration, TRUE);
++    if (!fbd_dev_vibra_rumble (dev, magnitude, duration, TRUE))
++      return FALSE;
+   }
+ 
+   self->timer_id = g_timeout_add_once (duration,
+                                        on_timer_expired,
+                                        self);
+   g_source_set_name_by_id (self->timer_id, "feedback-vibra-pattern-timer");
++  return TRUE;
+ }
+ 
+ 
+@@ -221,6 +223,7 @@ on_timer_expired (gpointer data)
+   g_return_if_fail (FBD_IS_FEEDBACK_VIBRA_PATTERN (self));
+   g_return_if_fail (self->pos < self->durations->len);
+ 
++  self->timer_id = 0;
+   self->pos++;
+ 
+   if (self->pos == self->durations->len) {
+@@ -229,7 +232,8 @@ on_timer_expired (gpointer data)
+     return;
+   }
+ 
+-  do_pattern_step (self);
++  if (!do_pattern_step (self))
++    fbd_feedback_end (FBD_FEEDBACK_BASE (self));
+ }
+ 
+ 
+@@ -248,17 +252,17 @@ fbd_feedback_vibra_pattern_end_vibra (FbdFeedbackVibra *vibra)
+ }
+ 
+ 
+-static void
++static gboolean
+ fbd_feedback_vibra_pattern_start_vibra (FbdFeedbackVibra *vibra)
+ {
+   FbdFeedbackVibraPattern *self = FBD_FEEDBACK_VIBRA_PATTERN (vibra);
+   FbdFeedbackManager *manager = fbd_feedback_manager_get_default ();
+   FbdDevVibra *dev = fbd_feedback_manager_get_dev_vibra (manager);
+ 
+-  g_return_if_fail (FBD_IS_DEV_VIBRA (dev));
+-  g_return_if_fail (self->magnitudes);
+-  g_return_if_fail (self->durations);
+-  g_return_if_fail (self->durations->len == self->magnitudes->len);
++  g_return_val_if_fail (FBD_IS_DEV_VIBRA (dev), FALSE);
++  g_return_val_if_fail (self->magnitudes, FALSE);
++  g_return_val_if_fail (self->durations, FALSE);
++  g_return_val_if_fail (self->durations->len == self->magnitudes->len, FALSE);
+ 
+   if (self->pos)
+     fbd_feedback_vibra_pattern_end_vibra (FBD_FEEDBACK_VIBRA (self));
+@@ -266,9 +270,9 @@ fbd_feedback_vibra_pattern_start_vibra (FbdFeedbackVibra *vibra)
+   g_debug ("Pattern Vibra: %u elements", self->durations->len);
+ 
+   if (self->durations->len == 0)
+-    return;
++    return FALSE;
+ 
+-  do_pattern_step (self);
++  return do_pattern_step (self);
+ }
+ 
+ 
+diff --git a/src/fbd-feedback-vibra-periodic.c b/src/fbd-feedback-vibra-periodic.c
+index f1b81ff..94aa0b5 100644
+--- a/src/fbd-feedback-vibra-periodic.c
++++ b/src/fbd-feedback-vibra-periodic.c
+@@ -145,7 +145,7 @@ fbd_feedback_vibra_periodic_end_vibra (FbdFeedbackVibra *vibra)
+   fbd_dev_vibra_stop (dev);
+ }
+ 
+-static void
++static gboolean
+ fbd_feedback_vibra_periodic_start_vibra (FbdFeedbackVibra *vibra)
+ {
+   FbdFeedbackVibraPeriodic *self = FBD_FEEDBACK_VIBRA_PERIODIC (vibra);
+@@ -156,14 +156,14 @@ fbd_feedback_vibra_periodic_start_vibra (FbdFeedbackVibra *vibra)
+   double fade_in_ratio = self->fade_in_level / self->magnitude;
+   double max_magnitude, fade_in_level;
+ 
+-  g_return_if_fail (FBD_IS_DEV_VIBRA (dev));
++  g_return_val_if_fail (FBD_IS_DEV_VIBRA (dev), FALSE);
+   max_magnitude = MIN (max_strength, self->magnitude);
+   fade_in_level = MIN (max_magnitude * fade_in_ratio, self->fade_in_level);
+ 
+   g_debug ("Periodic Vibra: (%f,%d) (%f,%d)",
+ 	   max_magnitude, duration, fade_in_level, self->fade_in_time);
+ 
+-  fbd_dev_vibra_periodic (dev, duration, max_magnitude, fade_in_level, self->fade_in_time);
++  return fbd_dev_vibra_periodic (dev, duration, max_magnitude, fade_in_level, self->fade_in_time);
+ }
+ 
+ static gboolean
+diff --git a/src/fbd-feedback-vibra-priv.h b/src/fbd-feedback-vibra-priv.h
+index 2d71036..5b04dde 100644
+--- a/src/fbd-feedback-vibra-priv.h
++++ b/src/fbd-feedback-vibra-priv.h
+@@ -10,6 +10,7 @@
+ G_BEGIN_DECLS
+ 
+ void   fbd_feedback_vibra_set_duration (FbdFeedbackVibra *self, guint duration);
++gboolean fbd_feedback_vibra_start_failed (FbdFeedbackVibra *self);
+ double fbd_feedback_vibra_get_max_strength (FbdFeedbackVibra *self);
+ 
+ G_END_DECLS
+diff --git a/src/fbd-feedback-vibra-rumble.c b/src/fbd-feedback-vibra-rumble.c
+index d89ff52..dac76e8 100644
+--- a/src/fbd-feedback-vibra-rumble.c
++++ b/src/fbd-feedback-vibra-rumble.c
+@@ -107,10 +107,15 @@ on_period_ended (FbdFeedbackVibraRumble *self)
+     double magnitude;
+ 
+     magnitude = MIN (self->magnitude, max_strength);
+-    fbd_dev_vibra_rumble (dev, magnitude, self->rumble, FALSE);
++    if (!fbd_dev_vibra_rumble (dev, magnitude, self->rumble, FALSE)) {
++      self->timer_id = 0;
++      fbd_feedback_end (FBD_FEEDBACK_BASE (self));
++      return G_SOURCE_REMOVE;
++    }
+     self->periods--;
+     return G_SOURCE_CONTINUE;
+   }
++  self->timer_id = 0;
+   return G_SOURCE_REMOVE;
+ }
+ 
+@@ -125,7 +130,7 @@ fbd_feedback_vibra_rumble_end_vibra (FbdFeedbackVibra *vibra)
+   g_clear_handle_id(&self->timer_id, g_source_remove);
+ }
+ 
+-static void
++static gboolean
+ fbd_feedback_vibra_rumble_start_vibra (FbdFeedbackVibra *vibra)
+ {
+   FbdFeedbackVibraRumble *self = FBD_FEEDBACK_VIBRA_RUMBLE (vibra);
+@@ -148,11 +153,13 @@ fbd_feedback_vibra_rumble_start_vibra (FbdFeedbackVibra *vibra)
+   magnitude = MIN (self->magnitude, max_strength);
+   g_debug ("Rumble Vibra event: magnitude: %f, duration %d, rumble: %d, pause: %d, period: %d",
+            magnitude, duration, self->rumble, self->pause, period);
+-  fbd_dev_vibra_rumble (dev, magnitude, self->rumble, TRUE);
++  if (!fbd_dev_vibra_rumble (dev, magnitude, self->rumble, TRUE))
++    return FALSE;
+   self->periods--;
+   if (self->periods) {
+     self->timer_id = g_timeout_add (period, (GSourceFunc) on_period_ended, self);
+   }
++  return TRUE;
+ }
+ 
+ static gboolean
+diff --git a/src/fbd-feedback-vibra.c b/src/fbd-feedback-vibra.c
+index 6973d80..a60e31d 100644
+--- a/src/fbd-feedback-vibra.c
++++ b/src/fbd-feedback-vibra.c
+@@ -14,6 +14,8 @@
+ #include "fbd-feedback-vibra.h"
+ #include "fbd-feedback-vibra-priv.h"
+ #include "fbd-feedback-manager.h"
++#include <fcntl.h>
++#include <unistd.h>
+ 
+ /**
+  * SECTION:fbd-feedback-vibra
+@@ -36,6 +38,8 @@ typedef struct _FbdFeedbackVibraPrivate {
+   guint      duration;
+   guint      timer_id;
+   double     max_strength;
++  gboolean   wake_locked;
++  gboolean   start_failed;
+ 
+   GSettings *settings;
+ } FbdFeedbackVibraPrivate;
+@@ -43,6 +47,42 @@ typedef struct _FbdFeedbackVibraPrivate {
+ G_DEFINE_TYPE_WITH_PRIVATE (FbdFeedbackVibra, fbd_feedback_vibra, FBD_TYPE_FEEDBACK_BASE);
+ 
+ 
++static guint wake_users;
++static gint64 wake_deadline;
++
++static void
++wake_write (const char *path, const char *value)
++{
++  int fd = open (path, O_WRONLY | O_CLOEXEC);
++  if (fd < 0) return;
++  if (write (fd, value, strlen (value)) < 0)
++    g_debug ("Wake lock write failed: %s", g_strerror (errno));
++  close (fd);
++}
++
++static void
++wake_acquire (FbdFeedbackVibraPrivate *priv)
++{
++  gint64 now = g_get_monotonic_time ();
++  g_autofree char *value = NULL;
++  wake_deadline = MAX (wake_deadline, now + ((gint64)priv->duration + 2000) * 1000);
++  value = g_strdup_printf ("feedbackd-vibra %" G_GUINT64_FORMAT,
++                           (guint64)(wake_deadline - now) * 1000);
++  if (!priv->wake_locked) { priv->wake_locked = TRUE; wake_users++; }
++  wake_write ("/sys/power/wake_lock", value);
++}
++
++static void
++wake_release (FbdFeedbackVibraPrivate *priv)
++{
++  if (!priv->wake_locked) return;
++  priv->wake_locked = FALSE;
++  if (--wake_users == 0) {
++    wake_deadline = 0;
++    wake_write ("/sys/power/wake_unlock", "feedbackd-vibra");
++  }
++}
++
+ static void
+ on_max_haptic_strength_changed (FbdFeedbackVibra *self)
+ {
+@@ -61,6 +101,7 @@ on_timeout_expired (FbdFeedbackVibra *self)
+   FbdDevVibra *dev = fbd_feedback_manager_get_dev_vibra (manager);
+ 
+   fbd_dev_vibra_stop (dev);
++  wake_release (priv);
+   priv->timer_id = 0;
+   fbd_feedback_base_done (FBD_FEEDBACK_BASE (self));
+ }
+@@ -75,7 +116,16 @@ fbd_feedback_vibra_run (FbdFeedbackBase *base)
+ 
+   klass = FBD_FEEDBACK_VIBRA_GET_CLASS (self);
+   g_return_if_fail (klass->start_vibra);
+-  klass->start_vibra (self);
++  priv->start_failed = FALSE;
++  wake_acquire (priv);
++  if (!klass->start_vibra (self)) {
++    priv->start_failed = TRUE;
++    wake_release (priv);
++    /* Defer completion: a looping event must not retry recursively. */
++    priv->timer_id = g_timeout_add_once (MAX (priv->duration, 1000),
++                                         (GSourceOnceFunc)on_timeout_expired, self);
++    return;
++  }
+ 
+   priv->timer_id = g_timeout_add_once (priv->duration,
+                                        (GSourceOnceFunc)on_timeout_expired,
+@@ -97,6 +147,7 @@ fbd_feedback_vibra_end (FbdFeedbackBase *base)
+   g_return_if_fail (klass->end_vibra);
+   klass->end_vibra (self);
+   g_clear_handle_id (&priv->timer_id, g_source_remove);
++  wake_release (priv);
+   fbd_feedback_base_done (FBD_FEEDBACK_BASE (self));
+ }
+ 
+@@ -146,6 +197,8 @@ fbd_feedback_vibra_finalize (GObject *object)
+   FbdFeedbackVibra *self = FBD_FEEDBACK_VIBRA (object);
+   FbdFeedbackVibraPrivate *priv = fbd_feedback_vibra_get_instance_private (self);
+ 
++  wake_release (priv);
++  g_clear_handle_id (&priv->timer_id, g_source_remove);
+   g_clear_object (&priv->settings);
+ 
+   G_OBJECT_CLASS (fbd_feedback_vibra_parent_class)->finalize (object);
+@@ -232,3 +285,11 @@ fbd_feedback_vibra_get_max_strength (FbdFeedbackVibra *self)
+ 
+   return priv->max_strength;
+ }
++
++
++gboolean
++fbd_feedback_vibra_start_failed (FbdFeedbackVibra *self)
++{
++  FbdFeedbackVibraPrivate *priv = fbd_feedback_vibra_get_instance_private (self);
++  return priv->start_failed;
++}
+diff --git a/src/fbd-feedback-vibra.h b/src/fbd-feedback-vibra.h
+index f3e2515..ef77c1e 100644
+--- a/src/fbd-feedback-vibra.h
++++ b/src/fbd-feedback-vibra.h
+@@ -19,7 +19,7 @@ struct _FbdFeedbackVibraClass
+ {
+   FbdFeedbackBaseClass parent_class;
+ 
+-  void (*start_vibra) (FbdFeedbackVibra *self);
++  gboolean (*start_vibra) (FbdFeedbackVibra *self);
+   void (*end_vibra) (FbdFeedbackVibra *self);
+ };
+ 
+diff --git a/src/fbd-haptic-manager.c b/src/fbd-haptic-manager.c
+index d1fb3c3..705d7e1 100644
+--- a/src/fbd-haptic-manager.c
++++ b/src/fbd-haptic-manager.c
+@@ -13,6 +13,7 @@
+ #include "fbd-feedback-base.h"
+ #include "fbd-feedback-profile.h"
+ #include "fbd-feedback-vibra-pattern.h"
++#include "fbd-feedback-vibra-priv.h"
+ 
+ #include <glib.h>
+ 
+@@ -29,6 +30,9 @@ struct _FbdHapticManager {
+   LfbGdbusFeedbackHapticSkeleton parent;
+ 
+   FbdFeedbackVibraPattern       *vibra;
++  char                          *owner;
++  char                          *app_id;
++  guint                          watch_id;
+ };
+ 
+ static void fbd_feedback_manager_feedback_haptic_iface_init (LfbGdbusFeedbackHapticIface *iface);
+@@ -87,6 +91,12 @@ build_pattern (GVariant *pattern, GArray **out_magnitudes, GArray **out_duration
+ }
+ 
+ 
++static void
++owner_vanished (GDBusConnection *connection, const char *name, gpointer data)
++{
++  fbd_haptic_manager_end_feedback (FBD_HAPTIC_MANAGER (data));
++}
++
+ static gboolean
+ fbd_feedback_manager_handle_vibrate (LfbGdbusFeedbackHaptic *object,
+                                      GDBusMethodInvocation  *invocation,
+@@ -103,6 +113,15 @@ fbd_feedback_manager_handle_vibrate (LfbGdbusFeedbackHaptic *object,
+ 
+   g_debug ("Haptic triggered for %s", app_id);
+ 
++  non_empty = build_pattern (pattern, &magnitudes, &durations);
++  if (!non_empty) {
++    if (g_strcmp0 (self->owner, g_dbus_method_invocation_get_sender (invocation)) == 0 &&
++        g_strcmp0 (self->app_id, app_id) == 0)
++      fbd_haptic_manager_end_feedback (self);
++    lfb_gdbus_feedback_haptic_complete_vibrate (object, invocation, TRUE);
++    return TRUE;
++  }
++
+   level = fbd_feedback_manager_get_effective_level (manager,
+                                                     app_id,
+                                                     FBD_FEEDBACK_PROFILE_LEVEL_QUIET,
+@@ -120,17 +139,16 @@ fbd_feedback_manager_handle_vibrate (LfbGdbusFeedbackHaptic *object,
+     return TRUE;
+   }
+ 
+-  non_empty = build_pattern (pattern, &magnitudes, &durations);
+-  if (!non_empty) {
+-    g_debug ("Empty pattern, ending feedback");
++  if (self->vibra && fbd_feedback_get_ended (FBD_FEEDBACK_BASE (self->vibra)))
++    fbd_haptic_manager_end_feedback (self);
++  if (self->vibra) {
++    if (g_strcmp0 (self->owner, g_dbus_method_invocation_get_sender (invocation)) ||
++        g_strcmp0 (self->app_id, app_id)) {
++      lfb_gdbus_feedback_haptic_complete_vibrate (object, invocation, FALSE);
++      return TRUE;
++    }
+     fbd_haptic_manager_end_feedback (self);
+-    g_clear_object (&self->vibra);
+-    lfb_gdbus_feedback_haptic_complete_vibrate (object, invocation, TRUE);
+-    return TRUE;
+   }
+-
+-  if (self->vibra)
+-    fbd_feedback_end (FBD_FEEDBACK_BASE (self->vibra));
+   if (fbd_dev_vibra_is_busy (vibra_dev)) {
+     g_debug ("Haptic busy");
+     /* If there's an event with haptic deny haptic pattern */
+@@ -140,7 +158,17 @@ fbd_feedback_manager_handle_vibrate (LfbGdbusFeedbackHaptic *object,
+ 
+   fb = fbd_feedback_vibra_pattern_new (magnitudes, durations);
+   fbd_feedback_run (FBD_FEEDBACK_BASE (fb));
++  if (fbd_feedback_vibra_start_failed (FBD_FEEDBACK_VIBRA (fb))) {
++    fbd_feedback_end (FBD_FEEDBACK_BASE (fb));
++    lfb_gdbus_feedback_haptic_complete_vibrate (object, invocation, FALSE);
++    return TRUE;
++  }
+   self->vibra = g_steal_pointer (&fb);
++  self->owner = g_strdup (g_dbus_method_invocation_get_sender (invocation));
++  self->app_id = g_strdup (app_id);
++  self->watch_id = g_bus_watch_name_on_connection (g_dbus_method_invocation_get_connection (invocation),
++                                                    self->owner, G_BUS_NAME_WATCHER_FLAGS_NONE,
++                                                    NULL, owner_vanished, self, NULL);
+ 
+   lfb_gdbus_feedback_haptic_complete_vibrate (object, invocation, TRUE);
+   return TRUE;
+@@ -192,9 +220,11 @@ fbd_haptic_manager_end_feedback (FbdHapticManager *self)
+ {
+   g_return_if_fail (FBD_IS_HAPTIC_MANAGER (self));
+ 
+-  if (!self->vibra)
+-    return;
+-
+-  fbd_feedback_end (FBD_FEEDBACK_BASE (self->vibra));
+-  g_clear_object (&self->vibra);
++  g_clear_handle_id (&self->watch_id, g_bus_unwatch_name);
++  g_clear_pointer (&self->owner, g_free);
++  g_clear_pointer (&self->app_id, g_free);
++  if (self->vibra) {
++    fbd_feedback_end (FBD_FEEDBACK_BASE (self->vibra));
++    g_clear_object (&self->vibra);
++  }
+ }
+diff --git a/src/fbd.c b/src/fbd.c
+index 655d05a..fd79626 100644
+--- a/src/fbd.c
++++ b/src/fbd.c
+@@ -116,6 +116,7 @@ main (int argc, char *argv[])
+   g_autoptr(GOptionContext) opt_context = NULL;
+   g_autoptr (FbdFeedbackManager) manager = NULL;
+   const char *debugenv;
++  guint bus_owner;
+ 
+   opt_context = g_option_context_new ("- A daemon to trigger event feedback");
+   if (!g_option_context_parse (opt_context, &argc, &argv, &err)) {
+@@ -138,7 +139,7 @@ main (int argc, char *argv[])
+ 
+   loop = g_main_loop_new (NULL, FALSE);
+ 
+-  g_bus_own_name (FB_DBUS_TYPE,
++  bus_owner = g_bus_own_name (FB_DBUS_TYPE,
+                   FB_DBUS_NAME,
+                   G_BUS_NAME_OWNER_FLAGS_NONE,
+                   bus_acquired_cb,
+@@ -148,5 +149,7 @@ main (int argc, char *argv[])
+                   NULL);
+ 
+   g_main_loop_run (loop);
++  g_bus_unown_name (bus_owner);
++  g_object_run_dispose (G_OBJECT (manager));
+   g_main_loop_unref (loop);
+ }
+diff --git a/tests/test-fbd-dev-led.c b/tests/test-fbd-dev-led.c
+index afa0207..a640d8f 100644
+--- a/tests/test-fbd-dev-led.c
++++ b/tests/test-fbd-dev-led.c
+@@ -7,6 +7,10 @@
+ 
+ #include "fbd-feedback-led.h"
+ #include "fbd-dev-led.h"
++#include "fbd-dev-leds.h"
++#include <glib/gstdio.h>
++#include <sys/wait.h>
++#include <unistd.h>
+ #include "fbd-dev-led-flash.h"
+ #include "fbd-dev-led-multicolor.h"
+ #include "fbd-dev-led-qcom.h"
+@@ -159,6 +163,77 @@ test_fbd_dev_led_qcom_multicolor (FbdUmockdevFixture *fixture, gconstpointer unu
+ }
+ 
+ 
++static void
++test_shared_led (FbdUmockdevFixture *fixture, gconstpointer unused)
++{
++  g_autofree char *state = g_dir_make_tmp ("feedbackd-led-XXXXXX", NULL);
++  g_autoptr (GError) error = NULL;
++  g_autoptr (FbdDevLeds) leds = NULL;
++  FbdLedRgbColor red = { 255, 0, 0 }, blue = { 0, 0, 255 };
++  const char *dev = "/sys/devices/platform/led-controller/leds/rgb:status";
++  g_autofree char *v = NULL;
++  g_autofree char *intensity = g_build_filename (dev, "multi_intensity", NULL);
++  g_autofree char *trigger = g_build_filename (dev, "trigger", NULL);
++  int low, high;
++
++  g_setenv ("FEEDBACKD_LED_STATE_DIR", state, TRUE);
++  leds = fbd_dev_leds_new (&error);
++  g_assert_no_error (error);
++  g_assert_true (fbd_dev_leds_start_periodic (leds, &low, FBD_FEEDBACK_LED_COLOR_RGB, &red, 100, 0, 10));
++  g_assert_true (fbd_dev_leds_start_periodic (leds, &high, FBD_FEEDBACK_LED_COLOR_RGB, &blue, 100, 0, 100));
++  g_clear_pointer (&v, g_free);
++  g_assert_true (g_file_get_contents (intensity, &v, NULL, NULL));
++  g_assert_cmpstr (v, ==, "255 0 0\n"); /* fixture order is blue, green, red */
++  g_assert_true (fbd_dev_leds_stop (leds, &high));
++  g_clear_pointer (&v, g_free);
++  g_assert_true (g_file_get_contents (intensity, &v, NULL, NULL));
++  g_assert_cmpstr (v, ==, "0 0 255\n");
++  g_assert_true (fbd_dev_leds_stop (leds, &low));
++  g_clear_pointer (&v, g_free);
++  g_assert_true (g_file_get_contents (intensity, &v, NULL, NULL));
++  g_assert_cmpstr (v, ==, "248 0 0");
++  g_clear_pointer (&v, g_free);
++  g_assert_true (g_file_get_contents (trigger, &v, NULL, NULL));
++  g_assert_cmpstr (v, ==, "pattern");
++  g_clear_object (&leds);
++  g_unsetenv ("FEEDBACKD_LED_STATE_DIR");
++  g_rmdir (state);
++}
++
++static void
++test_shared_led_recovery (FbdUmockdevFixture *fixture, gconstpointer unused)
++{
++  g_autofree char *state = g_dir_make_tmp ("feedbackd-recovery-XXXXXX", NULL);
++  const char *dev = "/sys/devices/platform/led-controller/leds/rgb:status";
++  g_autofree char *path = g_build_filename (dev, "trigger", NULL);
++  g_autofree char *value = NULL;
++  g_autoptr (GError) error = NULL;
++  g_autoptr (FbdDevLeds) leds = NULL;
++  int status;
++  pid_t pid;
++
++  g_setenv ("FEEDBACKD_LED_STATE_DIR", state, TRUE);
++  pid = fork ();
++  g_assert_cmpint (pid, >=, 0);
++  if (!pid) {
++    FbdLedRgbColor red = { 255, 0, 0 };
++    FbdDevLeds *child = fbd_dev_leds_new (NULL);
++    int owner;
++    if (!child || !fbd_dev_leds_start_periodic (child, &owner, FBD_FEEDBACK_LED_COLOR_RGB,
++                                                 &red, 100, 0, 10)) _exit (1);
++    _exit (0); /* Simulate a crash: no GObject cleanup. */
++  }
++  g_assert_cmpint (waitpid (pid, &status, 0), ==, pid);
++  g_assert_true (WIFEXITED (status) && WEXITSTATUS (status) == 0);
++  leds = fbd_dev_leds_new (&error);
++  g_assert_no_error (error);
++  g_assert_true (g_file_get_contents (path, &value, NULL, NULL));
++  g_assert_cmpstr (value, ==, "pattern");
++  g_clear_object (&leds);
++  g_unsetenv ("FEEDBACKD_LED_STATE_DIR");
++  g_rmdir (state);
++}
++
+ gint
+ main (gint argc, gchar *argv[])
+ {
+@@ -180,5 +255,8 @@ main (gint argc, gchar *argv[])
+                          test_fbd_dev_led_qcom_multicolor,
+                          "led-qcom-multicolor");
+ 
++  FBD_UMOCKDEV_TEST_ADD ("/feedbackd/fbd/dev/led/shared", test_shared_led, "led-multicolor");
++
++  FBD_UMOCKDEV_TEST_ADD ("/feedbackd/fbd/dev/led/recovery", test_shared_led_recovery, "led-multicolor");
+   return g_test_run();
+ }

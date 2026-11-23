@@ -2,4 +2,5 @@
 # indicator and torch rules must not change the charging trigger at startup.
 ACTION=="remove", GOTO="kyf31_feedbackd_end"
 SUBSYSTEM=="input", KERNEL=="event*", SUBSYSTEMS=="input", ATTRS{name}=="pm8xxx_vib_ffmemless", ENV{FEEDBACKD_TYPE}="vibra", TAG+="uaccess"
+SUBSYSTEM=="leds", KERNEL=="rgb:indicator", ENV{FEEDBACKD_TYPE}="led", TAG+="uaccess"
 LABEL="kyf31_feedbackd_end"
