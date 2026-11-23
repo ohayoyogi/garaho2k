@@ -645,6 +645,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "futures",
+ "image",
+ "libc",
  "ruffle_core",
  "ruffle_render_wgpu",
 ]
