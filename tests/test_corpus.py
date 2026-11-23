@@ -16,6 +16,13 @@ class CorpusTest(unittest.TestCase):
                 self.assertEqual(frames,1 if name in ('fl11_keys.swf','fl2_as2.swf') else 2 if name == 'fl_device_sound.swf' else 60)
                 self.assertEqual(parse(b'CWS'+data[3:8]+zlib.compress(data[8:])),(version,length,fps,frames,tags))
                 with self.assertRaises(ValueError): parse(data[:-1])
+    def test_function2_length_excludes_body(self):
+        body = b"\x96\x01\x00\x00\x00"
+        data = make_corpus.function2(body)
+        self.assertEqual(struct.unpack_from('<H', data, 1)[0], 8)
+        self.assertEqual(struct.unpack_from('<H', data, 9)[0], len(body))
+        self.assertEqual(data[11:], body)
+
     def test_device_sounds(self):
         data = make_corpus.device_sounds()
         self.assertIn(b'MThd', data)

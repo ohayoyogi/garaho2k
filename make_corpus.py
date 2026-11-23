@@ -52,7 +52,7 @@ def heavy():
 
 def function2(code):
     # Anonymous, zero arguments, no preloaded registers.
-    return record(0x8e,b'\0'+U16(0)+b'\x00'+U16(0)+U16(len(code))+code)
+    return record(0x8e,b'\0'+U16(0)+b'\x00'+U16(0)+U16(len(code))) + code
 
 def as2():
     t=[shape(1,8,(50,130,230,255)), bitmap(2),bitmap_shape(3,2),sprite(4,[tag(1)]),place(4,300,name='driver'),place(3,301,90,115,angle=.5)]
