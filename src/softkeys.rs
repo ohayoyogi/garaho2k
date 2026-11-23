@@ -2,7 +2,7 @@
 use std::{
     io::{Read, Write},
     os::{
-        fd::FromRawFd,
+        fd::{AsRawFd, FromRawFd, RawFd},
         unix::{ffi::OsStrExt, net::UnixStream},
     },
     path::PathBuf,
@@ -120,6 +120,22 @@ impl SoftKeys {
         self.written = 0;
         self.dirty = true;
         self.retry = now + Duration::from_secs(1);
+    }
+    /// Socket readiness and retry deadline for the frontend poll loop.
+    pub fn poll_interest(&self) -> Option<(RawFd, bool)> {
+        self.stream.as_ref().map(|s| {
+            (
+                s.as_raw_fd(),
+                self.dirty || self.written < self.pending.len(),
+            )
+        })
+    }
+    pub fn retry_deadline(&self) -> Option<Instant> {
+        if self.stream.is_none() {
+            Some(self.retry)
+        } else {
+            None
+        }
     }
     /// Called from the frontend event loop; all I/O after connection is nonblocking.
     pub fn dispatch(&mut self, now: Instant) {
