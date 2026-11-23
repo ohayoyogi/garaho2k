@@ -17,6 +17,8 @@
  */
 
 #define G_LOG_DOMAIN "bsh-notification-manager"
+#define LIBFEEDBACK_USE_UNSTABLE_API
+#include <libfeedback.h>
 
 #include "notification_manager.h"
 #include "notification.h"
@@ -35,6 +37,7 @@ typedef struct _BshNotificationManager
   int dbus_name_id;
   unsigned int last_id;
   GPtrArray *entries;
+  LfbEvent *sms_led, *missed_led;
 } BshNotificationManager;
 
 static guint changed_signal;
@@ -45,6 +48,49 @@ G_DEFINE_TYPE_WITH_CODE (BshNotificationManager,
                          G_IMPLEMENT_INTERFACE (
                            BSH_NOTIFY_DBUS_TYPE_NOTIFICATIONS,
                            notify_iface_init));
+
+
+static void indicator_started(GObject *source, GAsyncResult *result, gpointer data)
+{
+  LfbEvent *event = LFB_EVENT(source);
+  g_autoptr(GError) error = NULL;
+  if (!lfb_event_trigger_feedback_finish(event, result, &error))
+    g_debug("Indicator unavailable: %s", error->message);
+  else if (g_object_get_data(G_OBJECT(event), "stop-after-start"))
+    lfb_event_end_feedback_async(event, NULL, NULL, NULL);
+  g_object_unref(event);
+}
+
+static void indicator_stop(LfbEvent **event)
+{
+  if (!*event) return;
+  if (lfb_event_get_state(*event) == LFB_EVENT_STATE_RUNNING)
+    lfb_event_end_feedback_async(*event, NULL, NULL, NULL);
+  else
+    g_object_set_data(G_OBJECT(*event), "stop-after-start", GINT_TO_POINTER(1));
+  g_clear_object(event);
+}
+
+static void update_indicators(BshNotificationManager *self)
+{
+  gboolean sms = FALSE, missed = FALSE;
+  for (guint i = 0; i < self->entries->len; i++) {
+    BshStoredNotification *entry = g_ptr_array_index(self->entries, i);
+    sms |= entry->indicator == 1;
+    missed |= entry->indicator == 2;
+  }
+  LfbEvent **events[] = { &self->sms_led, &self->missed_led };
+  gboolean wanted[] = { sms, missed };
+  const char *names[] = { "x-kyf31-unread-message", "x-kyf31-missed-call" };
+  for (guint i = 0; i < G_N_ELEMENTS(events); i++) {
+    if (!wanted[i]) indicator_stop(events[i]);
+    else if (!*events[i] && lfb_is_initted()) {
+      *events[i] = lfb_event_new(names[i]);
+      lfb_event_set_timeout(*events[i], -1);
+      lfb_event_trigger_feedback_async(*events[i], NULL, indicator_started, g_object_ref(*events[i]));
+    }
+  }
+}
 
 
 static void
@@ -106,6 +152,7 @@ close_entry (BshNotificationManager *self, guint id, guint reason)
       continue;
     emit_to_client (self, entry, "NotificationClosed", g_variant_new ("(uu)", id, reason));
     g_ptr_array_remove_index (self->entries, i);
+    update_indicators(self);
     g_signal_emit (self, changed_signal, 0);
     return;
   }
@@ -129,6 +176,31 @@ bsh_notification_manager_add_battery_warning(BshNotificationManager *self, const
   entry->desktop_entry = g_strdup("");
   entry->actions = g_new0(char *, 1);
   g_ptr_array_insert(self->entries, 0, entry);
+  g_signal_emit(self, changed_signal, 0);
+}
+
+
+void
+bsh_notification_manager_add_missed_call(BshNotificationManager *self, const char *number)
+{
+  if (self->entries->len >= MAX_NOTIFICATIONS) {
+    BshStoredNotification *oldest = g_ptr_array_index(self->entries, self->entries->len - 1);
+    close_entry(self, oldest->id, 4);
+  }
+  BshStoredNotification *entry = g_new0(BshStoredNotification, 1);
+  do { self->last_id++; } while (!self->last_id || find_entry(self, self->last_id));
+  entry->id = self->last_id;
+  entry->manager = self;
+  entry->app_name = g_strdup("電話");
+  entry->summary = g_strdup("不在着信");
+  entry->body = g_strdup(number && *number ? number : "不明");
+  entry->desktop_entry = g_strdup("");
+  entry->actions = g_new0(char *, 1);
+  entry->indicator = 2;
+  entry->popup = G_OBJECT(bsh_notification_new(NULL, FALSE));
+  bsh_notification_set(BSH_NOTIFICATION(entry->popup), entry->summary, entry->body, "");
+  g_ptr_array_insert(self->entries, 0, entry);
+  update_indicators(self);
   g_signal_emit(self, changed_signal, 0);
 }
 
@@ -186,6 +258,8 @@ find_event (const char *category)
 {
   if (g_strcmp0 (category, "email.arrived") == 0)
     return "message-new-email";
+  else if (g_strcmp0 (category, "x-bananui.sms") == 0)
+    return "message-new-sms";
   else if (g_strcmp0 (category, "im.received") == 0)
     return "message-new-instant";
   else if (g_strcmp0 (category, "x-bananui.alarm") == 0)
@@ -277,6 +351,8 @@ handle_notify (BshNotifyDBusNotifications *skeleton,
   g_variant_lookup (hints, "transient", "b", &transient);
   g_variant_lookup (hints, "category", "&s", &category);
   event = find_event (category);
+  entry->indicator = g_strcmp0(category, "x-bananui.sms") == 0 ? 1 : 0;
+  update_indicators(self);
   entry->resident = resident;
   entry->revision++;
   /* Replacements need a new popup: a faded popup cannot be reused. */
@@ -452,6 +528,8 @@ bsh_notification_manager_dispose (GObject *object)
   }
   if (g_dbus_interface_skeleton_get_connection (G_DBUS_INTERFACE_SKELETON (self)))
     g_dbus_interface_skeleton_unexport (G_DBUS_INTERFACE_SKELETON (self));
+  indicator_stop(&self->sms_led);
+  indicator_stop(&self->missed_led);
   g_clear_pointer (&self->entries, g_ptr_array_unref);
 
   G_OBJECT_CLASS (bsh_notification_manager_parent_class)->dispose (object);

@@ -249,6 +249,8 @@
 	[put [#\n 4] endbox]
 	[box ["shell top panel item"]] ; Wi-Fi signal
 	[put [#\n 5] endbox]
+	[box ["shell top panel item"]] ; manner mode
+	[put [#\n 6] endbox]
 	[box ["shell top panel power"]] ; battery, on the same line as the clock
 	[put [#\n 3] endbox]
 	[box ["shell top panel item"]] ; clock

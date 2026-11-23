@@ -58,3 +58,7 @@ input_dialog_server_test = executable('test-input-dialog-server',
   'test-input-dialog-server.c', '../src/input_dialog_server.c', '../src/input_dialog_protocol.c',
   include_directories: include_directories('../src'), dependencies: gio)
 test('input-dialog-server', input_dialog_server_test, timeout: 30)
+
+missed_call_test = executable('test-missed-call', 'test-missed-call.c',
+  include_directories: include_directories('../src'), dependencies: gio)
+test('missed-call', missed_call_test)

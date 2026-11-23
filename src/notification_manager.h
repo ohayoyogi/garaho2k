@@ -34,11 +34,13 @@ typedef struct {
   char *sender, *app_name, *summary, *body, *desktop_entry;
   char **actions;
   gboolean resident;
+  guint indicator;
   GObject *popup;
   guint timeout;
   BshNotificationManager *manager;
 } BshStoredNotification;
 
+void bsh_notification_manager_add_missed_call(BshNotificationManager *self, const char *number);
 void bsh_notification_manager_add_battery_warning(BshNotificationManager *self, const char *message);
 
 guint bsh_notification_manager_count(BshNotificationManager *self);

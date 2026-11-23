@@ -29,6 +29,8 @@
 #include "shell.h"
 #include "slot_dialog.h"
 #include "layerwindow.h"
+#include "notification_manager.h"
+#include "missed_call.h"
 
 enum {
   BSH_CALL_PROP_0,
@@ -44,16 +46,20 @@ struct _BshCall {
   bWindow              *wnd;
   bCard                *card;
   bContent             *type, *number, *state;
-  LfbEvent             *fb;
+  gboolean              ringing_feedback;
   bSoftkeyPanel        *sk;
   GDBusProxy           *audio;
   guint                 audio_watch, timer;
   gint64                active_since, elapsed;
-  gboolean              was_active;
+  gboolean              was_active, ever_active, saw_incoming, missed_posted;
 
 };
 
 G_DEFINE_TYPE (BshCall, bsh_call, G_TYPE_OBJECT)
+
+/* feedbackd shares theme feedback objects for identical event names. */
+static LfbEvent *ring_event;
+static guint ringing_calls;
 
 
 static void
@@ -198,6 +204,43 @@ audio_call (BshCall *self, const char *method, GVariant *args)
 }
 
 static void
+ring_started(GObject *source, GAsyncResult *result, gpointer data)
+{
+  LfbEvent *event = LFB_EVENT(source);
+  g_autoptr(GError) error = NULL;
+  if (!lfb_event_trigger_feedback_finish(event, result, &error))
+    g_debug("Call feedback unavailable: %s", error->message);
+  else if (g_object_get_data(G_OBJECT(event), "stop-after-start"))
+    lfb_event_end_feedback_async(event, NULL, NULL, NULL);
+  g_object_unref(event);
+}
+
+static void
+stop_ring(BshCall *self)
+{
+  if (!self->ringing_feedback) return;
+  self->ringing_feedback = FALSE;
+  if (--ringing_calls || !ring_event) return;
+  if (lfb_event_get_state(ring_event) == LFB_EVENT_STATE_RUNNING)
+    lfb_event_end_feedback_async(ring_event, NULL, NULL, NULL);
+  else
+    g_object_set_data(G_OBJECT(ring_event), "stop-after-start", GINT_TO_POINTER(1));
+  g_clear_object(&ring_event);
+}
+
+static void
+post_missed_call(BshCall *self)
+{
+  if (bsh_call_is_missed(self->saw_incoming, self->ever_active, self->missed_posted)) {
+    BshShell *shell = bsh_shell_get_default();
+    self->missed_posted = TRUE;
+    if (shell && shell->notification_manager)
+      bsh_notification_manager_add_missed_call(shell->notification_manager,
+        wroomd_dbus_wroomd_call_get_number(self->call));
+  }
+}
+
+static void
 properties_changed_cb (WroomdDBusWroomdCall *call,
                        GVariant             *changed,
                        GStrv                 invalidated,
@@ -209,6 +252,10 @@ properties_changed_cb (WroomdDBusWroomdCall *call,
   if (self->number)
     bSetText (self->number, wroomd_dbus_wroomd_call_get_number (self->call));
   gboolean active = g_strcmp0 (state, "active") == 0;
+  if (g_strcmp0(direction, "incoming") == 0 &&
+      (g_strcmp0(state, "ringing") == 0 || g_strcmp0(state, "waiting") == 0))
+    self->saw_incoming = TRUE;
+  if (active) self->ever_active = TRUE;
   if (active != self->was_active) {
     if (active) self->active_since = g_get_monotonic_time ();
     else self->elapsed += g_get_monotonic_time () - self->active_since;
@@ -216,17 +263,19 @@ properties_changed_cb (WroomdDBusWroomdCall *call,
   }
   update_display (self);
 
-  if (0 == strcmp (state, "ringing") && 0 == strcmp (direction, "incoming") &&
-      !self->fb) {
-    self->fb = lfb_event_new ("phone-incoming-call");
-    lfb_event_set_timeout (self->fb, 0);
-    lfb_event_trigger_feedback_async (self->fb, NULL, NULL, NULL);
-  } else if (!(0 == g_strcmp0 (state, "ringing") && 0 == g_strcmp0 (direction, "incoming")) && self->fb) {
-    lfb_event_end_feedback_async (self->fb, NULL, NULL, NULL);
-    g_clear_object (&self->fb);
+  if (incoming_ringing(self) && !self->ringing_feedback) {
+    self->ringing_feedback = TRUE;
+    if (ringing_calls++ == 0) {
+      ring_event = lfb_event_new("phone-incoming-call");
+      lfb_event_set_timeout(ring_event, 0);
+      lfb_event_trigger_feedback_async(ring_event, NULL, ring_started, g_object_ref(ring_event));
+    }
+  } else if (!incoming_ringing(self)) {
+    stop_ring(self);
   }
 
   bRequestFrame (self->wnd);
+  if (g_strcmp0(state, "ending") == 0) post_missed_call(self);
 }
 
 
@@ -265,10 +314,8 @@ bsh_call_dispose (GObject *object)
   if (self->timer) g_source_remove (self->timer);
   self->timer = 0;
   g_clear_object (&self->audio);
-  if (self->fb) {
-    lfb_event_end_feedback_async (self->fb, NULL, NULL, NULL);
-    g_clear_object (&self->fb);
-  }
+  stop_ring(self);
+  if (self->call) post_missed_call(self);
   g_clear_pointer (&self->sk, bDestroySoftkeyPanel);
   g_clear_object (&self->call);
   callcounter_decrease ();

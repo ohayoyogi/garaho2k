@@ -137,7 +137,7 @@ message_received_cb (WroomdDBusWroomdSlot *slot,
   if (!bus)
     return;
   g_variant_builder_init (&hints, G_VARIANT_TYPE ("a{sv}"));
-  g_variant_builder_add (&hints, "{sv}", "category", g_variant_new_string ("im.received"));
+  g_variant_builder_add (&hints, "{sv}", "category", g_variant_new_string ("x-bananui.sms"));
   g_variant_builder_add (&hints, "{sv}", "resident", g_variant_new_boolean (TRUE));
   g_dbus_connection_call (bus, "org.freedesktop.Notifications",
                           "/org/freedesktop/Notifications",

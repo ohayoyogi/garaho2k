@@ -10,10 +10,13 @@
 static BshNotificationManager *manager;
 static gboolean dismiss_during_popup;
 static guint launches;
+static char *last_event;
 
 GType bsh_notification_get_type(void) { return G_TYPE_OBJECT; }
 BshNotification *bsh_notification_new(const char *event, gboolean urgent)
 {
+  g_free(last_event);
+  last_event = g_strdup(event);
   if (dismiss_during_popup)
     bsh_notification_manager_dismiss(manager, bsh_notification_manager_get(manager, 0)->id);
   return (BshNotification *)g_object_new(G_TYPE_OBJECT, NULL);
@@ -226,6 +229,26 @@ static void test_close_during_popup(void)
   g_assert_cmpuint(bsh_notification_manager_count(manager), ==, 0);
 }
 
+static void test_category_events(void)
+{
+  const char *categories[] = { "x-bananui.sms", "im.received", "email.arrived", "unknown" };
+  const char *events[] = { "message-new-sms", "message-new-instant", "message-new-email", "message-missed-notification" };
+  for (guint i = 0; i < G_N_ELEMENTS(categories); i++) {
+    GVariantBuilder hints;
+    g_variant_builder_init(&hints, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&hints, "{sv}", "category", g_variant_new_string(categories[i]));
+    g_autoptr(GError) error = NULL;
+    g_autoptr(GVariant) reply = call(client_a, "Notify",
+      g_variant_new("(susss@as@a{sv}i)", "テスト", 0, "", "通知", "本文",
+                    g_variant_new_strv(NULL, 0), g_variant_builder_end(&hints), 0), &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(reply);
+    g_assert_cmpstr(last_event, ==, events[i]);
+    g_assert_cmpuint(bsh_notification_manager_get(manager, 0)->indicator, ==, i == 0 ? 1 : 0);
+    clear_all();
+  }
+}
+
 int main(int argc, char **argv)
 {
   g_test_init(&argc, &argv, NULL);
@@ -254,8 +277,9 @@ int main(int argc, char **argv)
   g_test_add_func("/notifications/action-expiration", test_actions_and_expiration);
   g_test_add_func("/notifications/bound-capabilities", test_bound_and_capabilities);
   g_test_add_func("/notifications/close-during-popup", test_close_during_popup);
+  g_test_add_func("/notifications/category-events", test_category_events);
   int result = g_test_run();
-  clear_all(); g_object_unref(manager);
+  clear_all(); g_clear_pointer(&last_event, g_free); g_object_unref(manager);
   g_dbus_connection_close_sync(client_a, NULL, NULL);
   g_dbus_connection_close_sync(client_b, NULL, NULL);
   g_object_unref(client_a); g_object_unref(client_b);

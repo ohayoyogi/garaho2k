@@ -120,7 +120,7 @@ static gboolean battery_critical_popup_free(gpointer data)
 
 static void battery_popup(struct bsh_homescreen *hs, gboolean low5, gboolean critical)
 {
-  BshNotification *popup = bsh_notification_new("battery-low", FALSE);
+  BshNotification *popup = bsh_notification_new(critical ? NULL : "battery-low", FALSE);
   const char *summary = critical ? "電池残量がありません" :
     low5 ? "まもなく電源オフ" : "電池残量が少ない";
   const char *body = critical ? "電源を切ります" :
@@ -187,7 +187,9 @@ static void battery_sample(BshStandby *standby, int capacity, gboolean charging,
       bsh_notification_manager_add_battery_warning(manager, "電池残量が少なくなっています（15%）");
     if (manager && (actions & BSH_BATTERY_WARN5))
       bsh_notification_manager_add_battery_warning(manager, "まもなく電源が切れます。充電してください（5%）");
-    battery_popup(hs, !!(actions & BSH_BATTERY_WARN5), !!(actions & BSH_BATTERY_START));
+    if (actions & BSH_BATTERY_WARN15) battery_popup(hs, FALSE, FALSE);
+    if (actions & BSH_BATTERY_WARN5) battery_popup(hs, TRUE, FALSE);
+    if (actions & BSH_BATTERY_START) battery_popup(hs, FALSE, TRUE);
     bsh_standby_message(standby, message);
   }
   if (actions & BSH_BATTERY_START) {
