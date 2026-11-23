@@ -10,7 +10,7 @@ LED の取得前の trigger、brightness、multi_intensity を `/run/feedbackd/`
 
 ## 階層と接続
 
-アプリ → libfeedback または D-Bus → セッション内 feedbackd 0.8.2 → evdev FF_RUMBLE / LED クラス → カーネル。デーモンもクライアントも phoc の `DBUS_SESSION_BUS_ADDRESS` を共有する。システムバスには置かない。libfeedback は同梱 0.8.2、feedbackd とサウンドテーマは別途インストールが必要。セッション起動時に daemon を開始し、再起動時の復旧を設計する。スタートスクリプトは本ツリー外なので変更を消さない。
+アプリ → libfeedback または D-Bus → セッション内 feedbackd 0.8.2 → evdev FF_RUMBLE / LED クラス → カーネル。デーモンもクライアントも phoc の `DBUS_SESSION_BUS_ADDRESS` を共有する。システムバスには置かない。libfeedback は同梱 0.8.2、feedbackd とサウンドテーマは別途インストールが必要。daemon は D-Bus 起動（`org.sigxcpu.Feedback.service`）で、最初のクライアント（shell の `lfb_init()`）が開始する。スタートスクリプトは変更しない。テーマは端末の compatible 名 `kyocera,kyf31.json` で置くと自動で選ばれ、`FEEDBACK_THEME` は不要。
 
 通知は `org.sigxcpu.Feedback`、パス `/org/sigxcpu/Feedback` の `TriggerFeedback(s app_id, s event, a{sv} hints, i timeout) → u id`、`EndFeedback(u id)` を利用。timeout -1 は各フィードバックを一回、0 は繰り返し、正は秒。正の値は期限時に直ちに中断するのでなく再実行を止める（`src/fbd-event.c:53,76,402`）。着信・アラームは 0 で開始し応答、拒否、停止時に id を必ず終了する。接続切断時のイベント終了は `doc/feedbackd.rst:23`。LED は自然完了しないため、LED を含む通知に -1 を使ってもイベントが残る。SMS や電池通知は呼び出し側で有限時間後に EndFeedback を送る。イベントとその接続寿命を維持する。
 
