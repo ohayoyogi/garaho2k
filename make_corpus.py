@@ -95,9 +95,28 @@ def wallpaper():
         a=Assembler(); fs(a,'hours','GetTimeHours'); fs(a,'minutes','GetTimeMinutes'); t += [action(a),tag(1)]
     return movie(4,15,60,t,(235,245,255))
 
+def device_sounds():
+    # Original silent SMF and Handy Phone SMAF files, with valid end markers.
+    midi = b'MThd' + struct.pack('>IHHH', 6, 0, 1, 96) + b'MTrk' + struct.pack('>I', 4) + b'\x00\xff\x2f\x00'
+    def chunk(name, data): return name + struct.pack('>I', len(data)) + data
+    cnti = chunk(b'CNTI', bytes([0, 1, 1, 0, 0]))
+    track = chunk(b'MTR\x00', bytes([0, 0, 0, 0, 0, 0]) + chunk(b'Mtsq', bytes(4)))
+    body = cnti + track
+    header = b'MMMD' + struct.pack('>I', len(body) + 2) + body
+    import binascii
+    smaf = header + struct.pack('>H', binascii.crc_hqx(header, 0xffff) ^ 0xffff)
+    tags = []
+    for ident, data in [(1, midi), (2, smaf)]:
+        tags.append(tag(14, U16(ident) + b'\xf2' + U32(0) + data))
+        tags.append(tag(15, U16(ident) + b'\x00'))
+    tags.append(tag(1))
+    for ident in (1, 2): tags.append(tag(15, U16(ident) + b'\x20'))
+    tags.append(tag(1))
+    return movie(4, 15, 2, tags)
+
 def main(out):
     os.makedirs(out,exist_ok=True)
-    for name,fn in [('fl11_anim',anim),('fl11_keys',keys),('fl11_heavy',heavy),('fl2_as2',as2),('fl_wallpaper',wallpaper)]:
+    for name,fn in [('fl11_anim',anim),('fl11_keys',keys),('fl11_heavy',heavy),('fl2_as2',as2),('fl_wallpaper',wallpaper),('fl_device_sound',device_sounds)]:
         with open(os.path.join(out,name+'.swf'),'wb') as f: f.write(fn())
 if __name__=='__main__':
     if len(sys.argv)!=2: sys.exit('Usage: make_corpus.py OUTDIR')

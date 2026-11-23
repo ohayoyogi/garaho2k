@@ -7,15 +7,21 @@ class CorpusTest(unittest.TestCase):
     def test_movies(self):
         with tempfile.TemporaryDirectory() as d:
             make_corpus.main(d)
-            self.assertEqual(len(os.listdir(d)),5)
+            self.assertEqual(len(os.listdir(d)),6)
             for name in os.listdir(d):
                 with open(os.path.join(d,name),'rb') as f: data=f.read()
                 version,length,fps,frames,tags=parse(data)
                 self.assertEqual(length,len(data)); self.assertEqual(fps,15)
                 self.assertEqual(version,7 if name=='fl2_as2.swf' else 4)
-                self.assertEqual(frames,1 if name in ('fl11_keys.swf','fl2_as2.swf') else 60)
+                self.assertEqual(frames,1 if name in ('fl11_keys.swf','fl2_as2.swf') else 2 if name == 'fl_device_sound.swf' else 60)
                 self.assertEqual(parse(b'CWS'+data[3:8]+zlib.compress(data[8:])),(version,length,fps,frames,tags))
                 with self.assertRaises(ValueError): parse(data[:-1])
+    def test_device_sounds(self):
+        data = make_corpus.device_sounds()
+        self.assertIn(b'MThd', data)
+        self.assertIn(b'MMMD', data)
+        self.assertIn(b'Mtsq', data)
+
     def test_fscommand2_stack_order(self):
         a = Assembler()
         make_corpus.fs(a, 'result', 'SetSoftKeys', 'left', 'right')
