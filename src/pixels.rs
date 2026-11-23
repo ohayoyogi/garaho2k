@@ -34,3 +34,41 @@ mod tests {
         assert_eq!(&dst[0..16], &dst[16..32]);
     }
 }
+
+/// Copy a premultiplied RGBA readback into an XRGB surface, composited over black.
+/// Both source and destination can have padded rows; `scale` is integer nearest-neighbour.
+pub fn premultiplied_rgba_to_xrgb(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    src_stride: usize,
+    scale: usize,
+    dst: &mut [u8],
+    dst_stride: usize,
+) {
+    assert!(scale > 0 && src_stride >= width * 4 && dst_stride >= width * scale * 4);
+    assert!(src.len() >= src_stride * height && dst.len() >= dst_stride * height * scale);
+    for y in 0..height * scale {
+        let src_row = &src[(y / scale) * src_stride..];
+        let dst_row = &mut dst[y * dst_stride..];
+        for x in 0..width * scale {
+            let s = (x / scale) * 4;
+            let d = x * 4;
+            dst_row[d..d + 4].copy_from_slice(&[src_row[s + 2], src_row[s + 1], src_row[s], 255]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod premultiplied_tests {
+    use super::*;
+    #[test]
+    fn padded_rows_and_scaling() {
+        let src = [64, 32, 16, 128, 99, 99, 99, 99];
+        let mut dst = [0; 24];
+        premultiplied_rgba_to_xrgb(&src, 1, 1, 8, 2, &mut dst, 12);
+        assert_eq!(&dst[..8], &[16, 32, 64, 255, 16, 32, 64, 255]);
+        assert_eq!(&dst[12..20], &dst[..8]);
+        assert_eq!(&dst[8..12], &[0; 4]);
+    }
+}
