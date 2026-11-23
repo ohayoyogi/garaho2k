@@ -1,0 +1,10 @@
+PREFIX ?= /usr/local
+TARGET ?= armv7-unknown-linux-gnueabihf
+CARGO_TARGET_DIR ?= target
+
+.PHONY: build install
+build:
+	CARGO_TARGET_DIR=$(CARGO_TARGET_DIR) cargo build --release --target $(TARGET)
+install: build
+	install -Dm755 $(CARGO_TARGET_DIR)/$(TARGET)/release/flashlite-player $(DESTDIR)$(PREFIX)/bin/flashlite-player
+	install -Dm755 flashlite-run $(DESTDIR)$(PREFIX)/bin/flashlite-run

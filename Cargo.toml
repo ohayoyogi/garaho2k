@@ -1,0 +1,14 @@
+[package]
+name = "flashlite-player"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+futures = "0.3"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+ruffle_core = { path = "../ruffle-player/core", features = ["default_font"] }
+ruffle_render_wgpu = { path = "../ruffle-player/render/wgpu" }
+
+[features]
+default = []
