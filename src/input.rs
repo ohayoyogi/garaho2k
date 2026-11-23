@@ -33,6 +33,46 @@ pub fn from_keysym(sym: u32) -> Option<Key> {
         _ => return None,
     })
 }
+/// Build Ruffle's logical and distinct physical key identities from a phone keysym.
+pub fn descriptor(sym: u32) -> Option<ruffle_core::events::KeyDescriptor> {
+    use ruffle_core::events::{
+        KeyDescriptor, KeyLocation, LogicalKey as L, NamedKey as N, PhysicalKey as P,
+    };
+    let (logical, physical) = match from_keysym(sym)? {
+        Key::Character(c) => (
+            L::Character(c),
+            match c {
+                '0' => P::Digit0,
+                '1' => P::Digit1,
+                '2' => P::Digit2,
+                '3' => P::Digit3,
+                '4' => P::Digit4,
+                '5' => P::Digit5,
+                '6' => P::Digit6,
+                '7' => P::Digit7,
+                '8' => P::Digit8,
+                '9' => P::Digit9,
+                '*' => P::NumpadMultiply,
+                '#' => P::Backslash,
+                _ => return None,
+            },
+        ),
+        Key::Up => (L::Named(N::ArrowUp), P::ArrowUp),
+        Key::Down => (L::Named(N::ArrowDown), P::ArrowDown),
+        Key::Left => (L::Named(N::ArrowLeft), P::ArrowLeft),
+        Key::Right => (L::Named(N::ArrowRight), P::ArrowRight),
+        Key::Enter => (L::Named(N::Enter), P::Enter),
+        Key::Backspace => (L::Named(N::Backspace), P::Backspace),
+        Key::PageUp => (L::Named(N::PageUp), P::PageUp),
+        Key::PageDown => (L::Named(N::PageDown), P::PageDown),
+        _ => return None,
+    };
+    Some(KeyDescriptor {
+        physical_key: physical,
+        logical_key: logical,
+        key_location: KeyLocation::Standard,
+    })
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -44,5 +84,49 @@ mod tests {
         assert_eq!(from_keysym(0xff52), Some(Key::Up));
         assert_eq!(from_keysym(0x100811be), Some(Key::End));
         assert_eq!(from_keysym(0), None);
+        let a = descriptor('1' as u32).unwrap();
+        let b = descriptor('2' as u32).unwrap();
+        assert_ne!(a.physical_key, b.physical_key);
+        assert_eq!(
+            descriptor(0xffbf).unwrap().logical_key,
+            ruffle_core::events::LogicalKey::Named(ruffle_core::events::NamedKey::PageDown)
+        );
+    }
+}
+
+/// Tracks the right soft key independently from compositor key repeat.
+#[derive(Default)]
+pub struct RightSoftKey(Option<std::time::Instant>);
+impl RightSoftKey {
+    pub fn press(&mut self, now: std::time::Instant) {
+        if self.0.is_none() {
+            self.0 = Some(now);
+        }
+    }
+    pub fn release(&mut self, now: std::time::Instant) -> bool {
+        let expired = self.deadline().is_some_and(|deadline| now >= deadline);
+        self.0 = None;
+        expired
+    }
+    pub fn deadline(&self) -> Option<std::time::Instant> {
+        self.0.map(|t| t + std::time::Duration::from_secs(1))
+    }
+    pub fn cancel(&mut self) {
+        self.0 = None;
+    }
+}
+#[cfg(test)]
+mod hold_tests {
+    use super::*;
+    #[test]
+    fn right_soft_hold_threshold_and_repeat() {
+        let t = std::time::Instant::now();
+        let mut key = RightSoftKey::default();
+        key.press(t);
+        key.press(t + std::time::Duration::from_millis(500));
+        assert!(!key.release(t + std::time::Duration::from_millis(999)));
+        key.press(t);
+        assert!(key.release(t + std::time::Duration::from_secs(1)));
+        assert!(key.deadline().is_none());
     }
 }

@@ -72,3 +72,46 @@ mod premultiplied_tests {
         assert_eq!(&dst[8..12], &[0; 4]);
     }
 }
+
+/// Fit premultiplied readback into an XRGB surface, centering it on black.
+pub fn letterbox(
+    src: &[u8],
+    sw: usize,
+    sh: usize,
+    stride: usize,
+    dst: &mut [u8],
+    dw: usize,
+    dh: usize,
+) {
+    assert!(sw > 0 && sh > 0 && dw > 0 && dh > 0 && stride >= sw * 4);
+    assert!(src.len() >= stride * sh && dst.len() >= dw * dh * 4);
+    dst[..dw * dh * 4].fill(0);
+    let (w, h) = if dw * sh <= dh * sw {
+        (dw, (dw * sh / sw).max(1))
+    } else {
+        ((dh * sw / sh).max(1), dh)
+    };
+    let (x0, y0) = ((dw - w) / 2, (dh - h) / 2);
+    for y in 0..h {
+        for x in 0..w {
+            let s = y * sh / h * stride + x * sw / w * 4;
+            let d = ((y + y0) * dw + x + x0) * 4;
+            dst[d..d + 4].copy_from_slice(&[src[s + 2], src[s + 1], src[s], 255]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod letterbox_tests {
+    use super::*;
+    #[test]
+    fn centers_and_scales_padded_premultiplied_pixels() {
+        let src = [64, 32, 16, 128, 0, 0, 0, 0];
+        let mut dst = [9; 4 * 2 * 4];
+        letterbox(&src, 1, 1, 8, &mut dst, 2, 4);
+        assert_eq!(&dst[..8], &[0; 8]);
+        assert_eq!(&dst[8..16], &[16, 32, 64, 255, 16, 32, 64, 255]);
+        assert_eq!(&dst[16..24], &dst[8..16]);
+        assert_eq!(&dst[24..], &[0; 8]);
+    }
+}
