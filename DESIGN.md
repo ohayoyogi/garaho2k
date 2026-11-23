@@ -2,13 +2,19 @@
 
 **未完成。** このリポジトリは設計、テーマの試作と振動デバイス発見規則のみ。LED の調停・充電トリガー復元、振動中のウェイクロック、起動統合は未実装。`install.sh` はステージング専用であり、実機への導入手順ではない。テーマ中の LED の優先度は現在の feedbackd では効かない。実用化には下記 P0 が必要。
 
+## 今回の確定方針
+
+配布物は Debian trixie の feedbackd 0.8.2 に quilt パッチを適用して作る。LED は通常は点灯し、着信・アラームは白、タイマーは緑、SMS は青、電池低下は赤とする。優先度はこの順である。`pattern` がない現状のカーネルでも点灯を使い、将来点滅を選ぶ場合だけ利用可能な `pattern` を使う。LV5216 ドライバには、サスペンド中もチップが自律点滅する Linux LED pattern trigger のハードウェアオフロードを希望する。
+
+LED の取得前の trigger、brightness、multi_intensity を `/run/feedbackd/` に保存し、最後の通知終了または次回起動時に復元する。振動は `feedbackd-vibra` の有期限 wake lock をパターン長＋2秒だけ保持し、終了時に解放する。Haptic の空パターンは設定にかかわらず停止成功、同一アプリの再指定は置換、接続終了時に停止する。初期プロファイルは full とする。これらは決定事項であり、**まだ実装されていない**。
+
 ## 階層と接続
 
 アプリ → libfeedback または D-Bus → セッション内 feedbackd 0.8.2 → evdev FF_RUMBLE / LED クラス → カーネル。デーモンもクライアントも phoc の `DBUS_SESSION_BUS_ADDRESS` を共有する。システムバスには置かない。libfeedback は同梱 0.8.2、feedbackd とサウンドテーマは別途インストールが必要。セッション起動時に daemon を開始し、再起動時の復旧を設計する。スタートスクリプトは本ツリー外なので変更を消さない。
 
 通知は `org.sigxcpu.Feedback`、パス `/org/sigxcpu/Feedback` の `TriggerFeedback(s app_id, s event, a{sv} hints, i timeout) → u id`、`EndFeedback(u id)` を利用。timeout -1 は各フィードバックを一回、0 は繰り返し、正は秒。正の値は期限時に直ちに中断するのでなく再実行を止める（`src/fbd-event.c:53,76,402`）。着信・アラームは 0 で開始し応答、拒否、停止時に id を必ず終了する。接続切断時のイベント終了は `doc/feedbackd.rst:23`。LED は自然完了しないため、LED を含む通知に -1 を使ってもイベントが残る。SMS や電池通知は呼び出し側で有限時間後に EndFeedback を送る。イベントとその接続寿命を維持する。
 
-名前は `phone-incoming-call`, `message-new-sms`, `alarm-clock-elapsed`, `timeout-completed`, `battery-low`。本テーマは通常音（full）、振動（quiet）、LED（silent）の各層を重ねる。全体設定 `full`=音+振動+LED、`quiet`=振動+LED、`silent`=LED のみ（`src/fbd-feedback-theme.c:343`）。初期版は LED を登録していないため実際には LED は出ない。音の実在と既存の着信音との二重再生は実機で確認。設定のマナーモード名は「通常」「バイブ」「サイレント」。警報が例外的に鳴る仕様には勝手にしない。アラーム例外は後からユーザー設定とする。
+名前は `phone-incoming-call`, `message-new-sms`, `alarm-clock-elapsed`, `timeout-completed`, `battery-low`。本テーマは通常音（full）、振動（quiet）、LED（silent）の各層を重ねる。全体設定 `full`=音+振動+LED、`quiet`=振動+LED、`silent`=LED のみ（`src/fbd-feedback-theme.c:343`）。現状の udev 規則は LED を登録しないため実際には LED は出ない。音の実在と既存の着信音との二重再生は実機で確認。設定のマナーモード名は「通常」「バイブ」「サイレント」。警報が例外的に鳴る仕様には勝手にしない。アラーム例外は後からユーザー設定とする。
 
 アプリ ID は安定した逆 DNS 形式（例 `org.bananui.Shell`, `org.bananui.Clock`, `org.bananui.Micromidp`）。daemon は非空を要求し、設定パスに使うとき英数字以外を `-` に置換し小文字化するため、異なる ID が衝突しうる（`src/fbd-feedback-manager.c:112,453`）。アプリ ID は認証ではなく、全て root のセッションではなりすまし可能。重要通知ヒントは許可リスト次第で全体設定を超えられる（同 `:238,751`）。設定側で許可リストを整理し、MIDlet には important を与えない。`Profile` の永続化は GSettings/dconf のセッション共有・再起動後動作を実機で確認する。
 

@@ -108,36 +108,36 @@
         {
           "event-name": "phone-incoming-call",
           "type": "Led",
-          "color": "#00ff00",
-          "frequency": 1000,
+          "color": "#ffffff",
+          "frequency": 0,
           "priority": 100
         },
         {
           "event-name": "message-new-sms",
           "type": "Led",
           "color": "#0000ff",
-          "frequency": 1000,
+          "frequency": 0,
           "priority": 50
         },
         {
           "event-name": "alarm-clock-elapsed",
           "type": "Led",
-          "color": "#ff00ff",
-          "frequency": 1000,
+          "color": "#ffffff",
+          "frequency": 0,
           "priority": 90
         },
         {
           "event-name": "timeout-completed",
           "type": "Led",
-          "color": "#00ffff",
-          "frequency": 1000,
+          "color": "#00ff00",
+          "frequency": 0,
           "priority": 80
         },
         {
           "event-name": "battery-low",
           "type": "Led",
           "color": "#ff0000",
-          "frequency": 1000,
+          "frequency": 0,
           "priority": 30
         }
       ]
