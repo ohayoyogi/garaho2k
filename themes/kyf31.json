@@ -15,11 +15,6 @@
           "effect": "message-new-instant"
         },
         {
-          "event-name": "alarm-clock-elapsed",
-          "type": "Sound",
-          "effect": "alarm-clock-elapsed"
-        },
-        {
           "event-name": "timeout-completed",
           "type": "Sound",
           "effect": "complete"
@@ -113,11 +108,18 @@
           "priority": 100
         },
         {
-          "event-name": "message-new-sms",
+          "event-name": "x-kyf31-unread-message",
           "type": "Led",
           "color": "#0000ff",
           "frequency": 0,
           "priority": 50
+        },
+        {
+          "event-name": "x-kyf31-missed-call",
+          "type": "Led",
+          "color": "#ffffff",
+          "frequency": 0,
+          "priority": 60
         },
         {
           "event-name": "alarm-clock-elapsed",
