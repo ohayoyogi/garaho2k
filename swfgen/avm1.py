@@ -78,3 +78,33 @@ def disassemble(data):
         lines.append('%04x: %s%s' % (start, NAMES.get(op, 'action_%02x' % op), extra))
         if op == 0: break
     return lines
+
+def from_bytes(data):
+    """Reconstruct an assembler from an action stream, including branch labels."""
+    items=[]; targets=set(); p=0
+    while p < len(data):
+        start=p; op=data[p]; p+=1
+        if op==0:
+            if p != len(data): raise ValueError('trailing action bytes')
+            break
+        if op>=128:
+            if p+2>len(data): raise ValueError('truncated action length')
+            n=struct.unpack_from('<H',data,p)[0]; p+=2
+            if p+n>len(data): raise ValueError('truncated action payload')
+            payload=data[p:p+n]; p+=n
+        else: payload=b''
+        if op in (0x99,0x9d):
+            if len(payload)!=2: raise ValueError('invalid branch')
+            target=p+struct.unpack('<h',payload)[0]; targets.add(target)
+            items.append((start,'branch',(NAMES[op],target)))
+        else: items.append((start,'raw',data[start:p]))
+    else: raise ValueError('missing action end')
+    valid={offset for offset,_,_ in items}|{p-1}
+    if not targets <= valid: raise ValueError('branch target is not an action boundary')
+    a=Assembler()
+    for offset,kind,value in items:
+        if offset in targets: a.label('L%d'%offset)
+        if kind=='branch': a.branch(value[0],'L%d'%value[1])
+        else: a.items.append(('raw',value))
+    if p-1 in targets: a.label('L%d'%(p-1))
+    return a

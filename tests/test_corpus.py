@@ -1,0 +1,25 @@
+import os, struct, tempfile, unittest, zlib
+import make_corpus
+from tools.swfdump import parse
+from swfgen.avm1 import Assembler, disassemble, from_bytes
+
+class CorpusTest(unittest.TestCase):
+    def test_movies(self):
+        with tempfile.TemporaryDirectory() as d:
+            make_corpus.main(d)
+            self.assertEqual(len(os.listdir(d)),5)
+            for name in os.listdir(d):
+                with open(os.path.join(d,name),'rb') as f: data=f.read()
+                version,length,fps,frames,tags=parse(data)
+                self.assertEqual(length,len(data)); self.assertEqual(fps,15)
+                self.assertEqual(version,7 if name=='fl2_as2.swf' else 4)
+                self.assertEqual(frames,1 if name in ('fl11_keys.swf','fl2_as2.swf') else 60)
+                self.assertEqual(parse(b'CWS'+data[3:8]+zlib.compress(data[8:])),(version,length,fps,frames,tags))
+                with self.assertRaises(ValueError): parse(data[:-1])
+    def test_assembler_branches_and_pool(self):
+        a=Assembler().pool('hello').label('start').push(('constant',0),42,True,None).branch('if','end').branch('jump','start').label('end')
+        data=a.assemble(); listing=disassemble(data)
+        self.assertIn('constant_pool',listing[0]); self.assertIn('-> 000b',listing[-2]); self.assertEqual(listing[-1][-3:],'end')
+        self.assertEqual(data, from_bytes(data).assemble())
+        with self.assertRaises(ValueError): disassemble(b'\x96\x04\x00\x00')
+if __name__=='__main__': unittest.main()
