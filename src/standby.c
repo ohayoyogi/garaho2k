@@ -37,6 +37,9 @@ struct _BshStandby {
   /* The still part of the background (gradient, wallpaper, dimming) at the
    * target's device size: an animation frame only copies it. */
   cairo_surface_t *backdrop;
+  /* The backdrop's gradient alone: pixman takes ~65 ms for it on the phone, so a
+   * Flash frame that changes the whole screen copies it instead. */
+  cairo_surface_t *gradient;
   /* Frame pixels of the Flash image changed by the last flash_frame (x0, y0, x1, y1);
    * all when flash_full. Consumed by background(). */
   int flash_damage[4];
@@ -532,6 +535,7 @@ static void standby_finalize(GObject *object)
   g_clear_pointer(&self->image, cairo_surface_destroy);
   g_clear_pointer(&self->backdrop, cairo_surface_destroy);
   g_clear_pointer(&self->overlay, cairo_surface_destroy);
+  g_clear_pointer(&self->gradient, cairo_surface_destroy);
   g_free(self->overlay_key);
   G_OBJECT_CLASS(bsh_standby_parent_class)->finalize(object);
 }
@@ -756,12 +760,47 @@ static void orbit(cairo_t *cr, int width, int height, GDateTime *now)
   cairo_restore(cr);
 }
 
-static void backdrop(BshStandby *self, cairo_t *cr, int width, int height)
+static void paint_gradient(cairo_t *cr, int width, int height)
 {
   cairo_pattern_t *gradient = cairo_pattern_create_linear(0, 0, width, height);
   cairo_pattern_add_color_stop_rgb(gradient, 0, .05, .14, .23);
   cairo_pattern_add_color_stop_rgb(gradient, 1, .02, .055, .10);
   cairo_set_source(cr, gradient); cairo_paint(cr); cairo_pattern_destroy(gradient);
+}
+
+static void backdrop(BshStandby *self, cairo_t *cr, int width, int height)
+{
+  cairo_surface_t *target = cairo_get_target(cr);
+  double sx, sy;
+  cairo_surface_get_device_scale(target, &sx, &sy);
+  int dw = cairo_image_surface_get_width(target), dh = cairo_image_surface_get_height(target);
+  if (self->gradient) {
+    double gx, gy;
+    cairo_surface_get_device_scale(self->gradient, &gx, &gy);
+    if (cairo_image_surface_get_width(self->gradient) != dw ||
+        cairo_image_surface_get_height(self->gradient) != dh || gx != sx || gy != sy)
+      g_clear_pointer(&self->gradient, cairo_surface_destroy);
+  }
+  if (!self->gradient && cairo_surface_get_type(target) == CAIRO_SURFACE_TYPE_IMAGE) {
+    self->gradient = cairo_image_surface_create(CAIRO_FORMAT_RGB24, dw, dh);
+    if (cairo_surface_status(self->gradient) == CAIRO_STATUS_SUCCESS) {
+      cairo_surface_set_device_scale(self->gradient, sx, sy);
+      cairo_t *gcr = cairo_create(self->gradient);
+      paint_gradient(gcr, width, height);
+      cairo_destroy(gcr);
+    } else {
+      g_clear_pointer(&self->gradient, cairo_surface_destroy);
+    }
+  }
+  if (self->gradient) {
+    cairo_save(cr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+    cairo_set_source_surface(cr, self->gradient, 0, 0);
+    cairo_paint(cr);
+    cairo_restore(cr);
+  } else {
+    paint_gradient(cr, width, height);
+  }
   if (self->image) {
     double iw = cairo_image_surface_get_width(self->image);
     double ih = cairo_image_surface_get_height(self->image);
@@ -796,8 +835,15 @@ static gboolean update_backdrop(BshStandby *self, cairo_t *cr, int width, int he
     double bx, by;
     cairo_surface_get_device_scale(self->backdrop, &bx, &by);
     if (cairo_image_surface_get_width(self->backdrop) != dw ||
-        cairo_image_surface_get_height(self->backdrop) != dh || bx != sx || by != sy || full)
+        cairo_image_surface_get_height(self->backdrop) != dh || bx != sx || by != sy)
       g_clear_pointer(&self->backdrop, cairo_surface_destroy);
+  }
+  if (self->backdrop && full) {
+    /* A whole new image: redraw into the same surface. */
+    cairo_t *bcr = cairo_create(self->backdrop);
+    backdrop(self, bcr, width, height);
+    cairo_destroy(bcr);
+    return FALSE;
   }
   if (!self->backdrop) {
     self->backdrop = cairo_image_surface_create(CAIRO_FORMAT_RGB24, dw, dh);
