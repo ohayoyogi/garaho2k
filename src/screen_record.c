@@ -8,11 +8,55 @@
 #include "shell.h"
 #define LIBFEEDBACK_USE_UNSTABLE_API
 #include <libfeedback.h>
+#include "layerwindow.h"
+#include <pango/pangocairo.h>
 #include <signal.h>
 #include <sys/types.h>
 
 static GPid recorder;
 static char *recording_path;
+/* A small "● REC" mark over everything, top right, while recording: it shows in the
+ * video too, which tells the viewer it is a recording. */
+static bWindow *mark;
+
+static int mark_render(void *param, void *data)
+{
+	bWindow *wnd = mark;
+	if (!wnd) return 1;
+	cairo_t *cr = wnd->renderer;
+	cairo_set_source_rgba(cr, 0, 0, 0, .55);
+	cairo_rectangle(cr, 0, 0, wnd->width, wnd->height);
+	cairo_fill(cr);
+	cairo_set_source_rgb(cr, .9, .1, .1);
+	cairo_arc(cr, 8, wnd->height / 2., 4, 0, 2 * G_PI);
+	cairo_fill(cr);
+	g_autoptr(PangoLayout) layout = pango_cairo_create_layout(cr);
+	PangoFontDescription *font = pango_font_description_from_string("Sans Bold 8");
+	pango_layout_set_font_description(layout, font);
+	pango_font_description_free(font);
+	pango_layout_set_text(layout, "REC", -1);
+	int w, h;
+	pango_layout_get_pixel_size(layout, &w, &h);
+	cairo_set_source_rgb(cr, 1, 1, 1);
+	cairo_move_to(cr, 15, (wnd->height - h) / 2.);
+	pango_cairo_show_layout(cr, layout);
+	return 1;
+}
+
+static void mark_show(gboolean show)
+{
+	if (!show) {
+		g_clear_pointer(&mark, bDestroyWindow);
+		return;
+	}
+	if (mark) return;
+	mark = bCreateLayerWindow("bananui recording", NULL, 38, 14,
+		ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, 32, 0, 0, 2,
+		ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT, -1, 0);
+	if (!mark) return;
+	bRegisterEventHandler(&mark->redraw, mark_render, NULL);
+	bRequestFrame(mark);
+}
 
 static void feedback(const char *event)
 {
@@ -32,6 +76,7 @@ static void recorder_exited(GPid pid, gint status, gpointer data)
 	g_spawn_close_pid(pid);
 	if (pid != recorder) return;
 	recorder = 0;
+	mark_show(FALSE);
 	g_autofree char *path = g_steal_pointer(&recording_path);
 	if (path && g_file_test(path, G_FILE_TEST_EXISTS)) {
 		g_message("Screen recording saved: %s", path);
@@ -79,6 +124,7 @@ void bsh_screen_record_toggle(void)
 		return;
 	}
 	g_child_watch_add(recorder, recorder_exited, NULL);
+	mark_show(TRUE);
 	g_message("Screen recording to %s", recording_path);
 	feedback("screen-capture");
 	say("録画を開始しました（もう一度押すと停止）");
