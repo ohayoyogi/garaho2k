@@ -68,6 +68,10 @@ struct app_list_page {
 
 struct bsh_homescreen {
 	bool active, showed_slot_dialog, opening, sleeping;
+	/* The canvas holds the standby as last drawn, with these running apps and
+	 * toast on top: the next standby frame may redraw only what changed. */
+	bool home_drawn;
+	char *home_key;
 	char *toast;
 	guint toast_timer;
 	struct wl_output *output;
@@ -294,23 +298,29 @@ static inline bCard *get_selected_card(struct bsh_homescreen *hs)
  * purpose (a suspended Java app) or did not close: list it at the bottom of the home
  * screen, so that nothing runs unseen.
  */
-static void render_running(struct bsh_homescreen *hs)
+static char *running_text(void)
 {
 	BshShell *shell = bsh_shell_get_default();
 	g_autoptr(GPtrArray) names = NULL;
-	g_autofree char *text = NULL, *line = NULL;
+	if (!shell->window_manager)
+		return NULL;
+	names = window_manager_running_apps(shell->window_manager);
+	if (!names->len)
+		return NULL;
+	g_ptr_array_add(names, NULL);
+	return g_strjoinv("、", (char **)names->pdata);
+}
+
+static void render_running(struct bsh_homescreen *hs, const char *text)
+{
+	g_autofree char *line = NULL;
 	cairo_t *cr = hs->wnd->renderer;
 	PangoLayout *layout;
 	PangoFontDescription *font;
 	int w, h;
 
-	if (!shell->window_manager)
+	if (!text)
 		return;
-	names = window_manager_running_apps(shell->window_manager);
-	if (!names->len)
-		return;
-	g_ptr_array_add(names, NULL);
-	text = g_strjoinv("、", (char **)names->pdata);
 	layout = pango_cairo_create_layout(cr);
 	font = pango_font_description_from_string("Sans 10");
 	pango_layout_set_font_description(layout, font);
@@ -373,6 +383,15 @@ static int homescreen_render(void *param, void *data)
 		return 1;
 	stop_animation(hs);
 	if (!hs->active || hs->state != HOMESCREEN_HOME) bsh_standby_flash_pause(hs->standby);
+	/* The window keeps its canvas between frames for the standby; everything else
+	 * starts from a transparent one. */
+	if (hs->state != HOMESCREEN_HOME) {
+		hs->home_drawn = false;
+		cairo_save(hs->wnd->renderer);
+		cairo_set_operator(hs->wnd->renderer, CAIRO_OPERATOR_CLEAR);
+		cairo_paint(hs->wnd->renderer);
+		cairo_restore(hs->wnd->renderer);
+	}
 	if (hs->state == HOMESCREEN_HOME || hs->state == HOMESCREEN_NOTIFICATIONS) {
 		guint count = bsh_notification_manager_count(manager);
 		if (hs->state == HOMESCREEN_HOME) {
@@ -384,13 +403,29 @@ static int homescreen_render(void *param, void *data)
 				g_get_monotonic_time() < hs->animate_until;
 			bsh_standby_set_animating(hs->standby, animating);
 			const BshStoredNotification *latest = bsh_notification_manager_get(manager, 0);
-			bsh_standby_draw(hs->standby, hs->wnd->renderer, hs->wnd->width,
-				hs->wnd->height, now, count, latest ? latest->summary : "");
-			render_running(hs);
+			g_autofree char *running = running_text();
+			g_autofree char *key = g_strdup_printf("%s\x1f%s", running ? running : "",
+				hs->toast ? hs->toast : "");
+			bool reuse = hs->home_drawn && !g_strcmp0(key, hs->home_key);
+			cairo_rectangle_t damage;
+			cairo_save(hs->wnd->renderer);
+			gboolean partial = bsh_standby_draw_update(hs->standby, hs->wnd->renderer,
+				hs->wnd->width, hs->wnd->height, now, count,
+				latest ? latest->summary : "", reuse, &damage);
+			/* Within the clip of a partial frame. */
+			render_running(hs, running);
+			render_toast(hs);
+			cairo_restore(hs->wnd->renderer);
+			if (partial)
+				bLayerSetDamage(hs->wnd, damage.x, damage.y, damage.width, damage.height);
+			hs->home_drawn = true;
+			g_free(hs->home_key);
+			hs->home_key = g_steal_pointer(&key);
 			/* One timer per presented frame. With no Wayland frame callbacks
 			 * (blanked/occluded output), this never becomes a busy loop. */
 			if (hs->active && animating)
 				hs->animation_timer = g_timeout_add(interval, animate_next_frame, hs);
+			return 1;
 		} else {
 			g_autofree BshStandbyNotice *rows = g_new0(BshStandbyNotice, count);
 			for (guint i = 0; i < count; i++) {
@@ -808,6 +843,8 @@ static int homescreen_open(struct bsh_homescreen *hs)
 
 	bRegisterEventHandler(&hs->wnd->keydown, homescreen_handle_key, hs);
 	bRegisterEventHandler(&hs->wnd->redraw, homescreen_render, hs);
+	hs->home_drawn = false;
+	bLayerSetKeepCanvas(hs->wnd, 1);
 	return 0;
 }
 
@@ -1127,6 +1164,7 @@ void destroy_homescreen(struct bsh_homescreen *hs)
 	BshCellularManager *cm = bsh_cellular_manager_get_default();
 	if (hs->toast_timer) g_source_remove(hs->toast_timer);
 	g_free(hs->toast);
+	g_free(hs->home_key);
 	BshNotificationManager *manager = bsh_shell_get_default()->notification_manager;
 	if (hs->pending_action) g_source_remove(hs->pending_action);
 	g_free(hs->pending_shortcut);

@@ -17,6 +17,7 @@
  */
 #define G_LOG_DOMAIN "layer-window"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
@@ -46,6 +47,8 @@ typedef struct {
 	struct wl_buffer *buffer;
 	unsigned char *pixels;
 	int busy;
+	/* Device pixels changed on the canvas since this buffer was last filled. */
+	cairo_rectangle_int_t stale;
 } bLayerBuffer;
 
 typedef struct bsLayerWindow {
@@ -76,7 +79,22 @@ typedef struct bsLayerWindow {
 	/* Covers its whole surface: XRGB buffers (pixman copies instead of
 	 * blending) and an opaque region. */
 	int opaque;
+	/* Opt-in partial presentation (bLayerSetKeepCanvas): the redraw handler clears
+	 * the canvas itself and may report a smaller damage with bLayerSetDamage. */
+	int keep_canvas;
+	/* Damage of the canvas not yet presented, in device pixels; full by default. */
+	cairo_rectangle_int_t damage;
+	int damage_set;
 } bLayerWindow;
+
+static void rect_union(cairo_rectangle_int_t *a, const cairo_rectangle_int_t *b)
+{
+	if (b->width <= 0 || b->height <= 0) return;
+	if (a->width <= 0 || a->height <= 0) { *a = *b; return; }
+	int x0 = MIN(a->x, b->x), y0 = MIN(a->y, b->y);
+	int x1 = MAX(a->x + a->width, b->x + b->width), y1 = MAX(a->y + a->height, b->y + b->height);
+	*a = (cairo_rectangle_int_t){ x0, y0, x1 - x0, y1 - y0 };
+}
 
 static bLayerFocusCallback layer_focus_callback;
 static void *layer_focus_data;
@@ -282,13 +300,44 @@ static void present_layer(bLayerWindow *ww)
 		bLayerBuffer *buffer = &ww->buffers[i];
 		if (buffer->busy) continue;
 		/* The compositor owns a committed buffer until wl_buffer.release.
-		 * Render on a private canvas and copy only into a released buffer. */
+		 * Render on a private canvas and copy only into a released buffer:
+		 * what changed since this buffer was last filled, plus this frame. */
+		int bw = cairo_image_surface_get_width(ww->surf);
+		int bh = cairo_image_surface_get_height(ww->surf);
+		cairo_rectangle_int_t full = { 0, 0, bw, bh };
+		cairo_rectangle_int_t damage = ww->damage_set ? ww->damage : full;
+		cairo_rectangle_int_t copy = buffer->stale;
+		rect_union(&copy, &damage);
 		cairo_surface_flush(ww->surf);
-		memcpy(buffer->pixels, cairo_image_surface_get_data(ww->surf), ww->buffer_size);
+		int stride = cairo_image_surface_get_stride(ww->surf);
+		const unsigned char *canvas = cairo_image_surface_get_data(ww->surf);
+		if (copy.width == bw && copy.height == bh) {
+			memcpy(buffer->pixels, canvas, ww->buffer_size);
+		} else if (copy.width > 0 && copy.height > 0) {
+			for (int y = copy.y; y < copy.y + copy.height; y++)
+				memcpy(buffer->pixels + (size_t)y * stride + copy.x * 4,
+				       canvas + (size_t)y * stride + copy.x * 4, (size_t)copy.width * 4);
+		}
+		buffer->stale = (cairo_rectangle_int_t){ 0 };
+		for (unsigned j = 0; j < G_N_ELEMENTS(ww->buffers); j++)
+			if (j != i) rect_union(&ww->buffers[j].stale, &damage);
 		buffer->busy = 1;
 		ww->pending_present = 0;
+		ww->damage_set = 0;
 		wl_surface_attach(ww->wlsurf, buffer->buffer, 0, 0);
-		wl_surface_damage(ww->wlsurf, 0, 0, wnd->width, wnd->height);
+		if (damage.width <= 0 || damage.height <= 0) {
+			/* Nothing changed, but damage a pixel so the compositor repaints and
+			 * frame callbacks (which pace animations) keep coming. */
+			wl_surface_damage(ww->wlsurf, 0, 0, 1, 1);
+		} else if (damage.width == bw && damage.height == bh) {
+			wl_surface_damage(ww->wlsurf, 0, 0, wnd->width, wnd->height);
+		} else {
+			/* Surface units, rounded outward. */
+			int x0 = damage.x * wnd->width / bw, y0 = damage.y * wnd->height / bh;
+			int x1 = ((damage.x + damage.width) * wnd->width + bw - 1) / bw;
+			int y1 = ((damage.y + damage.height) * wnd->height + bh - 1) / bh;
+			wl_surface_damage(ww->wlsurf, x0, y0, x1 - x0, y1 - y0);
+		}
 		wl_surface_commit(ww->wlsurf);
 		wl_display_flush(ww->disp);
 		return;
@@ -319,11 +368,13 @@ static void handle_surface_frame(void *data, struct wl_callback *cb,
 	ww->in_frame_callback = 1;
 
 	/* Clear window to make it transparent */
-	cairo_save(wnd->renderer);
-	cairo_set_operator(wnd->renderer, CAIRO_OPERATOR_CLEAR);
-	cairo_set_source_rgba(wnd->renderer, 0, 0, 0, 0);
-	cairo_paint(wnd->renderer);
-	cairo_restore(wnd->renderer);
+	if (!ww->keep_canvas) {
+		cairo_save(wnd->renderer);
+		cairo_set_operator(wnd->renderer, CAIRO_OPERATOR_CLEAR);
+		cairo_set_source_rgba(wnd->renderer, 0, 0, 0, 0);
+		cairo_paint(wnd->renderer);
+		cairo_restore(wnd->renderer);
+	}
 
 	/* Request re-render */
 	if(bTriggerEventSafe(wnd->redraw, &wnd->destroy_guard, wnd) < 0)
@@ -332,6 +383,36 @@ static void handle_surface_frame(void *data, struct wl_callback *cb,
 	present_layer(ww);
 
 	ww->in_frame_callback = 0;
+}
+
+void bLayerSetKeepCanvas(bWindow *wnd, int keep)
+{
+	bLayerWindow *ww = wnd->private;
+	ww->keep_canvas = keep;
+}
+
+/* Called from the redraw handler of a keep-canvas window: only this rectangle (surface
+ * units) changed. Several calls in one frame add up; without any, the whole window
+ * is presented. An empty rectangle means nothing changed. */
+void bLayerSetDamage(bWindow *wnd, double x, double y, double w, double h)
+{
+	bLayerWindow *ww = wnd->private;
+	if (!ww->surf || wnd->width <= 0 || wnd->height <= 0) return;
+	int bw = cairo_image_surface_get_width(ww->surf);
+	int bh = cairo_image_surface_get_height(ww->surf);
+	double sx = (double)bw / wnd->width, sy = (double)bh / wnd->height;
+	cairo_rectangle_int_t r = { 0 };
+	if (w > 0 && h > 0) {
+		int x0 = MAX(0, (int)floor(x * sx)), y0 = MAX(0, (int)floor(y * sy));
+		int x1 = MIN(bw, (int)ceil((x + w) * sx)), y1 = MIN(bh, (int)ceil((y + h) * sy));
+		if (x1 > x0 && y1 > y0) r = (cairo_rectangle_int_t){ x0, y0, x1 - x0, y1 - y0 };
+	}
+	if (!ww->damage_set) {
+		ww->damage = r;
+		ww->damage_set = 1;
+	} else {
+		rect_union(&ww->damage, &r);
+	}
 }
 
 static const struct wl_callback_listener frame_listener = {
@@ -382,6 +463,7 @@ static int layer_wnd_alloc_buffers(bLayerWindow *ww)
 		bLayerBuffer *buffer = &ww->buffers[i];
 		buffer->window = ww;
 		buffer->busy = 0;
+		buffer->stale = (cairo_rectangle_int_t){ 0, 0, bw, bh };
 		buffer->pixels = ww->pixels + i * ww->buffer_size;
 		buffer->buffer = wl_shm_pool_create_buffer(ww->pool, i * ww->buffer_size,
 				bw, bh, stride, ww->opaque ? WL_SHM_FORMAT_XRGB8888 :

@@ -25,6 +25,10 @@
 typedef void (*bLayerFocusCallback)(bWindow *window, int focused, void *data);
 void bLayerSetFocusCallback(bLayerFocusCallback callback, void *data);
 void bLayerSetLayer(bWindow *window, int layer);
+/* Partial presentation: the window's redraw handler clears the canvas itself (keep=1)
+ * and reports what it changed with bLayerSetDamage (surface units). */
+void bLayerSetKeepCanvas(bWindow *window, int keep);
+void bLayerSetDamage(bWindow *window, double x, double y, double w, double h);
 
 bWindow *bCreateLayerWindow(const char *namespace,
 		struct wl_output *output,

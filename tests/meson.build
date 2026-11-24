@@ -15,6 +15,10 @@ executable('standby-preview', 'standby-preview.c', '../src/standby.c', '../src/j
   include_directories: include_directories('../src'),
   dependencies: standby_dependencies)
 
+executable('standby-bench', 'standby-bench.c', '../src/standby.c', '../src/jp_holiday.c',
+  include_directories: include_directories('../src'),
+  dependencies: standby_dependencies)
+
 executable('test-layer-presentation', 'test-layer-presentation.c',
   '../src/layerwindow.c', '../src/dialog_input_method.c', '../src/util.c', wl_proto_sources,
   include_directories: include_directories('../src', '../protocols'),

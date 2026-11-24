@@ -37,6 +37,14 @@ struct _BshStandby {
   /* The still part of the background (gradient, wallpaper, dimming) at the
    * target's device size: an animation frame only copies it. */
   cairo_surface_t *backdrop;
+  /* Frame pixels of the Flash image changed by the last flash_frame (x0, y0, x1, y1);
+   * all when flash_full. Consumed by background(). */
+  int flash_damage[4];
+  gboolean flash_full;
+  /* Everything drawn over the backdrop (text, calendar, boxes) on a transparent
+   * surface, kept while overlay_key is unchanged: a Flash frame only composites. */
+  cairo_surface_t *overlay;
+  char *overlay_key;
   GFileMonitor *monitor, *user_monitor;
   GDBusProxy *network, *bluetooth;
   GCancellable *cancel;
@@ -51,6 +59,7 @@ static guint changed_signal, power_sample_signal;
 
 static void changed(BshStandby *self)
 {
+  g_clear_pointer(&self->overlay, cairo_surface_destroy);
   if (!self->stopped)
     g_signal_emit(self, changed_signal, 0);
 }
@@ -121,35 +130,74 @@ static void flash_active(BshStandby *self, gboolean active, int width, int heigh
 }
 void bsh_standby_flash_pause(BshStandby *self) { flash_active(self, FALSE, 0, 0); }
 
-/* Copy a stable shared frame; a changing frame is retried on the next tick. */
+/* Copy a stable shared frame; a changing frame is retried on the next tick. A BFW2 frame
+ * names the frame it differs from only in its damage rectangle: when that is the frame
+ * held, only the damage is copied. BFW1 (24-byte header) frames are copied whole. */
 static void flash_frame(BshStandby *self, int width, int height)
 {
   if (!self->frame_path) return;
   int fd = open(self->frame_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
   if (fd < 0) return;
   struct stat st;
-  gsize len = 24 + (gsize)width * height * 4;
-  if (fstat(fd, &st) || st.st_size != (off_t)len) { close(fd); return; }
+  gsize pixels = (gsize)width * height * 4;
+  if (fstat(fd, &st) || (st.st_size != (off_t)(24 + pixels) && st.st_size != (off_t)(48 + pixels))) {
+    close(fd);
+    return;
+  }
+  gsize len = st.st_size, header = len - pixels;
   const guint8 *map = mmap(NULL, len, PROT_READ, MAP_SHARED, fd, 0);
   close(fd);
   if (map == MAP_FAILED) return;
   const guint32 *h = (const guint32 *)map;
   guint32 seq = __atomic_load_n(h + 5, __ATOMIC_ACQUIRE);
-  if (!(seq & 1) && seq && seq != self->flash_seq && !memcmp(map, "BFW1", 4) && h[1] == (guint)width &&
-      h[2] == (guint)height && h[3] == (guint)width * 4 && h[4] == 1) {
-    cairo_surface_t *image = cairo_image_surface_create(CAIRO_FORMAT_RGB24, width, height);
-    if (cairo_surface_status(image) == CAIRO_STATUS_SUCCESS) {
-      memcpy(cairo_image_surface_get_data(image), map + 24, len - 24);
-      __atomic_thread_fence(__ATOMIC_ACQUIRE);
-      if (__atomic_load_n(h + 5, __ATOMIC_RELAXED) == seq) {
-        cairo_surface_mark_dirty(image);
-        g_clear_pointer(&self->image, cairo_surface_destroy);
-        self->image = image; image = NULL;
-        self->flash_seq = seq;
-        g_clear_pointer(&self->backdrop, cairo_surface_destroy);
-      }
+  gboolean v2 = header == 48 && !memcmp(map, "BFW2", 4);
+  if (!(seq & 1) && seq && seq != self->flash_seq && (v2 || (header == 24 && !memcmp(map, "BFW1", 4))) &&
+      h[1] == (guint)width && h[2] == (guint)height && h[3] == (guint)width * 4 && h[4] == 1) {
+    int r[4] = { 0, 0, width, height };
+    gboolean partial = FALSE;
+    if (v2 && self->image && self->flash_seq && h[6] == self->flash_seq &&
+        cairo_image_surface_get_width(self->image) == width &&
+        cairo_image_surface_get_height(self->image) == height) {
+      for (int i = 0; i < 4; i++) r[i] = (int)MIN(h[7 + i], (guint)(i % 2 ? height : width));
+      partial = r[0] < r[2] && r[1] < r[3];
     }
-    if (image) cairo_surface_destroy(image);
+    if (partial) {
+      /* Into the held image: a frame torn by a concurrent write is replaced whole later. */
+      int stride = cairo_image_surface_get_stride(self->image);
+      cairo_surface_flush(self->image);
+      guint8 *dst = cairo_image_surface_get_data(self->image);
+      for (int y = r[1]; y < r[3]; y++)
+        memcpy(dst + (gsize)y * stride + r[0] * 4, map + header + ((gsize)y * width + r[0]) * 4,
+               (gsize)(r[2] - r[0]) * 4);
+      __atomic_thread_fence(__ATOMIC_ACQUIRE);
+      cairo_surface_mark_dirty(self->image);
+      gboolean torn = __atomic_load_n(h + 5, __ATOMIC_RELAXED) != seq;
+      self->flash_seq = torn ? 0 : seq;
+      if (!self->flash_full) {
+        if (self->flash_damage[2] <= self->flash_damage[0]) {
+          memcpy(self->flash_damage, r, sizeof r);
+        } else {
+          self->flash_damage[0] = MIN(self->flash_damage[0], r[0]);
+          self->flash_damage[1] = MIN(self->flash_damage[1], r[1]);
+          self->flash_damage[2] = MAX(self->flash_damage[2], r[2]);
+          self->flash_damage[3] = MAX(self->flash_damage[3], r[3]);
+        }
+      }
+    } else {
+      cairo_surface_t *image = cairo_image_surface_create(CAIRO_FORMAT_RGB24, width, height);
+      if (cairo_surface_status(image) == CAIRO_STATUS_SUCCESS) {
+        memcpy(cairo_image_surface_get_data(image), map + header, pixels);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(h + 5, __ATOMIC_RELAXED) == seq) {
+          cairo_surface_mark_dirty(image);
+          g_clear_pointer(&self->image, cairo_surface_destroy);
+          self->image = image; image = NULL;
+          self->flash_seq = seq;
+          self->flash_full = TRUE;
+        }
+      }
+      if (image) cairo_surface_destroy(image);
+    }
   }
   munmap((void *)map, len);
 }
@@ -483,6 +531,8 @@ static void standby_finalize(GObject *object)
   for (int i = 0; i < 2; i++) { g_free(self->apps[i]); g_free(self->labels[i]); }
   g_clear_pointer(&self->image, cairo_surface_destroy);
   g_clear_pointer(&self->backdrop, cairo_surface_destroy);
+  g_clear_pointer(&self->overlay, cairo_surface_destroy);
+  g_free(self->overlay_key);
   G_OBJECT_CLASS(bsh_standby_parent_class)->finalize(object);
 }
 
@@ -725,19 +775,28 @@ static void backdrop(BshStandby *self, cairo_t *cr, int width, int height)
   }
 }
 
-static void background(BshStandby *self, cairo_t *cr, int width, int height, GDateTime *now)
+/* Brings the backdrop up to date. Returns FALSE when it was (re)drawn whole, else TRUE
+ * with *changed (device pixels, possibly empty) holding what changed since the last call. */
+static gboolean update_backdrop(BshStandby *self, cairo_t *cr, int width, int height,
+                                GDateTime *now, cairo_rectangle_int_t *changed)
 {
   flash_active(self, self->animating && now != NULL, width, height);
   if (self->flash && self->animating && now) flash_frame(self, width, height);
+  *changed = (cairo_rectangle_int_t){ 0 };
   cairo_surface_t *target = cairo_get_target(cr);
   double sx, sy;
   cairo_surface_get_device_scale(target, &sx, &sy);
   int dw = (int)(width * sx + .5), dh = (int)(height * sy + .5);
+  gboolean full = self->flash_full;
+  int r[4];
+  memcpy(r, self->flash_damage, sizeof r);
+  self->flash_full = FALSE;
+  memset(self->flash_damage, 0, sizeof self->flash_damage);
   if (self->backdrop) {
     double bx, by;
     cairo_surface_get_device_scale(self->backdrop, &bx, &by);
     if (cairo_image_surface_get_width(self->backdrop) != dw ||
-        cairo_image_surface_get_height(self->backdrop) != dh || bx != sx || by != sy)
+        cairo_image_surface_get_height(self->backdrop) != dh || bx != sx || by != sy || full)
       g_clear_pointer(&self->backdrop, cairo_surface_destroy);
   }
   if (!self->backdrop) {
@@ -750,7 +809,32 @@ static void background(BshStandby *self, cairo_t *cr, int width, int height, GDa
     } else {
       g_clear_pointer(&self->backdrop, cairo_surface_destroy);
     }
+    return FALSE;
   }
+  if (r[2] <= r[0] || r[3] <= r[1] || !self->image) return TRUE;
+  /* The image's placement in device pixels, grown by two for the scaling filter. */
+  double iw = cairo_image_surface_get_width(self->image);
+  double ih = cairo_image_surface_get_height(self->image);
+  double scale = self->contain ? MIN(width / iw, height / ih) : MAX(width / iw, height / ih);
+  double ox = (width - iw * scale) / 2, oy = (height - ih * scale) / 2;
+  int x0 = MAX(0, (int)floor((ox + r[0] * scale) * sx) - 2);
+  int y0 = MAX(0, (int)floor((oy + r[1] * scale) * sy) - 2);
+  int x1 = MIN(dw, (int)ceil((ox + r[2] * scale) * sx) + 2);
+  int y1 = MIN(dh, (int)ceil((oy + r[3] * scale) * sy) + 2);
+  if (x1 <= x0 || y1 <= y0) return TRUE;
+  *changed = (cairo_rectangle_int_t){ x0, y0, x1 - x0, y1 - y0 };
+  cairo_t *bcr = cairo_create(self->backdrop);
+  cairo_rectangle(bcr, x0 / sx, y0 / sy, (x1 - x0) / sx, (y1 - y0) / sy);
+  cairo_clip(bcr);
+  backdrop(self, bcr, width, height);
+  cairo_destroy(bcr);
+  return TRUE;
+}
+
+static void background(BshStandby *self, cairo_t *cr, int width, int height, GDateTime *now)
+{
+  cairo_rectangle_int_t changed;
+  update_backdrop(self, cr, width, height, now, &changed);
   if (self->backdrop) {
     cairo_save(cr);
     cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
@@ -817,15 +901,15 @@ static void calendar(BshStandby *self, cairo_t *cr, double x, double top, double
   }
 }
 
-void bsh_standby_draw(BshStandby *self, cairo_t *cr, int width, int height,
-                      GDateTime *now, guint notice_count, const char *latest_summary)
+/* Everything over the backdrop. */
+static void foreground(BshStandby *self, cairo_t *cr, int width, int height,
+                       GDateTime *now, guint notice_count, const char *latest_summary)
 {
   g_autofree char *date = g_date_time_format(now, self->date_format);
   g_autofree char *notices = notice_count ? g_strdup_printf("新着通知  %u件", notice_count) :
                                            g_strdup("新着通知はありません");
   double y = height - 110;
   cairo_save(cr);
-  background(self, cr, width, height, now);
   double date_y = 57;
   if (self->status_line) {
     cairo_set_source_rgb(cr, .78, .87, .93);
@@ -852,6 +936,91 @@ void bsh_standby_draw(BshStandby *self, cairo_t *cr, int width, int height,
   }
   if (self->message)
     text(self, cr, self->message, 10, height - 28, width - 20, 12, PANGO_ALIGN_CENTER, FALSE, 1);
+  cairo_restore(cr);
+}
+
+/* Marks a canvas as holding this standby's last frame. */
+static cairo_user_data_key_t canvas_key;
+
+gboolean bsh_standby_draw_update(BshStandby *self, cairo_t *cr, int width, int height,
+                                 GDateTime *now, guint notice_count, const char *latest_summary,
+                                 gboolean reuse, cairo_rectangle_t *damage)
+{
+  cairo_surface_t *target = cairo_get_target(cr);
+  double sx, sy;
+  cairo_surface_get_device_scale(target, &sx, &sy);
+  int dw = (int)(width * sx + .5), dh = (int)(height * sy + .5);
+  reuse = reuse && cairo_surface_get_user_data(target, &canvas_key) == self;
+  /* Orbit moves over the whole screen: no partial frames. */
+  if (!self->flash && self->animate && self->animating && now) reuse = FALSE;
+  cairo_rectangle_int_t changed;
+  gboolean kept = update_backdrop(self, cr, width, height, now, &changed);
+  g_autofree char *date = g_date_time_format(now, "%F");
+  g_autofree char *key = g_strdup_printf("%dx%d@%gx%g|%s|%u|%s|%s|%s|%s|%d%d%d|%s|%s", width,
+    height, sx, sy, date ? date : "", notice_count, latest_summary ? latest_summary : "",
+    self->operator_name ? self->operator_name : "", self->status_label ? self->status_label : "",
+    self->message ? self->message : "", self->status_line, self->calendar, self->show_date,
+    self->font ? self->font : "", self->date_format ? self->date_format : "");
+  if (self->overlay && g_strcmp0(key, self->overlay_key))
+    g_clear_pointer(&self->overlay, cairo_surface_destroy);
+  if (!self->overlay) {
+    reuse = FALSE;
+    self->overlay = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, dw, dh);
+    if (cairo_surface_status(self->overlay) == CAIRO_STATUS_SUCCESS) {
+      cairo_surface_set_device_scale(self->overlay, sx, sy);
+      cairo_t *ocr = cairo_create(self->overlay);
+      foreground(self, ocr, width, height, now, notice_count, latest_summary);
+      cairo_destroy(ocr);
+      g_free(self->overlay_key);
+      self->overlay_key = g_steal_pointer(&key);
+    } else {
+      g_clear_pointer(&self->overlay, cairo_surface_destroy);
+    }
+  }
+  if (!self->backdrop || !self->overlay) {
+    /* Out of memory: draw directly. */
+    if (self->backdrop) {
+      cairo_save(cr);
+      cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+      cairo_set_source_surface(cr, self->backdrop, 0, 0);
+      cairo_paint(cr);
+      cairo_restore(cr);
+    } else {
+      backdrop(self, cr, width, height);
+    }
+    foreground(self, cr, width, height, now, notice_count, latest_summary);
+    cairo_surface_set_user_data(target, &canvas_key, NULL, NULL);
+    return FALSE;
+  }
+  gboolean partial = reuse && kept;
+  if (partial) {
+    *damage = (cairo_rectangle_t){ changed.x / sx, changed.y / sy, changed.width / sx,
+                                   changed.height / sy };
+    cairo_rectangle(cr, damage->x, damage->y, damage->width, damage->height);
+    cairo_clip(cr);
+  }
+  if (!partial || (changed.width > 0 && changed.height > 0)) {
+    cairo_save(cr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+    cairo_set_source_surface(cr, self->backdrop, 0, 0);
+    cairo_paint(cr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+    cairo_set_source_surface(cr, self->overlay, 0, 0);
+    cairo_paint(cr);
+    cairo_restore(cr);
+    if (!self->flash && self->animate && self->animating && now) orbit(cr, width, height, now);
+  }
+  cairo_surface_set_user_data(target, &canvas_key, self, NULL);
+  return partial;
+}
+
+void bsh_standby_draw(BshStandby *self, cairo_t *cr, int width, int height,
+                      GDateTime *now, guint notice_count, const char *latest_summary)
+{
+  cairo_rectangle_t damage;
+  cairo_save(cr);
+  bsh_standby_draw_update(self, cr, width, height, now, notice_count, latest_summary, FALSE,
+                          &damage);
   cairo_restore(cr);
 }
 

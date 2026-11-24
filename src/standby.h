@@ -47,6 +47,14 @@ void bsh_standby_message(BshStandby *self, const char *message);
 void bsh_standby_draw(BshStandby *self, cairo_t *cr, int width, int height,
                       GDateTime *now, guint notice_count,
                       const char *latest_summary);
+/* Like bsh_standby_draw. With reuse (the canvas holds what the last call drew, and
+ * nothing else changed it), only what changed is drawn: returns TRUE, *damage (surface
+ * units, possibly empty) is that part and the clip is set to it, so that the caller's
+ * own drawing on top stays within it too. FALSE: everything was drawn. */
+gboolean bsh_standby_draw_update(BshStandby *self, cairo_t *cr, int width, int height,
+                                 GDateTime *now, guint notice_count,
+                                 const char *latest_summary, gboolean reuse,
+                                 cairo_rectangle_t *damage);
 void bsh_standby_draw_notices(BshStandby *self, cairo_t *cr, int width,
                               int height, const BshStandbyNotice *rows,
                               guint count, guint selected);
