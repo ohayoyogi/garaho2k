@@ -6,6 +6,7 @@ mod wallpaper;
 mod wayland;
 
 use anyhow::{Context, Result, bail};
+use flashlite_player::{device, flashlite};
 use ruffle_core::{
     FloatDuration, PlayerBuilder, limits::ExecutionLimit, tag_utils::movie_from_path,
 };
@@ -15,7 +16,6 @@ use ruffle_render_wgpu::{
     target::TextureTarget,
     wgpu,
 };
-use flashlite_player::{device, flashlite};
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 fn main() -> Result<()> {
@@ -33,9 +33,21 @@ fn main() -> Result<()> {
     let mut quality: Option<ruffle_render::quality::StageQuality> = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--wallpaper" => { wallpaper_path = Some(args.next().context("--wallpaper の値がありません")?.into()); display = "none".into(); },
-            "--size" => { let size = args.next().context("--size の値がありません")?; let (w,h) = size.split_once('x').context("画面サイズは幅x高さで指定してください")?; wallpaper_size = Some((w.parse()?, h.parse()?)); },
-            "--fps" => { wallpaper_fps = args.next().context("--fps の値がありません")?.parse()?; ensure_fps(wallpaper_fps)?; },
+            "--wallpaper" => {
+                wallpaper_path = Some(args.next().context("--wallpaper の値がありません")?.into());
+                display = "none".into();
+            }
+            "--size" => {
+                let size = args.next().context("--size の値がありません")?;
+                let (w, h) = size
+                    .split_once('x')
+                    .context("画面サイズは幅x高さで指定してください")?;
+                wallpaper_size = Some((w.parse()?, h.parse()?));
+            }
+            "--fps" => {
+                wallpaper_fps = args.next().context("--fps の値がありません")?.parse()?;
+                ensure_fps(wallpaper_fps)?;
+            }
             "--display" => display = args.next().context("--display の値がありません")?,
             "--frames" => {
                 frames = Some(
@@ -89,9 +101,18 @@ fn main() -> Result<()> {
     if wallpaper_path.is_some() {
         // Die if the shell has already disappeared or subsequently exits.
         let parent = unsafe { libc::getppid() };
-        unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM); }
-        if parent == 1 || unsafe { libc::getppid() } != parent { bail!("親プロセスが終了しました"); }
-        unsafe { std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1"); std::env::set_var("EGL_PLATFORM", "surfaceless"); std::env::remove_var("MESA_LOADER_DRIVER_OVERRIDE"); std::env::remove_var("FD_MESA_DEBUG"); }
+        unsafe {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+        }
+        if parent == 1 || unsafe { libc::getppid() } != parent {
+            bail!("親プロセスが終了しました");
+        }
+        unsafe {
+            std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+            std::env::set_var("EGL_PLATFORM", "surfaceless");
+            std::env::remove_var("MESA_LOADER_DRIVER_OVERRIDE");
+            std::env::remove_var("FD_MESA_DEBUG");
+        }
         audio = "none".into();
         scale = 1;
         quality = Some(quality.unwrap_or(ruffle_render::quality::StageQuality::Low));
@@ -113,8 +134,14 @@ fn main() -> Result<()> {
     let swf_version = movie.version();
     let movie_width = (movie.width().to_pixels() * scale as f64).round() as u32;
     let movie_height = (movie.height().to_pixels() * scale as f64).round() as u32;
-    let (width, height) = if wallpaper_path.is_some() { wallpaper_size.context("--size を指定してください")? } else { (movie_width, movie_height) };
-    if width == 0 || height == 0 || width > 4096 || height > 4096 { bail!("画面サイズが不正です"); }
+    let (width, height) = if wallpaper_path.is_some() {
+        wallpaper_size.context("--size を指定してください")?
+    } else {
+        (movie_width, movie_height)
+    };
+    if width == 0 || height == 0 || width > 4096 || height > 4096 {
+        bail!("画面サイズが不正です");
+    }
     let mut target = TextureTarget::new(&descriptors.device, (width, height))
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     target.buffer = None;
@@ -127,18 +154,28 @@ fn main() -> Result<()> {
     #[cfg_attr(not(feature = "wayland"), allow(unused_variables))]
     let flash_lite = profile_choice != flashlite::ProfileChoice::None;
     if let Some(profile) = flashlite::profile(profile_choice, audio_backend.is_some()) {
-        eprintln!("Flash Lite: {profile_choice:?}（SWF {swf_version}）、$version {}", profile.version);
+        eprintln!(
+            "Flash Lite: {profile_choice:?}（SWF {swf_version}）、$version {}",
+            profile.version
+        );
         // Standby Flash draws its own clock and battery/signal bars with fscommand2
         // (GetTimeHours, GetBatteryLevel, ...), so wallpaper mode keeps the provider.
-        builder = builder.with_flash_lite(profile).with_fs_command2_provider(Box::new(
-            flashlite::Provider::new(device::Kyf31Device::new(), requests.clone()),
-        ));
+        builder = builder
+            .with_flash_lite(profile)
+            .with_fs_command2_provider(Box::new(flashlite::Provider::new(
+                device::Kyf31Device::new(),
+                requests.clone(),
+            )));
     }
     #[cfg(feature = "alsa")]
     if let Some(a) = audio_backend {
         builder = builder.with_audio(a);
     }
-    if wallpaper_path.is_some() { builder = builder.with_allow_networking(ruffle_core::config::NetworkingAccessMode::None).with_letterbox(ruffle_core::config::Letterbox::On); }
+    if wallpaper_path.is_some() {
+        builder = builder
+            .with_allow_networking(ruffle_core::config::NetworkingAccessMode::None)
+            .with_letterbox(ruffle_core::config::Letterbox::On);
+    }
     let player = builder
         .with_renderer(
             WgpuRenderBackend::new(descriptors.clone(), target)
@@ -201,7 +238,10 @@ fn main() -> Result<()> {
                             let ms = |d: std::time::Duration| d.as_secs_f64() * 10.0;
                             eprintln!(
                                 "profile ms/frame: tick {:.1} render {:.1} gpu {:.1} present {:.1}",
-                                ms(acc[0]), ms(acc[1]), ms(acc[2]), ms(acc[3])
+                                ms(acc[0]),
+                                ms(acc[1]),
+                                ms(acc[2]),
+                                ms(acc[3])
                             );
                             acc = [std::time::Duration::ZERO; 4];
                             n = 0;
@@ -227,9 +267,18 @@ fn main() -> Result<()> {
             p.tick(FloatDuration::from_secs(period.as_secs_f64()));
             if p.needs_render() {
                 p.render();
-                let renderer = <dyn std::any::Any>::downcast_mut::<WgpuRenderBackend<TextureTarget>>(p.renderer_mut()).context("描画装置を取得できません")?;
+                let renderer =
+                    <dyn std::any::Any>::downcast_mut::<WgpuRenderBackend<TextureTarget>>(
+                        p.renderer_mut(),
+                    )
+                    .context("描画装置を取得できません")?;
                 let texture = renderer.texture_target().get_texture();
-                readback.copy(&descriptors.device, &descriptors.queue, &texture, |pixels, stride| frame.write(pixels, stride))?;
+                readback.copy(
+                    &descriptors.device,
+                    &descriptors.queue,
+                    &texture,
+                    |pixels, stride| frame.write(pixels, stride),
+                )?;
             }
             drop(p);
             std::thread::sleep(period.saturating_sub(start.elapsed()));
@@ -361,4 +410,9 @@ fn rss() -> String {
         .unwrap_or_else(|| "不明".into())
 }
 
-fn ensure_fps(fps: u32) -> Result<()> { if !(1..=30).contains(&fps) { bail!("fps は 1〜30 で指定してください"); } Ok(()) }
+fn ensure_fps(fps: u32) -> Result<()> {
+    if !(1..=30).contains(&fps) {
+        bail!("fps は 1〜30 で指定してください");
+    }
+    Ok(())
+}

@@ -148,7 +148,8 @@ impl SoftKeys {
             match path.and_then(|p| connect_nonblocking(&p).ok()) {
                 Some(stream) if stream.set_nonblocking(true).is_ok() => {
                     self.stream = Some(stream);
-                    self.pending = format!("hello 1 {}\ntitle flashlite-player\n", crate::APP_ID).into_bytes();
+                    self.pending =
+                        format!("hello 1 {}\ntitle flashlite-player\n", crate::APP_ID).into_bytes();
                     self.written = 0;
                 }
                 _ => {

@@ -163,7 +163,11 @@ pub struct SlotState {
 /// priority decides; not registered (圏外) is 0 bars, not "unknown".
 pub fn signal_from_slots(slots: &[SlotState]) -> Option<u8> {
     let slot = slots.iter().find(|s| s.card_present && s.priority > 0)?;
-    Some(if slot.registered { slot.signal.min(100) as u8 } else { 0 })
+    Some(if slot.registered {
+        slot.signal.min(100) as u8
+    } else {
+        0
+    })
 }
 
 /// Unknown (no wroomd, no SIM) is stored as -1.
@@ -273,7 +277,10 @@ mod tests {
         };
         assert_eq!(signal_from_slots(&[]), None);
         assert_eq!(signal_from_slots(&[slot(false, 1, true, 80)]), None);
-        assert_eq!(signal_from_slots(&[slot(true, 0, true, 80), slot(true, 1, true, 44)]), Some(44));
+        assert_eq!(
+            signal_from_slots(&[slot(true, 0, true, 80), slot(true, 1, true, 44)]),
+            Some(44)
+        );
         assert_eq!(signal_from_slots(&[slot(true, 1, false, 44)]), Some(0));
         assert_eq!(signal_from_slots(&[slot(true, 1, true, 250)]), Some(100));
     }

@@ -155,7 +155,10 @@ impl State {
         let trace = std::env::var_os("FLASHLITE_TRACE").is_some();
         let Some(key) = from_keysym(sym) else {
             if trace {
-                eprintln!("key sym {sym:#x} {} unmapped", if down { "down" } else { "up" });
+                eprintln!(
+                    "key sym {sym:#x} {} unmapped",
+                    if down { "down" } else { "up" }
+                );
             }
             return;
         };
@@ -171,7 +174,10 @@ impl State {
             if let Some(k) = phone_key(&key) {
                 let handled = self.player.lock().unwrap().handle_phone_key(k, down);
                 if trace {
-                    eprintln!("key {k:?} {} handled={handled}", if down { "down" } else { "up" });
+                    eprintln!(
+                        "key {k:?} {} handled={handled}",
+                        if down { "down" } else { "up" }
+                    );
                 }
             }
             return;

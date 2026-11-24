@@ -1,9 +1,9 @@
 //! Flash Lite identity and FSCommand2 for the KYF31.
 use crate::device::DeviceInfo;
+use ruffle_core::FlashLiteProfile;
 use ruffle_core::external::{
     DeviceSoundFormat, FsCommand2Provider, FsCommand2Result, Value, fs_command2_local_time,
 };
-use ruffle_core::FlashLiteProfile;
 use ruffle_render::quality::StageQuality;
 use std::sync::{Arc, Mutex};
 
@@ -316,7 +316,12 @@ mod tests {
         assert_eq!(p.version, "5, 2, 12, 0");
         assert!(!p.capabilities.contains_key("_capMIDI"));
         assert!(!p.capabilities.contains_key("_capMP3"));
-        assert!(profile(ProfileChoice::Fl11, true).unwrap().capabilities.contains_key("_capMP3"));
+        assert!(
+            profile(ProfileChoice::Fl11, true)
+                .unwrap()
+                .capabilities
+                .contains_key("_capMP3")
+        );
     }
 
     #[test]
@@ -345,10 +350,19 @@ mod tests {
     #[test]
     fn requests_reach_the_frontend() {
         let (p, r) = provider(Fake::default());
-        let args = [Value::String("メニュー".into()), Value::String("戻る".into())];
+        let args = [
+            Value::String("メニュー".into()),
+            Value::String("戻る".into()),
+        ];
         assert_eq!(value(&p, "SetSoftKeys", &args), Value::Number(0.0));
-        assert_eq!(value(&p, "SetQuality", &[Value::String("low".into())]), Value::Number(0.0));
-        assert_eq!(value(&p, "SetQuality", &[Value::String("x".into())]), Value::Number(-1.0));
+        assert_eq!(
+            value(&p, "SetQuality", &[Value::String("low".into())]),
+            Value::Number(0.0)
+        );
+        assert_eq!(
+            value(&p, "SetQuality", &[Value::String("x".into())]),
+            Value::Number(-1.0)
+        );
         value(&p, "FullScreen", &[Value::String("true".into())]);
         value(&p, "Quit", &[]);
         let r = r.lock().unwrap();
@@ -364,7 +378,11 @@ mod tests {
     #[test]
     fn vibrate_commands() {
         let (p, _) = provider(Fake::default());
-        let args = [Value::Number(300.0), Value::Number(200.0), Value::Number(2.0)];
+        let args = [
+            Value::Number(300.0),
+            Value::Number(200.0),
+            Value::Number(2.0),
+        ];
         assert_eq!(value(&p, "StartVibrate", &args), Value::Number(0.0));
         assert_eq!(value(&p, "StopVibrate", &[]), Value::Number(0.0));
         let d = p.device.lock().unwrap();
