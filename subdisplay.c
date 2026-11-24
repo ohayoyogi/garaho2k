@@ -185,6 +185,12 @@ static int sidepressed(int fd){
 static int fileempty(const char *path){
  char b[8];FILE *f=fopen(path,"r");if(!f)return 1;int empty=!fgets(b,sizeof b,f)||b[0]=='\n';fclose(f);return empty;
 }
+/* A PC has configured the USB gadget (the debug links are up). */
+static int usb_configured(void){
+ char b[64];glob_t g={0};int yes=0;
+ if(!glob("/sys/class/udc/*/state",0,NULL,&g))for(size_t i=0;i<g.gl_pathc;i++)if(!readstr(g.gl_pathv[i],b,sizeof b)&&!strcmp(b,"configured"))yes=1;
+ globfree(&g);return yes;
+}
 /* Sleep only when nothing needs the system: no PC on the USB gadget (keep the
  * debug links), no camera stream, no kernel wake lock, no /run/kyf31-nosleep. */
 static int sleep_allowed(void){
@@ -251,7 +257,7 @@ int main(int argc,char **argv){
  sigdelset(&waitmask,SIGTERM);sigdelset(&waitmask,SIGINT);
  struct sigaction sa={.sa_handler=sigstop};sigemptyset(&sa.sa_mask);sigaction(SIGTERM,&sa,NULL);sigaction(SIGINT,&sa,NULL);
  struct display d={.fd=-1};int closed=0,lid=-1,side=-1,ue=uevent(),rc=0,delay=1,wasclosed=0;
- time_t last=-1,updated=0,nextlid=0,show_until=0,next_sleep=0;int oldbat=-2,oldcharge=-1,nosleep=0;
+ time_t last=-1,updated=0,nextlid=0,show_until=0,next_sleep=0;int oldbat=-2,oldcharge=-1,nosleep=0,wasusb=usb_configured();
  while(!stop){
  if(d.fd<0){if(displayopen(&d)){retry_display(&d,&delay,&waitmask);continue;}last=-1;}
  time_t mono=monotime();
@@ -259,8 +265,11 @@ int main(int argc,char **argv){
  if(lid>=0&&lidstate(lid,&closed)){close(lid);lid=-1;closed=0;}
  if(side<0)side=sideopen();
  /* Closing shows the clock for a while; the side key brings it back briefly. */
- if(closed&&!wasclosed){int t=lidsleep();show_until=mono+10;nosleep=!t;next_sleep=mono+t;}
- wasclosed=closed;
+ /* Unplugging USB while closed counts as closing again: the clock shows and
+  * suspend-on-close starts over, instead of sleeping at once. */
+ int usb=usb_configured();
+ if(closed&&(!wasclosed||(wasusb&&!usb))){int t=lidsleep();show_until=mono+10;nosleep=!t;next_sleep=mono+t;}
+ wasclosed=closed;wasusb=usb;
  time_t now=time(NULL);int bat=battery(),charge=charging();
  if(!closed||mono>=show_until){
  if((d.on||last==-1)&&power(&d,0)){retry_display(&d,&delay,&waitmask);continue;}
