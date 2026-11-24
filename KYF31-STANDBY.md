@@ -143,4 +143,4 @@ sh tests/smoke-layer-presentation.sh
 
 アプリの中ではメール・ブラウザキーはアプリのキーのまま（文字入力中のF3は改行）。
 
-`flash-quality=low|medium|high`（既定 low）は Flash 待受の画質。電話はソフトウェア描画なので、high（4 倍 MSAA）は low より CPU を約 4 割多く使う（machiuke01 で 1.78 コアと 1.07 コア、2026-11-24 測定）。low は図形の縁がギザギザになる。
+`flash-quality=low|medium|high`（既定 low）は Flash 待受の画質。プレイヤーは CPU で描くので、medium と high（アンチエイリアスあり）は low より CPU を約 4 割多く使う（machiuke01 で 0.94 コアと 0.65 コア、2026-11-24 測定）。low は図形の縁がギザギザになる。
