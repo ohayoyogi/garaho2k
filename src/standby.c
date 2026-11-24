@@ -25,7 +25,7 @@ struct _BshStandby {
   char *operator_name, *technology, *power_label, *status_label;
   int battery, signal, wifi;
   gboolean charging, full, contain, stopped;
-  gboolean calendar, status_line;
+  gboolean calendar, status_line, show_date;
   gboolean animate, animating, flash, flash_running, flash_owned;
   GPid flash_pid;
   guint flash_attempts;
@@ -231,6 +231,10 @@ void bsh_standby_reload(BshStandby *self)
   g_autoptr(GError) status_error = NULL;
   self->status_line = g_key_file_get_boolean(file, "home", "status-line", &status_error);
   if (status_error) self->status_line = TRUE;
+  /* date=false: for a Flash wallpaper that draws its own date. */
+  g_autoptr(GError) date_error = NULL;
+  self->show_date = g_key_file_get_boolean(file, "home", "date", &date_error);
+  if (date_error) self->show_date = TRUE;
   animation = setting(file, "wallpaper-animation", "orbit");
   self->animate = g_str_equal(animation, "orbit");
   int fps = g_key_file_get_integer(file, "home", "animation-fps", NULL);
@@ -828,9 +832,10 @@ void bsh_standby_draw(BshStandby *self, cairo_t *cr, int width, int height,
     date_y = 30;
   }
   cairo_set_source_rgb(cr, 1, 1, 1);
-  text(self, cr, date ? date : "", 8, date_y, width - 16, 14, PANGO_ALIGN_CENTER, FALSE, 1);
+  if (self->show_date)
+    text(self, cr, date ? date : "", 8, date_y, width - 16, 14, PANGO_ALIGN_CENTER, FALSE, 1);
   if (self->calendar)
-    calendar(self, cr, 10, date_y + 23, width - 20,
+    calendar(self, cr, 10, self->show_date ? date_y + 23 : date_y, width - 20,
              notice_count || self->status_line ? MIN(height * .58, y - 8) : height * .6, now);
   /* With the status line hidden (KYF31) an empty notice box is left out too. */
   if (notice_count || self->status_line) {
