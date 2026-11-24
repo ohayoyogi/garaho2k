@@ -11,6 +11,7 @@ image = { version = "0.25.10", default-features = false, features = ["png"] }
 ruffle_core = { path = "../ruffle-player/core", features = ["default_font", "audio", "mp3"] }
 ruffle_render = { path = "../ruffle-player/render" }
 ruffle_render_wgpu = { path = "../ruffle-player/render/wgpu" }
+ruffle_render_tinyskia = { path = "../ruffle-player/render/tinyskia" }
 
 wayland-client = { version = "0.31", optional = true }
 wayland-protocols = { version = "0.32", features = ["client"], optional = true }

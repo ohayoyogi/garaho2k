@@ -1,5 +1,53 @@
 use anyhow::{Context, Result};
-use ruffle_render_wgpu::wgpu;
+use ruffle_render::backend::RenderBackend;
+use ruffle_render_tinyskia::TinySkiaRenderBackend;
+use ruffle_render_wgpu::{
+    backend::WgpuRenderBackend, descriptors::Descriptors, target::TextureTarget, wgpu,
+};
+use std::sync::Arc;
+
+/// Where finished frames come from: an OpenGL texture read back through a buffer, or
+/// tiny-skia's pixmap in memory (no copy). Either way premultiplied RGBA rows.
+pub enum Frames {
+    Gl {
+        descriptors: Arc<Descriptors>,
+        readback: Readback,
+    },
+    Cpu,
+}
+
+impl Frames {
+    pub fn read<R>(
+        &self,
+        renderer: &mut dyn RenderBackend,
+        use_pixels: impl FnOnce(&[u8], usize) -> R,
+    ) -> Result<R> {
+        match self {
+            Frames::Gl {
+                descriptors,
+                readback,
+            } => {
+                let renderer =
+                    <dyn std::any::Any>::downcast_mut::<WgpuRenderBackend<TextureTarget>>(renderer)
+                        .context("描画装置を取得できません")?;
+                let texture = renderer.texture_target().get_texture();
+                readback.copy(
+                    &descriptors.device,
+                    &descriptors.queue,
+                    &texture,
+                    use_pixels,
+                )
+            }
+            Frames::Cpu => {
+                let renderer =
+                    <dyn std::any::Any>::downcast_ref::<TinySkiaRenderBackend>(&*renderer)
+                        .context("描画装置を取得できません")?;
+                let pixmap = renderer.pixmap();
+                Ok(use_pixels(pixmap.data(), pixmap.width() as usize * 4))
+            }
+        }
+    }
+}
 
 /// Reusable GPU-to-CPU transfer buffer. Rows retain wgpu's required alignment.
 pub struct Readback {

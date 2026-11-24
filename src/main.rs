@@ -10,6 +10,8 @@ use flashlite_player::{device, flashlite};
 use ruffle_core::{
     FloatDuration, PlayerBuilder, limits::ExecutionLimit, tag_utils::movie_from_path,
 };
+use ruffle_render::backend::RenderBackend;
+use ruffle_render_tinyskia::TinySkiaRenderBackend;
 use ruffle_render_wgpu::{
     backend::{WgpuRenderBackend, create_wgpu_instance, request_adapter_and_device},
     descriptors::Descriptors,
@@ -34,6 +36,9 @@ fn main() -> Result<()> {
     // Flash Lite 1.x content from Japanese phones keeps SWF 5 and older text in
     // Shift_JIS; the desktop players used the system code page.
     let mut legacy_sjis = true;
+    // cpu: tiny-skia straight into memory. gl: wgpu on OpenGL (llvmpipe, or the A304
+    // with FLASHLITE_GPU=1 through flashlite-run).
+    let mut cpu_render: Option<bool> = std::env::var("FLASHLITE_RENDERER").ok().map(|r| r == "cpu");
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--legacy-encoding" => {
@@ -61,6 +66,15 @@ fn main() -> Result<()> {
             "--fps" => {
                 wallpaper_fps = args.next().context("--fps の値がありません")?.parse()?;
                 ensure_fps(wallpaper_fps)?;
+            }
+            "--renderer" => {
+                cpu_render = Some(
+                    match args.next().context("--renderer の値がありません")?.as_str() {
+                        "cpu" => true,
+                        "gl" => false,
+                        x => bail!("--renderer は cpu|gl です: {x}"),
+                    },
+                )
             }
             "--display" => display = args.next().context("--display の値がありません")?,
             "--frames" => {
@@ -94,7 +108,7 @@ fn main() -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "使い方: flashlite-player [--display wayland|none] [--scale 1|2] [--profile auto|fl11|fl21|fl30|none] [--audio none|alsa[:DEVICE]] [--quality low|medium|high] [--legacy-encoding sjis|cp1252] [--stats] [--frames N --dump DIR] FILE.swf"
+                    "使い方: flashlite-player [--display wayland|none] [--scale 1|2] [--profile auto|fl11|fl21|fl30|none] [--audio none|alsa[:DEVICE]] [--quality low|medium|high] [--renderer gl|cpu] [--legacy-encoding sjis|cp1252] [--stats] [--frames N --dump DIR] FILE.swf"
                 );
                 return Ok(());
             }
@@ -135,17 +149,6 @@ fn main() -> Result<()> {
         quality = Some(quality.unwrap_or(ruffle_render::quality::StageQuality::Low));
     }
     let start = Instant::now();
-    let backends = wgpu::Backends::GL;
-    let instance = create_wgpu_instance(backends, wgpu::BackendOptions::default(), None);
-    let (adapter, device, queue) = futures::executor::block_on(request_adapter_and_device(
-        backends,
-        &instance,
-        None,
-        wgpu::PowerPreference::LowPower,
-    ))
-    .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-    eprintln!("描画装置: {}", adapter.get_info().name);
-    let descriptors = Arc::new(Descriptors::new(instance, adapter, device, queue));
     let movie = movie_from_path(&path, None).map_err(|e| anyhow::anyhow!(e.to_string()))?;
     let fps = movie.frame_rate().to_f64();
     let swf_version = movie.version();
@@ -159,10 +162,42 @@ fn main() -> Result<()> {
     if width == 0 || height == 0 || width > 4096 || height > 4096 {
         bail!("画面サイズが不正です");
     }
-    let mut target = TextureTarget::new(&descriptors.device, (width, height))
+    // CPU by default. On the phone (Cortex-A7, 2026-11-24) llvmpipe took 3-4x longer per
+    // frame on games and 5-9x the CPU time, and 4x the memory (114 vs 29 MB RSS).
+    let cpu_render = cpu_render.unwrap_or(true);
+    let (renderer, frames_source): (Box<dyn RenderBackend>, readback::Frames) = if cpu_render {
+        eprintln!("描画装置: tiny-skia (CPU)");
+        (
+            Box::new(TinySkiaRenderBackend::new(width, height)),
+            readback::Frames::Cpu,
+        )
+    } else {
+        let backends = wgpu::Backends::GL;
+        let instance = create_wgpu_instance(backends, wgpu::BackendOptions::default(), None);
+        let (adapter, device, queue) = futures::executor::block_on(request_adapter_and_device(
+            backends,
+            &instance,
+            None,
+            wgpu::PowerPreference::LowPower,
+        ))
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-    target.buffer = None;
-    let readback = readback::Readback::new(&descriptors.device, width, height);
+        eprintln!("描画装置: {}", adapter.get_info().name);
+        let descriptors = Arc::new(Descriptors::new(instance, adapter, device, queue));
+        let mut target = TextureTarget::new(&descriptors.device, (width, height))
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        target.buffer = None;
+        let readback = readback::Readback::new(&descriptors.device, width, height);
+        (
+            Box::new(
+                WgpuRenderBackend::new(descriptors.clone(), target)
+                    .map_err(|e| anyhow::anyhow!(e.to_string()))?,
+            ),
+            readback::Frames::Gl {
+                descriptors,
+                readback,
+            },
+        )
+    };
     let mut rgba = vec![0u8; (width * height * 4) as usize];
     let audio_backend = open_audio(&audio)?;
     let profile_choice = flashlite::resolve(profile_choice, swf_version);
@@ -194,10 +229,7 @@ fn main() -> Result<()> {
             .with_letterbox(ruffle_core::config::Letterbox::On);
     }
     let player = builder
-        .with_renderer(
-            WgpuRenderBackend::new(descriptors.clone(), target)
-                .map_err(|e| anyhow::anyhow!(e.to_string()))?,
-        )
+        .with_boxed_renderer(renderer)
         .with_autoplay(true)
         .with_quality(quality.unwrap_or(ruffle_render::quality::StageQuality::High))
         .with_movie(movie)
@@ -231,21 +263,11 @@ fn main() -> Result<()> {
                     }
                     p.render();
                     let t2 = Instant::now();
-                    let renderer = <dyn std::any::Any>::downcast_mut::<
-                        WgpuRenderBackend<TextureTarget>,
-                    >(p.renderer_mut())
-                    .context("描画装置を取得できません")?;
-                    let texture = renderer.texture_target().get_texture();
                     let mut t3 = t2;
-                    let shown = readback.copy(
-                        &descriptors.device,
-                        &descriptors.queue,
-                        &texture,
-                        |pixels, stride| {
-                            t3 = Instant::now();
-                            state.present(q, pixels, stride, width as usize, height as usize)
-                        },
-                    )?;
+                    let shown = frames_source.read(p.renderer_mut(), |pixels, stride| {
+                        t3 = Instant::now();
+                        state.present(q, pixels, stride, width as usize, height as usize)
+                    })?;
                     if profile {
                         let t4 = Instant::now();
                         for (a, d) in acc.iter_mut().zip([t1 - t0, t2 - t1, t3 - t2, t4 - t3]) {
@@ -285,18 +307,9 @@ fn main() -> Result<()> {
             p.tick(FloatDuration::from_secs(period.as_secs_f64()));
             if p.needs_render() {
                 p.render();
-                let renderer =
-                    <dyn std::any::Any>::downcast_mut::<WgpuRenderBackend<TextureTarget>>(
-                        p.renderer_mut(),
-                    )
-                    .context("描画装置を取得できません")?;
-                let texture = renderer.texture_target().get_texture();
-                readback.copy(
-                    &descriptors.device,
-                    &descriptors.queue,
-                    &texture,
-                    |pixels, stride| frame.write(pixels, stride),
-                )?;
+                frames_source.read(p.renderer_mut(), |pixels, stride| {
+                    frame.write(pixels, stride)
+                })?;
             }
             drop(p);
             std::thread::sleep(period.saturating_sub(start.elapsed()));
@@ -318,23 +331,14 @@ fn main() -> Result<()> {
         p.preload(&mut ExecutionLimit::none());
         p.tick(FloatDuration::from_secs(1.0 / fps.clamp(1.0, 120.0)));
         p.render();
-        let renderer =
-            <dyn std::any::Any>::downcast_mut::<WgpuRenderBackend<TextureTarget>>(p.renderer_mut())
-                .context("描画装置を取得できません")?;
-        let texture = renderer.texture_target().get_texture();
-        readback.copy(
-            &descriptors.device,
-            &descriptors.queue,
-            &texture,
-            |pixels, stride| {
-                for (dst, src) in rgba
-                    .chunks_exact_mut(width as usize * 4)
-                    .zip(pixels.chunks_exact(stride))
-                {
-                    dst.copy_from_slice(&src[..width as usize * 4]);
-                }
-            },
-        )?;
+        frames_source.read(p.renderer_mut(), |pixels, stride| {
+            for (dst, src) in rgba
+                .chunks_exact_mut(width as usize * 4)
+                .zip(pixels.chunks_exact(stride))
+            {
+                dst.copy_from_slice(&src[..width as usize * 4]);
+            }
+        })?;
         let elapsed = frame_start.elapsed();
         render_time += elapsed;
         interval_time += elapsed;
