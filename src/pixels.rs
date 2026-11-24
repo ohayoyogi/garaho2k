@@ -73,6 +73,17 @@ mod premultiplied_tests {
     }
 }
 
+/// Premultiplied RGBA to XRGB8888, pixel for pixel (`dst` as long as `src`).
+#[inline]
+fn convert_row(src: &[u8], dst: &mut [u8]) {
+    for (px, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+        px[0] = s[2];
+        px[1] = s[1];
+        px[2] = s[0];
+        px[3] = 255;
+    }
+}
+
 /// Fit premultiplied readback into an XRGB surface, centering it on black.
 pub fn letterbox(
     src: &[u8],
@@ -85,6 +96,16 @@ pub fn letterbox(
 ) {
     assert!(sw > 0 && sh > 0 && dw > 0 && dh > 0 && stride >= sw * 4);
     assert!(src.len() >= stride * sh && dst.len() >= dw * dh * 4);
+    if (sw, sh) == (dw, dh) {
+        // The renderer already drew at the buffer size: a straight conversion.
+        for y in 0..sh {
+            convert_row(
+                &src[y * stride..y * stride + sw * 4],
+                &mut dst[y * dw * 4..(y + 1) * dw * 4],
+            );
+        }
+        return;
+    }
     let (w, h) = if dw * sh <= dh * sw {
         (dw, (dw * sh / sw).max(1))
     } else {
@@ -135,6 +156,16 @@ mod letterbox_tests {
         assert_eq!(&dst[8..16], &[16, 32, 64, 255, 16, 32, 64, 255]);
         assert_eq!(&dst[16..24], &dst[8..16]);
         assert_eq!(&dst[24..], &[0; 8]);
+    }
+
+    #[test]
+    fn same_size_is_a_plain_conversion() {
+        let src: Vec<u8> = (0..3 * 2 * 4 + 8).map(|i| i as u8).collect();
+        let (mut a, mut b) = (vec![9; 3 * 2 * 4], vec![7; 3 * 2 * 4]);
+        // Rows of 3 pixels padded to 16 bytes.
+        letterbox(&src, 3, 2, 16, &mut a, 3, 2);
+        premultiplied_rgba_to_xrgb(&src, 3, 2, 16, 1, &mut b, 12);
+        assert_eq!(a, b);
     }
 
     #[test]
@@ -250,6 +281,16 @@ pub fn letterbox_region(
     assert!(src.len() >= stride * sh && dst.len() >= dw * dh * 4);
     let out = letterbox_rect(sw, sh, dw, dh, r);
     if rect_empty(out) {
+        return out;
+    }
+    if (sw, sh) == (dw, dh) {
+        let (x0, x1) = (out.0 as usize * 4, out.2 as usize * 4);
+        for y in out.1 as usize..out.3 as usize {
+            convert_row(
+                &src[y * stride + x0..y * stride + x1],
+                &mut dst[y * dw * 4 + x0..y * dw * 4 + x1],
+            );
+        }
         return out;
     }
     let (w, h, ox, oy) = fit(sw, sh, dw, dh);
@@ -381,6 +422,9 @@ mod region_tests {
         check(13, 9, 0, 5, 7, &rects); // downscale: some source pixels are never sampled
         check(9, 13, 0, 31, 17, &rects);
         check(240, 427, 0, 480, 854, &rects);
+        // Native resolution: 1:1 copies, padded or not.
+        check(600, 1068, 0, 600, 1068, &rects);
+        check(7, 5, 12, 7, 5, &rects);
     }
 
     #[test]

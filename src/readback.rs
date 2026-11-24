@@ -46,7 +46,7 @@ impl Frames {
     }
 
     pub fn read<R>(
-        &self,
+        &mut self,
         renderer: &mut dyn RenderBackend,
         use_pixels: impl FnOnce(&[u8], usize) -> R,
     ) -> Result<R> {
@@ -59,6 +59,13 @@ impl Frames {
                     <dyn std::any::Any>::downcast_mut::<WgpuRenderBackend<TextureTarget>>(renderer)
                         .context("描画装置を取得できません")?;
                 let texture = renderer.texture_target().get_texture();
+                // The viewport was resized (native resolution follows the window).
+                if (texture.width(), texture.height())
+                    != (readback.size.width, readback.size.height)
+                {
+                    *readback =
+                        Readback::new(&descriptors.device, texture.width(), texture.height());
+                }
                 readback.copy(
                     &descriptors.device,
                     &descriptors.queue,

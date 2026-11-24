@@ -14,7 +14,7 @@ ruffle_render_wgpu = { path = "../ruffle-player/render/wgpu" }
 ruffle_render_tinyskia = { path = "../ruffle-player/render/tinyskia" }
 
 wayland-client = { version = "0.31", optional = true }
-wayland-protocols = { version = "0.32", features = ["client"], optional = true }
+wayland-protocols = { version = "0.32", features = ["client", "staging"], optional = true }
 memmap2 = { version = "0.9", optional = true }
 cpal = { version = "0.16.0", optional = true }
 zbus = { version = "6", optional = true }

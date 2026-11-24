@@ -23,6 +23,10 @@ use wayland_client::{
         wl_shm_pool, wl_surface,
     },
 };
+use wayland_protocols::wp::{
+    fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1},
+    viewporter::client::{wp_viewport, wp_viewporter},
+};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
 #[link(name = "xkbcommon")]
@@ -123,6 +127,17 @@ pub struct State {
     xdg: Option<xdg_surface::XdgSurface>,
     top: Option<xdg_toplevel::XdgToplevel>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
+    fractional: Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
+    viewporter: Option<wp_viewporter::WpViewporter>,
+    /// Both set when the compositor offers fractional scaling: buffers are then drawn at
+    /// the output's device pixels and shown through the viewport at the surface size.
+    /// Otherwise buffers are twice the surface size at buffer_scale 2.
+    viewport: Option<(
+        wp_viewport::WpViewport,
+        wp_fractional_scale_v1::WpFractionalScaleV1,
+    )>,
+    /// Preferred scale in 120ths (2x until the compositor says otherwise).
+    scale120: u32,
     buffers: [Option<Buffer>; 2],
     /// Stage region changed since the last attached frame (frames dropped for lack of a
     /// free buffer); `Full` until the first present.
@@ -159,6 +174,38 @@ impl State {
             self.xdg = Some(x);
             self.top = Some(t);
         }
+    }
+    /// Ask for the preferred scale once the surface and both managers exist (the
+    /// globals can come in any order).
+    fn init_scale(&mut self, q: &QueueHandle<Self>) {
+        if self.viewport.is_some() {
+            return;
+        }
+        let (Some(s), Some(f), Some(v)) = (&self.surface, &self.fractional, &self.viewporter)
+        else {
+            return;
+        };
+        self.viewport = Some((v.get_viewport(s, q, ()), f.get_fractional_scale(s, q, ())));
+        eprintln!("Wayland: fractional scaling available (wp_fractional_scale_v1 + wp_viewporter)");
+    }
+    /// Size in pixels of the buffers shown for the current surface size and scale. The
+    /// renderer draws at this size when it follows the window (native resolution).
+    pub fn buffer_size(&self) -> (u32, u32) {
+        let (w, h) = if self.viewport.is_some() {
+            // Rounded halfway away from zero, like the compositor (fractional-scale-v1).
+            let f = |v: i32| ((v.max(0) as u64 * self.scale120 as u64 + 60) / 120) as i32;
+            (f(self.width), f(self.height))
+        } else {
+            (self.width.saturating_mul(2), self.height.saturating_mul(2))
+        };
+        (w.max(1) as u32, h.max(1) as u32)
+    }
+    /// Whether a frame of `sw` x `sh` must be shown even if the stage did not change: the
+    /// surface was resized or rescaled since the last attached frame, or nothing was
+    /// attached yet, or a changed frame was dropped.
+    pub fn needs_present(&self, sw: usize, sh: usize) -> bool {
+        let (w, h) = self.buffer_size();
+        !self.unshown.is_clean() || self.shown != Some((w as i32, h as i32, sw, sh))
     }
     fn key(&mut self, sym: u32, down: bool) {
         let trace = std::env::var_os("FLASHLITE_TRACE").is_some();
@@ -208,8 +255,8 @@ impl State {
         }
     }
     fn allocate(&mut self, i: usize, q: &QueueHandle<Self>) -> Result<()> {
-        let w = self.width.saturating_mul(2);
-        let h = self.height.saturating_mul(2);
+        let (w, h) = self.buffer_size();
+        let (w, h) = (w as i32, h as i32);
         anyhow::ensure!(
             w > 0 && h > 0 && w <= 8192 && h <= 8192,
             "invalid surface size"
@@ -268,8 +315,10 @@ impl State {
         damage: Option<&[Rect]>,
     ) -> Result<bool> {
         let frame = Dirty::from_damage(damage);
+        let (bw, bh) = self.buffer_size();
+        let (bw, bh) = (bw as i32, bh as i32);
         // A configure resize still needs a new frame even when the stage did not change.
-        let resized = self.shown != Some((self.width * 2, self.height * 2, sw, sh));
+        let resized = self.shown != Some((bw, bh, sw, sh));
         if frame.is_clean() && self.unshown.is_clean() && !resized {
             self.skip();
             return Ok(false);
@@ -288,7 +337,7 @@ impl State {
         };
         if self.buffers[i]
             .as_ref()
-            .is_none_or(|b| b.width != self.width * 2 || b.height != self.height * 2)
+            .is_none_or(|b| b.width != bw || b.height != bh)
         {
             if let Some(b) = self.buffers[i].take() {
                 b.proxy.destroy();
@@ -324,7 +373,15 @@ impl State {
             changed = Dirty::Full;
         }
         let surface = self.surface.as_ref().unwrap();
-        surface.set_buffer_scale(2);
+        // Surface units per 120 buffer pixels, for damage on old surfaces.
+        let unit = if let Some((viewport, _)) = &self.viewport {
+            surface.set_buffer_scale(1);
+            viewport.set_destination(self.width, self.height);
+            self.scale120
+        } else {
+            surface.set_buffer_scale(2);
+            240
+        };
         surface.attach(Some(&b.proxy), 0, 0);
         match changed {
             Dirty::Rect(r) => {
@@ -334,9 +391,12 @@ impl State {
                     if surface.version() >= 4 {
                         surface.damage_buffer(x0, y0, x1 - x0, y1 - y0);
                     } else {
-                        // Surface coordinates at buffer_scale 2, rounded outward.
-                        let (sx0, sy0) = (x0 / 2, y0 / 2);
-                        let (sx1, sy1) = ((x1 + 1) / 2, (y1 + 1) / 2);
+                        // Surface coordinates, rounded outward.
+                        let u = unit as i64;
+                        let to = |v: i32| v as i64 * 120;
+                        let (sx0, sy0) = ((to(x0) / u) as i32, (to(y0) / u) as i32);
+                        let (sx1, sy1) = ((to(x1) + u - 1) / u, (to(y1) + u - 1) / u);
+                        let (sx1, sy1) = (sx1 as i32, sy1 as i32);
                         surface.damage(sx0, sy0, sx1 - sx0, sy1 - sy0);
                     }
                 }
@@ -373,6 +433,17 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                         r.bind::<wl_compositor::WlCompositor, _, _>(name, version.min(4), q, ());
                     s.surface = Some(c.create_surface(q, ()));
                     s.init(q);
+                    s.init_scale(q);
+                }
+                "wp_fractional_scale_manager_v1"
+                    if std::env::var_os("FLASHLITE_NO_FRACTIONAL").is_none() =>
+                {
+                    s.fractional = Some(r.bind(name, 1, q, ()));
+                    s.init_scale(q);
+                }
+                "wp_viewporter" => {
+                    s.viewporter = Some(r.bind(name, 1, q, ()));
+                    s.init_scale(q);
                 }
                 "wl_shm" => s.shm = Some(r.bind(name, 1, q, ())),
                 "xdg_wm_base" => {
@@ -391,6 +462,33 @@ delegate_noop!(State: ignore wl_compositor::WlCompositor);
 delegate_noop!(State: ignore wl_surface::WlSurface);
 delegate_noop!(State: ignore wl_shm::WlShm);
 delegate_noop!(State: ignore wl_shm_pool::WlShmPool);
+delegate_noop!(State: ignore wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1);
+delegate_noop!(State: ignore wp_viewporter::WpViewporter);
+delegate_noop!(State: ignore wp_viewport::WpViewport);
+impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for State {
+    fn event(
+        s: &mut Self,
+        _: &wp_fractional_scale_v1::WpFractionalScaleV1,
+        e: wp_fractional_scale_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = e
+            && scale > 0
+            && scale != s.scale120
+        {
+            s.scale120 = scale;
+            let (w, h) = s.buffer_size();
+            eprintln!(
+                "Wayland: preferred scale {:.3} ({scale}/120), buffer {w}x{h} for surface {}x{}",
+                scale as f64 / 120.0,
+                s.width,
+                s.height
+            );
+        }
+    }
+}
 impl Dispatch<wl_buffer::WlBuffer, usize> for State {
     fn event(
         s: &mut Self,
@@ -629,6 +727,10 @@ pub fn run(
         xdg: None,
         top: None,
         keyboard: None,
+        fractional: None,
+        viewporter: None,
+        viewport: None,
+        scale120: 240,
         buffers: [None, None],
         unshown: Dirty::Full,
         shown: None,

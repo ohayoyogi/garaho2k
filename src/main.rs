@@ -39,6 +39,17 @@ fn main() -> Result<()> {
     // cpu: tiny-skia straight into memory. gl: wgpu on OpenGL (llvmpipe, or the A304
     // with FLASHLITE_GPU=1 through flashlite-run).
     let mut cpu_render: Option<bool> = std::env::var("FLASHLITE_RENDERER").ok().map(|r| r == "cpu");
+    // native: in a Wayland window, draw at the buffer's device pixels (Ruffle fits the
+    // stage). stage: draw at the stage size (x --scale) and scale it up when presenting,
+    // cheaper for heavy SWFs.
+    let mut native = match std::env::var("FLASHLITE_RESOLUTION").as_deref() {
+        Ok("stage") => false,
+        Ok("native") | Ok("") | Err(_) => true,
+        Ok(x) => {
+            eprintln!("FLASHLITE_RESOLUTION は native|stage です（native で続けます）: {x}");
+            true
+        }
+    };
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--legacy-encoding" => {
@@ -76,6 +87,17 @@ fn main() -> Result<()> {
                     },
                 )
             }
+            "--resolution" => {
+                native = match args
+                    .next()
+                    .context("--resolution の値がありません")?
+                    .as_str()
+                {
+                    "native" => true,
+                    "stage" => false,
+                    x => bail!("--resolution は native|stage です: {x}"),
+                }
+            }
             "--display" => display = args.next().context("--display の値がありません")?,
             "--frames" => {
                 frames = Some(
@@ -108,7 +130,7 @@ fn main() -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "使い方: flashlite-player [--display wayland|none] [--scale 1|2] [--profile auto|fl11|fl21|fl30|none] [--audio none|alsa[:DEVICE]] [--quality low|medium|high] [--renderer gl|cpu] [--legacy-encoding sjis|cp1252] [--stats] [--frames N --dump DIR] FILE.swf"
+                    "使い方: flashlite-player [--display wayland|none] [--scale 1|2] [--profile auto|fl11|fl21|fl30|none] [--audio none|alsa[:DEVICE]] [--quality low|medium|high] [--renderer gl|cpu] [--resolution native|stage] [--legacy-encoding sjis|cp1252] [--stats] [--frames N --dump DIR] FILE.swf"
                 );
                 return Ok(());
             }
@@ -152,6 +174,8 @@ fn main() -> Result<()> {
     let movie = movie_from_path(&path, None).map_err(|e| anyhow::anyhow!(e.to_string()))?;
     let fps = movie.frame_rate().to_f64();
     let swf_version = movie.version();
+    #[cfg_attr(not(feature = "wayland"), allow(unused_variables))]
+    let (stage_width, stage_height) = (movie.width().to_pixels(), movie.height().to_pixels());
     let movie_width = (movie.width().to_pixels() * scale as f64).round() as u32;
     let movie_height = (movie.height().to_pixels() * scale as f64).round() as u32;
     let (width, height) = if wallpaper_path.is_some() {
@@ -165,7 +189,7 @@ fn main() -> Result<()> {
     // CPU by default. On the phone (Cortex-A7, 2026-11-24) llvmpipe took 3-4x longer per
     // frame on games and 5-9x the CPU time, and 4x the memory (114 vs 29 MB RSS).
     let cpu_render = cpu_render.unwrap_or(true);
-    let (renderer, frames_source): (Box<dyn RenderBackend>, readback::Frames) = if cpu_render {
+    let (renderer, mut frames_source): (Box<dyn RenderBackend>, readback::Frames) = if cpu_render {
         eprintln!("描画装置: tiny-skia (CPU)");
         (
             Box::new(TinySkiaRenderBackend::new(width, height)),
@@ -228,6 +252,13 @@ fn main() -> Result<()> {
             .with_allow_networking(ruffle_core::config::NetworkingAccessMode::None)
             .with_letterbox(ruffle_core::config::Letterbox::On);
     }
+    // Only a Wayland window has a size of its own to follow.
+    let native = native && display == "wayland";
+    if native {
+        // The viewport takes the window's aspect: black bars around the stage, as the
+        // stage-size path draws them when presenting.
+        builder = builder.with_letterbox(ruffle_core::config::Letterbox::On);
+    }
     let player = builder
         .with_boxed_renderer(renderer)
         .with_autoplay(true)
@@ -246,33 +277,63 @@ fn main() -> Result<()> {
             let profile = std::env::var_os("FLASHLITE_PROFILE").is_some();
             let mut acc = [std::time::Duration::ZERO; 4];
             let mut n = 0u32;
+            // Size the renderer currently draws at.
+            let (mut vw, mut vh) = (width, height);
+            if native {
+                eprintln!("描画解像度: native（ウィンドウの実画素）");
+            } else {
+                eprintln!("描画解像度: stage {width}x{height}");
+            }
             return wayland::run(
                 player,
                 fps,
                 move |state, q| {
                     let t0 = Instant::now();
                     let mut p = playback.lock().unwrap();
+                    if native && state.buffer_size() != (vw, vh) {
+                        // First frame, configure or scale change. The renderer drops its
+                        // previous frame on a resize, so the next render is a full one.
+                        (vw, vh) = state.buffer_size();
+                        let fit = (vw as f64 / stage_width).min(vh as f64 / stage_height);
+                        p.set_viewport_dimensions(ruffle_render::backend::ViewportDimensions {
+                            width: vw,
+                            height: vh,
+                            // NoScale content is drawn at the same size as ShowAll.
+                            scale_factor: fit,
+                        });
+                        eprintln!(
+                            "描画解像度: {vw}x{vh}（ステージ {stage_width}x{stage_height} を {fit:.3} 倍）"
+                        );
+                    }
                     p.preload(&mut ExecutionLimit::none());
                     p.tick(FloatDuration::from_secs(1.0 / fps.clamp(1.0, 120.0)));
                     let t1 = Instant::now();
                     // Ruffle knows when the stage did not change (a still title screen, a
                     // paused game): skip the draw, readback and copy, like Flash Player.
-                    if !p.needs_render() {
+                    // A resized window still needs the last frame converted again.
+                    let draw = p.needs_render();
+                    if !draw && !state.needs_present(vw as usize, vh as usize) {
                         state.skip();
                         return Ok(false);
                     }
-                    p.render();
+                    if draw {
+                        p.render();
+                    }
                     let t2 = Instant::now();
                     let mut t3 = t2;
-                    let damage = frames_source.damage(p.renderer_mut());
+                    let damage = if draw {
+                        frames_source.damage(p.renderer_mut())
+                    } else {
+                        Some(Vec::new())
+                    };
                     let shown = frames_source.read(p.renderer_mut(), |pixels, stride| {
                         t3 = Instant::now();
                         state.present(
                             q,
                             pixels,
                             stride,
-                            width as usize,
-                            height as usize,
+                            vw as usize,
+                            vh as usize,
                             damage.as_deref(),
                         )
                     })?;
