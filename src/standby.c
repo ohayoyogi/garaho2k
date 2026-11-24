@@ -25,7 +25,7 @@ struct _BshStandby {
   char *operator_name, *technology, *power_label, *status_label;
   int battery, signal, wifi;
   gboolean charging, full, contain, stopped;
-  gboolean calendar;
+  gboolean calendar, status_line;
   gboolean animate, animating, flash, flash_running, flash_owned;
   GPid flash_pid;
   guint flash_attempts;
@@ -227,6 +227,10 @@ void bsh_standby_reload(BshStandby *self)
   self->clock_format = setting(file, "clock-format", "%H:%M");
   /* A month calendar in the upper half of the standby (KYF31 turns it on). */
   self->calendar = g_key_file_get_boolean(file, "home", "calendar", NULL);
+  /* The operator and network line under the top bar (KYF31 hides it). */
+  g_autoptr(GError) status_error = NULL;
+  self->status_line = g_key_file_get_boolean(file, "home", "status-line", &status_error);
+  if (status_error) self->status_line = TRUE;
   animation = setting(file, "wallpaper-animation", "orbit");
   self->animate = g_str_equal(animation, "orbit");
   int fps = g_key_file_get_integer(file, "home", "animation-fps", NULL);
@@ -815,20 +819,29 @@ void bsh_standby_draw(BshStandby *self, cairo_t *cr, int width, int height,
   double y = height - 110;
   cairo_save(cr);
   background(self, cr, width, height, now);
-  cairo_set_source_rgb(cr, .78, .87, .93);
-  text(self, cr, self->operator_name, 12, 32, width * .47, 10, PANGO_ALIGN_LEFT, FALSE, 1);
-  text(self, cr, self->status_label, width * .48, 32, width * .52 - 12, 10, PANGO_ALIGN_RIGHT, FALSE, 1);
+  double date_y = 57;
+  if (self->status_line) {
+    cairo_set_source_rgb(cr, .78, .87, .93);
+    text(self, cr, self->operator_name, 12, 32, width * .47, 10, PANGO_ALIGN_LEFT, FALSE, 1);
+    text(self, cr, self->status_label, width * .48, 32, width * .52 - 12, 10, PANGO_ALIGN_RIGHT, FALSE, 1);
+  } else {
+    date_y = 30;
+  }
   cairo_set_source_rgb(cr, 1, 1, 1);
-  text(self, cr, date ? date : "", 8, 57, width - 16, 14, PANGO_ALIGN_CENTER, FALSE, 1);
+  text(self, cr, date ? date : "", 8, date_y, width - 16, 14, PANGO_ALIGN_CENTER, FALSE, 1);
   if (self->calendar)
-    calendar(self, cr, 10, 80, width - 20, MIN(height * .58, y - 8), now);
-  cairo_set_source_rgba(cr, 0, 0, 0, .42);
-  cairo_rectangle(cr, 10, y, width - 20, 76); cairo_fill(cr);
-  cairo_set_source_rgb(cr, .68, .84, .97);
-  text(self, cr, notices, 20, y + 9, width - 40, 14, PANGO_ALIGN_LEFT, TRUE, 1);
-  cairo_set_source_rgb(cr, 1, 1, 1);
-  text(self, cr, notice_count ? latest_summary : "↑ 通知一覧   ↓ 設定", 20,
-       y + 36, width - 40, 12, PANGO_ALIGN_LEFT, FALSE, 1);
+    calendar(self, cr, 10, date_y + 23, width - 20,
+             notice_count || self->status_line ? MIN(height * .58, y - 8) : height * .6, now);
+  /* With the status line hidden (KYF31) an empty notice box is left out too. */
+  if (notice_count || self->status_line) {
+    cairo_set_source_rgba(cr, 0, 0, 0, .42);
+    cairo_rectangle(cr, 10, y, width - 20, 76); cairo_fill(cr);
+    cairo_set_source_rgb(cr, .68, .84, .97);
+    text(self, cr, notices, 20, y + 9, width - 40, 14, PANGO_ALIGN_LEFT, TRUE, 1);
+    cairo_set_source_rgb(cr, 1, 1, 1);
+    text(self, cr, notice_count ? latest_summary : "↑ 通知一覧   ↓ 設定", 20,
+         y + 36, width - 40, 12, PANGO_ALIGN_LEFT, FALSE, 1);
+  }
   if (self->message)
     text(self, cr, self->message, 10, height - 28, width - 20, 12, PANGO_ALIGN_CENTER, FALSE, 1);
   cairo_restore(cr);

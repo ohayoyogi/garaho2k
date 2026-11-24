@@ -3,6 +3,7 @@
  */
 #include "standby.h"
 #include <stdio.h>
+#include <stdlib.h>
 
 int main(int argc, char **argv)
 {
@@ -32,7 +33,9 @@ int main(int argc, char **argv)
   if (argc > 3)
     bsh_standby_draw_notices(model, cr, w, h, notices, G_N_ELEMENTS(notices), 0);
   else
-    bsh_standby_draw(model, cr, w, h, now, G_N_ELEMENTS(notices), notices[0].summary);
+    bsh_standby_draw(model, cr, w, h, now,
+                     g_getenv("STANDBY_PREVIEW_NOTICES") ? atoi(g_getenv("STANDBY_PREVIEW_NOTICES")) :
+                     G_N_ELEMENTS(notices), notices[0].summary);
   cairo_status_t status = cairo_surface_write_to_png(surface, argv[2]);
   cairo_destroy(cr); cairo_surface_destroy(surface);
   return status == CAIRO_STATUS_SUCCESS ? 0 : 1;
