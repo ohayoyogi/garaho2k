@@ -322,6 +322,17 @@ gboolean window_manager_close_focused(struct bsh_window_manager *wm)
 		g_debug("Closing the app in front: %s", toplevel->app_id);
 		toplevel->closing = 1;
 		zwlr_foreign_toplevel_handle_v1_close(toplevel->handle);
+		/* A SWF opened from the data folder: the end key ends both and goes to the
+		 * standby, like the old phones, instead of leaving the folder behind. */
+		if (g_strcmp0(toplevel->app_id, "org.bananui.FlashLitePlayer") == 0) {
+			for (GList *o = wm->toplevels; o; o = o->next) {
+				struct wm_toplevel *other = o->data;
+				if (other->closing || g_strcmp0(other->app_id, "org.bananui.Files") != 0)
+					continue;
+				other->closing = 1;
+				zwlr_foreign_toplevel_handle_v1_close(other->handle);
+			}
+		}
 		return TRUE;
 	}
 	return FALSE;
