@@ -41,13 +41,16 @@ fn main() -> Result<()> {
     let mut cpu_render: Option<bool> = std::env::var("FLASHLITE_RENDERER").ok().map(|r| r == "cpu");
     // native: in a Wayland window, draw at the buffer's device pixels (Ruffle fits the
     // stage). stage: draw at the stage size (x --scale) and scale it up when presenting,
-    // cheaper for heavy SWFs.
-    let mut native = match std::env::var("FLASHLITE_RESOLUTION").as_deref() {
-        Ok("stage") => false,
-        Ok("native") | Ok("") | Err(_) => true,
+    // cheaper for heavy SWFs. auto (the default): native, but lower the resolution (down
+    // to the stage size) while frames take longer than the SWF's frame rate allows, so a
+    // heavy game keeps its speed and its keys stay responsive.
+    let (mut native, mut adaptive) = match std::env::var("FLASHLITE_RESOLUTION").as_deref() {
+        Ok("stage") => (false, false),
+        Ok("native") => (true, false),
+        Ok("auto") | Ok("") | Err(_) => (true, true),
         Ok(x) => {
-            eprintln!("FLASHLITE_RESOLUTION は native|stage です（native で続けます）: {x}");
-            true
+            eprintln!("FLASHLITE_RESOLUTION は auto|native|stage です（auto で続けます）: {x}");
+            (true, true)
         }
     };
     while let Some(arg) = args.next() {
@@ -88,14 +91,15 @@ fn main() -> Result<()> {
                 )
             }
             "--resolution" => {
-                native = match args
+                (native, adaptive) = match args
                     .next()
                     .context("--resolution の値がありません")?
                     .as_str()
                 {
-                    "native" => true,
-                    "stage" => false,
-                    x => bail!("--resolution は native|stage です: {x}"),
+                    "native" => (true, false),
+                    "auto" => (true, true),
+                    "stage" => (false, false),
+                    x => bail!("--resolution は auto|native|stage です: {x}"),
                 }
             }
             "--display" => display = args.next().context("--display の値がありません")?,
@@ -130,7 +134,7 @@ fn main() -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "使い方: flashlite-player [--display wayland|none] [--scale 1|2] [--profile auto|fl11|fl21|fl30|none] [--audio none|alsa[:DEVICE]] [--quality low|medium|high] [--renderer gl|cpu] [--resolution native|stage] [--legacy-encoding sjis|cp1252] [--stats] [--frames N --dump DIR] FILE.swf"
+                    "使い方: flashlite-player [--display wayland|none] [--scale 1|2] [--profile auto|fl11|fl21|fl30|none] [--audio none|alsa[:DEVICE]] [--quality low|medium|high] [--renderer gl|cpu] [--resolution auto|native|stage] [--legacy-encoding sjis|cp1252] [--stats] [--frames N --dump DIR] FILE.swf"
                 );
                 return Ok(());
             }
@@ -279,8 +283,17 @@ fn main() -> Result<()> {
             let mut n = 0u32;
             // Size the renderer currently draws at.
             let (mut vw, mut vh) = (width, height);
+            // auto: the share of the window's pixels drawn (1 = native), never below the
+            // stage size, and the cost of recent frames against the frame interval.
+            let mut level = 1.0f64;
+            let mut target = (0u32, 0u32);
+            let mut window = (0u32, std::time::Duration::ZERO);
+            let budget = std::time::Duration::from_secs_f64(1.0 / fps.clamp(1.0, 120.0));
             if native {
-                eprintln!("描画解像度: native（ウィンドウの実画素）");
+                eprintln!(
+                    "描画解像度: {}（ウィンドウの実画素）",
+                    if adaptive { "auto" } else { "native" }
+                );
             } else {
                 eprintln!("描画解像度: stage {width}x{height}");
             }
@@ -290,10 +303,20 @@ fn main() -> Result<()> {
                 move |state, q| {
                     let t0 = Instant::now();
                     let mut p = playback.lock().unwrap();
-                    if native && state.buffer_size() != (vw, vh) {
-                        // First frame, configure or scale change. The renderer drops its
-                        // previous frame on a resize, so the next render is a full one.
-                        (vw, vh) = state.buffer_size();
+                    let (bw, bh) = state.buffer_size();
+                    // The lowest level draws the stage at its own size.
+                    let floor = ((stage_width / bw as f64).max(stage_height / bh as f64)).min(1.0);
+                    let want = (
+                        ((bw as f64 * level.max(floor)).round() as u32).clamp(1, bw),
+                        ((bh as f64 * level.max(floor)).round() as u32).clamp(1, bh),
+                    );
+                    if native && want != target {
+                        // First frame, configure, scale or level change. The renderer drops
+                        // its previous frame on a resize, so the next render is a full one;
+                        // present() scales a smaller frame up to the buffer.
+                        target = want;
+                        window = (0, std::time::Duration::ZERO);
+                        (vw, vh) = want;
                         let fit = (vw as f64 / stage_width).min(vh as f64 / stage_height);
                         p.set_viewport_dimensions(ruffle_render::backend::ViewportDimensions {
                             width: vw,
@@ -337,6 +360,36 @@ fn main() -> Result<()> {
                             damage.as_deref(),
                         )
                     })?;
+                    if adaptive && draw {
+                        // A frame drawn after a resize is a full one: not counted.
+                        let cost = t0.elapsed();
+                        window.0 += 1;
+                        if window.0 > 1 {
+                            window.1 += cost;
+                        }
+                        if window.0 == 13 {
+                            let mean = window.1 / 12;
+                            let floor =
+                                ((stage_width / bw as f64).max(stage_height / bh as f64)).min(1.0);
+                            // The cost grows with the area, the square of the level: step to
+                            // the level that should take 80% of the interval.
+                            let ratio = budget.as_secs_f64() * 0.8 / mean.as_secs_f64().max(1e-6);
+                            if mean > budget.mul_f64(0.85) && level > floor {
+                                level = (level * ratio.sqrt()).max(floor);
+                            } else if mean < budget.mul_f64(0.4) && level < 1.0 {
+                                level = (level * ratio.sqrt().min(1.25)).min(1.0);
+                            }
+                            if level != 1.0 || mean > budget.mul_f64(0.85) {
+                                eprintln!(
+                                    "描画解像度: 1 フレーム {:.1} ms（間隔 {:.1} ms）、倍率 {:.2}",
+                                    mean.as_secs_f64() * 1e3,
+                                    budget.as_secs_f64() * 1e3,
+                                    level.max(floor)
+                                );
+                            }
+                            window = (0, std::time::Duration::ZERO);
+                        }
+                    }
                     if profile {
                         let t4 = Instant::now();
                         for (a, d) in acc.iter_mut().zip([t1 - t0, t2 - t1, t3 - t2, t4 - t3]) {
