@@ -27,6 +27,7 @@ shell_sources = files(
   'dialer.c',
   'homescreen.c',
   'input_method.c',
+  'screen_record.c',
   'dialog_input_method.c',
   'input_dialog_protocol.c',
   'input_dialog_server.c',

@@ -35,6 +35,7 @@
 #include "homescreen.h"
 #include "power_request.h"
 #include "input_method.h"
+#include "screen_record.h"
 #include "input_dialog.h"
 #include "text_edit.h"
 #include "text-input-unstable-v3-client-protocol.h"
@@ -1815,6 +1816,7 @@ static void im_load_shortcuts(struct bsh_input_method *im)
 			g_strstrip(value);
 			if (g_str_equal(value, "home") || g_str_equal(value, "none") ||
 				g_str_equal(value, "switcher") || g_str_equal(value, "manner") ||
+				g_str_equal(value, "record") ||
 				(g_str_has_prefix(value, "launch:") && value[7]) ||
 				(g_str_has_prefix(value, "toast:") && value[6]))
 				{ g_free(im->shortcuts[j]); im->shortcuts[j] = value; }
@@ -1851,6 +1853,7 @@ static void im_run_shortcut(struct bsh_input_method *im, const char *action)
 	if (g_str_equal(action, "home")) g_idle_add_once(im_go_home, NULL);
 	else if (g_str_equal(action, "switcher")) im_switch_open(im);
 	else if (g_str_equal(action, "manner")) im_manner_open(im);
+	else if (g_str_equal(action, "record")) bsh_screen_record_toggle();
 	else if (g_str_has_prefix(action, "launch:"))
 		g_idle_add_once(im_launch_shortcut, g_strdup(action + 7));
 	else if (g_str_has_prefix(action, "toast:"))
