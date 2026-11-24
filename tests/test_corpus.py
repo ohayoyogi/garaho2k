@@ -16,6 +16,14 @@ class CorpusTest(unittest.TestCase):
                 self.assertEqual(frames,1 if name in ('fl11_keys.swf','fl2_as2.swf') else 2 if name == 'fl_device_sound.swf' else 60)
                 self.assertEqual(parse(b'CWS'+data[3:8]+zlib.compress(data[8:])),(version,length,fps,frames,tags))
                 with self.assertRaises(ValueError): parse(data[:-1])
+    def test_button_key_press_condition(self):
+        # DefineButton2 = header(6) + id(2) + flags(1) + offset(2) + record + end(1) + cond.
+        from swfgen.core import button
+        for key in (1, 13, 35, 42, 49, 57):
+            tag = button(10, 1, key, b'\0')
+            cond = struct.unpack('<H', tag[-3:-1])[0]
+            self.assertEqual(cond >> 9, key)
+            self.assertEqual(cond & 0x1ff, 0)
     def test_function2_length_excludes_body(self):
         body = b"\x96\x01\x00\x00\x00"
         data = make_corpus.function2(body)

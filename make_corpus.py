@@ -33,7 +33,8 @@ def keys():
     caps=['_capSMS','_capMMS','_capStreamSound','_capMIDI','_capSMAF','_capMFi','_capMP3','_capEmail','_capLoadData']
     variables=['key','fullscreen','softkeys','battery','maxbattery','signal','day','hour','language','platform','device','vibrate','quality','version'] + ['display'+v for v in caps]
     for i,v in enumerate(variables):
-        t += [edit(100+i,v,235,13,v+':'),place(100+i,100+i,3,i*13)]
+        # 16 px boxes on a 13 px pitch: a 12 px device font plus its gutters is not clipped.
+        t += [edit(100+i,v,235,16,v+":"),place(100+i,100+i,3,i*13)]
     a=Assembler(); setval(a,'key','press a key')
     for var,cmd,args in [('fullscreen','FullScreen',(True,)),('softkeys','SetSoftKeys',('Menu','Back')),('battery','GetBatteryLevel',()),('maxbattery','GetMaxBatteryLevel',()),('signal','GetSignalLevel',()),('day','GetDateDay',()),('hour','GetTimeHours',()),('language_status','GetLanguage',('language',)),('platform_status','GetPlatform',('platform',)),('device_status','GetDevice',('device',)),('vibrate','StartVibrate',(100,0,1)),('stopvibrate','StopVibrate',()),('quality','SetQuality',('low',))]: fs(a,var,cmd,*args)
     a.push('version','$version').op('get_variable').op('set_variable')

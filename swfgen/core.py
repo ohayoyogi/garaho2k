@@ -73,7 +73,8 @@ def edit(cid, variable, width=220, height=18, initial=''):
 def button(cid, shape_id, key, actions):
     # Button record in hit state, then keypress condition and AVM1 actions.
     rec=b'\x08'+U16(shape_id)+U16(1)+matrix()+b'\0' # CXFORMWITHALPHA, identity
-    cond=U16(0)+U16(key << 1)+actions
+    # BUTTONCONDACTION flags: transitions in bits 0-8, CondKeyPress in bits 9-15.
+    cond=U16(0)+U16(key << 9)+actions
     return tag(34,U16(cid)+b'\0'+U16(len(rec)+3)+rec+b'\0'+cond)
 
 def sprite(cid, tags, frames=1): return tag(39,U16(cid)+U16(frames)+b''.join(tags)+tag(0))
