@@ -26,6 +26,7 @@ fn main() -> Result<()> {
     // Audio is opt-in: with no dmix on the phone an open ALSA PCM is exclusive and would
     // keep ringtones and call audio from opening the device.
     let mut audio = "none".to_string();
+    let mut quality: Option<ruffle_render::quality::StageQuality> = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--display" => display = args.next().context("--display の値がありません")?,
@@ -51,9 +52,16 @@ fn main() -> Result<()> {
                     .map_err(|e: String| anyhow::anyhow!(e))?
             }
             "--audio" => audio = args.next().context("--audio の値がありません")?,
+            "--quality" => {
+                let q = args.next().context("--quality の値がありません")?;
+                quality = Some(
+                    q.parse::<ruffle_render::quality::StageQuality>()
+                        .map_err(|_| anyhow::anyhow!("--quality は low|medium|high です"))?,
+                );
+            }
             "--help" | "-h" => {
                 println!(
-                    "使い方: flashlite-player [--display wayland|none] [--scale 1|2] [--profile auto|fl11|fl21|fl30|none] [--audio none|alsa[:DEVICE]] [--stats] [--frames N --dump DIR] FILE.swf"
+                    "使い方: flashlite-player [--display wayland|none] [--scale 1|2] [--profile auto|fl11|fl21|fl30|none] [--audio none|alsa[:DEVICE]] [--quality low|medium|high] [--stats] [--frames N --dump DIR] FILE.swf"
                 );
                 return Ok(());
             }
@@ -115,6 +123,7 @@ fn main() -> Result<()> {
                 .map_err(|e| anyhow::anyhow!(e.to_string()))?,
         )
         .with_autoplay(true)
+        .with_quality(quality.unwrap_or(ruffle_render::quality::StageQuality::High))
         .with_movie(movie)
         .with_viewport_dimensions(width, height, scale as f64)
         .build();
@@ -122,27 +131,55 @@ fn main() -> Result<()> {
         #[cfg(feature = "wayland")]
         {
             let playback = player.clone();
+            // FLASHLITE_PROFILE=1: mean time per stage every 100 frames (tick = ActionScript
+            // and timeline, render = draw calls, gpu = rasterise + readback wait, present =
+            // conversion into the shm buffer).
+            let profile = std::env::var_os("FLASHLITE_PROFILE").is_some();
+            let mut acc = [std::time::Duration::ZERO; 4];
+            let mut n = 0u32;
             return wayland::run(
                 player,
                 fps,
                 move |state, q| {
+                    let t0 = Instant::now();
                     let mut p = playback.lock().unwrap();
                     p.preload(&mut ExecutionLimit::none());
                     p.tick(FloatDuration::from_secs(1.0 / fps.clamp(1.0, 120.0)));
+                    let t1 = Instant::now();
                     p.render();
+                    let t2 = Instant::now();
                     let renderer = <dyn std::any::Any>::downcast_mut::<
                         WgpuRenderBackend<TextureTarget>,
                     >(p.renderer_mut())
                     .context("描画装置を取得できません")?;
                     let texture = renderer.texture_target().get_texture();
-                    readback.copy(
+                    let mut t3 = t2;
+                    let shown = readback.copy(
                         &descriptors.device,
                         &descriptors.queue,
                         &texture,
                         |pixels, stride| {
+                            t3 = Instant::now();
                             state.present(q, pixels, stride, width as usize, height as usize)
                         },
-                    )?
+                    )?;
+                    if profile {
+                        let t4 = Instant::now();
+                        for (a, d) in acc.iter_mut().zip([t1 - t0, t2 - t1, t3 - t2, t4 - t3]) {
+                            *a += d;
+                        }
+                        n += 1;
+                        if n == 100 {
+                            let ms = |d: std::time::Duration| d.as_secs_f64() * 10.0;
+                            eprintln!(
+                                "profile ms/frame: tick {:.1} render {:.1} gpu {:.1} present {:.1}",
+                                ms(acc[0]), ms(acc[1]), ms(acc[2]), ms(acc[3])
+                            );
+                            acc = [std::time::Duration::ZERO; 4];
+                            n = 0;
+                        }
+                    }
+                    shown
                 },
                 stats,
                 requests,

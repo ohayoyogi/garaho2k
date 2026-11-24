@@ -17,7 +17,7 @@ make install DESTDIR=/tmp/flashlite-install CARGO_TARGET_DIR="$CARGO_TARGET_DIR"
 ## Flash Lite
 
 - `--profile auto|fl11|fl21|fl30|none`（既定 `auto`）：SWF 4 以下は Flash Lite 1.1、5〜7 は 2.1、8 以上は 3.0 として `$version` と `_cap*` を設定します。`none` は通常の Flash Player として再生します。
-- fscommand2 は `src/flashlite.rs` が答えます。電池（5 段階）、電源、言語（`ja`）、機種名、日時、`SetSoftKeys`/`ResetSoftKeys`（ソフトキーバーの表示）、`SetQuality`、`StartVibrate`/`StopVibrate`（feedbackd）、`Quit`。電波、音量、`GetDeviceID` などは -1（未対応）です。`FLASHLITE_TRACE=1` で呼び出しを stderr に出します。
+- fscommand2 は `src/flashlite.rs` が答えます。電池（5 段階）、電源、言語（`ja`）、機種名、日時、`SetSoftKeys`/`ResetSoftKeys`（ソフトキーバーの表示）、`SetQuality`、`StartVibrate`/`StopVibrate`（feedbackd）、`Quit`。電波、音量、`GetDeviceID` などは -1（未対応）です。`FLASHLITE_TRACE=1` で呼び出しとキー入力を stderr に出します。`FLASHLITE_PROFILE=1` で 100 フレームごとに段階別の平均時間（tick、render、gpu、present）を出します。`--quality low|medium|high` で既定の画質を変えられます（ソフトウェア描画では low が速い）。
 - デバイスサウンド（SWF に埋め込まれた MIDI・SMAF・MLD）は、形式と大きさを記録するだけで鳴らしません。`_capMIDI` などは未定義のままです。
 - `--audio none|alsa[:DEVICE]`（既定 `none`）：Ruffle 自身の音（PCM・ADPCM・MP3）を ALSA へ出します。端末には dmix がなく、ALSA のデバイスを開くと着信音や通話の音声が同じデバイスを開けなくなるため、既定では出しません。
 - 振動は feedbackd の `org.sigxcpu.Feedback.Haptic.Vibrate` を専用スレッドから呼びます。`DBUS_SESSION_BUS_ADDRESS` がなければ振動しません。
