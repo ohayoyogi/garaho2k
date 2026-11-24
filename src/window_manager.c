@@ -38,6 +38,9 @@ struct wm_toplevel {
 	unsigned int mapped : 1;
 	/* The shell asked it to close (going home, say); apps may take a moment. */
 	unsigned int closing : 1;
+	/* For a window another app opened (a file opened from データフォルダ, say): the
+	 * app in front when it first mapped, to return to when it closes. */
+	struct wm_toplevel *opener;
 };
 
 struct bsh_window_manager {
@@ -121,8 +124,21 @@ static void handle_toplevel_done(void *data,
 	bsh_app_launch_mapped(toplevel->app_id);
     /* External launches should also reveal their newly mapped window. During
      * a tracked launch only its matching window may uncover the home screen. */
-    if (first && !pending)
-        homescreen_hide(bsh_shell_get_default()->homescreen);
+    if (first && !pending) {
+        struct bsh_homescreen *hs = bsh_shell_get_default()->homescreen;
+        /* Opened by the app in front (not from the home screen or a daemon): the most
+         * recently used other window, while no shell screen covers the apps. */
+        if (!homescreen_visible(hs) && !homescreen_is_active(hs)) {
+            for (GList *tl = toplevel->wm->toplevels; tl; tl = tl->next) {
+                struct wm_toplevel *other = tl->data;
+                if (other == toplevel || !other->mapped || other->closing) continue;
+                toplevel->opener = other;
+                g_debug("%s opened by %s", toplevel->app_id, other->app_id);
+                break;
+            }
+        }
+        homescreen_hide(hs);
+    }
     homescreen_refresh(bsh_shell_get_default()->homescreen);
 }
 
@@ -135,6 +151,10 @@ static void handle_toplevel_closed(void *data,
 	struct bsh_window_manager *wm = toplevel->wm;
 
 	wm->toplevels = g_list_delete_link(wm->toplevels, toplevel->link);
+	for (GList *tl = wm->toplevels; tl; tl = tl->next) {
+		struct wm_toplevel *other = tl->data;
+		if (other->opener == toplevel) other->opener = NULL;
+	}
 	update_softkey_focus(wm);
 	zwlr_foreign_toplevel_handle_v1_destroy(handle);
 	if(toplevel->activated){
@@ -151,7 +171,12 @@ static void handle_toplevel_closed(void *data,
 				break;
 			}
 		}
-		if(!tl){
+		if(!tl && toplevel->opener && !toplevel->opener->closing){
+			g_debug("Returning to opener (app_id %s)", toplevel->opener->app_id);
+			zwlr_foreign_toplevel_handle_v1_activate(
+					toplevel->opener->handle,
+					bsh_wayland_get_wl_seat(wl));
+		} else if(!tl){
 			g_debug("Could not find toplevel with same app_id");
 			homescreen_show(shell->homescreen);
 		}
