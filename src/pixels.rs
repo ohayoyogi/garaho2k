@@ -85,19 +85,41 @@ pub fn letterbox(
 ) {
     assert!(sw > 0 && sh > 0 && dw > 0 && dh > 0 && stride >= sw * 4);
     assert!(src.len() >= stride * sh && dst.len() >= dw * dh * 4);
-    dst[..dw * dh * 4].fill(0);
     let (w, h) = if dw * sh <= dh * sw {
         (dw, (dw * sh / sw).max(1))
     } else {
         ((dh * sw / sh).max(1), dh)
     };
     let (x0, y0) = ((dw - w) / 2, (dh - h) / 2);
+    let row = dw * 4;
+    // Bars only: the picture rows overwrite everything between them.
+    dst[..y0 * row].fill(0);
+    dst[(y0 + h) * row..dw * dh * 4].fill(0);
+    // Source byte offset for each output column, computed once per frame (no divisions
+    // in the pixel loop; the frame is ~400k pixels on a Cortex-A7).
+    let xs: Vec<usize> = (0..w).map(|x| x * sw / w * 4).collect();
+    let mut last: Option<(usize, usize)> = None; // (source row, output row) last converted
     for y in 0..h {
-        for x in 0..w {
-            let s = y * sh / h * stride + x * sw / w * 4;
-            let d = ((y + y0) * dw + x + x0) * 4;
-            dst[d..d + 4].copy_from_slice(&[src[s + 2], src[s + 1], src[s], 255]);
+        let sy = y * sh / h;
+        let d = (y + y0) * row;
+        if let Some((ly, ld)) = last
+            && ly == sy
+        {
+            // Nearest-neighbour upscaling repeats rows: copy the converted one.
+            dst.copy_within(ld..ld + row, d);
+            continue;
         }
+        let s = &src[sy * stride..sy * stride + sw * 4];
+        let out = &mut dst[d..d + row];
+        out[..x0 * 4].fill(0);
+        out[(x0 + w) * 4..].fill(0);
+        for (px, &sx) in out[x0 * 4..(x0 + w) * 4].chunks_exact_mut(4).zip(&xs) {
+            px[0] = s[sx + 2];
+            px[1] = s[sx + 1];
+            px[2] = s[sx];
+            px[3] = 255;
+        }
+        last = Some((sy, d));
     }
 }
 
@@ -113,5 +135,17 @@ mod letterbox_tests {
         assert_eq!(&dst[8..16], &[16, 32, 64, 255, 16, 32, 64, 255]);
         assert_eq!(&dst[16..24], &dst[8..16]);
         assert_eq!(&dst[24..], &[0; 8]);
+    }
+
+    #[test]
+    fn pillarbox_clears_side_bars() {
+        // 1x2 source into 4x2: 1x scale fits the height, centred with 1.5 px bars.
+        let src = [1, 2, 3, 255, 4, 5, 6, 255];
+        let mut dst = [9; 4 * 4 * 2];
+        letterbox(&src, 1, 2, 4, &mut dst, 4, 2);
+        assert_eq!(&dst[..4], &[0; 4]);
+        assert_eq!(&dst[4..8], &[3, 2, 1, 255]);
+        assert_eq!(&dst[8..16], &[0; 8]);
+        assert_eq!(&dst[20..24], &[6, 5, 4, 255]);
     }
 }
