@@ -2,7 +2,7 @@
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 dest=${DESTDIR:-/}
-set -- "$root"/out/feedbackd_*+kyf31_*.deb "$root"/out/feedbackd-common_*+kyf31_*.deb "$root"/out/libfeedback-0.0-0_*+kyf31_*.deb "$root"/out/gir1.2-lfb-0.0_*+kyf31_*.deb
+set -- "$root"/out/feedbackd_*+kyf31_*.deb "$root"/out/feedbackd-common_*+kyf31_*.deb "$root"/out/libfeedback-0.0-0_*+kyf31_*.deb "$root"/out/gir1.2-lfb-0.0_*+kyf31_*.deb "$root"/out/libfeedback-dev_*+kyf31_*.deb
 for package do
   [ -f "$package" ] || { echo '先に build.sh を実行してください。' >&2; exit 1; }
 done

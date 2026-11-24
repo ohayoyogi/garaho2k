@@ -94,6 +94,11 @@
           "durations": [
             400
           ]
+        },
+        {
+          "event-name": "screen-capture",
+          "type": "VibraRumble",
+          "duration": 120
         }
       ]
     },
