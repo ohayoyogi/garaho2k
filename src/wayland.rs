@@ -141,16 +141,24 @@ impl State {
             let s = self.surface.as_ref().unwrap();
             let x = self.wm.as_ref().unwrap().get_xdg_surface(s, q, ());
             let t = x.get_toplevel(q, ());
-            t.set_app_id("flashlite-player".into());
+            t.set_app_id("org.bananui.FlashLitePlayer".into());
             t.set_title("flashlite-player".into());
-            t.set_fullscreen(None);
+            // Commit the role first: a fullscreen request before the initial commit is
+            // scheduled on an uninitialized xdg_surface (phoc logs it and drops it).
             s.commit();
+            t.set_fullscreen(None);
             self.xdg = Some(x);
             self.top = Some(t);
         }
     }
     fn key(&mut self, sym: u32, down: bool) {
-        let Some(key) = from_keysym(sym) else { return };
+        let trace = std::env::var_os("FLASHLITE_TRACE").is_some();
+        let Some(key) = from_keysym(sym) else {
+            if trace {
+                eprintln!("key sym {sym:#x} {} unmapped", if down { "down" } else { "up" });
+            }
+            return;
+        };
         if key == Key::End {
             if down {
                 self.running = false;
@@ -161,7 +169,10 @@ impl State {
             // The core maps handset keys to what Flash Lite content sees (keyPress, Key codes,
             // ExtendedKey, D-pad focus) and drops soft keys until SetSoftKeys.
             if let Some(k) = phone_key(&key) {
-                self.player.lock().unwrap().handle_phone_key(k, down);
+                let handled = self.player.lock().unwrap().handle_phone_key(k, down);
+                if trace {
+                    eprintln!("key {k:?} {} handled={handled}", if down { "down" } else { "up" });
+                }
             }
             return;
         }
@@ -426,11 +437,16 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                 fd,
                 size,
             } => {
-                use std::io::Read;
-                let mut file = std::fs::File::from(fd);
-                let mut v = Vec::new();
-                if file.by_ref().take(size as u64).read_to_end(&mut v).is_ok() {
-                    s.xkb.load(&v)
+                // The compositor may share one open file (and so its offset) among all
+                // clients; map it from offset 0, privately, as wl_keyboard requires.
+                let file = std::fs::File::from(fd);
+                match unsafe {
+                    memmap2::MmapOptions::new()
+                        .len(size as usize)
+                        .map_copy_read_only(&file)
+                } {
+                    Ok(map) => s.xkb.load(&map),
+                    Err(e) => eprintln!("キーマップを読めません: {e}"),
                 }
             }
             wl_keyboard::Event::Modifiers {
@@ -453,6 +469,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                 }
             },
             wl_keyboard::Event::Enter { .. } => {
+                if std::env::var_os("FLASHLITE_TRACE").is_some() {
+                    eprintln!("keyboard enter");
+                }
                 s.soft.set_foreground(true);
                 s.player
                     .lock()
@@ -460,6 +479,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                     .handle_event(PlayerEvent::FocusGained);
             }
             wl_keyboard::Event::Leave { .. } => {
+                if std::env::var_os("FLASHLITE_TRACE").is_some() {
+                    eprintln!("keyboard leave");
+                }
                 s.soft.set_foreground(false);
                 s.repeat = None;
                 s.right.cancel();
@@ -483,7 +505,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                 let down = v == wl_keyboard::KeyState::Pressed;
                 let sym = s.xkb.sym(key);
                 s.key(sym, down);
-                if sym == 0xffbf {
+                if from_keysym(sym) == Some(Key::PageDown) {
                     if down {
                         s.right.press(Instant::now());
                     } else if s.right.release(Instant::now()) {

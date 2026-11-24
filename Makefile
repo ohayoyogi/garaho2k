@@ -8,3 +8,4 @@ build:
 install: build
 	install -Dm755 $(CARGO_TARGET_DIR)/$(TARGET)/release/flashlite-player $(DESTDIR)$(PREFIX)/bin/flashlite-player
 	install -Dm755 flashlite-run $(DESTDIR)$(PREFIX)/bin/flashlite-run
+	install -Dm644 org.bananui.FlashLitePlayer.desktop $(DESTDIR)$(PREFIX)/share/applications/org.bananui.FlashLitePlayer.desktop

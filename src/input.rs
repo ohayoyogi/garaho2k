@@ -19,6 +19,12 @@ pub enum Key {
 pub fn from_keysym(sym: u32) -> Option<Key> {
     Some(match sym {
         0x30..=0x39 | 0x2a | 0x23 => Key::Character(char::from_u32(sym)?),
+        // The KYF31 layout (/usr/share/X11/xkb/symbols/kyf31) sends the evdev-derived XF86
+        // keysyms for the keypad: NumericStar/Pound and, for the soft keys, KbdLcdMenu1/2.
+        0x1008120a => Key::Character('*'),
+        0x1008120b => Key::Character('#'),
+        0x100812b8 => Key::PageUp,
+        0x100812b9 => Key::PageDown,
         0xff52 => Key::Up,
         0xff54 => Key::Down,
         0xff51 => Key::Left,
@@ -107,6 +113,10 @@ mod tests {
         assert_eq!(from_keysym(0x23), Some(Key::Character('#')));
         assert_eq!(from_keysym(0xff52), Some(Key::Up));
         assert_eq!(from_keysym(0x100811be), Some(Key::End));
+        assert_eq!(from_keysym(0x100812b8), Some(Key::PageUp));
+        assert_eq!(from_keysym(0x100812b9), Some(Key::PageDown));
+        assert_eq!(from_keysym(0x1008120a), Some(Key::Character('*')));
+        assert_eq!(from_keysym(0x1008120b), Some(Key::Character('#')));
         assert_eq!(from_keysym(0), None);
     }
 

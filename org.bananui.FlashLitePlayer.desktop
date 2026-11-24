@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Flash Lite
+Exec=flashlite-run %f
+Icon=applications-multimedia-symbolic
+Terminal=false
+Type=Application
+NoDisplay=true
+StartupWMClass=org.bananui.FlashLitePlayer
+MimeType=application/x-shockwave-flash;application/vnd.adobe.flash.movie;
