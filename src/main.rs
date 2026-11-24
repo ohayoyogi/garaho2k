@@ -31,8 +31,22 @@ fn main() -> Result<()> {
     // keep ringtones and call audio from opening the device.
     let mut audio = "none".to_string();
     let mut quality: Option<ruffle_render::quality::StageQuality> = None;
+    // Flash Lite 1.x content from Japanese phones keeps SWF 5 and older text in
+    // Shift_JIS; the desktop players used the system code page.
+    let mut legacy_sjis = true;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--legacy-encoding" => {
+                legacy_sjis = match args
+                    .next()
+                    .context("--legacy-encoding の値がありません")?
+                    .as_str()
+                {
+                    "sjis" | "shift_jis" => true,
+                    "cp1252" | "latin1" => false,
+                    x => bail!("--legacy-encoding は sjis|cp1252 です: {x}"),
+                }
+            }
             "--wallpaper" => {
                 wallpaper_path = Some(args.next().context("--wallpaper の値がありません")?.into());
                 display = "none".into();
@@ -80,7 +94,7 @@ fn main() -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "使い方: flashlite-player [--display wayland|none] [--scale 1|2] [--profile auto|fl11|fl21|fl30|none] [--audio none|alsa[:DEVICE]] [--quality low|medium|high] [--stats] [--frames N --dump DIR] FILE.swf"
+                    "使い方: flashlite-player [--display wayland|none] [--scale 1|2] [--profile auto|fl11|fl21|fl30|none] [--audio none|alsa[:DEVICE]] [--quality low|medium|high] [--legacy-encoding sjis|cp1252] [--stats] [--frames N --dump DIR] FILE.swf"
                 );
                 return Ok(());
             }
@@ -96,6 +110,7 @@ fn main() -> Result<()> {
         bail!("倍率は 1 または 2 を指定してください");
     }
 
+    ruffle_core::swf::SwfStr::set_legacy_shift_jis(legacy_sjis);
     let path = path.context("SWF ファイルを指定してください")?;
 
     if wallpaper_path.is_some() {
@@ -188,6 +203,7 @@ fn main() -> Result<()> {
         .with_movie(movie)
         .with_viewport_dimensions(width, height, scale as f64)
         .build();
+    register_device_fonts(&player);
     if display == "wayland" {
         #[cfg(feature = "wayland")]
         {
@@ -417,4 +433,55 @@ fn ensure_fps(fps: u32) -> Result<()> {
         bail!("fps は 1〜30 で指定してください");
     }
     Ok(())
+}
+
+/// Device text (`_sans`, `_ゴシック`, text fields without a font) from the phone's Noto
+/// Sans CJK JP: Ruffle's built-in fallback font has no Japanese. The file is mapped, so
+/// only the glyphs in use are read. FLASHLITE_DEVICE_FONT=PATH[:INDEX] overrides it.
+fn register_device_fonts(player: &std::sync::Arc<std::sync::Mutex<ruffle_core::Player>>) {
+    use ruffle_core::backend::ui::FontDefinition;
+    use ruffle_core::font::{DefaultFont, FontFileData};
+    let setting = std::env::var("FLASHLITE_DEVICE_FONT")
+        .unwrap_or_else(|_| "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc:0".into());
+    let (path, index) = match setting.rsplit_once(':') {
+        Some((p, i)) if i.parse::<u32>().is_ok() => (p.to_string(), i.parse().unwrap()),
+        _ => (setting.clone(), 0),
+    };
+    let Ok(file) = std::fs::File::open(&path) else {
+        return;
+    };
+    #[cfg(feature = "wayland")]
+    // SAFETY: a read-only map of a system font file, which is not rewritten in place.
+    let data = match unsafe { memmap2::Mmap::map(&file) } {
+        Ok(map) => FontFileData::new(map),
+        Err(_) => return,
+    };
+    #[cfg(not(feature = "wayland"))]
+    let data = {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        if (&file).read_to_end(&mut bytes).is_err() {
+            return;
+        }
+        FontFileData::new(bytes)
+    };
+    let name = "KYF31 device font".to_string();
+    let mut p = player.lock().unwrap();
+    p.register_device_font(FontDefinition::FontFile {
+        name: name.clone(),
+        is_bold: false,
+        is_italic: false,
+        data,
+        index,
+    });
+    for font in [
+        DefaultFont::Sans,
+        DefaultFont::Serif,
+        DefaultFont::Typewriter,
+        DefaultFont::JapaneseGothic,
+        DefaultFont::JapaneseGothicMono,
+        DefaultFont::JapaneseMincho,
+    ] {
+        p.set_default_font(font, vec![name.clone()]);
+    }
 }
