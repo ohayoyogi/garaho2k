@@ -146,6 +146,12 @@ fn main() -> Result<()> {
                     p.preload(&mut ExecutionLimit::none());
                     p.tick(FloatDuration::from_secs(1.0 / fps.clamp(1.0, 120.0)));
                     let t1 = Instant::now();
+                    // Ruffle knows when the stage did not change (a still title screen, a
+                    // paused game): skip the draw, readback and copy, like Flash Player.
+                    if !p.needs_render() {
+                        state.skip();
+                        return Ok(false);
+                    }
                     p.render();
                     let t2 = Instant::now();
                     let renderer = <dyn std::any::Any>::downcast_mut::<
@@ -190,8 +196,10 @@ fn main() -> Result<()> {
         bail!("Wayland feature is disabled");
     }
     let frames = frames.context("--frames を指定してください")?;
-    let dump = dump.context("--dump を指定してください")?;
-    std::fs::create_dir_all(&dump)?;
+    // Without --dump the headless run only measures (no PNG encoding in the loop).
+    if let Some(dump) = &dump {
+        std::fs::create_dir_all(dump)?;
+    }
     let mut render_time = std::time::Duration::ZERO;
     let mut stats_at = Instant::now();
     let mut interval_frames = 0u32;
@@ -238,6 +246,7 @@ fn main() -> Result<()> {
             interval_max = std::time::Duration::ZERO;
             stats_at = Instant::now();
         }
+        let Some(dump) = &dump else { continue };
         // PNG stores straight alpha; the render target is premultiplied.
         for pixel in rgba.chunks_exact_mut(4) {
             let a = u32::from(pixel[3]);

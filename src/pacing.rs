@@ -32,6 +32,10 @@ impl FramePacer {
             Some(self.next.saturating_duration_since(now))
         }
     }
+    /// Nothing changed this frame: keep the frame callback, try again one interval later.
+    pub fn skipped(&mut self, now: Instant) {
+        self.next = now + self.interval;
+    }
     pub fn presented(&mut self, now: Instant) {
         self.callback = false;
         self.next = now + self.interval;

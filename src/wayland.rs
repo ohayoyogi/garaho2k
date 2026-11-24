@@ -224,6 +224,10 @@ impl State {
         });
         Ok(())
     }
+    /// The content did not change: the compositor keeps showing the last buffer.
+    pub fn skip(&mut self) {
+        self.pacer.skipped(self.render_at);
+    }
     pub fn present(
         &mut self,
         q: &QueueHandle<Self>,
