@@ -327,7 +327,12 @@ static gboolean usb_host_attached(void)
       attached = g_str_equal(g_strstrip(state), "configured");
   }
   if (dir) g_dir_close(dir);
-  return attached;
+  /* The gadget is re-bound now and then (MTP starting at boot or restarting): it is
+   * unconfigured for a second or two. Count the host as gone only after 10 s. */
+  static gint64 attached_at;
+  gint64 now = g_get_monotonic_time();
+  if (attached) attached_at = now;
+  return attached_at && now - attached_at < 10 * G_USEC_PER_SEC;
 }
 
 /* Ask the initramfs supervisor to put the system to sleep (suspend-to-idle).
