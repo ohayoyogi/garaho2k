@@ -102,7 +102,9 @@ fn main() -> Result<()> {
         // Die if the shell has already disappeared or subsequently exits.
         let parent = unsafe { libc::getppid() };
         unsafe {
-            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            // SIGKILL, not SIGTERM: the shell keeps this process SIGSTOPped while the standby
+            // is still, and a stopped process would hold SIGTERM (and the shell's log pipe).
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
         }
         if parent == 1 || unsafe { libc::getppid() } != parent {
             bail!("親プロセスが終了しました");
