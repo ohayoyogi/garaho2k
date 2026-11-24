@@ -33,6 +33,9 @@ USB でつなぐと、PC のファイルマネージャーに KYF31 のファイ
 - `/etc/umtprd/umtprd.conf`：この `initramfs/umtprd.conf` をコピーする
 - `kyf31-mtp` と `usb_f_fs.ko` が入った initramfs（`mk-initramfs.sh`）
 
+ビルド用の rootfs（`rootfs-trixie-armhf`）にも同じものを入れてあるので、そこから作った
+rootfs には最初から入っています。
+
 ## PC での使い方
 
 - **Windows**：つなぐとエクスプローラーの「PC」に電話（KYF31 など）がポータブルデバイスとして出て、
@@ -47,8 +50,9 @@ USB でつなぐと、PC のファイルマネージャーに KYF31 のファイ
 ## 注意
 
 - 動作を確かめたのは Linux（gvfs-mtp、`gio`）だけです。
-- gadget のつなぎ直し（起動時と umtprd の再起動時）を、電話側は USB を抜いたのと同じように見ます。
-  抜いたときのスリープ設定によっては、その直後にスリープしようとすることがあります。
+- gadget のつなぎ直し（起動時と umtprd の再起動時）の間、USB は 1〜2 秒「未接続」になります。
+  シェルは USB が 10 秒続けて外れてから「抜かれた」と見なすので、これでスリープはしません
+  （bananui-shell の shell.c、usb_host_attached）。古いシェルではスリープしようとすることがあります。
 - MTP は 1 つのプログラムしか同時に使えません。Linux で gvfs がつかんでいると、
   `mtp-tools` など別のツールはつながりません。
 - 電話側でファイルを足したり消したりしたとき、PC の表示が古いままのことがあります。
