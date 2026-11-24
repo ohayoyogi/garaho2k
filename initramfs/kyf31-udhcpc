@@ -7,6 +7,7 @@ say() { echo "kyf31-udhcpc: $*" > /dev/kmsg; }
 
 case "$1" in
 deconfig)
+	ip -6 route del unreachable default metric 512 2>/dev/null
 	ip -4 addr flush dev "$interface"
 	ip link set "$interface" up
 	;;
@@ -20,6 +21,11 @@ bound|renew)
 		ip route replace default via "$gw" dev "$interface" metric 50
 		break
 	done
+	# With Wi-Fi up, IPv6 must not leave over the cellular link (its RA default route has
+	# metric 1024): an unreachable default at 512 makes IPv6 fail at once, so programs
+	# fall back to IPv4 over Wi-Fi. IPv6 of Wi-Fi's own (RA routes at 256) still wins.
+	echo 256 > /proc/sys/net/ipv6/conf/$interface/ra_defrtr_metric 2>/dev/null
+	ip -6 route replace unreachable default metric 512 2>/dev/null
 	{
 		[ -n "$domain" ] && echo "search $domain"
 		for ns in $dns; do echo "nameserver $ns"; done
