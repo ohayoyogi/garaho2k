@@ -308,7 +308,11 @@ def hoshino():
     import hoshino as work
     return work.build(movie)
 
-WORKS = {'yozora': yozora, 'sora': sora, 'hoshino': hoshino}
+def haguruma():
+    import haguruma as work
+    return work.build(movie)
+
+WORKS = {'yozora': yozora, 'sora': sora, 'hoshino': hoshino, 'haguruma': haguruma}
 
 def main(out):
     os.makedirs(out, exist_ok=True)

@@ -49,6 +49,28 @@ python3 make_standby.py standby
   sky is solid bands instead of a gradient; the big shapes have no outlines. On the host
   (scale 2, tiny-skia) this took a frame from 37 ms to about 12 ms.
 
+- `haguruma.swf`: clockwork at 24 fps (`haguruma.py`). A skeleton dial sits low in the
+  clear band between the calendar and the softkeys, in front of an open movement whose brass
+  wheels and steel pinions mesh across the whole screen: the fourth wheel behind the dial
+  turns once a minute with the sweeping second hand, a train climbs through an
+  intermediate wheel and big slow wheels to the mainspring barrel (with its still ratchet
+  and click) behind the calendar, an intermediate wheel drives the escape wheel, pallet
+  fork and swinging balance (1.25 Hz), and a step-up train spins a fly. A 24-hour disc in
+  the dial shows the sun or the moon and stars, a two-hump subdial shows the moon phase
+  (from the date), and a small hand shows the battery as the power reserve.
+
+  One DoAction per frame reads fscommand2 time; the second hand adds the frames counted
+  since the seconds last changed, divided by the frames the last whole second took. Every
+  wheel's angle is omega * t + c from its mesh (same module, centres at the sum of the
+  pitch radii, omega1 * N1 = -omega2 * N2, tooth in gap), so the train is locked to the
+  clock. For the partial redraw, t is rounded down per wheel to 1 or 3 * 2^k frames, the
+  time its rim takes to move about a device pixel, so wheels at the same rim speed update
+  on the same frames and the big ones every 1 to 32 seconds; all parts of an arbor are one
+  character, the balance rim is still, and rings are sectors so no fill's bounding box
+  covers an empty middle. On the host (scale 2, tiny-skia) it redraws about 23% of the
+  stage at about 16 ms a frame. A headless run ticks faster than the wall clock, so measure
+  `haguruma.build(movie, steady=True)`, which advances time by exactly 1/24 s per frame.
+
 Stage 240x388 matches the standby area (480x777 at scale 2.5). `swfgen/draw.py` builds
 DefineShape3 paths (lines, quadratic curves, circles) with solid and gradient fills. Shapes
 that overlap must be separate characters: fills inside one shape share edges, so an inner

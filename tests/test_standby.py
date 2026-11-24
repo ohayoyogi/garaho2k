@@ -1,5 +1,6 @@
 import os, struct, tempfile, unittest
-import hoshino, make_standby
+import math
+import haguruma, hoshino, make_standby
 from tools.swfdump import parse, parse_sprite
 from swfgen import draw
 from swfgen.avm1 import disassemble
@@ -10,7 +11,7 @@ class StandbyTest(unittest.TestCase):
             make_standby.main(d)
             self.assertEqual(sorted(os.listdir(d)), sorted(n + '.swf' for n in make_standby.WORKS))
             for name in os.listdir(d):
-                if name == 'hoshino.swf': continue
+                if name in ('hoshino.swf', 'haguruma.swf'): continue
                 with open(os.path.join(d, name), 'rb') as f: data = f.read()
                 version, length, fps, frames, tags = parse(data)
                 self.assertEqual((version, length, frames), (4, len(data), 2))
@@ -56,6 +57,66 @@ class StandbyTest(unittest.TestCase):
         # The breathing phase stays in 0..1 (the torso scales by 1.4% at most).
         self.assertLessEqual(max(hoshino.breath(x) for x in range(hoshino.BREATH)), 1)
         self.assertGreaterEqual(min(hoshino.breath(x) for x in range(hoshino.BREATH)), 0)
+
+    def test_haguruma(self):
+        # Clockwork: Flash 4 at 24 fps, two root frames that each run the clock script; no
+        # masks (clip depth), whose changes would force full redraws.
+        data = make_standby.haguruma()
+        version, length, fps, frames, tags = parse(data)
+        self.assertEqual((version, length, fps, frames), (4, len(data), 24, 2))
+        self.assertLess(len(data), 96 * 1024)
+        scripts = []
+        def walk(tags):
+            for code, payload in tags:
+                if code == 26: self.assertFalse(payload[0] & 0x40, 'clip depth')
+                if code == 12: scripts.append('\n'.join(disassemble(payload)))
+                if code == 39: walk(parse_sprite(payload))
+        walk(tags)
+        self.assertEqual(len(scripts), 2)
+        text = scripts[0]
+        for cmd in ('GetTimeHours', 'GetTimeMinutes', 'GetTimeSeconds', 'GetDateYear', 'GetBatteryLevel'):
+            self.assertIn(cmd, text)
+        names = ['hh', 'mh', 'sh', 'bal', 'fork', 'day', 'moon', 'pwr'] + ['g%d' % i for i in range(len(haguruma.ARBORS))]
+        for name in names:
+            self.assertIn("'%s'" % name, text)
+        self.assertGreaterEqual(text.count('set_property'), len(names))
+        # The steady (measurement) variant counts frames instead of reading the seconds.
+        steady = make_standby.movie(24, 2, haguruma.haguruma(steady=True))
+        self.assertEqual(parse(steady)[3], 2)
+
+    def test_haguruma_train(self):
+        # Meshing wheels: one module, centres at the sum of the pitch radii, speeds in
+        # inverse ratio to the teeth and opposite directions, and teeth in the gaps.
+        self.assertEqual(len(haguruma.MESHES), len(haguruma.ARBORS) - 1)
+        for a, b, phi in haguruma.MESHES:
+            A, B = a.arbor, b.arbor
+            self.assertAlmostEqual(a.m, b.m)
+            self.assertAlmostEqual(math.hypot(B.x - A.x, B.y - A.y), a.r + b.r, places=6)
+            self.assertAlmostEqual(A.omega * a.N, -B.omega * b.N, places=9)
+            pitch = math.pi * a.m
+            for t in (0.0, 1.7, 59.99, 3600.25, 43210.5):
+                ta, tb = A.omega * t + A.c, B.omega * t + B.c
+                # Arc from the line of centres to the nearest tooth of A, and from the
+                # opposite direction to the middle of a gap of B: they cancel modulo the
+                # pitch, so a tooth of A sits in a gap of B.
+                ea = math.radians(ta - phi) * a.r
+                eb = math.radians(tb - (phi + 180) + 180 / b.N) * b.r
+                err = (ea + eb + pitch / 2) % pitch - pitch / 2
+                self.assertLess(abs(err), 1e-6, (A.name, B.name, t))
+        # The fourth wheel turns with the second hand, once a minute, clockwise.
+        self.assertEqual(haguruma.ARBORS['F'].omega, 6.0)
+        self.assertAlmostEqual(haguruma.escape_hz(), 1.25)
+
+    def test_haguruma_updates(self):
+        # A wheel's angle changes only when its rim has moved about a device pixel; every
+        # interval is 1 or 3 * 2^k frames, so groups update on shared frames.
+        for ar in haguruma.ARBORS.values():
+            q = haguruma.arbor_frames(ar)
+            self.assertTrue(q == 1 or (q % 3 == 0 and (q // 3) & (q // 3 - 1) == 0), q)
+            if q > 1:
+                self.assertLessEqual(haguruma.rim_speed(ar) * q / haguruma.FPS, haguruma.Q * 1.3)
+        slow = [ar for ar in haguruma.ARBORS.values() if haguruma.arbor_frames(ar) >= 24]
+        self.assertGreaterEqual(len(slow), 6)
 
     def test_smooth_paths(self):
         start, segs = hoshino.smooth([(0, 0, True), (10, 0), (10, 10), (0, 10)])
