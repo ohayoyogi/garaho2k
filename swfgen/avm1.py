@@ -8,7 +8,8 @@ OPS = {'end': 0x00, 'next_frame': 0x04, 'play': 0x06, 'stop': 0x07,
        'set_member': 0x4f, 'call_function': 0x3d, 'call_method': 0x52,
        'return': 0x3e, 'increment': 0x50, 'push': 0x96,
        'constant_pool': 0x88, 'jump': 0x99, 'if': 0x9d,
-       'define_function2': 0x8e}
+       'define_function2': 0x8e, 'string_extract': 0x15, 'to_integer': 0x18,
+       'string_add': 0x21, 'get_property': 0x22, 'set_property': 0x23}
 NAMES = {v: k for k, v in OPS.items()}
 
 def record(op, payload=b''):
