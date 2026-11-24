@@ -35,21 +35,24 @@ int main(int argc, char **argv)
   bsh_standby_draw(model, cr, w, h, now, 0, "");
   gboolean v1 = argc > 4 && !strcmp(argv[4], "v1");
   gsize hdr_len = v1 ? 24 : 48;
-  gsize len = hdr_len + (gsize)w * h * 4;
+  /* The frame is at device pixels unless the config says flash-resolution=surface. */
+  int fw = getenv("BENCH_SURFACE") ? w : (int)(w * scale + .5);
+  int fh = getenv("BENCH_SURFACE") ? h : (int)(h * scale + .5);
+  gsize len = hdr_len + (gsize)fw * fh * 4;
   int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
   if (fd < 0 || ftruncate(fd, len)) { perror(path); return 1; }
   guint8 *map = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
   close(fd);
   guint32 *hdr = (guint32 *)map;
   memcpy(map, v1 ? "BFW1" : "BFW2", 4);
-  hdr[1] = w; hdr[2] = h; hdr[3] = w * 4; hdr[4] = 1;
+  hdr[1] = fw; hdr[2] = fh; hdr[3] = fw * 4; hdr[4] = 1;
   memset(map + hdr_len, 0x40, len - hdr_len);
   gint64 total = 0;
   for (int i = 0; i < n; i++) {
     guint32 *px = (guint32 *)(map + hdr_len);
     for (int y = 0; y < 8; y++)
       for (int x = 0; x < 8; x++)
-        px[(20 + y) * w + 20 + x] = 0xff000000 | (i * 0x10101);
+        px[(20 + y) * fw + 20 + x] = 0xff000000 | (i * 0x10101);
     if (!v1) {
       hdr[6] = i ? 2u * i : 0;
       hdr[7] = 20; hdr[8] = 20; hdr[9] = 28; hdr[10] = 28;

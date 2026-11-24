@@ -32,6 +32,8 @@ struct _BshStandby {
   /* Sequence of the frame in image: an unchanged frame is not copied again. */
   guint32 flash_seq;
   int flash_width, flash_height;
+  /* Render the Flash at the screen's device pixels (TRUE) or at surface units, scaled up. */
+  gboolean flash_device;
   guint animation_fps, animation_seconds;
   cairo_surface_t *image;
   /* The still part of the background (gradient, wallpaper, dimming) at the
@@ -270,6 +272,10 @@ void bsh_standby_reload(BshStandby *self)
   /* Software rendering: high (4x MSAA) costs ~40% more CPU than low on the phone. */
   g_free(self->flash_quality);
   self->flash_quality = setting(file, "flash-quality", "low");
+  {
+    g_autofree char *res = setting(file, "flash-resolution", "device");
+    self->flash_device = !g_str_equal(res, "surface");
+  }
   g_free(self->wallpaper);
   g_free(self->font);
   g_free(self->date_format);
@@ -806,9 +812,18 @@ static void backdrop(BshStandby *self, cairo_t *cr, int width, int height)
     double ih = cairo_image_surface_get_height(self->image);
     double scale = self->contain ? MIN(width / iw, height / ih) : MAX(width / iw, height / ih);
     cairo_save(cr);
-    cairo_translate(cr, (width - iw * scale) / 2, (height - ih * scale) / 2);
-    cairo_scale(cr, scale, scale);
-    cairo_set_source_surface(cr, self->image, 0, 0); cairo_paint(cr);
+    if (iw == dw && ih == dh) {
+      /* A Flash frame at device pixels: a plain copy. */
+      cairo_identity_matrix(cr);
+      cairo_scale(cr, 1 / sx, 1 / sy);
+      cairo_set_source_surface(cr, self->image, 0, 0);
+      cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_NEAREST);
+    } else {
+      cairo_translate(cr, (width - iw * scale) / 2, (height - ih * scale) / 2);
+      cairo_scale(cr, scale, scale);
+      cairo_set_source_surface(cr, self->image, 0, 0);
+    }
+    cairo_paint(cr);
     cairo_restore(cr);
     cairo_set_source_rgba(cr, 0, 0, 0, .28); cairo_paint(cr);
   }
@@ -819,13 +834,16 @@ static void backdrop(BshStandby *self, cairo_t *cr, int width, int height)
 static gboolean update_backdrop(BshStandby *self, cairo_t *cr, int width, int height,
                                 GDateTime *now, cairo_rectangle_int_t *changed)
 {
-  flash_active(self, self->animating && now != NULL, width, height);
-  if (self->flash && self->animating && now) flash_frame(self, width, height);
-  *changed = (cairo_rectangle_int_t){ 0 };
   cairo_surface_t *target = cairo_get_target(cr);
   double sx, sy;
   cairo_surface_get_device_scale(target, &sx, &sy);
   int dw = (int)(width * sx + .5), dh = (int)(height * sy + .5);
+  /* Vector content is sharpest drawn at the screen's own pixels, and then needs no
+   * scaling here (scaling up was most of the cost of a frame). */
+  int fw = self->flash_device ? dw : width, fh = self->flash_device ? dh : height;
+  flash_active(self, self->animating && now != NULL, fw, fh);
+  if (self->flash && self->animating && now) flash_frame(self, fw, fh);
+  *changed = (cairo_rectangle_int_t){ 0 };
   gboolean full = self->flash_full;
   int r[4];
   memcpy(r, self->flash_damage, sizeof r);
