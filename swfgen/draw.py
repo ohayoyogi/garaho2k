@@ -88,3 +88,63 @@ def set_alpha(depth, alpha):
     """Change only the colour transform of the object at depth."""
     from .core import cxform
     return tag(26, bytes([0x09]) + U16(depth) + cxform(alpha))
+
+def layered_shape(cid, layers):
+    """DefineShape3 drawn in layers: [(fills, lines, paths)], paths as in shape(). Each
+    layer after the first starts with new style arrays (StateNewStyles), so it is drawn
+    over the layers before it, strokes included. Overlapping parts of one moving piece can
+    then share a single character, which a renderer tracks as one object."""
+    def styles(fills, lines):
+        out = bytes([len(fills)]) + b''.join(fills) + bytes([len(lines)])
+        return out + b''.join(U16(round(w * 20)) + bytes(c) for w, c in lines)
+    def widths(fills, lines):
+        nf = max(bits_signed(len(fills)) - 1, 1) if fills else 0
+        nl = max(bits_signed(len(lines)) - 1, 1) if lines else 0
+        return nf, nl
+    fills0, lines0, _ = layers[0]
+    nf, nl = widths(fills0, lines0)
+    b = Bits().u(nf, 4).u(nl, 4)
+    xs, ys = [], []
+    pad = 20
+    for k, (fills, lines, paths) in enumerate(layers):
+        if k:
+            # StyleChangeRecord with StateNewStyles. It also clears the fill and line
+            # selection (in the old bit widths), so no style index outlives its array.
+            b.u(0, 1).u(1, 1).u(1 if nl else 0, 1).u(1, 1).u(1, 1).u(0, 1)
+            b.u(0, nf).u(0, nf)
+            if nl: b.u(0, nl)
+            # The new style arrays are byte aligned.
+            b.s += '0' * (-len(b.s) % 8)
+            for byte in styles(fills, lines): b.u(byte, 8)
+            nf, nl = widths(fills, lines)
+            b.u(nf, 4).u(nl, 4)
+        pad = max([pad] + [w * 20 for w, _ in lines])
+        for fill, line, (start, segs) in paths:
+            px, py = round(start[0] * 20), round(start[1] * 20)
+            n = max(bits_signed(px), bits_signed(py))
+            b.u(0, 1).u(0, 1).u(1 if nl else 0, 1).u(1, 1).u(1, 1).u(1, 1)
+            b.u(n, 5).sgn(px, n).sgn(py, n)
+            b.u(fill, nf).u(0, nf)
+            if nl: b.u(line, nl)
+            xs.append(px); ys.append(py)
+            for s in segs:
+                if s[0] == 'L':
+                    x, y = round(s[1] * 20), round(s[2] * 20)
+                    dx, dy = x - px, y - py
+                    if dx == 0 and dy == 0: continue
+                    n = max(2, bits_signed(dx), bits_signed(dy))
+                    b.u(1, 1).u(1, 1).u(n - 2, 4).u(1, 1).sgn(dx, n).sgn(dy, n)
+                    px, py = x, y
+                else:
+                    cx, cy = round(s[1] * 20), round(s[2] * 20)
+                    x, y = round(s[3] * 20), round(s[4] * 20)
+                    v = (cx - px, cy - py, x - cx, y - cy)
+                    n = max(2, *map(bits_signed, v))
+                    b.u(1, 1).u(0, 1).u(n - 2, 4)
+                    for dv in v: b.sgn(dv, n)
+                    xs.append(cx); ys.append(cy)
+                    px, py = x, y
+                xs.append(px); ys.append(py)
+    b.u(0, 6)
+    bounds = rect((min(xs) - pad) / 20, (max(xs) + pad) / 20, (min(ys) - pad) / 20, (max(ys) + pad) / 20)
+    return tag(32, U16(cid) + bounds + styles(fills0, lines0) + b.bytes())

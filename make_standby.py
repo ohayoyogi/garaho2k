@@ -304,7 +304,11 @@ def sora():
     t += [script, tag(1), script, tag(1)]
     return movie(2, 2, t, (56, 136, 226))
 
-WORKS = {'yozora': yozora, 'sora': sora}
+def hoshino():
+    import hoshino as work
+    return work.build(movie)
+
+WORKS = {'yozora': yozora, 'sora': sora, 'hoshino': hoshino}
 
 def main(out):
     os.makedirs(out, exist_ok=True)

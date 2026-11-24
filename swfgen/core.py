@@ -31,6 +31,20 @@ def matrix(x=0, y=0, scale=1, angle=0):
     tx, ty = round(x*20), round(y*20); n = max(bits_signed(tx), bits_signed(ty)); b.u(n,5).sgn(tx,n).sgn(ty,n)
     return b.bytes()
 
+def affine(a=1, b=0, c=0, d=1, tx=0, ty=0):
+    """General MATRIX: x' = a*x + c*y + tx, y' = b*x + d*y + ty (tx, ty in pixels)."""
+    bb = Bits(); sx, sy = round(a * 65536), round(d * 65536)
+    if (sx, sy) != (65536, 65536):
+        n = max(bits_signed(sx), bits_signed(sy)); bb.u(1, 1).u(n, 5).sgn(sx, n).sgn(sy, n)
+    else: bb.u(0, 1)
+    r0, r1 = round(b * 65536), round(c * 65536)
+    if r0 or r1:
+        n = max(bits_signed(r0), bits_signed(r1)); bb.u(1, 1).u(n, 5).sgn(r0, n).sgn(r1, n)
+    else: bb.u(0, 1)
+    x, y = round(tx * 20), round(ty * 20); n = max(bits_signed(x), bits_signed(y))
+    bb.u(n, 5).sgn(x, n).sgn(y, n)
+    return bb.bytes()
+
 def cxform(alpha=256):
     n = max(10, bits_signed(alpha)); b = Bits().u(0,1).u(1,1).u(n,4)
     for v in (256,256,256,alpha): b.sgn(v,n)

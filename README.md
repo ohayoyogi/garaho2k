@@ -32,6 +32,23 @@ python3 make_standby.py standby
   Text is Shift_JIS, as on Japanese phones; the KYF31 player decodes SWF 5 and older strings
   that way and uses Noto Sans CJK JP for device text.
 
+- `hoshino.swf`: a Live2D-style girl from the chest up under a twilight sky, at 24 fps
+  (`hoshino.py`). She breathes (the shoulders, neck and collar scale up 1.4% from the bottom
+  edge over a still lower torso, and the head rises with them), blinks every few seconds
+  (eyelid shapes swapped in a 170-frame sprite), sways and tilts her head, and her bangs
+  (three clumps), side locks, back hair and the strand on top trail the head with phase
+  lags; light motes rise behind her. Each part is a sprite whose origin is its joint,
+  moved by PlaceObject2 matrices precomputed from sines (no ActionScript, no masks). Loops:
+  head and hair 192 frames, breathing 96, blinking 170.
+
+  It is built for the phone's CPU renderer, which redraws only the rectangles of objects
+  that changed, falls back to a full redraw past 32 changed objects, and pays per pixel for
+  gradients and strokes. So a matrix is written only when a corner of the part moved by a
+  device pixel (0.4 px at scale 2.5); each rigid piece is one character drawn in layers
+  (`draw.layered_shape`, StateNewStyles), so a head move changes 8 objects, not 50; the
+  sky is solid bands instead of a gradient; the big shapes have no outlines. On the host
+  (scale 2, tiny-skia) this took a frame from 37 ms to about 12 ms.
+
 Stage 240x388 matches the standby area (480x777 at scale 2.5). `swfgen/draw.py` builds
 DefineShape3 paths (lines, quadratic curves, circles) with solid and gradient fills. Shapes
 that overlap must be separate characters: fills inside one shape share edges, so an inner
