@@ -7,7 +7,7 @@ Flash 4 / Flash Lite 1.1 content: the clock, battery and signal come from
 fscommand2, the hands are sprites turned with setProperty(_rotation).
 """
 import math, os, random, sys
-from swfgen.core import U16, tag, sprite
+from swfgen.core import U16, matrix, tag, sprite
 from swfgen.avm1 import Assembler
 from swfgen import draw as d
 
@@ -169,7 +169,136 @@ def yozora():
     t.append(tag(1))
     return movie(4, 2, t)
 
-WORKS = {'yozora': yozora}
+
+# 7-segment layout: (x0, y0, x1, y1) of each segment in a 26x48 digit box.
+SEGMENTS = {'a': (4, 0, 22, 5), 'b': (21, 3, 26, 23), 'c': (21, 25, 26, 45), 'd': (4, 43, 22, 48),
+            'e': (0, 25, 5, 45), 'f': (0, 3, 5, 23), 'g': (4, 21.5, 22, 26.5)}
+DIGITS = ['abcdef', 'bc', 'abdeg', 'abcdg', 'bcfg', 'acdfg', 'acdefg', 'abc', 'abcdefg', 'abcdfg']
+
+def segment(x0, y0, x1, y1):
+    """A bevelled bar: pointed ends along its long side."""
+    if x1 - x0 > y1 - y0:
+        m = (y0 + y1) / 2; k = (y1 - y0) / 2
+        return d.polygon([(x0, m), (x0 + k, y0), (x1 - k, y0), (x1, m), (x1 - k, y1), (x0 + k, y1)])
+    m = (x0 + x1) / 2; k = (x1 - x0) / 2
+    return d.polygon([(m, y0), (x1, y0 + k), (x1, y1 - k), (m, y1), (x0, y1 - k), (x0, y0 + k)])
+
+def ge(var_name, n):
+    """1 when var >= n, else 0."""
+    return lambda a: a.push(1, var_name).op('get_variable').push(n).op('less').op('subtract')
+
+def sora():
+    """Time-of-day sky (night, dawn, day, dusk) with a 7-segment clock and the date."""
+    t, cid = [], 1
+    def new():
+        nonlocal cid; cid += 1; return cid - 1
+    stop = tag(12, Assembler().op('stop').assemble())
+    # Sky frames: gradient, sun or moon, two hills. Each frame stops.
+    looks = [  # top, bottom, (body, x, y, r, colour), hill back, hill front
+        ((8, 12, 44), (34, 46, 100), ('moon', 176, 70, 18, (250, 244, 214)), (16, 26, 46), (10, 18, 32)),
+        ((70, 84, 156), (252, 178, 140), ('sun', 64, 186, 20, (255, 214, 150)), (70, 76, 104), (46, 54, 80)),
+        ((56, 136, 226), (176, 218, 250), ('sun', 182, 62, 18, (255, 246, 190)), (104, 178, 104), (66, 146, 76)),
+        ((44, 40, 112), (250, 128, 84), ('sun', 170, 184, 24, (255, 150, 90)), (76, 52, 78), (48, 32, 56)),
+    ]
+    frames = []
+    for i, (top, bottom, body, back, front) in enumerate(looks):
+        sky = new()
+        t.append(d.shape(sky, [d.gradient('linear', [(0, top + (255,)), (255, bottom + (255,))], W / 2, 120, 240, math.pi / 2)],
+                         [], [(1, 0, d.box(0, 0, W, 240))]))
+        kind, bx, by, br, col = body
+        glow = new()
+        t.append(d.shape(glow, [d.gradient('radial', [(0, col + (130,)), (255, col + (0,))], bx, by, br * 5)],
+                         [], [(1, 0, d.circle(bx, by, br * 2.5))]))
+        orb = new()
+        t.append(d.shape(orb, [d.solid(col + (255,))], [], [(1, 0, d.circle(bx, by, br))]))
+        hills = new()
+        back_pts = [(0, 250)] + [(x, 200 - 26 * math.sin(x / 38 + 1)) for x in range(0, W + 1, 12)] + [(W, 250)]
+        t.append(d.shape(hills, [d.solid(back + (255,))], [], [(1, 0, d.polygon(back_pts))]))
+        hills2 = new()
+        front_pts = [(0, H)] + [(x, 214 - 18 * math.sin(x / 26 + 3)) for x in range(0, W + 1, 12)] + [(W, H)]
+        t.append(d.shape(hills2, [d.solid(front + (255,))], [], [(1, 0, d.polygon(front_pts))]))
+        f = []
+        if i: f += [tag(28, U16(d_)) for d_ in (1, 2, 3, 4, 5, 6)]  # RemoveObject2
+        f += [d.place(sky, 1), d.place(glow, 2), d.place(orb, 3), d.place(hills, 5), d.place(hills2, 6)]
+        if kind == 'moon':
+            stars = new(); rnd = random.Random(7)
+            t.append(d.shape(stars, [d.solid((255, 255, 255, 230))], [],
+                             [(1, 0, d.circle(rnd.uniform(4, W - 4), rnd.uniform(4, 150), rnd.choice((0.8, 1.1)), 6)) for _ in range(30)]))
+            f.append(d.place(stars, 4))
+        frames += f + [stop, tag(1)]
+    skyclip = new()
+    t.append(sprite(skyclip, frames, 4))
+    # A cloud drifting across in 40 frames (10 s at 4 fps).
+    cloud = new()
+    t.append(d.shape(cloud, [d.solid((255, 255, 255, 255))], [], [(1, 0, d.circle(0, 0, 14))]))
+    puff = new()
+    t.append(d.shape(puff, [d.solid((255, 255, 255, 255))], [],
+                     [(1, 0, d.circle(-16, 6, 10)), (1, 0, d.circle(17, 5, 11))]))
+    base = new()
+    t.append(d.shape(base, [d.solid((255, 255, 255, 255))], [], [(1, 0, d.box(-26, 6, 27, 16))]))
+    drift = new()
+    df = [d.place(base, 1), d.place(puff, 2), d.place(cloud, 3), tag(1)]
+    cl = new()
+    t.append(sprite(cl, df, 1))
+    moves = []
+    for f in range(40):
+        x = -40 + (W + 80) * f / 40
+        moves += [d.place(cl, 1, x, 120, alpha=220) if f == 0 else tag(26, bytes([0x05]) + U16(1) + matrix(x, 120)), tag(1)]
+    t.append(sprite(drift, moves, 40))
+    # Digits: 10 frames each, all lit segments in one shape per frame.
+    digit = new()
+    dframes = []
+    for n, segs in enumerate(DIGITS):
+        sh = new()
+        t.append(d.shape(sh, [d.solid((255, 255, 255, 255))], [], [(1, 0, segment(*SEGMENTS[c])) for c in segs]))
+        dframes += ([tag(28, U16(1))] if n else []) + [d.place(sh, 1), stop, tag(1)]
+    t.append(sprite(digit, dframes, 10))
+    colon = new()
+    t.append(d.shape(colon, [d.solid((255, 255, 255, 255))], [], [(1, 0, d.box(0, 12, 6, 18)), (1, 0, d.box(0, 30, 6, 36))]))
+    colonclip = new()
+    t.append(sprite(colonclip, [d.place(colon, 1), tag(1)], 1))
+    plate = new()
+    t.append(d.shape(plate, [d.solid((0, 0, 0, 90))], [], [(1, 0, d.box(18, 236, W - 18, 336))]))
+    places = [d.place(skyclip, 1, name='sky'), d.place(drift, 2, name='cloud'), d.place(plate, 3)]
+    x0, y0, step = 33, 248, 36
+    for k, name in enumerate(('d0', 'd1', 'd2', 'd3')):
+        x = x0 + k * step + (14 if k >= 2 else 0)
+        places.append(d.place(digit, 10 + k, x, y0, name=name))
+    places.append(d.place(colonclip, 20, x0 + 2 * step - 3, y0, name='colon'))
+    for k, (dx, col) in enumerate(((1, (0, 0, 0, 160)), (0, (255, 255, 255, 255)))):
+        fld = new()
+        t.append(d.text_field(fld, 'date', 150, 20, col))
+        places.append(d.place(fld, 30 + k, W / 2 - 150 * 0.7 + dx, 302 + dx, scale=1.4))
+    t += places
+    a = Assembler('shift_jis')
+    for v, c in (('h', 'GetTimeHours'), ('m', 'GetTimeMinutes'), ('s', 'GetTimeSeconds'),
+                 ('mo', 'GetDateMonth'), ('dd', 'GetDateDay'), ('wd', 'GetDateWeekday')):
+        fs(a, v, c)
+    def show(target, value):
+        # Compute first: after SetTarget, variables resolve in the target clip.
+        value(a); a.push(1).op('add'); a.set_target(target); a.op('goto_frame2', b'\0'); a.set_target('')
+    tens = lambda v: (lambda a: a.push(v).op('get_variable').push(10).op('divide').op('to_integer'))
+    ones = lambda v: (lambda a: (a.push(v).op('get_variable'), tens(v)(a), a.push(10).op('multiply').op('subtract')))
+    show('d0', tens('h')); show('d1', ones('h')); show('d2', tens('m')); show('d3', ones('m'))
+    # Colon blinks with the seconds: alpha 100 on even seconds, 25 on odd.
+    setprop(a, 'colon', ALPHA, num(100), var('s'), var('s'), num(2), op('divide'), op('to_integer'), num(2),
+            op('multiply'), op('subtract'), num(75), op('multiply'), op('subtract'))
+    # Sky frame: 1 night, 2 dawn (5-6), 3 day (7-16), 4 dusk (17-18).
+    a.push(1); ge('h', 5)(a); a.op('add'); ge('h', 7)(a); a.op('add'); ge('h', 17)(a); a.op('add')
+    ge('h', 19)(a); a.push(3).op('multiply').op('subtract')
+    a.set_target('sky'); a.op('goto_frame2', b'\0'); a.set_target('')
+    # date = mo + "月" + dd + "日(" + weekday + ")"
+    for n, ch in enumerate('日月火水木金土'):
+        a.push('wd').op('get_variable').push(n).op('equals').op('not').branch('if', 'w%d' % n)
+        a.push('wn', ch).op('set_variable').label('w%d' % n)
+    a.push('date', 'mo').op('get_variable').push('月').op('string_add')
+    a.push('dd').op('get_variable').op('string_add').push('日(').op('string_add')
+    a.push('wn').op('get_variable').op('string_add').push(')').op('string_add').op('set_variable')
+    script = tag(12, a.assemble())
+    t += [script, tag(1), script, tag(1)]
+    return movie(4, 2, t, (56, 136, 226))
+
+WORKS = {'yozora': yozora, 'sora': sora}
 
 def main(out):
     os.makedirs(out, exist_ok=True)

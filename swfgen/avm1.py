@@ -9,16 +9,17 @@ OPS = {'end': 0x00, 'next_frame': 0x04, 'play': 0x06, 'stop': 0x07,
        'return': 0x3e, 'increment': 0x50, 'push': 0x96,
        'constant_pool': 0x88, 'jump': 0x99, 'if': 0x9d,
        'define_function2': 0x8e, 'string_extract': 0x15, 'to_integer': 0x18,
-       'string_add': 0x21, 'get_property': 0x22, 'set_property': 0x23}
+       'string_add': 0x21, 'get_property': 0x22, 'set_property': 0x23,
+       'set_target': 0x8b, 'goto_frame2': 0x9f, 'not': 0x12}
 NAMES = {v: k for k, v in OPS.items()}
 
 def record(op, payload=b''):
     return bytes([op]) + (struct.pack('<H', len(payload)) + payload if op >= 0x80 else b'')
 
-def push_data(values):
+def push_data(values, encoding='utf-8'):
     out = bytearray()
     for v in values:
-        if isinstance(v, str): out += b'\x00' + v.encode('utf-8') + b'\0'
+        if isinstance(v, str): out += b'\x00' + v.encode(encoding) + b'\0'
         elif isinstance(v, bool): out += b'\x05' + bytes([v])
         elif isinstance(v, int): out += b'\x07' + struct.pack('<i', v)
         elif v is None: out += b'\x02'
@@ -28,10 +29,14 @@ def push_data(values):
     return bytes(out)
 
 class Assembler:
-    def __init__(self): self.items = []
+    def __init__(self, encoding='utf-8'):
+        # SWF 5 and older strings are in the device code page (Shift_JIS in Japan).
+        self.items = []; self.encoding = encoding
     def op(self, name, payload=b''):
         self.items.append(('raw', record(OPS[name], payload))); return self
-    def push(self, *values): return self.op('push', push_data(values))
+    def push(self, *values): return self.op('push', push_data(values, self.encoding))
+    def set_target(self, name):
+        return self.op('set_target', name.encode(self.encoding) + b'\0')
     def pool(self, *values):
         return self.op('constant_pool', struct.pack('<H', len(values)) + b''.join(x.encode() + b'\0' for x in values))
     def label(self, name): self.items.append(('label', name)); return self

@@ -75,7 +75,8 @@ def text_field(cid, variable, width, height, color=(255, 255, 255, 255), align=2
     flags = 0x8000 | 0x0800 | 0x0400 | 0x0010 | 0x0020  # text, read-only, colour, no-select, layout
     body = U16(cid) + rect(0, width, 0, height) + flags.to_bytes(2, 'big') + bytes(color)
     body += bytes([align]) + U16(0) + U16(0) + U16(0) + U16(0)
-    return tag(37, body + variable.encode() + b'\0' + initial.encode() + b'\0')
+    # SWF 5 and older text is in the device code page: Shift_JIS on Japanese phones.
+    return tag(37, body + variable.encode() + b'\0' + initial.encode('shift_jis') + b'\0')
 
 def place(cid, depth, x=0, y=0, scale=1, angle=0, name=None, alpha=None):
     from .core import cxform
