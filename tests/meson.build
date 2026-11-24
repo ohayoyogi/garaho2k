@@ -1,6 +1,6 @@
 standby_dependencies = [gio, gobject, cairo, gdk_pixbuf, pangocairo, libm]
 standby_test = executable('test-standby',
-  'test-standby.c', '../src/standby.c',
+  'test-standby.c', '../src/standby.c', '../src/jp_holiday.c',
   include_directories: include_directories('../src'),
   dependencies: standby_dependencies)
 test('standby-config-power-render', standby_test)
@@ -11,7 +11,7 @@ notifications_test = executable('test-notifications',
   dependencies: shell_deps)
 test('notification-dbus-lifecycle', notifications_test, timeout: 20)
 
-executable('standby-preview', 'standby-preview.c', '../src/standby.c',
+executable('standby-preview', 'standby-preview.c', '../src/standby.c', '../src/jp_holiday.c',
   include_directories: include_directories('../src'),
   dependencies: standby_dependencies)
 
@@ -62,3 +62,5 @@ test('input-dialog-server', input_dialog_server_test, timeout: 30)
 missed_call_test = executable('test-missed-call', 'test-missed-call.c',
   include_directories: include_directories('../src'), dependencies: gio)
 test('missed-call', missed_call_test)
+test('jp-holiday', executable('test-jp-holiday', 'test-jp-holiday.c', '../src/jp_holiday.c',
+  dependencies: [gobject]))

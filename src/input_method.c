@@ -55,8 +55,17 @@ struct im_candidate {
 	int anthy_index;
 };
 
+#define SHORTCUTS 8
 struct bsh_input_method {
-	char *shortcuts[4]; /* f1, f2, f3, side */
+	/* f1, f2, f3, side, mail, mail-long, browser, browser-long */
+	char *shortcuts[SHORTCUTS];
+	/* Mail (KEY_F3) or browser (KEY_F4) held on the standby: short press or hold. */
+	uint32_t hold_key;
+	unsigned int hold_timer;
+	bool hold_long;
+	/* Manner mode chooser (the side key): 通常 / マナー / サイレント */
+	bWindow *manner_window;
+	int manner_choice, manner_current;
 	bWindow *power_window, *symbols_window;
 	bWindow *mm_window;	/* microMIDP: 終了/中断/キャンセル */
 	int mm_choice;
@@ -1360,7 +1369,8 @@ static bool im_mm_key(struct bsh_input_method *im, uint32_t key, bool down)
 /* Whether key is the engraved F1-F3 or side key assigned to action in shell.ini. */
 static bool im_shortcut_is(struct bsh_input_method *im, uint32_t key, const char *action)
 {
-	int i = key >= KEY_F5 && key <= KEY_F7 ? (int)(key - KEY_F5) : key == KEY_CAMERA ? 3 : -1;
+	int i = key >= KEY_F5 && key <= KEY_F7 ? (int)(key - KEY_F5) : key == KEY_CAMERA ? 3 :
+		key == KEY_F3 ? 4 : key == KEY_F4 ? 6 : -1;
 	return i >= 0 && !g_strcmp0(im->shortcuts[i], action);
 }
 
@@ -1466,6 +1476,115 @@ static bool im_switch_key(struct bsh_input_method *im, uint32_t key, bool down)
 	return true;
 }
 
+/* feedbackd profiles, as the settings app names them */
+static const char *const manner_values[] = { "full", "quiet", "silent" };
+static const char *const manner_labels[] = { "通常", "マナー", "サイレント" };
+
+static int im_manner_render(void *param, void *data)
+{
+	struct bsh_input_method *im = data;
+	bWindow *wnd = im->manner_window;
+	cairo_set_source_rgb(wnd->renderer, .08, .08, .08);
+	cairo_paint(wnd->renderer);
+	cairo_set_source_rgb(wnd->renderer, .7, .7, .7);
+	im_candidate_draw_text(wnd, "マナーモード", 4, 16, NULL);
+	for (int i = 0; i < 3; i++) {
+		int y = (i + 1) * 32;
+		if (im->manner_choice == i) {
+			cairo_set_source_rgb(wnd->renderer, .2, .35, .65);
+			cairo_rectangle(wnd->renderer, 0, y, wnd->width, 32);
+			cairo_fill(wnd->renderer);
+		}
+		g_autofree char *label = g_strdup_printf("%d %s%s", i + 1, manner_labels[i],
+			i == im->manner_current ? "　✓" : "");
+		cairo_set_source_rgb(wnd->renderer, 1, 1, 1);
+		im_candidate_draw_text(wnd, label, y + 4, 16, NULL);
+	}
+	return 1;
+}
+
+static void im_manner_got(GObject *source, GAsyncResult *result, gpointer data)
+{
+	struct bsh_input_method *im = data;
+	g_autoptr(GVariant) reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, NULL);
+	g_autoptr(GVariant) value = NULL;
+	if (!reply || !im->manner_window) return;
+	g_variant_get(reply, "(v)", &value);
+	if (!g_variant_is_of_type(value, G_VARIANT_TYPE_STRING)) return;
+	for (int i = 0; i < 3; i++)
+		if (g_str_equal(g_variant_get_string(value, NULL), manner_values[i]))
+			im->manner_current = im->manner_choice = i;
+	bRequestFrame(im->manner_window);
+}
+
+static void im_manner_open(struct bsh_input_method *im)
+{
+	GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+	if (im->manner_window) {
+		/* The side key again moves down, like the switcher key. */
+		im->manner_choice = (im->manner_choice + 1) % 3;
+		bRequestFrame(im->manner_window);
+		g_clear_object(&bus);
+		return;
+	}
+	im->manner_choice = 0;
+	im->manner_current = -1;
+	im->manner_window = bCreateLayerWindow("bananui manner", NULL, 0, 128,
+		ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, 0, 0, 0, 0,
+		ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+		ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+		ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT, 0, 0);
+	if (!im->manner_window) {
+		g_clear_object(&bus);
+		return;
+	}
+	bRegisterEventHandler(&im->manner_window->redraw, im_manner_render, im);
+	bRequestFrame(im->manner_window);
+	if (bus) {
+		g_dbus_connection_call(bus, "org.sigxcpu.Feedback", "/org/sigxcpu/Feedback",
+			"org.freedesktop.DBus.Properties", "Get",
+			g_variant_new("(ss)", "org.sigxcpu.Feedback", "Profile"), G_VARIANT_TYPE("(v)"),
+			G_DBUS_CALL_FLAGS_NONE, 2000, NULL, im_manner_got, im);
+		g_object_unref(bus);
+	}
+}
+
+static void im_manner_choose(struct bsh_input_method *im, int choice)
+{
+	g_clear_pointer(&im->manner_window, bDestroyWindow);
+	if (choice < 0 || choice > 2) return;
+	GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+	if (!bus) return;
+	g_dbus_connection_call(bus, "org.sigxcpu.Feedback", "/org/sigxcpu/Feedback",
+		"org.freedesktop.DBus.Properties", "Set",
+		g_variant_new("(ssv)", "org.sigxcpu.Feedback", "Profile",
+			g_variant_new_string(manner_values[choice])),
+		NULL, G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL, NULL);
+	g_object_unref(bus);
+	g_autofree char *toast = g_strdup_printf("%sにしました", manner_labels[choice]);
+	homescreen_toast(bsh_shell_get_default()->homescreen, toast);
+}
+
+static bool im_manner_key(struct bsh_input_method *im, uint32_t key, bool down)
+{
+	if (!down)
+		return true;
+	if (key == KEY_DOWN || key == KEY_CAMERA) {
+		im->manner_choice = (im->manner_choice + 1) % 3;
+		bRequestFrame(im->manner_window);
+	} else if (key == KEY_UP) {
+		im->manner_choice = (im->manner_choice + 2) % 3;
+		bRequestFrame(im->manner_window);
+	} else if (key >= KEY_1 && key <= KEY_3) {
+		im_manner_choose(im, key - KEY_1);
+	} else if (key == KEY_ENTER) {
+		im_manner_choose(im, im->manner_choice);
+	} else if (key == KEY_BACKSPACE || key == KEY_ESC) {
+		im_manner_choose(im, -1);
+	}
+	return true;
+}
+
 static int im_power_render(void *param, void *data)
 {
 	struct bsh_input_method *im = data;
@@ -1524,6 +1643,8 @@ static bool im_power_key(struct bsh_input_method *im, uint32_t key, bool down)
 					im_switch_close(im);
 				else if (im->power_window)
 					g_clear_pointer(&im->power_window, bDestroyWindow);
+				else if (im->manner_window)
+					im_manner_choose(im, -1);
 				else if (im->mm_window)
 					im_mm_choose(im, 0); /* end key twice: end the app */
 				else if (bsh_cellular_manager_has_calls(bsh_cellular_manager_get_default()))
@@ -1541,6 +1662,8 @@ static bool im_power_key(struct bsh_input_method *im, uint32_t key, bool down)
 	}
 	if (im->mm_window)
 		return im_mm_key(im, key, down);
+	if (im->manner_window)
+		return im_manner_key(im, key, down);
 	if (im->switch_window)
 		return im_switch_key(im, key, down);
 	if (!im->power_window)
@@ -1678,20 +1801,22 @@ static void im_load_shortcuts(struct bsh_input_method *im)
 	g_autofree char *user = g_build_filename(g_get_user_config_dir(), "bananui", "shell.ini", NULL);
 	const char *paths[] = { user, "/etc/bananui/shell.ini" };
 	GKeyFile *file = g_key_file_new();
-	for (int j = 0; j < 4; j++) g_clear_pointer(&im->shortcuts[j], g_free);
+	for (int j = 0; j < SHORTCUTS; j++) g_clear_pointer(&im->shortcuts[j], g_free);
 	im->shortcuts[0] = g_strdup("home");
 	for (guint i = 0; i < G_N_ELEMENTS(paths); i++) {
 		if (!g_key_file_load_from_file(file, paths[i], G_KEY_FILE_NONE, NULL)) continue;
-		static const char *const names[] = { "f1", "f2", "f3", "side" };
-		for (int j = 0; j < 4; j++) {
+		static const char *const names[SHORTCUTS] = { "f1", "f2", "f3", "side",
+			"mail", "mail-long", "browser", "browser-long" };
+		for (int j = 0; j < SHORTCUTS; j++) {
 			const char *key = names[j];
 			char *value = g_key_file_get_string(file, "shortcuts", key, NULL);
 			if (!value) value = g_key_file_get_string(file, "keys", key, NULL);
 			if (!value) continue;
 			g_strstrip(value);
 			if (g_str_equal(value, "home") || g_str_equal(value, "none") ||
-				g_str_equal(value, "switcher") ||
-				(g_str_has_prefix(value, "launch:") && value[7]))
+				g_str_equal(value, "switcher") || g_str_equal(value, "manner") ||
+				(g_str_has_prefix(value, "launch:") && value[7]) ||
+				(g_str_has_prefix(value, "toast:") && value[6]))
 				{ g_free(im->shortcuts[j]); im->shortcuts[j] = value; }
 			else {
 				g_warning("Invalid shortcut %s", key);
@@ -1718,9 +1843,59 @@ static void im_launch_shortcut(gpointer data)
     g_free(id);
 }
 
+static void im_manner_open(struct bsh_input_method *im);
+
+static void im_run_shortcut(struct bsh_input_method *im, const char *action)
+{
+	if (!action || g_str_equal(action, "none")) return;
+	if (g_str_equal(action, "home")) g_idle_add_once(im_go_home, NULL);
+	else if (g_str_equal(action, "switcher")) im_switch_open(im);
+	else if (g_str_equal(action, "manner")) im_manner_open(im);
+	else if (g_str_has_prefix(action, "launch:"))
+		g_idle_add_once(im_launch_shortcut, g_strdup(action + 7));
+	else if (g_str_has_prefix(action, "toast:"))
+		homescreen_toast(bsh_shell_get_default()->homescreen, action + 6);
+}
+
+static gboolean im_hold_fired(gpointer data)
+{
+	struct bsh_input_method *im = data;
+	im->hold_timer = 0;
+	im->hold_long = true;
+	im_run_shortcut(im, im->shortcuts[im->hold_key == KEY_F3 ? 5 : 7]);
+	return G_SOURCE_REMOVE;
+}
+
+/* Mail and browser keys on the standby: a press runs mail/browser, a hold of 0.6 s
+ * mail-long/browser-long. In apps they stay app keys (F3 is newline while typing). */
+static bool im_hold_key(struct bsh_input_method *im, uint32_t key, bool down)
+{
+	if (key != KEY_F3 && key != KEY_F4) return false;
+	if (down) {
+		if (im->hold_key) return im->hold_key == key; /* autorepeat */
+		if (!homescreen_is_active(bsh_shell_get_default()->homescreen)) return false;
+		im_load_shortcuts(im);
+		int i = key == KEY_F3 ? 4 : 6;
+		if (!im->shortcuts[i] && !im->shortcuts[i + 1]) return false;
+		im->hold_key = key;
+		im->hold_long = false;
+		im->hold_timer = g_timeout_add(600, im_hold_fired, im);
+		return true;
+	}
+	if (im->hold_key != key) return false;
+	im->hold_key = 0;
+	if (im->hold_timer) {
+		g_source_remove(im->hold_timer);
+		im->hold_timer = 0;
+	}
+	if (!im->hold_long) im_run_shortcut(im, im->shortcuts[key == KEY_F3 ? 4 : 6]);
+	return true;
+}
+
 static bool im_shortcut_key(struct bsh_input_method *im, uint32_t key, bool down)
 {
 	const char *action;
+	if (im_hold_key(im, key, down)) return true;
 	if (key != KEY_CAMERA && (key < KEY_F5 || key > KEY_F7)) return false;
 	if (down) im_load_shortcuts(im);
 	/* Engraved F1-F3 send KEY_F5-F7; the side (manner) key sends KEY_CAMERA. */
@@ -1733,12 +1908,12 @@ static bool im_shortcut_key(struct bsh_input_method *im, uint32_t key, bool down
 	if (key == KEY_CAMERA && !homescreen_is_active(bsh_shell_get_default()->homescreen) &&
 	    action && g_str_has_prefix(action, "launch:") &&
 	    window_manager_app_active(bsh_shell_get_default()->window_manager, action + 7)) return false;
-	if (down && action) {
-		if (g_str_equal(action, "home")) g_idle_add_once(im_go_home, NULL);
-		else if (g_str_equal(action, "switcher")) im_switch_open(im);
-		else if (g_str_has_prefix(action, "launch:"))
-			g_idle_add_once(im_launch_shortcut, g_strdup(action + 7));
-	}
+	/* The camera uses the side key as its shutter. */
+	if (key == KEY_CAMERA && !homescreen_is_active(bsh_shell_get_default()->homescreen) &&
+	    action && g_str_equal(action, "manner") &&
+	    window_manager_app_active(bsh_shell_get_default()->window_manager, "kyf31-camera.desktop"))
+		return false;
+	if (down) im_run_shortcut(im, action);
 	return true;
 }
 
@@ -2055,6 +2230,9 @@ static void keyboard_handle_key(void *data,
 			ret |= im_editing_key(im, action_key, false);
 		else if (action_key == KEY_POWER)
 			ret |= im_power_key(im, action_key, false);
+		else if (action_key == KEY_F3 || action_key == KEY_F4)
+			ret |= im_hold_key(im, action_key, false) ||
+				im_handle_key(im, time, action_key, false);
 		else if (!kana)
 			ret |= im_handle_key(im, time, action_key, false);
 	} else {

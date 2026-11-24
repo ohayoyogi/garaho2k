@@ -40,6 +40,7 @@ shell_sources = files(
   'notification_manager.c',
   'settings.c',
   'standby.c',
+  'jp_holiday.c',
   'radio_status.c',
   'shell.c',
   'slot_dialog.c',

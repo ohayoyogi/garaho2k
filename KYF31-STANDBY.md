@@ -124,3 +124,17 @@ sh tests/smoke-layer-presentation.sh
 ## Flash待受
 
 `wallpaper` にSWFの絶対パスを指定すると、`flashlite-run`を使って待受の背景として再生する。`flash-command` で実行ファイルを変更できる。描画サイズは待受ウィンドウの論理サイズで、画面への拡大はCairoの既定補間を使う。`animation-fps` と `animation-seconds` はFlashにも適用し、待受が隠れた時や消灯中、動く時間を過ぎた後は子プロセスを停止する。停止後は最後のフレームを表示する。画面上の文字や通知はシェルが重ねて描く。Flashの音声・キー・ネットワークは使わない。
+
+## カレンダーとキー（kyf31-ui）
+
+`home.ini` の `calendar=true` で、日付の下に今月のカレンダーを表示する。日曜・祝日は赤、土曜は青、今日は丸で示す。祝日は `src/jp_holiday.c` が祝日法の規則（2020年以降、春分・秋分は近似式、1980〜2099年）で計算し、振替休日と国民の休日も含む。
+
+`shell.ini` の `[keys]` に次を追加した。値は既存の `none`・`home`・`switcher`・`launch:<desktop-id>` に加え、`manner`（マナーモード選択）と `toast:<文>`（待受に一行表示）。
+
+| キー | 設定名 | 動作 |
+|---|---|---|
+| メール（KEY_F3、待受のみ） | `mail` / `mail-long` | 押す／0.6秒長押し |
+| ブラウザ（KEY_F4、待受のみ） | `browser` / `browser-long` | 押す／0.6秒長押し |
+| サイド（KEY_CAMERA） | `side=manner` | 通常・マナー・サイレントを選ぶ。もう一度押すと下へ。カメラが前面のときはカメラへ渡す |
+
+アプリの中ではメール・ブラウザキーはアプリのキーのまま（文字入力中のF3は改行）。

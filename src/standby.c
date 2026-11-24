@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #define G_LOG_DOMAIN "bsh-standby"
 #include "standby.h"
+#include "jp_holiday.h"
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <errno.h>
 #include <glib-unix.h>
@@ -24,6 +25,7 @@ struct _BshStandby {
   char *operator_name, *technology, *power_label, *status_label;
   int battery, signal, wifi;
   gboolean charging, full, contain, stopped;
+  gboolean calendar;
   gboolean animate, animating, flash, flash_running, flash_owned;
   GPid flash_pid;
   guint flash_attempts;
@@ -223,6 +225,8 @@ void bsh_standby_reload(BshStandby *self)
   self->date_format = setting(file, "date-format", "%Y/%m/%d (%a)");
   /* Minutes by default: a seconds clock repaints the panel every second. */
   self->clock_format = setting(file, "clock-format", "%H:%M");
+  /* A month calendar in the upper half of the standby (KYF31 turns it on). */
+  self->calendar = g_key_file_get_boolean(file, "home", "calendar", NULL);
   animation = setting(file, "wallpaper-animation", "orbit");
   self->animate = g_str_equal(animation, "orbit");
   int fps = g_key_file_get_integer(file, "home", "animation-fps", NULL);
@@ -760,6 +764,48 @@ static void footer(BshStandby *self, cairo_t *cr, int width, int height,
   text(self, cr, right, third * 2, height - 26, third - 6, 13, PANGO_ALIGN_RIGHT, FALSE, 1);
 }
 
+/* This month, Sunday first: Sundays and holidays red, Saturdays blue, today marked. */
+static void calendar(BshStandby *self, cairo_t *cr, double x, double top, double width,
+                     double bottom, GDateTime *now)
+{
+  static const char *const names[] = {"日", "月", "火", "水", "木", "金", "土"};
+  int year = g_date_time_get_year(now), month = g_date_time_get_month(now);
+  int today = g_date_time_get_day_of_month(now);
+  int days = g_date_get_days_in_month(month, year);
+  g_autoptr(GDateTime) first = g_date_time_new_local(year, month, 1, 0, 0, 0);
+  int lead = first ? g_date_time_get_day_of_week(first) % 7 : 0; /* 0 = Sunday */
+  int rows = (lead + days + 6) / 7;
+  double cell = width / 7, header = 13, row = MIN(17, (bottom - top - header - 6) / rows);
+  double size = MIN(11, row * .7);
+  cairo_set_source_rgba(cr, 0, 0, 0, .38);
+  cairo_rectangle(cr, x, top, width, header + rows * row + 6); cairo_fill(cr);
+  for (int c = 0; c < 7; c++) {
+    if (c == 0) cairo_set_source_rgb(cr, 1, .55, .55);
+    else if (c == 6) cairo_set_source_rgb(cr, .55, .72, 1);
+    else cairo_set_source_rgb(cr, .8, .85, .9);
+    text(self, cr, names[c], x + c * cell, top + 2, cell, 9, PANGO_ALIGN_CENTER, FALSE, 1);
+  }
+  for (int d = 1; d <= days; d++) {
+    int i = lead + d - 1, c = i % 7;
+    double cx = x + c * cell, cy = top + header + 3 + (i / 7) * row;
+    g_autofree char *label = g_strdup_printf("%d", d);
+    gboolean holiday = jp_holiday(year, month, d) != NULL;
+    if (d == today) {
+      cairo_set_source_rgb(cr, .85, .93, 1);
+      cairo_arc(cr, cx + cell / 2, cy + row / 2, MIN(cell, row) / 2 - .5, 0, 2 * G_PI);
+      cairo_fill(cr);
+    }
+    if (c == 0 || holiday)
+      d == today ? cairo_set_source_rgb(cr, .8, .1, .1) : cairo_set_source_rgb(cr, 1, .55, .55);
+    else if (c == 6)
+      d == today ? cairo_set_source_rgb(cr, .1, .3, .8) : cairo_set_source_rgb(cr, .55, .72, 1);
+    else
+      d == today ? cairo_set_source_rgb(cr, .05, .1, .2) : cairo_set_source_rgb(cr, 1, 1, 1);
+    text(self, cr, label, cx, cy + (row - size * 1.35) / 2, cell, size, PANGO_ALIGN_CENTER,
+         d == today, 1);
+  }
+}
+
 void bsh_standby_draw(BshStandby *self, cairo_t *cr, int width, int height,
                       GDateTime *now, guint notice_count, const char *latest_summary)
 {
@@ -774,6 +820,8 @@ void bsh_standby_draw(BshStandby *self, cairo_t *cr, int width, int height,
   text(self, cr, self->status_label, width * .48, 32, width * .52 - 12, 10, PANGO_ALIGN_RIGHT, FALSE, 1);
   cairo_set_source_rgb(cr, 1, 1, 1);
   text(self, cr, date ? date : "", 8, 57, width - 16, 14, PANGO_ALIGN_CENTER, FALSE, 1);
+  if (self->calendar)
+    calendar(self, cr, 10, 80, width - 20, MIN(height * .58, y - 8), now);
   cairo_set_source_rgba(cr, 0, 0, 0, .42);
   cairo_rectangle(cr, 10, y, width - 20, 76); cairo_fill(cr);
   cairo_set_source_rgb(cr, .68, .84, .97);
