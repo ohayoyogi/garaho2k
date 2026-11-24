@@ -83,7 +83,7 @@ mkfifo -m 600 "$power_fifo"
   stopped=
   for proc in /proc/[0-9]*; do
    if tr '\000' '\n' 2>/dev/null < "$proc/cmdline" |
-      grep -Fxq -e kyf31-net -e /bin/kyf31-net -e kyf31-modem -e /bin/kyf31-modem -e kyf31-services -e /bin/kyf31-services; then
+      grep -Fxq -e kyf31-net -e /bin/kyf31-net -e kyf31-modem -e /bin/kyf31-modem -e kyf31-services -e /bin/kyf31-services -e kyf31-mtp -e /bin/kyf31-mtp; then
     kill -STOP "${proc##*/}" 2>/dev/null && stopped="$stopped ${proc##*/}"
    fi
   done

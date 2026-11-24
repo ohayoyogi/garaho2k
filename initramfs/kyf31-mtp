@@ -1,0 +1,76 @@
+#!/bin/sh
+# MTP (file transfer to a PC) on the USB gadget, beside NCM and ACM. Started by init once
+# userdata and the system rootfs are mounted (after kyf31-services). umtprd (Debian
+# package umtp-responder) runs in the chroot on a FunctionFS function, ffs.mtp; its
+# config is the chroot's /etc/umtprd/umtprd.conf (initramfs/umtprd.conf).
+#
+# init binds the gadget with NCM + ACM early, so the USB shell works without /data.
+# A FunctionFS function must have its descriptors written before the UDC binds, so this
+# unbinds the gadget, adds ffs.mtp after ncm/acm, starts umtprd and binds it again: the
+# host sees the phone re-enumerate once, a few seconds into the boot.
+#
+# If umtprd exits, the kernel unbinds the whole gadget (NCM and ACM too): this stays as
+# its supervisor, restarts it and binds the gadget again. kyf31.nomtp skips all of it.
+R=$(kyf31-sysroot)
+G=/config/usb_gadget/g1
+F=$G/functions/ffs.mtp
+D=$R/dev/ffs-mtp
+say() { echo "kyf31-mtp: $*" > /dev/kmsg; }
+
+grep -q kyf31.nomtp /proc/cmdline && exit 0
+[ -d $G ] || exit 0
+[ -x $R/usr/bin/umtprd ] && [ -s $R/etc/umtprd/umtprd.conf ] || { say "no umtprd in $R"; exit 0; }
+# FunctionFS registers its filesystem with the first ffs instance: try that, then the module
+[ -d $F ] || mkdir $F 2>/dev/null ||
+	{ insmod /lib/modules/usb_f_fs.ko 2>/dev/null; mkdir $F 2>/dev/null; } ||
+	{ say "no FunctionFS in the kernel"; exit 0; }
+
+# the storage folders (umtprd skips one that is missing)
+mkdir -p $R/root/.local/share/bananui-utils/files $R/root/Pictures
+
+udc_name() { ls /sys/class/udc 2>/dev/null | head -1; }
+bind() {
+	[ -n "$(cat $G/UDC 2>/dev/null)" ] || echo "$(udc_name)" > $G/UDC
+}
+start() {
+	chroot $R /usr/bin/umtprd > /dev/null 2>&1 &
+	pid=$!
+	n=0
+	while [ ! -e $D/ep1 ] && [ $n -lt 50 ] && kill -0 $pid 2>/dev/null; do usleep 100000; n=$((n+1)); done
+	[ -e $D/ep1 ]
+}
+
+# A gadget that is bound cannot take a new function: unbind it first.
+[ -z "$(cat $G/UDC 2>/dev/null)" ] || echo "" > $G/UDC
+[ -e $G/configs/c.1/ffs.mtp ] || ln -s $F $G/configs/c.1/
+mkdir -p $D
+grep -q " $D " /proc/mounts || mount -t functionfs mtp $D
+if start; then
+	echo "NCM + ACM + MTP" > $G/configs/c.1/strings/0x409/configuration
+	say "umtprd started"
+else
+	# no MTP after all: give the host NCM + ACM back
+	say "umtprd did not start; NCM + ACM only"
+	kill $pid 2>/dev/null
+	rm -f $G/configs/c.1/ffs.mtp
+	umount $D 2>/dev/null
+	rmdir $F 2>/dev/null
+	bind
+	exit 1
+fi
+bind && say "USB gadget on $(cat $G/UDC) with MTP"
+
+fails=0
+while true; do
+	wait $pid
+	[ -e /run/bananui-shutdown ] && exit 0
+	say "umtprd exited, restarting"
+	fails=$((fails+1))
+	sleep $((fails < 5 ? 1 : 30))
+	[ -e /run/bananui-shutdown ] && exit 0
+	# ep0 closed: the gadget is unbound already; start umtprd (descriptors) then bind
+	[ -z "$(cat $G/UDC 2>/dev/null)" ] || echo "" > $G/UDC
+	start || { kill $pid 2>/dev/null; rm -f $G/configs/c.1/ffs.mtp; bind;
+		say "umtprd failed again; NCM + ACM only"; exit 1; }
+	bind
+done
