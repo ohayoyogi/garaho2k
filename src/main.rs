@@ -285,7 +285,15 @@ fn main() -> Result<()> {
             let (mut vw, mut vh) = (width, height);
             // auto: the share of the window's pixels drawn (1 = native), never below the
             // stage size, and the cost of recent frames against the frame interval.
-            let mut level = 1.0f64;
+            // A SWF starts at the level it ended at last time, so a heavy game does not
+            // begin with a second of slow full-resolution frames.
+            let level_key = level_store::key(std::path::Path::new(&path));
+            let mut level = if adaptive {
+                level_store::load(&level_key).unwrap_or(1.0)
+            } else {
+                1.0
+            };
+            let mut saved_level = level;
             let mut target = (0u32, 0u32);
             let mut window = (0u32, std::time::Duration::ZERO);
             let budget = std::time::Duration::from_secs_f64(1.0 / fps.clamp(1.0, 120.0));
@@ -378,6 +386,10 @@ fn main() -> Result<()> {
                                 level = (level * ratio.sqrt()).max(floor);
                             } else if mean < budget.mul_f64(0.4) && level < 1.0 {
                                 level = (level * ratio.sqrt().min(1.25)).min(1.0);
+                            }
+                            if (level - saved_level).abs() > 0.01 {
+                                level_store::save(&level_key, level);
+                                saved_level = level;
                             }
                             if level != 1.0 || mean > budget.mul_f64(0.85) {
                                 eprintln!(
@@ -612,5 +624,55 @@ fn register_device_fonts(player: &std::sync::Arc<std::sync::Mutex<ruffle_core::P
         DefaultFont::JapaneseMincho,
     ] {
         p.set_default_font(font, vec![name.clone()]);
+    }
+}
+
+/// Remembered render levels for `--resolution auto`, one line per SWF:
+/// "<size>:<path> <level>" in $XDG_CACHE_HOME/flashlite-player/levels.
+mod level_store {
+    use std::path::{Path, PathBuf};
+
+    fn file() -> Option<PathBuf> {
+        let base = std::env::var_os("XDG_CACHE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
+        Some(base.join("flashlite-player").join("levels"))
+    }
+
+    pub fn key(path: &Path) -> String {
+        let full = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        format!("{size}:{}", full.display()).replace(['\n', ' '], "_")
+    }
+
+    pub fn load(key: &str) -> Option<f64> {
+        let text = std::fs::read_to_string(file()?).ok()?;
+        text.lines()
+            .filter_map(|l| l.rsplit_once(' '))
+            .find(|(k, _)| *k == key)
+            .and_then(|(_, v)| v.parse::<f64>().ok())
+            .filter(|v| (0.05..=1.0).contains(v))
+    }
+
+    pub fn save(key: &str, level: f64) {
+        let Some(path) = file() else { return };
+        let old = std::fs::read_to_string(&path).unwrap_or_default();
+        let mut lines: Vec<String> = old
+            .lines()
+            .filter(|l| l.rsplit_once(' ').is_some_and(|(k, _)| k != key))
+            .map(str::to_string)
+            .collect();
+        // Keep the file small: the newest 200 SWFs.
+        if lines.len() >= 200 {
+            lines.drain(..lines.len() - 199);
+        }
+        lines.push(format!("{key} {level:.3}"));
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let tmp = path.with_extension("tmp");
+        if std::fs::write(&tmp, lines.join("\n") + "\n").is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
     }
 }
