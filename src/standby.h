@@ -39,6 +39,7 @@ int bsh_standby_battery_percent(BshStandby *self);
 const char *bsh_standby_battery_icon(BshStandby *self);
 guint bsh_standby_frame_interval(BshStandby *self);
 guint bsh_standby_animation_seconds(BshStandby *self);
+void bsh_standby_flash_pause(BshStandby *self);
 void bsh_standby_set_animating(BshStandby *self, gboolean animating);
 gboolean bsh_standby_clock_has_seconds(BshStandby *self);
 char *bsh_standby_format_clock(BshStandby *self, GDateTime *now);

@@ -67,7 +67,7 @@ struct app_list_page {
 };
 
 struct bsh_homescreen {
-	bool active, showed_slot_dialog, opening;
+	bool active, showed_slot_dialog, opening, sleeping;
 	char *toast;
 	guint toast_timer;
 	struct wl_output *output;
@@ -372,6 +372,7 @@ static int homescreen_render(void *param, void *data)
 	if (!hs->wnd)
 		return 1;
 	stop_animation(hs);
+	if (!hs->active || hs->state != HOMESCREEN_HOME) bsh_standby_flash_pause(hs->standby);
 	if (hs->state == HOMESCREEN_HOME || hs->state == HOMESCREEN_NOTIFICATIONS) {
 		guint count = bsh_notification_manager_count(manager);
 		if (hs->state == HOMESCREEN_HOME) {
@@ -379,7 +380,7 @@ static int homescreen_render(void *param, void *data)
 			guint interval = bsh_standby_frame_interval(hs->standby);
 			/* Moving only for a while after a wake or a key saves power;
 			 * the frame after that is a still one. */
-			gboolean animating = interval &&
+			gboolean animating = hs->active && !hs->sleeping && interval &&
 				g_get_monotonic_time() < hs->animate_until;
 			bsh_standby_set_animating(hs->standby, animating);
 			const BshStoredNotification *latest = bsh_notification_manager_get(manager, 0);
@@ -749,6 +750,9 @@ static int homescreen_handle_key(void *param, void *data)
 /* The display went off: stop reading the radio state until it is back. */
 void homescreen_sleep(struct bsh_homescreen *hs)
 {
+	hs->sleeping = true;
+	bsh_standby_flash_pause(hs->standby);
+	stop_animation(hs);
 	bsh_radio_status_set_active(hs->radio, FALSE);
 	bsh_cellular_manager_set_power_save(bsh_cellular_manager_get_default(), TRUE);
 }
@@ -756,6 +760,7 @@ void homescreen_sleep(struct bsh_homescreen *hs)
 /* Restart the standby animation: the screen came on, or a key was pressed. */
 void homescreen_wake(struct bsh_homescreen *hs)
 {
+	hs->sleeping = false;
 	bsh_radio_status_set_active(hs->radio, TRUE);
 	bsh_cellular_manager_set_power_save(bsh_cellular_manager_get_default(), FALSE);
 	guint seconds = bsh_standby_animation_seconds(hs->standby);
@@ -769,6 +774,7 @@ void homescreen_hide(struct bsh_homescreen *hs)
 {
 	bWindow *wnd = hs->wnd;
 	stop_animation(hs);
+	bsh_standby_flash_pause(hs->standby);
 	hs->active = false;
 	if(!wnd) return;
 	g_debug("Closing homescreen");
@@ -856,6 +862,7 @@ void homescreen_show_overview(struct bsh_homescreen *hs)
 	if(homescreen_open(hs) < 0) return;
 
 	hs->state = HOMESCREEN_OVERVIEW;
+	bsh_standby_flash_pause(hs->standby);
 	bTranslateCard(hs->overview_card, 0, 0, 0);
 	bFadeCard(hs->overview_card, 0, 0);
 	bFadeCard(hs->overview_card, 1, 0.15);

@@ -7,6 +7,10 @@
 #include <linux/netlink.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <signal.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <fcntl.h>
 #include <pango/pangocairo.h>
 #include <math.h>
 #include <stdint.h>
@@ -14,19 +18,24 @@
 
 struct _BshStandby {
   GObject parent;
-  char *config_path, *power_path;
-  char *wallpaper, *font, *date_format, *clock_format;
+  char *config_path, *user_config, *power_path;
+  char *wallpaper, *flash_command, *frame_path, *font, *date_format, *clock_format;
   char *apps[2], *labels[2], *message;
   char *operator_name, *technology, *power_label, *status_label;
   int battery, signal, wifi;
   gboolean charging, full, contain, stopped;
-  gboolean animate, animating;
+  gboolean animate, animating, flash, flash_running, flash_owned;
+  GPid flash_pid;
+  guint flash_attempts;
+  /* Sequence of the frame in image: an unchanged frame is not copied again. */
+  guint32 flash_seq;
+  int flash_width, flash_height;
   guint animation_fps, animation_seconds;
   cairo_surface_t *image;
   /* The still part of the background (gradient, wallpaper, dimming) at the
    * target's device size: an animation frame only copies it. */
   cairo_surface_t *backdrop;
-  GFileMonitor *monitor;
+  GFileMonitor *monitor, *user_monitor;
   GDBusProxy *network, *bluetooth;
   GCancellable *cancel;
   guint poll, message_timeout;
@@ -54,6 +63,95 @@ static char *setting(GKeyFile *file, const char *key, const char *fallback)
   return value;
 }
 
+static void flash_stop(BshStandby *self)
+{
+  if (self->flash_pid) {
+    kill(self->flash_pid, SIGCONT);
+    kill(self->flash_pid, SIGTERM);
+    self->flash_pid = 0;
+  }
+  self->flash_running = FALSE;
+  if (self->flash_owned && self->frame_path) unlink(self->frame_path);
+  self->flash_owned = FALSE;
+}
+static void flash_exited(GPid pid, gint status, gpointer data)
+{
+  BshStandby *self = data;
+  if (self->flash_pid == pid) {
+    self->flash_pid = 0; self->flash_running = FALSE;
+    if (self->flash_attempts >= 3) {
+      g_clear_pointer(&self->image, cairo_surface_destroy);
+      g_clear_pointer(&self->backdrop, cairo_surface_destroy);
+      bsh_standby_message(self, "Flashが繰り返し終了しました");
+    }
+    changed(self);
+  }
+  g_spawn_close_pid(pid);
+  g_object_unref(self);
+}
+static void flash_active(BshStandby *self, gboolean active, int width, int height)
+{
+  if (!self->flash || self->stopped) return;
+  if (self->flash_pid && width > 0 && height > 0 &&
+      (self->flash_width != width || self->flash_height != height)) {
+    flash_stop(self); self->flash_attempts = 0;
+  }
+  if (active && !self->flash_pid && self->flash_attempts < 3 && width > 0 && height > 0) {
+    g_autofree char *size = g_strdup_printf("%dx%d", width, height);
+    g_autofree char *fps = g_strdup_printf("%u", self->animation_fps);
+    char *argv[] = { self->flash_command, "--wallpaper", self->frame_path, "--size", size,
+                     "--fps", fps, self->wallpaper, NULL };
+    g_autoptr(GError) error = NULL;
+    self->flash_attempts++;
+    self->flash_seq = 0;
+    unlink(self->frame_path);
+    self->flash_owned = TRUE;
+    if (g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD,
+                      NULL, NULL, &self->flash_pid, &error)) {
+      self->flash_width = width; self->flash_height = height; self->flash_running = TRUE;
+      g_child_watch_add(self->flash_pid, flash_exited, g_object_ref(self));
+    } else if (self->flash_attempts >= 3) bsh_standby_message(self, "Flashプレーヤーを起動できません");
+  }
+  if (self->flash_pid && active != self->flash_running) {
+    kill(self->flash_pid, active ? SIGCONT : SIGSTOP);
+    self->flash_running = active;
+  }
+}
+void bsh_standby_flash_pause(BshStandby *self) { flash_active(self, FALSE, 0, 0); }
+
+/* Copy a stable shared frame; a changing frame is retried on the next tick. */
+static void flash_frame(BshStandby *self, int width, int height)
+{
+  if (!self->frame_path) return;
+  int fd = open(self->frame_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0) return;
+  struct stat st;
+  gsize len = 24 + (gsize)width * height * 4;
+  if (fstat(fd, &st) || st.st_size != (off_t)len) { close(fd); return; }
+  const guint8 *map = mmap(NULL, len, PROT_READ, MAP_SHARED, fd, 0);
+  close(fd);
+  if (map == MAP_FAILED) return;
+  const guint32 *h = (const guint32 *)map;
+  guint32 seq = __atomic_load_n(h + 5, __ATOMIC_ACQUIRE);
+  if (!(seq & 1) && seq && seq != self->flash_seq && !memcmp(map, "BFW1", 4) && h[1] == (guint)width &&
+      h[2] == (guint)height && h[3] == (guint)width * 4 && h[4] == 1) {
+    cairo_surface_t *image = cairo_image_surface_create(CAIRO_FORMAT_RGB24, width, height);
+    if (cairo_surface_status(image) == CAIRO_STATUS_SUCCESS) {
+      memcpy(cairo_image_surface_get_data(image), map + 24, len - 24);
+      __atomic_thread_fence(__ATOMIC_ACQUIRE);
+      if (__atomic_load_n(h + 5, __ATOMIC_RELAXED) == seq) {
+        cairo_surface_mark_dirty(image);
+        g_clear_pointer(&self->image, cairo_surface_destroy);
+        self->image = image; image = NULL;
+        self->flash_seq = seq;
+        g_clear_pointer(&self->backdrop, cairo_surface_destroy);
+      }
+    }
+    if (image) cairo_surface_destroy(image);
+  }
+  munmap((void *)map, len);
+}
+
 static void load_wallpaper(BshStandby *self)
 {
   g_autoptr(GError) error = NULL;
@@ -62,7 +160,7 @@ static void load_wallpaper(BshStandby *self)
   guchar *source, *target;
   g_clear_pointer(&self->image, cairo_surface_destroy);
   g_clear_pointer(&self->backdrop, cairo_surface_destroy);
-  if (!self->wallpaper[0])
+  if (!self->wallpaper[0] || self->flash)
     return;
   /* Decode at a bounded size, irrespective of the source resolution. */
   pixbuf = gdk_pixbuf_new_from_file_at_scale(self->wallpaper, 1280, 1280,
@@ -99,7 +197,11 @@ void bsh_standby_reload(BshStandby *self)
   g_autoptr(GKeyFile) file = g_key_file_new();
   g_autofree char *mode = NULL;
   g_autofree char *animation = NULL;
-  /* Prefer a user file, otherwise the system file. Missing files are normal. */
+  /* Prefer the entire user file when present. */
+  if (self->user_config) {
+    g_free(self->config_path);
+    self->config_path = g_strdup(g_file_test(self->user_config, G_FILE_TEST_EXISTS) ? self->user_config : "/etc/bananui/home.ini");
+  }
   if (self->config_path) {
     g_autoptr(GError) error = NULL;
     if (!g_key_file_load_from_file(file, self->config_path, G_KEY_FILE_NONE, &error) &&
@@ -109,6 +211,9 @@ void bsh_standby_reload(BshStandby *self)
       g_key_file_remove_group(file, "home", NULL);
     }
   }
+  flash_stop(self); self->flash_attempts = 0;
+  g_free(self->flash_command);
+  self->flash_command = setting(file, "flash-command", "flashlite-run");
   g_free(self->wallpaper);
   g_free(self->font);
   g_free(self->date_format);
@@ -144,6 +249,8 @@ void bsh_standby_reload(BshStandby *self)
     g_free(self->wallpaper);
     self->wallpaper = absolute;
   }
+  g_autofree char *lower = g_ascii_strdown(self->wallpaper, -1);
+  self->flash = g_str_has_suffix(lower, ".swf");
   load_wallpaper(self);
   changed(self);
 }
@@ -295,11 +402,13 @@ static void config_changed(GFileMonitor *monitor, GFile *file, GFile *other,
                             GFileMonitorEvent event, BshStandby *self)
 {
   g_autofree char *path = g_file_get_path(file);
+  g_autofree char *other_path = other ? g_file_get_path(other) : NULL;
   g_debug("Configuration event %d: %s", event, path);
-  if (!g_strcmp0(path, self->config_path) &&
+  if ((!g_strcmp0(path, self->config_path) || !g_strcmp0(path, self->user_config) ||
+       (other_path && (!g_strcmp0(other_path, self->config_path) || !g_strcmp0(other_path, self->user_config)))) &&
       (event == G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT ||
        event == G_FILE_MONITOR_EVENT_CREATED || event == G_FILE_MONITOR_EVENT_DELETED ||
-       event == G_FILE_MONITOR_EVENT_MOVED_IN))
+       event == G_FILE_MONITOR_EVENT_MOVED_IN || event == G_FILE_MONITOR_EVENT_RENAMED))
     bsh_standby_reload(self);
 }
 
@@ -324,12 +433,14 @@ void bsh_standby_message(BshStandby *self, const char *message)
 void bsh_standby_stop(BshStandby *self)
 {
   self->stopped = TRUE;
+  flash_stop(self);
   if (self->poll) { g_source_remove(self->poll); self->poll = 0; }
   if (self->uevent_watch) { g_source_remove(self->uevent_watch); self->uevent_watch = 0; }
   if (self->uevent_delay) { g_source_remove(self->uevent_delay); self->uevent_delay = 0; }
   if (self->uevent_fd >= 0) { close(self->uevent_fd); self->uevent_fd = -1; }
   if (self->message_timeout) { g_source_remove(self->message_timeout); self->message_timeout = 0; }
   if (self->monitor) g_file_monitor_cancel(self->monitor);
+  if (self->user_monitor) g_file_monitor_cancel(self->user_monitor);
   if (self->cancel) g_cancellable_cancel(self->cancel);
 }
 
@@ -338,6 +449,7 @@ static void standby_dispose(GObject *object)
   BshStandby *self = BSH_STANDBY(object);
   bsh_standby_stop(self);
   g_clear_object(&self->monitor);
+  g_clear_object(&self->user_monitor);
   g_clear_object(&self->network);
   g_clear_object(&self->bluetooth);
   g_clear_object(&self->cancel);
@@ -347,7 +459,8 @@ static void standby_dispose(GObject *object)
 static void standby_finalize(GObject *object)
 {
   BshStandby *self = BSH_STANDBY(object);
-  g_free(self->config_path); g_free(self->power_path);
+  g_free(self->config_path); g_free(self->user_config); g_free(self->power_path);
+  g_free(self->flash_command); g_free(self->frame_path);
   g_free(self->wallpaper); g_free(self->font);
   g_free(self->date_format); g_free(self->clock_format);
   g_free(self->operator_name); g_free(self->technology); g_free(self->power_label); g_free(self->status_label);
@@ -383,6 +496,8 @@ BshStandby *bsh_standby_new(const char *config_path, const char *power_path,
 {
   BshStandby *self = g_object_new(BSH_TYPE_STANDBY, NULL);
   g_autofree char *user_path = g_build_filename(g_get_user_config_dir(), "bananui", "home.ini", NULL);
+  if (!config_path) self->user_config = g_strdup(user_path);
+  self->frame_path = g_build_filename(g_get_user_runtime_dir(), "standby-flash.frame", NULL);
   self->config_path = g_strdup(config_path ? config_path :
     (g_file_test(user_path, G_FILE_TEST_EXISTS) ? user_path : "/etc/bananui/home.ini"));
   const char *test_power_path = g_getenv("BANANUI_TEST_POWER_SUPPLY_DIR");
@@ -391,11 +506,18 @@ BshStandby *bsh_standby_new(const char *config_path, const char *power_path,
   bsh_standby_reload(self);
   bsh_standby_refresh_power(self);
   if (watch_system) {
-    g_autofree char *parent = g_path_get_dirname(self->config_path);
+    g_autofree char *parent = g_path_get_dirname(self->user_config ? "/etc/bananui/home.ini" : self->config_path);
     g_autoptr(GFile) directory = g_file_new_for_path(parent);
     self->monitor = g_file_monitor_directory(directory, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
     if (self->monitor)
       g_signal_connect(self->monitor, "changed", G_CALLBACK(config_changed), self);
+    if (self->user_config) {
+      g_autofree char *user_parent = g_path_get_dirname(self->user_config);
+      g_mkdir_with_parents(user_parent, 0700);
+      g_autoptr(GFile) user_dir = g_file_new_for_path(user_parent);
+      self->user_monitor = g_file_monitor_directory(user_dir, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
+      if (self->user_monitor) g_signal_connect(self->user_monitor, "changed", G_CALLBACK(config_changed), self);
+    }
     self->poll = g_timeout_add_seconds(30, poll_power, self);
     if (!g_getenv("BANANUI_TEST_POWER_SUPPLY_DIR"))
       watch_uevents(self);
@@ -488,7 +610,7 @@ gboolean bsh_standby_clock_has_seconds(BshStandby *self)
 
 guint bsh_standby_frame_interval(BshStandby *self)
 {
-  return self->animate ? (1000 + self->animation_fps - 1) / self->animation_fps : 0;
+  return (self->animate || self->flash) ? (1000 + self->animation_fps - 1) / self->animation_fps : 0;
 }
 
 char *bsh_standby_format_clock(BshStandby *self, GDateTime *now)
@@ -590,6 +712,8 @@ static void backdrop(BshStandby *self, cairo_t *cr, int width, int height)
 
 static void background(BshStandby *self, cairo_t *cr, int width, int height, GDateTime *now)
 {
+  flash_active(self, self->animating && now != NULL, width, height);
+  if (self->flash && self->animating && now) flash_frame(self, width, height);
   cairo_surface_t *target = cairo_get_target(cr);
   double sx, sy;
   cairo_surface_get_device_scale(target, &sx, &sy);
@@ -621,7 +745,7 @@ static void background(BshStandby *self, cairo_t *cr, int width, int height, GDa
   } else {
     backdrop(self, cr, width, height);
   }
-  if (self->animate && self->animating && now) orbit(cr, width, height, now);
+  if (!self->flash && self->animate && self->animating && now) orbit(cr, width, height, now);
 }
 
 static void footer(BshStandby *self, cairo_t *cr, int width, int height,
