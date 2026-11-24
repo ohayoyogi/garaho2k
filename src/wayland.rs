@@ -2,7 +2,7 @@ use anyhow::{Context, Result, bail};
 use flashlite_player::{
     input::{Key, RightSoftKey, descriptor, from_keysym, phone_key},
     pacing::FramePacer,
-    pixels::letterbox,
+    pixels::{Dirty, Rect, letterbox, letterbox_rect, letterbox_region},
     softkeys::SoftKeys,
 };
 use memmap2::MmapMut;
@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 use wayland_client::{
-    Connection, Dispatch, QueueHandle, WEnum, delegate_noop,
+    Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop,
     protocol::{
         wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_shm,
         wl_shm_pool, wl_surface,
@@ -111,6 +111,10 @@ struct Buffer {
     busy: bool,
     width: i32,
     height: i32,
+    /// Stage region that changed since this buffer was last written (buffer age).
+    age: Dirty,
+    /// Stage size the buffer content was converted from.
+    stage: (usize, usize),
 }
 pub struct State {
     surface: Option<wl_surface::WlSurface>,
@@ -120,6 +124,11 @@ pub struct State {
     top: Option<xdg_toplevel::XdgToplevel>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     buffers: [Option<Buffer>; 2],
+    /// Stage region changed since the last attached frame (frames dropped for lack of a
+    /// free buffer); `Full` until the first present.
+    unshown: Dirty,
+    /// Buffer and stage size of the last attached frame.
+    shown: Option<(i32, i32, usize, usize)>,
     width: i32,
     height: i32,
     configured: bool,
@@ -227,6 +236,8 @@ impl State {
             busy: false,
             width: w,
             height: h,
+            age: Dirty::Full,
+            stage: (0, 0),
         });
         Ok(())
     }
@@ -234,6 +245,19 @@ impl State {
     pub fn skip(&mut self) {
         self.pacer.skipped(self.render_at);
     }
+    /// Show a stage frame of `sw` x `sh` premultiplied RGBA pixels (rows `stride` bytes).
+    ///
+    /// `damage` lists the stage rectangles (x0, y0, x1, y1, exclusive ends) that changed
+    /// since the previous call; `None` means the whole frame. Only the output pixels
+    /// sampling the changed region (plus whatever the chosen buffer missed since it was
+    /// last written) are converted, and only the changed region is damaged.
+    ///
+    /// An empty list (or only empty rectangles) means nothing changed: like `skip`, nothing
+    /// is attached, the frame callback is kept and `Ok(false)` is returned, unless an
+    /// earlier changed frame was dropped for lack of a free buffer or the surface was
+    /// resized, in which case the frame is shown now.
+    /// `Ok(false)` is also returned when every buffer is still held by the compositor; the
+    /// damage is then remembered for the next present.
     pub fn present(
         &mut self,
         q: &QueueHandle<Self>,
@@ -241,12 +265,25 @@ impl State {
         stride: usize,
         sw: usize,
         sh: usize,
+        damage: Option<&[Rect]>,
     ) -> Result<bool> {
+        let frame = Dirty::from_damage(damage);
+        // A configure resize still needs a new frame even when the stage did not change.
+        let resized = self.shown != Some((self.width * 2, self.height * 2, sw, sh));
+        if frame.is_clean() && self.unshown.is_clean() && !resized {
+            self.skip();
+            return Ok(false);
+        }
         let Some(i) = self
             .buffers
             .iter()
             .position(|b| b.as_ref().is_none_or(|b| !b.busy))
         else {
+            // Dropped: no buffer holds this frame, so all of them and the screen miss it.
+            for b in self.buffers.iter_mut().flatten() {
+                b.age.add(frame);
+            }
+            self.unshown.add(frame);
             return Ok(false);
         };
         if self.buffers[i]
@@ -258,23 +295,59 @@ impl State {
             }
             self.allocate(i, q)?;
         }
+        for (j, b) in self.buffers.iter_mut().enumerate() {
+            if let Some(b) = b
+                && j != i
+            {
+                b.age.add(frame);
+            }
+        }
         let b = self.buffers[i].as_mut().unwrap();
-        letterbox(
-            pixels,
-            sw,
-            sh,
-            stride,
-            &mut b.map,
-            b.width as usize,
-            b.height as usize,
-        );
+        let (dw, dh) = (b.width as usize, b.height as usize);
+        let mut write = b.age;
+        write.add(frame);
+        if b.stage != (sw, sh) {
+            write = Dirty::Full;
+        }
+        match write {
+            Dirty::Full => letterbox(pixels, sw, sh, stride, &mut b.map, dw, dh),
+            Dirty::Rect(r) => {
+                letterbox_region(pixels, sw, sh, stride, &mut b.map, dw, dh, r);
+            }
+            Dirty::Clean => {}
+        }
+        b.age = Dirty::Clean;
+        b.stage = (sw, sh);
+        let mut changed = self.unshown;
+        changed.add(frame);
+        if self.shown != Some((b.width, b.height, sw, sh)) {
+            changed = Dirty::Full;
+        }
         let surface = self.surface.as_ref().unwrap();
         surface.set_buffer_scale(2);
         surface.attach(Some(&b.proxy), 0, 0);
-        surface.damage(0, 0, self.width, self.height);
+        match changed {
+            Dirty::Rect(r) => {
+                let (x0, y0, x1, y1) = letterbox_rect(sw, sh, dw, dh, r);
+                if x0 < x1 && y0 < y1 {
+                    let (x0, y0, x1, y1) = (x0 as i32, y0 as i32, x1 as i32, y1 as i32);
+                    if surface.version() >= 4 {
+                        surface.damage_buffer(x0, y0, x1 - x0, y1 - y0);
+                    } else {
+                        // Surface coordinates at buffer_scale 2, rounded outward.
+                        let (sx0, sy0) = (x0 / 2, y0 / 2);
+                        let (sx1, sy1) = ((x1 + 1) / 2, (y1 + 1) / 2);
+                        surface.damage(sx0, sy0, sx1 - sx0, sy1 - sy0);
+                    }
+                }
+            }
+            _ => surface.damage(0, 0, self.width, self.height),
+        }
         surface.frame(q, ());
         surface.commit();
         b.busy = true;
+        self.shown = Some((b.width, b.height, sw, sh));
+        self.unshown = Dirty::Clean;
         self.pacer.presented(self.render_at);
         Ok(true)
     }
@@ -557,6 +630,8 @@ pub fn run(
         top: None,
         keyboard: None,
         buffers: [None, None],
+        unshown: Dirty::Full,
+        shown: None,
         width: 240,
         height: 427,
         configured: false,

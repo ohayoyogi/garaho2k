@@ -149,3 +149,257 @@ mod letterbox_tests {
         assert_eq!(&dst[20..24], &[6, 5, 4, 255]);
     }
 }
+
+/// A rectangle (x0, y0, x1, y1) with exclusive ends.
+pub type Rect = (u32, u32, u32, u32);
+
+fn rect_empty(r: Rect) -> bool {
+    r.0 >= r.2 || r.1 >= r.3
+}
+
+/// Smallest rectangle containing both; an empty side is ignored.
+pub fn rect_union(a: Rect, b: Rect) -> Rect {
+    if rect_empty(a) {
+        b
+    } else if rect_empty(b) {
+        a
+    } else {
+        (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))
+    }
+}
+
+/// Region of a frame (or buffer) that differs from some reference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dirty {
+    Clean,
+    Rect(Rect),
+    Full,
+}
+impl Dirty {
+    /// `None` damage means the whole frame; an empty list or empty rectangles are clean.
+    pub fn from_damage(damage: Option<&[Rect]>) -> Self {
+        let Some(list) = damage else {
+            return Dirty::Full;
+        };
+        let mut d = Dirty::Clean;
+        for &r in list {
+            d.add(Dirty::Rect(r));
+        }
+        d
+    }
+    pub fn add(&mut self, other: Dirty) {
+        *self = match (*self, other) {
+            (Dirty::Full, _) | (_, Dirty::Full) => Dirty::Full,
+            (d, Dirty::Clean) => d,
+            (Dirty::Clean, Dirty::Rect(r)) if rect_empty(r) => Dirty::Clean,
+            (Dirty::Clean, d) => d,
+            (Dirty::Rect(a), Dirty::Rect(b)) => Dirty::Rect(rect_union(a, b)),
+        };
+    }
+    pub fn is_clean(&self) -> bool {
+        *self == Dirty::Clean
+    }
+}
+
+/// Picture size and offset of `letterbox` (fit + centre).
+fn fit(sw: usize, sh: usize, dw: usize, dh: usize) -> (usize, usize, usize, usize) {
+    let (w, h) = if dw * sh <= dh * sw {
+        (dw, (dw * sh / sw).max(1))
+    } else {
+        ((dh * sw / sh).max(1), dh)
+    };
+    (w, h, (dw - w) / 2, (dh - h) / 2)
+}
+
+/// Output pixels (in `dw` x `dh` buffer space) of `letterbox` whose nearest-neighbour source
+/// pixel lies in the stage rectangle `r`. Output column x samples x * sw / w, so the columns
+/// sampling [r0, r1) are exactly [ceil(r0 * w / sw), ceil(r1 * w / sw)); same for rows.
+/// Returns (0, 0, 0, 0) when no output pixel samples the rectangle.
+pub fn letterbox_rect(sw: usize, sh: usize, dw: usize, dh: usize, r: Rect) -> Rect {
+    let (w, h, ox, oy) = fit(sw, sh, dw, dh);
+    let (rx0, rx1) = ((r.0 as usize).min(sw), (r.2 as usize).min(sw));
+    let (ry0, ry1) = ((r.1 as usize).min(sh), (r.3 as usize).min(sh));
+    let (x0, x1) = ((rx0 * w).div_ceil(sw), (rx1 * w).div_ceil(sw));
+    let (y0, y1) = ((ry0 * h).div_ceil(sh), (ry1 * h).div_ceil(sh));
+    if x0 >= x1 || y0 >= y1 {
+        return (0, 0, 0, 0);
+    }
+    (
+        (ox + x0) as u32,
+        (oy + y0) as u32,
+        (ox + x1) as u32,
+        (oy + y1) as u32,
+    )
+}
+
+/// Like `letterbox`, but only converts the output pixels sampling the stage rectangle `r`
+/// (bars are left alone). The written pixels are byte-identical to a full `letterbox`.
+/// Returns the written output rectangle (see `letterbox_rect`).
+#[allow(clippy::too_many_arguments)]
+pub fn letterbox_region(
+    src: &[u8],
+    sw: usize,
+    sh: usize,
+    stride: usize,
+    dst: &mut [u8],
+    dw: usize,
+    dh: usize,
+    r: Rect,
+) -> Rect {
+    assert!(sw > 0 && sh > 0 && dw > 0 && dh > 0 && stride >= sw * 4);
+    assert!(src.len() >= stride * sh && dst.len() >= dw * dh * 4);
+    let out = letterbox_rect(sw, sh, dw, dh, r);
+    if rect_empty(out) {
+        return out;
+    }
+    let (w, h, ox, oy) = fit(sw, sh, dw, dh);
+    let (cx0, cy0) = (out.0 as usize - ox, out.1 as usize - oy);
+    let (cx1, cy1) = (out.2 as usize - ox, out.3 as usize - oy);
+    let row = dw * 4;
+    let len = (cx1 - cx0) * 4;
+    // Step the source position incrementally (quotient + remainder) instead of dividing
+    // per pixel: x * sw / w advances by sw / w plus a carry.
+    let (qx0, rx0) = (cx0 * sw / w, cx0 * sw % w);
+    let (step_x, rem_x) = (sw / w * 4, sw % w);
+    let (step_y, rem_y) = (sh / h, sh % h);
+    let (mut sy, mut ry) = (cy0 * sh / h, cy0 * sh % h);
+    let mut last: Option<(usize, usize)> = None; // (source row, output offset) last converted
+    for y in cy0..cy1 {
+        let d = (y + oy) * row + (ox + cx0) * 4;
+        match last {
+            Some((ly, ld)) if ly == sy => dst.copy_within(ld..ld + len, d),
+            _ => {
+                let s = &src[sy * stride..sy * stride + sw * 4];
+                let (mut sx, mut rx) = (qx0 * 4, rx0);
+                for px in dst[d..d + len].chunks_exact_mut(4) {
+                    px[0] = s[sx + 2];
+                    px[1] = s[sx + 1];
+                    px[2] = s[sx];
+                    px[3] = 255;
+                    sx += step_x;
+                    rx += rem_x;
+                    if rx >= w {
+                        rx -= w;
+                        sx += 4;
+                    }
+                }
+                last = Some((sy, d));
+            }
+        }
+        sy += step_y;
+        ry += rem_y;
+        if ry >= h {
+            ry -= h;
+            sy += 1;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod region_tests {
+    use super::*;
+
+    fn noise(len: usize, seed: &mut u32) -> Vec<u8> {
+        (0..len)
+            .map(|_| {
+                *seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                (*seed >> 16) as u8
+            })
+            .collect()
+    }
+
+    fn check(sw: usize, sh: usize, pad: usize, dw: usize, dh: usize, rects: &[Rect]) {
+        let stride = sw * 4 + pad;
+        let mut seed = (sw * 31 + sh * 7 + dw * 3 + dh) as u32;
+        let old = noise(stride * sh, &mut seed);
+        for &r in rects {
+            let mut new = old.clone();
+            for y in (r.1 as usize).min(sh)..(r.3 as usize).min(sh) {
+                for x in (r.0 as usize).min(sw)..(r.2 as usize).min(sw) {
+                    let v = noise(4, &mut seed);
+                    new[y * stride + x * 4..y * stride + x * 4 + 4].copy_from_slice(&v);
+                }
+            }
+            let mut expect = vec![7; dw * dh * 4];
+            letterbox(&new, sw, sh, stride, &mut expect, dw, dh);
+            let mut got = vec![9; dw * dh * 4];
+            letterbox(&old, sw, sh, stride, &mut got, dw, dh);
+            let out = letterbox_region(&new, sw, sh, stride, &mut got, dw, dh, r);
+            assert!(got == expect, "{sw}x{sh} -> {dw}x{dh}, rect {r:?}");
+            // Nothing outside the returned rectangle is touched.
+            let mut sentinel = vec![0xa5; dw * dh * 4];
+            let out2 = letterbox_region(&new, sw, sh, stride, &mut sentinel, dw, dh, r);
+            assert_eq!(out, out2);
+            for y in 0..dh {
+                for x in 0..dw {
+                    let i = (y * dw + x) * 4;
+                    let inside = x >= out.0 as usize
+                        && x < out.2 as usize
+                        && y >= out.1 as usize
+                        && y < out.3 as usize;
+                    if inside {
+                        assert_eq!(&sentinel[i..i + 4], &expect[i..i + 4]);
+                    } else {
+                        assert_eq!(&sentinel[i..i + 4], &[0xa5; 4], "{x},{y} {r:?}");
+                    }
+                }
+            }
+            // Every output pixel that changed lies in the returned rectangle.
+            let mut before = vec![0; dw * dh * 4];
+            letterbox(&old, sw, sh, stride, &mut before, dw, dh);
+            for y in 0..dh {
+                for x in 0..dw {
+                    let i = (y * dw + x) * 4;
+                    if before[i..i + 4] != expect[i..i + 4] {
+                        assert!(
+                            x >= out.0 as usize
+                                && x < out.2 as usize
+                                && y >= out.1 as usize
+                                && y < out.3 as usize
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn region_matches_full_letterbox() {
+        let rects = [
+            (0, 0, 1, 1),
+            (3, 5, 17, 9),
+            (0, 0, 10_000, 10_000),
+            (5, 5, 5, 9),
+            (238, 398, 240, 400),
+            (1, 0, 2, 3),
+        ];
+        check(240, 400, 0, 480, 854, &rects);
+        check(240, 400, 8, 480, 800, &rects);
+        check(1, 2, 0, 4, 2, &[(0, 0, 1, 1), (0, 1, 1, 2), (0, 0, 1, 2)]);
+        check(7, 5, 4, 23, 11, &rects);
+        check(13, 9, 0, 5, 7, &rects); // downscale: some source pixels are never sampled
+        check(9, 13, 0, 31, 17, &rects);
+        check(240, 427, 0, 480, 854, &rects);
+    }
+
+    #[test]
+    fn dirty_accumulates() {
+        let mut d = Dirty::from_damage(Some(&[]));
+        assert!(d.is_clean());
+        d.add(Dirty::Rect((4, 4, 4, 9)));
+        assert!(d.is_clean());
+        d.add(Dirty::Rect((1, 2, 3, 4)));
+        d.add(Dirty::Rect((5, 0, 6, 3)));
+        assert_eq!(d, Dirty::Rect((1, 0, 6, 4)));
+        d.add(Dirty::Clean);
+        assert_eq!(d, Dirty::Rect((1, 0, 6, 4)));
+        d.add(Dirty::Full);
+        assert_eq!(d, Dirty::Full);
+        assert_eq!(Dirty::from_damage(None), Dirty::Full);
+        assert_eq!(
+            Dirty::from_damage(Some(&[(0, 0, 2, 2), (3, 3, 4, 4)])),
+            Dirty::Rect((0, 0, 4, 4))
+        );
+    }
+}

@@ -17,6 +17,34 @@ pub enum Frames {
 }
 
 impl Frames {
+    /// Stage rectangles (x0, y0, x1, y1) the last render changed, or None if unknown
+    /// (the GL renderer redraws everything).
+    pub fn damage(&self, renderer: &dyn RenderBackend) -> Option<Vec<(u32, u32, u32, u32)>> {
+        match self {
+            Frames::Gl { .. } => None,
+            Frames::Cpu => {
+                let renderer =
+                    <dyn std::any::Any>::downcast_ref::<TinySkiaRenderBackend>(renderer)?;
+                Some(
+                    renderer
+                        .damage()
+                        .iter()
+                        .map(|r| (r.x0 as u32, r.y0 as u32, r.x1 as u32, r.y1 as u32))
+                        .collect(),
+                )
+            }
+        }
+    }
+
+    /// The bounding box of `damage`, (0, 0, 0, 0) when empty.
+    pub fn union(damage: &[(u32, u32, u32, u32)]) -> (u32, u32, u32, u32) {
+        damage
+            .iter()
+            .copied()
+            .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+            .unwrap_or((0, 0, 0, 0))
+    }
+
     pub fn read<R>(
         &self,
         renderer: &mut dyn RenderBackend,

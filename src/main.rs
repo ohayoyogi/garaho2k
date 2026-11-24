@@ -264,9 +264,17 @@ fn main() -> Result<()> {
                     p.render();
                     let t2 = Instant::now();
                     let mut t3 = t2;
+                    let damage = frames_source.damage(p.renderer_mut());
                     let shown = frames_source.read(p.renderer_mut(), |pixels, stride| {
                         t3 = Instant::now();
-                        state.present(q, pixels, stride, width as usize, height as usize)
+                        state.present(
+                            q,
+                            pixels,
+                            stride,
+                            width as usize,
+                            height as usize,
+                            damage.as_deref(),
+                        )
                     })?;
                     if profile {
                         let t4 = Instant::now();
@@ -307,8 +315,11 @@ fn main() -> Result<()> {
             p.tick(FloatDuration::from_secs(period.as_secs_f64()));
             if p.needs_render() {
                 p.render();
+                let damage = frames_source
+                    .damage(p.renderer_mut())
+                    .map(|d| readback::Frames::union(&d));
                 frames_source.read(p.renderer_mut(), |pixels, stride| {
-                    frame.write(pixels, stride)
+                    frame.write(pixels, stride, damage)
                 })?;
             }
             drop(p);
