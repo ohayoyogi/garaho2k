@@ -1,0 +1,18 @@
+#!/bin/sh
+# Rebuild DIR/mimeinfo.cache from the MimeType= lines of DIR/*.desktop, for systems
+# without desktop-file-utils (update-desktop-database). GIO needs this cache to find
+# the default application of a MIME type, e.g. for g_app_info_launch_default_for_uri.
+set -e
+dir=${1:?usage: mimeinfo-cache DIR}
+if command -v update-desktop-database >/dev/null 2>&1; then
+    exec update-desktop-database "$dir"
+fi
+tmp="$dir/.mimeinfo.cache.$$"
+for f in "$dir"/*.desktop; do
+    [ -e "$f" ] || continue
+    sed -n 's/^MimeType=//p' "$f" | tr ';' '\n' | sed '/^$/d' | sed "s|\$|=${f##*/}|"
+done | awk -F= '
+    { if (!($1 in apps)) order[n++] = $1; apps[$1] = apps[$1] $2 ";" }
+    END { print "[MIME Cache]"; for (i = 0; i < n; i++) print order[i] "=" apps[order[i]] }
+' > "$tmp"
+mv "$tmp" "$dir/mimeinfo.cache"
