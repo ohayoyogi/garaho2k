@@ -77,19 +77,25 @@ def yozora():
     craters = new()
     t.append(d.shape(craters, [d.solid((232, 220, 182, 255))], [],
                      [(1, 0, d.circle(179, 58, 5)), (1, 0, d.circle(194, 72, 3.5)), (1, 0, d.circle(190, 53, 2.5))]))
-    # Stars: three groups (one shape each, so three draws a frame) twinkling out of phase.
-    groups = [[], [], []]
+    # Stars: most are still (one shape); six twinkle on their own, out of phase. Each
+    # twinkling star is its own small sprite, so a renderer that redraws only what changed
+    # touches six tiny squares a frame instead of the whole sky.
+    still, twinkling = [], []
     k = 0
     while k < 38:
         x, y = rnd.uniform(6, W - 6), rnd.uniform(6, H * .62)
         if (x - 186) ** 2 + (y - 64) ** 2 < 40 ** 2: continue
-        groups[k % 3].append(d.circle(x, y, rnd.choice((0.8, 1.2, 1.2, 1.6)), 6)); k += 1
+        r = rnd.choice((0.8, 1.2, 1.2, 1.6))
+        (twinkling if k % 6 == 0 and len(twinkling) < 6 else still).append((x, y, r)); k += 1
     order = [sky, glow, moon]
     places = [d.place(sky, 1), d.place(glow, 2), d.place(moon, 3), d.place(craters, 4)]
+    sh = new()
+    t.append(d.shape(sh, [d.solid((255, 255, 255, 200))], [], [(1, 0, d.circle(x, y, r, 6)) for x, y, r in still]))
+    places.append(d.place(sh, 9))
     levels = [256, 200, 120, 70, 120, 200, 256, 256]
-    for phase, paths in enumerate(groups):
+    for phase, (x, y, r) in enumerate(twinkling):
         sh = new()
-        t.append(d.shape(sh, [d.solid((255, 255, 255, 255))], [], [(1, 0, p) for p in paths]))
+        t.append(d.shape(sh, [d.solid((255, 255, 255, 255))], [], [(1, 0, d.circle(x, y, r + 0.4, 6))]))
         sp = new(); frames = []
         for f in range(8):
             a = levels[(f + phase * 3) % 8]
