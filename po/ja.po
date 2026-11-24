@@ -1,0 +1,422 @@
+# Japanese translation of keypad-browser.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: keypad-browser\n"
+"PO-Revision-Date: 2026-11-25 00:00+0900\n"
+"Last-Translator: keypad-browser contributors\n"
+"Language-Team: Japanese\n"
+"Language: ja\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+#: data/io.github.keypad_browser.KeypadBrowser.desktop.in:3
+#: src/kb-window.c:2284
+msgid "Keypad Browser"
+msgstr "キーパッドブラウザ"
+
+#: data/io.github.keypad_browser.KeypadBrowser.desktop.in:4
+msgid "Browse the web with a phone keypad"
+msgstr "携帯電話のキーでウェブを見る"
+
+#: src/kb-pages.c:34 src/kb-window.c:636
+msgid "Start"
+msgstr "スタート"
+
+#: src/kb-pages.c:35 src/kb-window.c:1225 src/kb-window.c:1257
+msgid "Bookmarks"
+msgstr "ブックマーク"
+
+#. Escape the sentence, then put the key markup into it.
+#: src/kb-pages.c:44
+#, c-format
+msgid "Press %s to type an address or search words."
+msgstr "%s キーでアドレスや検索語を入力します。"
+
+#: src/kb-pages.c:60
+msgid "No bookmarks yet. Open the menu and choose \"Add bookmark\"."
+msgstr "ブックマークはまだありません。メニューの「ブックマークに追加」で登録できます。"
+
+#: src/kb-pages.c:63
+msgid "All bookmarks:"
+msgstr "すべてのブックマーク:"
+
+#: src/kb-pages.c:73
+msgid "Cannot open the page"
+msgstr "ページを開けません"
+
+#: src/kb-pages.c:80 src/kb-pages.c:138
+#, c-format
+msgid "Press %s to try again."
+msgstr "%s キーで再読み込みします。"
+
+#: src/kb-pages.c:82 src/kb-pages.c:139
+msgid "Reload to try again."
+msgstr "再読み込みしてください。"
+
+#: src/kb-pages.c:95
+msgid "The certificate is not signed by a trusted authority."
+msgstr "証明書が信頼できる認証局によって署名されていません。"
+
+#: src/kb-pages.c:96
+msgid "The certificate belongs to a different site."
+msgstr "証明書が別のサイトのものです。"
+
+#: src/kb-pages.c:97
+msgid "The certificate is not valid yet (check the phone's clock)."
+msgstr "証明書がまだ有効になっていません（電話の時計を確認してください）。"
+
+#: src/kb-pages.c:98
+msgid "The certificate has expired (or the phone's clock is wrong)."
+msgstr "証明書の有効期限が切れています（または電話の時計がずれています）。"
+
+#: src/kb-pages.c:99
+msgid "The certificate has been revoked."
+msgstr "証明書が失効しています。"
+
+#: src/kb-pages.c:100
+msgid "The certificate uses insecure cryptography."
+msgstr "証明書が安全でない暗号を使っています。"
+
+#: src/kb-pages.c:101 src/kb-pages.c:104
+msgid "The certificate could not be checked."
+msgstr "証明書を確認できませんでした。"
+
+#: src/kb-pages.c:112
+msgid "Certificate error"
+msgstr "証明書のエラー"
+
+#: src/kb-pages.c:113
+msgid "The connection to this site is not private. Someone could be reading or changing the page."
+msgstr "このサイトへの接続は保護されていません。第三者がページを読んだり書き換えたりできる状態です。"
+
+#: src/kb-pages.c:117
+msgid "Go back. Only if you trust this network and site, open the menu and choose \"Continue anyway (unsafe)\"."
+msgstr "戻ってください。このネットワークとサイトを信頼できる場合に限り、メニューの「このまま続ける（安全ではありません）」を選べます。"
+
+#: src/kb-pages.c:135
+msgid "The page used too much memory"
+msgstr "ページがメモリを使いすぎました"
+
+#: src/kb-pages.c:136
+msgid "The page stopped working"
+msgstr "ページが停止しました"
+
+#: src/kb-pages.c:141
+msgid "Turning images off in the menu can help."
+msgstr "メニューで画像をオフにすると改善することがあります。"
+
+#: src/kb-window.c:321 src/kb-window.c:1318
+#, c-format
+msgid "Zoom %d%%"
+msgstr "拡大率 %d%%"
+
+#: src/kb-window.c:537 src/kb-window.c:1233
+msgid "Pointer mode"
+msgstr "ポインタモード"
+
+#: src/kb-window.c:539 src/kb-window.c:1233
+msgid "Link mode"
+msgstr "リンクモード"
+
+#: src/kb-window.c:586
+msgid "Click"
+msgstr "クリック"
+
+#: src/kb-window.c:588
+msgid "Edit"
+msgstr "入力"
+
+#: src/kb-window.c:588 src/kb-window.c:601
+msgid "Select"
+msgstr "選択"
+
+#: src/kb-window.c:590 src/kb-window.c:592 src/kb-window.c:1223
+msgid "Menu"
+msgstr "メニュー"
+
+#: src/kb-window.c:590 src/kb-window.c:1284
+msgid "Done"
+msgstr "完了"
+
+#: src/kb-window.c:592 src/kb-window.c:619
+msgid "Back"
+msgstr "戻る"
+
+#: src/kb-window.c:594
+msgid "Clear"
+msgstr "消去"
+
+#: src/kb-window.c:594
+msgid "Go"
+msgstr "移動"
+
+#: src/kb-window.c:594 src/kb-window.c:598
+msgid "Cancel"
+msgstr "キャンセル"
+
+#: src/kb-window.c:598
+msgid "OK"
+msgstr "OK"
+
+#: src/kb-window.c:605
+msgid "Delete"
+msgstr "削除"
+
+#: src/kb-window.c:606 src/kb-window.c:610
+msgid "Open"
+msgstr "開く"
+
+#: src/kb-window.c:609
+msgid "Close"
+msgstr "閉じる"
+
+#: src/kb-window.c:826
+msgid "Too many tabs: opened here"
+msgstr "タブが多すぎるため、このタブで開きました"
+
+#: src/kb-window.c:862
+msgid "Leave this page? Changes you made may not be saved."
+msgstr "このページを離れますか？変更内容は保存されない可能性があります。"
+
+#: src/kb-window.c:1109
+#, c-format
+msgid "Downloaded %s"
+msgstr "%s をダウンロードしました"
+
+#: src/kb-window.c:1117
+#, c-format
+msgid "Download failed: %s"
+msgstr "ダウンロードに失敗しました: %s"
+
+#: src/kb-window.c:1129
+msgid "Download started"
+msgstr "ダウンロードを開始しました"
+
+#: src/kb-window.c:1224 src/kb-window.c:2118
+msgid "Address or search"
+msgstr "アドレス・検索"
+
+#: src/kb-window.c:1226
+msgid "Add bookmark"
+msgstr "ブックマークに追加"
+
+#: src/kb-window.c:1227 src/kb-window.c:1261
+msgid "History"
+msgstr "履歴"
+
+#: src/kb-window.c:1229
+msgid "Continue anyway (unsafe)"
+msgstr "このまま続ける（安全ではありません）"
+
+#: src/kb-window.c:1230
+msgid "Stop"
+msgstr "中止"
+
+#: src/kb-window.c:1230
+msgid "Reload"
+msgstr "再読み込み"
+
+#: src/kb-window.c:1232
+msgid "Forward"
+msgstr "進む"
+
+#: src/kb-window.c:1234
+msgid "Zoom in"
+msgstr "拡大"
+
+#: src/kb-window.c:1235
+msgid "Zoom out"
+msgstr "縮小"
+
+#: src/kb-window.c:1237
+msgid "Reset zoom"
+msgstr "拡大率を元に戻す"
+
+#: src/kb-window.c:1239
+#, c-format
+msgid "Tabs (%u)"
+msgstr "タブ (%u)"
+
+#: src/kb-window.c:1243
+msgid "New tab"
+msgstr "新しいタブ"
+
+#: src/kb-window.c:1245
+msgid "Close tab"
+msgstr "タブを閉じる"
+
+#: src/kb-window.c:1247
+msgid "Images: on"
+msgstr "画像: 表示"
+
+#: src/kb-window.c:1247
+msgid "Images: off"
+msgstr "画像: 非表示"
+
+#: src/kb-window.c:1249
+msgid "JavaScript: on"
+msgstr "JavaScript: オン"
+
+#: src/kb-window.c:1249
+msgid "JavaScript: off"
+msgstr "JavaScript: オフ"
+
+#: src/kb-window.c:1250 src/kb-window.c:1275
+msgid "Downloads"
+msgstr "ダウンロード"
+
+#: src/kb-window.c:1251 src/kb-window.c:1298
+msgid "Page info"
+msgstr "ページ情報"
+
+#: src/kb-window.c:1252
+msgid "Start page"
+msgstr "スタートページ"
+
+#: src/kb-window.c:1253
+msgid "Quit"
+msgstr "終了"
+
+#: src/kb-window.c:1258
+msgid "No bookmarks"
+msgstr "ブックマークはありません"
+
+#: src/kb-window.c:1262
+msgid "No history"
+msgstr "履歴はありません"
+
+#: src/kb-window.c:1265
+msgid "Tabs"
+msgstr "タブ"
+
+#: src/kb-window.c:1282
+msgid "Failed"
+msgstr "失敗"
+
+#: src/kb-window.c:1290
+msgid "No downloads"
+msgstr "ダウンロードはありません"
+
+#: src/kb-window.c:1303
+msgid "Not secure: certificate error"
+msgstr "安全ではありません: 証明書のエラー"
+
+#: src/kb-window.c:1305
+msgid "Secure connection (https)"
+msgstr "保護された接続 (https)"
+
+#: src/kb-window.c:1308
+msgid "Not secure: the connection is not encrypted (http)"
+msgstr "安全ではありません: 暗号化されていない接続 (http)"
+
+#: src/kb-window.c:1310
+msgid "Local page"
+msgstr "内部ページ"
+
+#: src/kb-window.c:1358
+msgid "Choose"
+msgstr "選択してください"
+
+#: src/kb-window.c:1428
+msgid "Deleted"
+msgstr "削除しました"
+
+#: src/kb-window.c:1548
+msgid "This page cannot be bookmarked"
+msgstr "このページはブックマークできません"
+
+#: src/kb-window.c:1552
+msgid "Already bookmarked"
+msgstr "登録済みです"
+
+#: src/kb-window.c:1557
+msgid "Bookmark added"
+msgstr "ブックマークに追加しました"
+
+#: src/kb-window.c:1579
+msgid "Press Back again to quit"
+msgstr "もう一度「戻る」で終了します"
+
+#: src/kb-window.c:1599
+msgid "Too many tabs"
+msgstr "これ以上タブを開けません"
+
+#: src/kb-window.c:1614
+msgid "Images on"
+msgstr "画像を表示します"
+
+#: src/kb-window.c:1614
+msgid "Images off"
+msgstr "画像を表示しません"
+
+#: src/kb-window.c:1650
+msgid "JavaScript on"
+msgstr "JavaScript をオンにしました"
+
+#: src/kb-window.c:1650
+msgid "JavaScript off"
+msgstr "JavaScript をオフにしました"
+
+#: src/kb-window.c:1944
+msgid "No such page"
+msgstr "ページがありません"
+
+#: src/main.c:73
+msgid "Read settings from FILE as well"
+msgstr "FILE の設定も読み込む"
+
+#: src/main.c:73
+msgid "FILE"
+msgstr "FILE"
+
+#: src/main.c:74
+msgid "Initial window size, e.g. 240x320"
+msgstr "起動時のウィンドウの大きさ（例: 240x320）"
+
+#: src/main.c:74
+msgid "WxH"
+msgstr "幅x高さ"
+
+#: src/main.c:75
+msgid "Do not reuse a running browser"
+msgstr "起動中のブラウザを使わず新しく起動する"
+
+#: src/main.c:77
+msgid "Testing: after the first page loads, run these comma-separated actions and quit"
+msgstr "テスト用: 最初のページを読み込んだ後、カンマ区切りの操作を実行して終了する"
+
+#: src/main.c:77
+msgid "LIST"
+msgstr "LIST"
+
+#: src/main.c:78
+msgid "Testing: milliseconds between actions"
+msgstr "テスト用: 操作の間隔（ミリ秒）"
+
+#: src/main.c:78
+msgid "MS"
+msgstr "MS"
+
+#: src/main.c:79
+msgid "Testing: print the focused element after each action"
+msgstr "テスト用: 操作ごとにフォーカス中の要素を表示する"
+
+#: src/main.c:80
+msgid "Testing: print page load timings"
+msgstr "テスト用: ページ読み込みの時間を表示する"
+
+#: src/main.c:81
+msgid "Show the version"
+msgstr "バージョンを表示する"
+
+#: src/main.c:82
+msgid "[URL]"
+msgstr "[URL]"
+
+#: src/main.c:95
+msgid "A web browser for phones with a keypad."
+msgstr "テンキーの携帯電話のためのウェブブラウザ。"

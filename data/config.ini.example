@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Keypad Browser settings.
+#
+# Copy to ~/.config/keypad-browser/config.ini (or $XDG_CONFIG_DIRS/keypad-browser/
+# for a system-wide default) and change what you need. Every key is optional;
+# the values below are the built-in defaults.
+
+[general]
+# Start page. keypad:start lists your bookmarks.
+home=keypad:start
+# Search address; %s is replaced by the words you type.
+search-url=https://html.duckduckgo.com/html/?q=%s
+# Empty means a built-in mobile (iPhone Safari) user agent.
+user-agent=
+# Pages are laid out as if the screen were this many CSS pixels wide, like a
+# phone browser. 0 lays out at the real window width (often too narrow).
+viewport-width=320
+# Smallest text size in CSS pixels (0 = no minimum).
+minimum-font-size=0
+load-images=true
+javascript=true
+# Tabs share one web process; each tab still costs memory.
+max-tabs=4
+history-size=500
+# How far Up/Down scroll when no link is near, as a fraction of the screen.
+scroll-step=0.6
+# Window decorations and full screen (phones usually want false / true).
+decorated=true
+fullscreen=false
+
+[rendering]
+# Memory limit for the web process in MB. WebKit frees caches as the page
+# approaches it and stops a page that goes far beyond it.
+web-process-memory-limit=300
+# WebKit's accelerated compositing. With software-rendering it still runs
+# on the CPU and is usually faster than turning it off.
+hardware-acceleration=true
+# Never use the GPU: GTK draws with cairo, Mesa uses llvmpipe, page buffers
+# go through shared memory. For devices with an unusable or missing GPU.
+software-rendering=false
+
+[pointer]
+# Virtual cursor speed in logical pixels per second.
+speed=60
+max-speed=400
+acceleration=500
+
+[keys]
+# action=key;key;...  Key names are GDK/xkb keysym names (see
+# /usr/include/xkbcommon/xkbcommon-keysyms.h without the XKB_KEY_ prefix),
+# a single character such as * or #, and optional modifiers like <Control>l.
+# An empty value removes all keys from the action. ';' cannot be bound.
+up=Up;KP_Up
+down=Down;KP_Down
+left=Left;KP_Left
+right=Right;KP_Right
+select=Return;KP_Enter;XF86Select
+soft-left=F1;Menu
+soft-right=F2;Escape
+back=BackSpace;XF86Back
+zoom-out=1;KP_1;XF86Numeric1;<Control>minus
+page-up=2;KP_2;XF86Numeric2;Page_Up
+zoom-in=3;KP_3;XF86Numeric3;<Control>plus;<Control>equal
+go-back=4;KP_4;XF86Numeric4;<Alt>Left
+address=5;KP_5;XF86Numeric5;<Control>l
+go-forward=6;KP_6;XF86Numeric6;<Alt>Right
+top=7;KP_7;XF86Numeric7;Home
+page-down=8;KP_8;XF86Numeric8;Page_Down
+bottom=9;KP_9;XF86Numeric9;End
+bookmarks=0;KP_0;XF86Numeric0;<Control>b
+pointer-toggle=asterisk;KP_Multiply;XF86NumericStar
+reload=numbersign;XF86NumericPound;F5;<Control>r
+new-tab=<Control>t
+close-tab=<Control>w
+next-tab=<Control>Tab
+history=<Control>h
+add-bookmark=<Control>d
+quit=<Control>q
+# Also available, unbound by default: menu, tabs, zoom-reset, images-toggle

@@ -1,0 +1,43 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Browser chrome. Sizes are for screens down to 240x320 logical pixels. */
+.kb-window { font-size: 11pt; }
+.kb-titlebar {
+  padding: 1px 4px;
+  min-height: 16px;
+  font-size: 9pt;
+  background: #263238;
+  color: #eceff1;
+}
+.kb-insecure { color: #ff8a80; font-weight: bold; }
+.kb-tabcount { font-size: 8pt; color: #b0bec5; }
+progressbar.kb-progress, progressbar.kb-progress trough, progressbar.kb-progress progress {
+  min-height: 2px;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+}
+progressbar.kb-progress trough { background: transparent; }
+progressbar.kb-progress progress { background: #42a5f5; }
+.kb-softkeys {
+  padding: 1px 4px;
+  min-height: 18px;
+  font-size: 10pt;
+  font-weight: bold;
+  background: #263238;
+  color: #ffffff;
+}
+.kb-sk-center { padding: 0 6px; }
+.kb-toast {
+  margin: 0 8px 8px 8px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(33, 33, 33, 0.88);
+  color: #ffffff;
+  font-size: 10pt;
+}
+.kb-list row { padding: 3px 4px; min-height: 0; }
+.kb-list row:selected { background: #1565c0; color: #ffffff; }
+.kb-sub { font-size: 8pt; opacity: 0.75; }
+.kb-hint { font-size: 9pt; opacity: 0.8; }
+.kb-entry { margin: 3px; min-height: 0; }
+.kb-dialog { padding: 6px; }

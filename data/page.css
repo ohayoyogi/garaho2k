@@ -1,0 +1,8 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Injected into every page: the keypad highlight must be visible even on
+ * sites that remove focus outlines. */
+[data-kb-focus] {
+  outline: 3px solid #1565c0 !important;
+  outline-offset: 1px !important;
+  background-color: rgba(21, 101, 192, 0.14) !important;
+}
