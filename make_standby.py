@@ -77,27 +77,25 @@ def yozora():
     craters = new()
     t.append(d.shape(craters, [d.solid((232, 220, 182, 255))], [],
                      [(1, 0, d.circle(179, 58, 5)), (1, 0, d.circle(194, 72, 3.5)), (1, 0, d.circle(190, 53, 2.5))]))
-    # Stars: three twinkling sprites with different phases, many instances.
-    dot = new()
-    t.append(d.shape(dot, [d.solid((255, 255, 255, 255))], [], [(1, 0, d.circle(0, 0, 1.2, 6))]))
-    twinkle = []
-    for phase in range(3):
-        sp = new(); twinkle.append(sp)
-        frames = []
-        levels = [256, 200, 120, 70, 120, 200, 256, 256]
-        for f in range(8):
-            a = levels[(f + phase * 3) % 8]
-            frames.append(d.place(dot, 1, 0, 0, alpha=a) if f == 0 else d.set_alpha(1, a))
-            frames.append(tag(1))
-        t.append(sprite(sp, frames, 8))
-    depth = 10
-    order = [sky, glow, moon]
-    places = [d.place(sky, 1), d.place(glow, 2), d.place(moon, 3), d.place(craters, 4)]
-    for i in range(38):
+    # Stars: three groups (one shape each, so three draws a frame) twinkling out of phase.
+    groups = [[], [], []]
+    k = 0
+    while k < 38:
         x, y = rnd.uniform(6, W - 6), rnd.uniform(6, H * .62)
         if (x - 186) ** 2 + (y - 64) ** 2 < 40 ** 2: continue
-        places.append(d.place(twinkle[i % 3], depth, x, y, scale=rnd.choice((0.7, 1, 1, 1.4))))
-        depth += 1
+        groups[k % 3].append(d.circle(x, y, rnd.choice((0.8, 1.2, 1.2, 1.6)), 6)); k += 1
+    order = [sky, glow, moon]
+    places = [d.place(sky, 1), d.place(glow, 2), d.place(moon, 3), d.place(craters, 4)]
+    levels = [256, 200, 120, 70, 120, 200, 256, 256]
+    for phase, paths in enumerate(groups):
+        sh = new()
+        t.append(d.shape(sh, [d.solid((255, 255, 255, 255))], [], [(1, 0, p) for p in paths]))
+        sp = new(); frames = []
+        for f in range(8):
+            a = levels[(f + phase * 3) % 8]
+            frames += [d.place(sh, 1, alpha=a) if f == 0 else d.set_alpha(1, a), tag(1)]
+        t.append(sprite(sp, frames, 8))
+        places.append(d.place(sp, 10 + phase))
     # Town silhouette with lit windows along the bottom.
     town = new()
     pts, x = [(0, H)], 0
@@ -167,7 +165,9 @@ def yozora():
     t.append(tag(1))
     t.append(update_script())
     t.append(tag(1))
-    return movie(4, 2, t)
+    # 1 fps: the second hand ticks once a second and each frame costs ~100 ms of CPU
+    # in the phone's software renderer.
+    return movie(1, 2, t)
 
 
 # 7-segment layout: (x0, y0, x1, y1) of each segment in a 26x48 digit box.
@@ -228,7 +228,7 @@ def sora():
         frames += f + [stop, tag(1)]
     skyclip = new()
     t.append(sprite(skyclip, frames, 4))
-    # A cloud drifting across in 40 frames (10 s at 4 fps).
+    # A cloud drifting across in 240 frames (2 minutes at 2 fps), in small steps.
     cloud = new()
     t.append(d.shape(cloud, [d.solid((255, 255, 255, 255))], [], [(1, 0, d.circle(0, 0, 14))]))
     puff = new()
@@ -241,10 +241,10 @@ def sora():
     cl = new()
     t.append(sprite(cl, df, 1))
     moves = []
-    for f in range(40):
-        x = -40 + (W + 80) * f / 40
+    for f in range(240):
+        x = -40 + (W + 80) * f / 240
         moves += [d.place(cl, 1, x, 120, alpha=220) if f == 0 else tag(26, bytes([0x05]) + U16(1) + matrix(x, 120)), tag(1)]
-    t.append(sprite(drift, moves, 40))
+    t.append(sprite(drift, moves, 240))
     # Digits: 10 frames each, all lit segments in one shape per frame.
     digit = new()
     dframes = []
@@ -296,7 +296,7 @@ def sora():
     a.push('wn').op('get_variable').op('string_add').push(')').op('string_add').op('set_variable')
     script = tag(12, a.assemble())
     t += [script, tag(1), script, tag(1)]
-    return movie(4, 2, t, (56, 136, 226))
+    return movie(2, 2, t, (56, 136, 226))
 
 WORKS = {'yozora': yozora, 'sora': sora}
 
