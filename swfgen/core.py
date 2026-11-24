@@ -77,6 +77,15 @@ def button(cid, shape_id, key, actions):
     cond=U16(0)+U16(key << 9)+actions
     return tag(34,U16(cid)+b'\0'+U16(len(rec)+3)+rec+b'\0'+cond)
 
+def click_button(cid, shape_id, conds):
+    # Visible in every state; conds is a list of (condition flags, action bytes).
+    rec=b'\x0f'+U16(shape_id)+U16(1)+matrix()+b'\0'
+    body=b''
+    for i,(flags,actions) in enumerate(conds):
+        cond=U16(flags)+actions
+        body+=U16(0 if i==len(conds)-1 else len(cond)+2)+cond
+    return tag(34,U16(cid)+b'\0'+U16(len(rec)+3)+rec+b'\0'+body)
+
 def sprite(cid, tags, frames=1): return tag(39,U16(cid)+U16(frames)+b''.join(tags)+tag(0))
 def bitmap(cid):
     raw=bytearray()

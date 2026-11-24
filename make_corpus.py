@@ -42,6 +42,22 @@ def keys():
     t.extend((action(a),tag(1)))
     return movie(4,15,1,t)
 
+def focus():
+    # Three buttons for D-pad focus: the arrows move the focus rectangle, Select presses.
+    # '*' on the first button turns the rectangle red through SetFocusRectColor.
+    from swfgen.core import click_button
+    t=[shape(1,60,(90,150,230,255)),shape(2,60,(240,160,60,255)),edit(10,'status',235,16,'focus test')]
+    RELEASE=1<<3
+    for i in range(3):
+        a=Assembler(); setval(a,'status','pressed %d'%(i+1))
+        conds=[(RELEASE,a.assemble())]
+        if i==0:
+            b=Assembler(); fs(b,'rect','SetFocusRectColor',255,0,0); setval(b,'status','rect red')
+            conds.append((42<<9,b.assemble()))
+        t.extend((click_button(20+i,1+i%2,conds),place(20+i,20+i,90,40+i*90)))
+    t.extend((place(10,10,3,3),tag(1)))
+    return movie(4,15,1,t)
+
 def heavy():
     t=[shape(i+1,8+i%7,((i*53)%256,(i*97)%256,(i*37)%256,255),0x10 if i%5==0 else None, i%7==0) for i in range(200)]
     for f in range(60):
@@ -117,7 +133,7 @@ def device_sounds():
 
 def main(out):
     os.makedirs(out,exist_ok=True)
-    for name,fn in [('fl11_anim',anim),('fl11_keys',keys),('fl11_heavy',heavy),('fl2_as2',as2),('fl_wallpaper',wallpaper),('fl_device_sound',device_sounds)]:
+    for name,fn in [('fl11_anim',anim),('fl11_keys',keys),('fl11_heavy',heavy),('fl2_as2',as2),('fl_wallpaper',wallpaper),('fl_device_sound',device_sounds),('fl_focus',focus)]:
         with open(os.path.join(out,name+'.swf'),'wb') as f: f.write(fn())
 if __name__=='__main__':
     if len(sys.argv)!=2: sys.exit('Usage: make_corpus.py OUTDIR')

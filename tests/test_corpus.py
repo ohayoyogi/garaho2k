@@ -7,13 +7,13 @@ class CorpusTest(unittest.TestCase):
     def test_movies(self):
         with tempfile.TemporaryDirectory() as d:
             make_corpus.main(d)
-            self.assertEqual(len(os.listdir(d)),6)
+            self.assertEqual(len(os.listdir(d)),7)
             for name in os.listdir(d):
                 with open(os.path.join(d,name),'rb') as f: data=f.read()
                 version,length,fps,frames,tags=parse(data)
                 self.assertEqual(length,len(data)); self.assertEqual(fps,15)
                 self.assertEqual(version,7 if name=='fl2_as2.swf' else 4)
-                self.assertEqual(frames,1 if name in ('fl11_keys.swf','fl2_as2.swf') else 2 if name == 'fl_device_sound.swf' else 60)
+                self.assertEqual(frames,1 if name in ('fl11_keys.swf','fl2_as2.swf','fl_focus.swf') else 2 if name == 'fl_device_sound.swf' else 60)
                 self.assertEqual(parse(b'CWS'+data[3:8]+zlib.compress(data[8:])),(version,length,fps,frames,tags))
                 with self.assertRaises(ValueError): parse(data[:-1])
     def test_button_key_press_condition(self):
