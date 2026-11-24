@@ -1694,8 +1694,8 @@ browse_move (KbWindow *win, const char *dir)
   nav_js (win->cur, js);
 }
 
-void
-kb_window_do_action (KbWindow *win, KbAction a)
+static void
+browse_action (KbWindow *win, KbAction a)
 {
   KbTab *t = win->cur;
 
@@ -1783,7 +1783,7 @@ browse_key (KbWindow *win, KbAction a, guint state)
     switch (a) {
     case KB_ACTION_SOFT_LEFT:
     case KB_ACTION_MENU:
-      kb_window_do_action (win, KB_ACTION_MENU);
+      browse_action (win, KB_ACTION_MENU);
       return TRUE;
     case KB_ACTION_SOFT_RIGHT:
       run_js (t, "typeof KbNav!=='undefined'?KbNav.blur():document.activeElement.blur()");
@@ -1792,11 +1792,11 @@ browse_key (KbWindow *win, KbAction a, guint state)
     case KB_ACTION_DOWN:
       if (t->multiline)
         return FALSE;
-      kb_window_do_action (win, a);
+      browse_action (win, a);
       return TRUE;
     default:
       if (a != KB_ACTION_NONE && (state & (GDK_CONTROL_MASK | GDK_ALT_MASK))) {
-        kb_window_do_action (win, a);
+        browse_action (win, a);
         return TRUE;
       }
       return FALSE;
@@ -1809,14 +1809,15 @@ browse_key (KbWindow *win, KbAction a, guint state)
   }
   if (a == KB_ACTION_NONE)
     return FALSE;
-  kb_window_do_action (win, a);
+  browse_action (win, a);
   return TRUE;
 }
 
+/* Handles an action in whatever page is showing. Returns FALSE when the
+ * key should go on to the focused widget (a text field, the web page). */
 static gboolean
-on_key_pressed (GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, KbWindow *win)
+dispatch_action (KbWindow *win, KbAction a, guint state)
 {
-  KbAction a = kb_keymap_lookup (win->cfg->keymap, keyval, state);
   const char *page = gtk_stack_get_visible_child_name (GTK_STACK (win->main_stack));
 
   if (!g_strcmp0 (page, "browse"))
@@ -1842,7 +1843,7 @@ on_key_pressed (GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifi
           a != KB_ACTION_LEFT && a != KB_ACTION_RIGHT) {
         /* A shortcut pressed in the menu does what it says. */
         show_browse (win);
-        kb_window_do_action (win, a);
+        browse_action (win, a);
       }
       return TRUE;
     }
@@ -1894,6 +1895,29 @@ on_key_pressed (GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifi
   return FALSE;
 }
 
+static gboolean
+on_key_pressed (GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, KbWindow *win)
+{
+  return dispatch_action (win, kb_keymap_lookup (win->cfg->keymap, keyval, state), state);
+}
+
+static gboolean
+release_cb (gpointer data)
+{
+  KbWindow *win = data;
+  pointer_release (win, win->held_dx, 0);
+  pointer_release (win, 0, win->held_dy);
+  return G_SOURCE_REMOVE;
+}
+
+void
+kb_window_do_action (KbWindow *win, KbAction a)
+{
+  /* As if the key were pressed; a D-pad key in pointer mode is held 300 ms. */
+  if (dispatch_action (win, a, 0) && win->mode == MODE_POINTER && win->pointer_timer)
+    g_timeout_add (300, release_cb, win);
+}
+
 static void
 on_key_released (GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, KbWindow *win)
 {
@@ -1921,13 +1945,8 @@ run_next_test_action (KbWindow *win)
     KbAction a = kb_action_from_name (name);
     if (a == KB_ACTION_NONE)
       g_printerr ("unknown action in --run-actions: %s\n", name);
-    else if (win->cur && win->mode == MODE_LINK && !tab_editing (win->cur) &&
-             (a == KB_ACTION_UP || a == KB_ACTION_DOWN || a == KB_ACTION_LEFT || a == KB_ACTION_RIGHT)) {
-      win->cur->nav_busy = FALSE;
+    else
       kb_window_do_action (win, a);
-    } else {
-      kb_window_do_action (win, a);
-    }
   }
   if (win->test.print_focus && win->cur) {
     printf ("action: %s\n", name);

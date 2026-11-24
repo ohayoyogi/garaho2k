@@ -17,7 +17,7 @@ progressbar.kb-progress, progressbar.kb-progress trough, progressbar.kb-progress
   border-radius: 0;
 }
 progressbar.kb-progress trough { background: transparent; }
-progressbar.kb-progress progress { background: #42a5f5; }
+progressbar.kb-progress progress { background: #42a5f5; margin: 0; min-width: 0; }
 .kb-softkeys {
   padding: 1px 4px;
   min-height: 18px;

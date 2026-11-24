@@ -186,8 +186,13 @@ var KbNav = (function () {
   function collect() {
     const els = [], rects = [];
     const all = document.querySelectorAll(FOCUSABLE);
+    // Only items within a few screens matter for one key press; skipping
+    // the rest keeps long pages (thousands of links) fast on slow phones.
+    const lo = -2 * innerHeight, hi = 3 * innerHeight;
     for (const el of all) {
       if (el.disabled) continue;
+      const b = el.getBoundingClientRect();
+      if (b.bottom < lo || b.top > hi) continue;
       if (el.parentElement && el.parentElement.closest(FOCUSABLE)) {
         const outer = el.parentElement.closest(FOCUSABLE);
         if (outer.tagName === 'A' || outer.tagName === 'BUTTON') continue;

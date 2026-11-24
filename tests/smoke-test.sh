@@ -29,7 +29,9 @@ OUT=$("$BROWSER" --new-instance --action-delay=1500 --print-focus \
   --run-actions=down,down,down,down,up,right,left "file://$PAGE" 2>"$RT/browser.log" || true)
 echo "$OUT"
 # Expected focus after each action, in order.
-EXPECT="l1 l2 l3 t1 l3 l3 l3"
+# Right from "three" has no neighbour on its line, so it goes to the nearest
+# item on the right ("two", up-right); Left then follows the line back.
+EXPECT="l1 l2 l3 t1 l3 l2 l1"
 GOT=$(echo "$OUT" | sed -n 's/^focus: //p' | tr '\n' ' ' | sed 's/ $//')
 if [ "$GOT" != "$EXPECT" ]; then
   echo "expected: $EXPECT"
