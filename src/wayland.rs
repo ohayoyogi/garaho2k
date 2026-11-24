@@ -141,7 +141,7 @@ impl State {
             let s = self.surface.as_ref().unwrap();
             let x = self.wm.as_ref().unwrap().get_xdg_surface(s, q, ());
             let t = x.get_toplevel(q, ());
-            t.set_app_id("org.bananui.FlashLitePlayer".into());
+            t.set_app_id(flashlite_player::APP_ID.into());
             t.set_title("flashlite-player".into());
             // Commit the role first: a fullscreen request before the initial commit is
             // scheduled on an uninitialized xdg_surface (phoc logs it and drops it).
