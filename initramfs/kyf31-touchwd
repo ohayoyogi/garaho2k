@@ -1,0 +1,54 @@
+#!/usr/bin/python3
+"""kyf31-touchwd: re-initialise the keypad touch sensor when it goes silent.
+
+The PCT1332QN sometimes stops reporting until its driver probes it again. A finger
+on a key also touches the sensor, so many key presses with no touch at all mean
+it has stopped: unbind and bind the driver then. Logs to /dev/kmsg."""
+import glob, os, select, struct, time
+DRV = "/sys/bus/i2c/drivers/pct1332qn"
+DEV = "3-0033"
+EV = struct.Struct("llHHi")
+KEYS_BEFORE_RESET = 8
+def node(name):
+    for p in glob.glob("/sys/class/input/event*/device/name"):
+        if open(p).read().strip() == name:
+            return "/dev/input/" + p.split("/")[4]
+    return None
+def log(msg):
+    try:
+        with open("/dev/kmsg", "w") as k:
+            k.write("kyf31-touchwd: %s\n" % msg)
+    except OSError:
+        pass
+def rebind():
+    for f, v in (("unbind", DEV), ("bind", DEV)):
+        try:
+            with open(os.path.join(DRV, f), "w") as h:
+                h.write(v)
+        except OSError as e:
+            log("%s failed: %s" % (f, e))
+        time.sleep(0.5)
+while True:
+    kp, tp = node("keypad"), node("pct1332qn")
+    if not kp or not tp:
+        time.sleep(10); continue
+    fk, ft = open(kp, "rb", buffering=0), open(tp, "rb", buffering=0)
+    silent_keys = 0
+    while True:
+        r, _, _ = select.select([fk, ft], [], [], 60)
+        if ft in r:
+            try:
+                ft.read(EV.size * 64)
+            except OSError:
+                break
+            silent_keys = 0
+        if fk in r:
+            for i in range(0, len(d := fk.read(EV.size * 64)), EV.size):
+                _, _, t, c, v = EV.unpack_from(d, i)
+                if t == 1 and v == 1:
+                    silent_keys += 1
+            if silent_keys >= KEYS_BEFORE_RESET:
+                log("%d key presses without a touch: re-initialising the sensor" % silent_keys)
+                rebind(); break
+    fk.close(); ft.close()
+    time.sleep(2)

@@ -186,6 +186,12 @@ if [ -x "$R/usr/local/bin/kyf31-locd" ] && ! pidof kyf31-locd > /dev/null; then
 	setsid chroot "$R" /usr/bin/env LANG=C.UTF-8 \
 		/usr/local/bin/kyf31-locd --nmea-fifo=/run/bananui/location.nmea >> "$R/tmp/kyf31-locd.log" 2>&1 &
 fi
+# Keypad touch sensor (pointer): the PCT1332QN sometimes stops reporting until it is probed
+# again; kyf31-touchwd (rootfs /usr/local/sbin, from initramfs/kyf31-touchwd) rebinds it.
+# libinput needs /etc/libinput/local-overrides.quirks (initramfs/local-overrides.quirks).
+if [ -x "$R/usr/local/sbin/kyf31-touchwd" ] && ! pidof kyf31-touchwd > /dev/null; then
+	setsid chroot "$R" /usr/local/sbin/kyf31-touchwd >> "$R/tmp/kyf31-touchwd.log" 2>&1 &
+fi
 # Output scale: [display] scale= in shell.ini (the settings app writes it), 1-4,
 # fractional allowed; 2 lays the UI out 240 wide, as bananui expects.
 scale=$(awk -F= '/^\[/ { s = ($0 == "[display]") }

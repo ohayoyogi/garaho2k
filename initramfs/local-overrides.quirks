@@ -1,0 +1,11 @@
+# KYF31: the touch sensor under the keypad (PixArt PCT1332QN) as a touchpad.
+# Its pressure and touch size have no calibration, so libinput took every touch
+# for a palm: drop them. Pair it with the keypad so typing does not move the pointer.
+[KYF31 keypad touch sensor]
+MatchName=pct1332qn
+AttrEventCode=-ABS_MT_PRESSURE;-ABS_PRESSURE;-ABS_MT_TOUCH_MAJOR;
+AttrResolutionHint=24x24
+
+[KYF31 keypad]
+MatchName=keypad
+AttrKeyboardIntegration=internal
