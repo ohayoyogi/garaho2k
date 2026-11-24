@@ -22,3 +22,5 @@ make install DESTDIR=/tmp/flashlite-install CARGO_TARGET_DIR="$CARGO_TARGET_DIR"
 - `--audio none|alsa[:DEVICE]`（既定 `none`）：Ruffle 自身の音（PCM・ADPCM・MP3）を ALSA へ出します。端末には dmix がなく、ALSA のデバイスを開くと着信音や通話の音声が同じデバイスを開けなくなるため、既定では出しません。
 - 振動は feedbackd の `org.sigxcpu.Feedback.Haptic.Vibrate` を専用スレッドから呼びます。`DBUS_SESSION_BUS_ADDRESS` がなければ振動しません。
 
+
+待受用には `flashlite-run --wallpaper "$XDG_RUNTIME_DIR/standby-flash.frame" --size 240x427 --fps 12 --quality low FILE.swf` を使います。音声・キー・ネットワーク・端末への操作を無効にし、ソフトウェア描画します。表示領域は showAll、余白は黒です。共有ファイルはリトルエンディアンの `BFW1`、幅、高さ、stride、形式（1 = XRGB8888）、シーケンス（各32ビット）の24バイトヘッダーと画素で構成します。シーケンスは書込み中に奇数、完了時に偶数となり、読手はコピー前後が同じ偶数であることを確認します。ファイルの削除は呼出し元が行います。

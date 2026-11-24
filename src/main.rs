@@ -1,6 +1,7 @@
 #[cfg(feature = "alsa")]
 mod audio;
 mod readback;
+mod wallpaper;
 #[cfg(feature = "wayland")]
 mod wayland;
 
@@ -22,6 +23,9 @@ fn main() -> Result<()> {
     let (mut display, mut frames, mut dump, mut scale, mut path) =
         ("wayland".to_string(), None, None, 1u32, None);
     let mut stats = false;
+    let mut wallpaper_path: Option<PathBuf> = None;
+    let mut wallpaper_size: Option<(u32, u32)> = None;
+    let mut wallpaper_fps = 12u32;
     let mut profile_choice = flashlite::ProfileChoice::Auto;
     // Audio is opt-in: with no dmix on the phone an open ALSA PCM is exclusive and would
     // keep ringtones and call audio from opening the device.
@@ -29,6 +33,9 @@ fn main() -> Result<()> {
     let mut quality: Option<ruffle_render::quality::StageQuality> = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--wallpaper" => { wallpaper_path = Some(args.next().context("--wallpaper の値がありません")?.into()); display = "none".into(); },
+            "--size" => { let size = args.next().context("--size の値がありません")?; let (w,h) = size.split_once('x').context("画面サイズは幅x高さで指定してください")?; wallpaper_size = Some((w.parse()?, h.parse()?)); },
+            "--fps" => { wallpaper_fps = args.next().context("--fps の値がありません")?.parse()?; ensure_fps(wallpaper_fps)?; },
             "--display" => display = args.next().context("--display の値がありません")?,
             "--frames" => {
                 frames = Some(
@@ -79,6 +86,16 @@ fn main() -> Result<()> {
 
     let path = path.context("SWF ファイルを指定してください")?;
 
+    if wallpaper_path.is_some() {
+        // Die if the shell has already disappeared or subsequently exits.
+        let parent = unsafe { libc::getppid() };
+        unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM); }
+        if parent == 1 || unsafe { libc::getppid() } != parent { bail!("親プロセスが終了しました"); }
+        unsafe { std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1"); std::env::set_var("EGL_PLATFORM", "surfaceless"); std::env::remove_var("MESA_LOADER_DRIVER_OVERRIDE"); std::env::remove_var("FD_MESA_DEBUG"); }
+        audio = "none".into();
+        scale = 1;
+        quality = Some(quality.unwrap_or(ruffle_render::quality::StageQuality::Low));
+    }
     let start = Instant::now();
     let backends = wgpu::Backends::GL;
     let instance = create_wgpu_instance(backends, wgpu::BackendOptions::default(), None);
@@ -94,8 +111,10 @@ fn main() -> Result<()> {
     let movie = movie_from_path(&path, None).map_err(|e| anyhow::anyhow!(e.to_string()))?;
     let fps = movie.frame_rate().to_f64();
     let swf_version = movie.version();
-    let width = (movie.width().to_pixels() * scale as f64).round() as u32;
-    let height = (movie.height().to_pixels() * scale as f64).round() as u32;
+    let movie_width = (movie.width().to_pixels() * scale as f64).round() as u32;
+    let movie_height = (movie.height().to_pixels() * scale as f64).round() as u32;
+    let (width, height) = if wallpaper_path.is_some() { wallpaper_size.context("--size を指定してください")? } else { (movie_width, movie_height) };
+    if width == 0 || height == 0 || width > 4096 || height > 4096 { bail!("画面サイズが不正です"); }
     let mut target = TextureTarget::new(&descriptors.device, (width, height))
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     target.buffer = None;
@@ -109,6 +128,8 @@ fn main() -> Result<()> {
     let flash_lite = profile_choice != flashlite::ProfileChoice::None;
     if let Some(profile) = flashlite::profile(profile_choice, audio_backend.is_some()) {
         eprintln!("Flash Lite: {profile_choice:?}（SWF {swf_version}）、$version {}", profile.version);
+        // Standby Flash draws its own clock and battery/signal bars with fscommand2
+        // (GetTimeHours, GetBatteryLevel, ...), so wallpaper mode keeps the provider.
         builder = builder.with_flash_lite(profile).with_fs_command2_provider(Box::new(
             flashlite::Provider::new(device::Kyf31Device::new(), requests.clone()),
         ));
@@ -117,6 +138,7 @@ fn main() -> Result<()> {
     if let Some(a) = audio_backend {
         builder = builder.with_audio(a);
     }
+    if wallpaper_path.is_some() { builder = builder.with_allow_networking(ruffle_core::config::NetworkingAccessMode::None).with_letterbox(ruffle_core::config::Letterbox::On); }
     let player = builder
         .with_renderer(
             WgpuRenderBackend::new(descriptors.clone(), target)
@@ -194,6 +216,24 @@ fn main() -> Result<()> {
         }
         #[cfg(not(feature = "wayland"))]
         bail!("Wayland feature is disabled");
+    }
+    if let Some(path) = wallpaper_path {
+        let mut frame = wallpaper::Frame::create(&path, width, height)?;
+        let period = std::time::Duration::from_secs_f64(1.0 / wallpaper_fps as f64);
+        loop {
+            let start = Instant::now();
+            let mut p = player.lock().unwrap();
+            p.preload(&mut ExecutionLimit::none());
+            p.tick(FloatDuration::from_secs(period.as_secs_f64()));
+            if p.needs_render() {
+                p.render();
+                let renderer = <dyn std::any::Any>::downcast_mut::<WgpuRenderBackend<TextureTarget>>(p.renderer_mut()).context("描画装置を取得できません")?;
+                let texture = renderer.texture_target().get_texture();
+                readback.copy(&descriptors.device, &descriptors.queue, &texture, |pixels, stride| frame.write(pixels, stride))?;
+            }
+            drop(p);
+            std::thread::sleep(period.saturating_sub(start.elapsed()));
+        }
     }
     let frames = frames.context("--frames を指定してください")?;
     // Without --dump the headless run only measures (no PNG encoding in the loop).
@@ -320,3 +360,5 @@ fn rss() -> String {
         })
         .unwrap_or_else(|| "不明".into())
 }
+
+fn ensure_fps(fps: u32) -> Result<()> { if !(1..=30).contains(&fps) { bail!("fps は 1〜30 で指定してください"); } Ok(()) }

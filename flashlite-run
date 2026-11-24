@@ -4,7 +4,7 @@
 # phone resets, and even with FD_MESA_DEBUG=sysmem real SWFs still hang it
 # (2026-11-24); MSAA output reads back empty.
 export EGL_PLATFORM=surfaceless
-if [ "${FLASHLITE_GPU:-0}" = 1 ] && [ -e /dev/dri/renderD128 ]; then
+if [ "${1:-}" != "--wallpaper" ] && [ "${FLASHLITE_GPU:-0}" = 1 ] && [ -e /dev/dri/renderD128 ]; then
     export LD_LIBRARY_PATH="/usr/local/mesa-a304/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export MESA_LOADER_DRIVER_OVERRIDE=msm FD_MESA_DEBUG=sysmem
 else
