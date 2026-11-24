@@ -29,8 +29,10 @@ development.
   their mobile pages. Zoom (1/3) reflows the page, so it works as a readable
   text zoom.
 - Bookmarks, history (plain text files), downloads to the XDG download
-  folder, up to 4 tabs in one web process, built-in start and error pages, and
-  a clear certificate-error page.
+  folder, built-in start and error pages, and a clear certificate-error page.
+- Tabs (8 by default). Only the current tab has a live page; the others keep
+  their back/forward history and reload when you switch to them, so more
+  tabs cost almost no memory.
 - Low memory: one web process, the "document viewer" cache model, and a
   memory limit for the web process. Images and JavaScript can be switched off
   from the menu.
@@ -184,14 +186,18 @@ The test options can also be used by hand:
 
 ```sh
 keypad-browser --new-instance --print-timing --print-focus \
-  --run-actions=down,down,select,wait,go-back https://example.org/
+  --run-actions=down,down,select,wait,go-back,open:example.com https://example.org/
 ```
+
+Action names are those of the `[keys]` group, plus `wait` (do nothing for
+one step) and `open:URL`.
 
 ## How it works
 
 - `src/kb-window.c` — the window: title bar, page area, soft-key bar, the
   menu and other lists, the address page, tabs, downloads, dialogs and key
-  handling.
+  handling. A background tab is stored as WebKit session state
+  (`webkit_web_view_get_session_state()`) and its view is destroyed.
 - `data/nav.js` — injected into every page in an isolated script world (page
   scripts cannot see it). It finds links and fields, orders them, moves the
   highlight, scrolls, and reports when a text field gains focus.

@@ -19,8 +19,9 @@ viewport-width=320
 minimum-font-size=0
 load-images=true
 javascript=true
-# Tabs share one web process; each tab still costs memory.
-max-tabs=4
+# Only the current tab is kept in memory; the others keep their history and
+# reload when you switch to them.
+max-tabs=8
 history-size=500
 # How far Up/Down scroll when no link is near, as a fraction of the screen.
 scroll-step=0.6

@@ -20,7 +20,7 @@ kb_config_new_default (void)
   c->minimum_font_size = 0;
   c->load_images = TRUE;
   c->javascript = TRUE;
-  c->max_tabs = 4;
+  c->max_tabs = 8;
   c->web_memory_limit = 300;
   c->hardware_acceleration = TRUE;
   c->software_rendering = FALSE;

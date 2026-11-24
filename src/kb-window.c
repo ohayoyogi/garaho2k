@@ -57,6 +57,9 @@ struct _KbTab {
   gboolean tls_accepted;  /* this page was loaded despite a certificate error */
   gboolean error_page;     /* showing one of our error pages */
   gboolean pending_error;  /* the next commit is an error page */
+  /* a background tab (view == NULL) */
+  WebKitWebViewSessionState *bg_state;
+  char *bg_uri, *bg_title;
 };
 
 struct _KbWindow {
@@ -117,7 +120,7 @@ G_DEFINE_FINAL_TYPE (KbWindow, kb_window, GTK_TYPE_APPLICATION_WINDOW)
 
 static void update_chrome (KbWindow *win);
 static void update_softkeys (KbWindow *win);
-static KbTab *tab_new (KbWindow *win, WebKitWebView *related);
+static KbTab *tab_new (KbWindow *win, const char *uri);
 static void tab_select (KbWindow *win, KbTab *tab);
 static void tab_close (KbWindow *win, KbTab *tab);
 static void show_browse (KbWindow *win);
@@ -302,7 +305,7 @@ apply_zoom (KbWindow *win)
   double z = win->base_zoom * win->user_zoom;
   for (guint i = 0; i < win->tabs->len; i++) {
     KbTab *t = g_ptr_array_index (win->tabs, i);
-    if (fabs (webkit_web_view_get_zoom_level (t->view) - z) > 0.001)
+    if (t->view && fabs (webkit_web_view_get_zoom_level (t->view) - z) > 0.001)
       webkit_web_view_set_zoom_level (t->view, z);
   }
 }
@@ -672,9 +675,18 @@ update_chrome (KbWindow *win)
 
 /* --------------------------------------------------------------- tabs */
 
+static const char *
+tab_uri (KbTab *t)
+{
+  return t->view ? webkit_web_view_get_uri (t->view) : t->bg_uri;
+}
+
 static void
 tab_free (KbTab *t)
 {
+  g_clear_pointer (&t->bg_state, webkit_web_view_session_state_unref);
+  g_free (t->bg_uri);
+  g_free (t->bg_title);
   g_clear_object (&t->tls_cert);
   g_free (t->tls_uri);
   g_free (t->current_tag);
@@ -815,35 +827,67 @@ on_decide_policy (WebKitWebView *v, WebKitPolicyDecision *d, WebKitPolicyDecisio
   return FALSE;
 }
 
-static void
-on_ready_to_show (WebKitWebView *v, KbTab *t)
+typedef struct {
+  KbWindow *win;
+  KbTab *tab;
+  gboolean close;
+} TabIdle;
+
+/* Tab switches replace the view, so they must not run inside a signal of
+ * that view: do them from the main loop. */
+static gboolean
+tab_idle_cb (gpointer data)
 {
-  tab_select (t->win, t);
-  show_browse (t->win);
+  TabIdle *ti = data;
+  KbWindow *win = ti->win;
+
+  if (g_ptr_array_find (win->tabs, ti->tab, NULL)) {
+    if (ti->close) {
+      tab_close (win, ti->tab);
+    } else {
+      tab_select (win, ti->tab);
+      show_browse (win);
+    }
+  }
+  g_object_unref (win);
+  g_free (ti);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+tab_later (KbWindow *win, KbTab *t, gboolean close)
+{
+  TabIdle *ti = g_new0 (TabIdle, 1);
+  ti->win = g_object_ref (win);
+  ti->tab = t;
+  ti->close = close;
+  g_idle_add (tab_idle_cb, ti);
 }
 
 static GtkWidget *
 on_create (WebKitWebView *v, WebKitNavigationAction *a, KbTab *t)
 {
   KbWindow *win = t->win;
-  KbTab *nt;
+  WebKitURIRequest *req = webkit_navigation_action_get_request (a);
+  const char *uri = webkit_uri_request_get_uri (req);
 
+  /* window.open() and target=_blank open in a new tab (without a link back
+   * to the opener, which lives in another tab's suspended state). */
+  if (!uri || !*uri || g_str_has_prefix (uri, "about:"))
+    return NULL;
   if (win->tabs->len >= win->cfg->max_tabs) {
-    /* No room for another tab: open it here. */
-    WebKitURIRequest *req = webkit_navigation_action_get_request (a);
-    webkit_web_view_load_uri (v, webkit_uri_request_get_uri (req));
+    webkit_web_view_load_uri (v, uri);
     toast (win, _("Too many tabs: opened here"));
     return NULL;
   }
-  nt = tab_new (win, v);
-  g_signal_connect (nt->view, "ready-to-show", G_CALLBACK (on_ready_to_show), nt);
-  return GTK_WIDGET (nt->view);
+  tab_later (win, tab_new (win, uri), FALSE);
+  return NULL;
 }
 
 static void
 on_close (WebKitWebView *v, KbTab *t)
 {
-  tab_close (t->win, t);
+  tab_later (t->win, t, TRUE);
 }
 
 static gboolean
@@ -978,42 +1022,30 @@ setup_user_content (KbWindow *win, WebKitUserContentManager *ucm)
   webkit_user_content_manager_register_script_message_handler (ucm, "kb", KB_WORLD);
 }
 
-static KbTab *
-tab_new (KbWindow *win, WebKitWebView *related)
+/* Only the current tab has a live WebKitWebView. A background tab keeps its
+ * back/forward list as session state and is restored when it is selected
+ * again. This keeps one web process and the memory of one page, whatever
+ * the number of tabs; the price is a reload when switching tabs. */
+static void
+tab_make_view (KbWindow *win, KbTab *t)
 {
-  KbTab *t = g_new0 (KbTab, 1);
   WebKitWebsitePolicies *pol;
 
-  t->win = win;
-  t->current_tag = g_strdup ("");
-  /* Each tab has its own content manager so that messages tell which tab
-   * sent them; related views still share one web process. */
-  t->ucm = webkit_user_content_manager_new ();
-  setup_user_content (win, t->ucm);
   pol = webkit_website_policies_new_with_policies ("autoplay", WEBKIT_AUTOPLAY_DENY, NULL);
-  if (!related && win->tabs->len > 0)
-    related = ((KbTab *) g_ptr_array_index (win->tabs, 0))->view;
-  if (related)
-    t->view = g_object_new (WEBKIT_TYPE_WEB_VIEW,
-                            "related-view", related,
-                            "settings", win->settings,
-                            "user-content-manager", t->ucm,
-                            "website-policies", pol,
-                            NULL);
-  else
-    t->view = g_object_new (WEBKIT_TYPE_WEB_VIEW,
-                            "web-context", win->context,
-                            "network-session", win->session,
-                            "settings", win->settings,
-                            "user-content-manager", t->ucm,
-                            "website-policies", pol,
-                            NULL);
+  t->view = g_object_new (WEBKIT_TYPE_WEB_VIEW,
+                          "web-context", win->context,
+                          "network-session", win->session,
+                          "settings", win->settings,
+                          "user-content-manager", t->ucm,
+                          "website-policies", pol,
+                          NULL);
   g_object_unref (pol);
   gtk_widget_set_hexpand (GTK_WIDGET (t->view), TRUE);
   gtk_widget_set_vexpand (GTK_WIDGET (t->view), TRUE);
   webkit_web_view_set_zoom_level (t->view, win->base_zoom * win->user_zoom);
+  t->editing_top = t->editing_frame = t->multiline = FALSE;
+  t->nav_busy = FALSE;
 
-  g_signal_connect (t->ucm, "script-message-received::kb", G_CALLBACK (on_script_message), t);
   g_signal_connect (t->view, "notify::title", G_CALLBACK (on_title), t);
   g_signal_connect (t->view, "notify::uri", G_CALLBACK (on_progress), t);
   g_signal_connect (t->view, "notify::estimated-load-progress", G_CALLBACK (on_progress), t);
@@ -1028,16 +1060,89 @@ tab_new (KbWindow *win, WebKitWebView *related)
   g_signal_connect (t->view, "permission-request", G_CALLBACK (on_permission), t);
   g_signal_connect (t->view, "context-menu", G_CALLBACK (on_context_menu), t);
   g_signal_connect (t->view, "script-dialog", G_CALLBACK (on_script_dialog), t);
-
-  g_ptr_array_add (win->tabs, t);
   gtk_stack_add_child (GTK_STACK (win->tab_stack), GTK_WIDGET (t->view));
+}
+
+/* A new tab that opens @uri when it is first selected. */
+static KbTab *
+tab_new (KbWindow *win, const char *uri)
+{
+  KbTab *t = g_new0 (KbTab, 1);
+
+  t->win = win;
+  t->current_tag = g_strdup ("");
+  t->bg_uri = g_strdup (uri ? uri : win->cfg->home);
+  /* Each tab has its own content manager so that messages tell which tab
+   * sent them. */
+  t->ucm = webkit_user_content_manager_new ();
+  setup_user_content (win, t->ucm);
+  g_signal_connect (t->ucm, "script-message-received::kb", G_CALLBACK (on_script_message), t);
+  g_ptr_array_add (win->tabs, t);
   return t;
+}
+
+static void
+tab_drop_view (KbWindow *win, KbTab *t)
+{
+  if (!t->view)
+    return;
+  g_signal_handlers_disconnect_by_data (t->view, t);
+  gtk_stack_remove (GTK_STACK (win->tab_stack), GTK_WIDGET (t->view));
+  t->view = NULL;
+}
+
+static void
+tab_suspend (KbWindow *win, KbTab *t)
+{
+  const char *uri, *title;
+
+  if (!t->view)
+    return;
+  uri = webkit_web_view_get_uri (t->view);
+  title = webkit_web_view_get_title (t->view);
+  g_clear_pointer (&t->bg_state, webkit_web_view_session_state_unref);
+  /* Error pages are not in the history list; keep the failed address. */
+  if (!t->error_page)
+    t->bg_state = webkit_web_view_get_session_state (t->view);
+  g_free (t->bg_uri);
+  t->bg_uri = g_strdup (uri ? uri : win->cfg->home);
+  g_free (t->bg_title);
+  t->bg_title = g_strdup (title ? title : "");
+  tab_drop_view (win, t);
+}
+
+static void
+tab_resume (KbWindow *win, KbTab *t)
+{
+  WebKitBackForwardListItem *item = NULL;
+
+  if (t->view)
+    return;
+  tab_make_view (win, t);
+  if (t->bg_state) {
+    webkit_web_view_restore_session_state (t->view, t->bg_state);
+    item = webkit_back_forward_list_get_current_item (webkit_web_view_get_back_forward_list (t->view));
+  }
+  if (item)
+    webkit_web_view_go_to_back_forward_list_item (t->view, item);
+  else
+    webkit_web_view_load_uri (t->view, t->bg_uri ? t->bg_uri : win->cfg->home);
+}
+
+static const char *
+tab_title (KbTab *t)
+{
+  const char *s = t->view ? webkit_web_view_get_title (t->view) : t->bg_title;
+  return s && *s ? s : tab_uri (t);
 }
 
 static void
 tab_select (KbWindow *win, KbTab *t)
 {
+  if (win->cur && win->cur != t)
+    tab_suspend (win, win->cur);
   win->cur = t;
+  tab_resume (win, t);
   gtk_stack_set_visible_child (GTK_STACK (win->tab_stack), GTK_WIDGET (t->view));
   if (!g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (win->main_stack)), "browse"))
     gtk_widget_grab_focus (GTK_WIDGET (t->view));
@@ -1057,11 +1162,12 @@ tab_close (KbWindow *win, KbTab *t)
     return;
   }
   g_ptr_array_remove_index (win->tabs, idx);
-  g_signal_handlers_disconnect_by_data (t->view, t);
-  g_signal_handlers_disconnect_by_data (t->ucm, t);
-  gtk_stack_remove (GTK_STACK (win->tab_stack), GTK_WIDGET (t->view));
-  tab_free (t);
   if (win->cur == t)
+    win->cur = NULL;
+  tab_drop_view (win, t);
+  g_signal_handlers_disconnect_by_data (t->ucm, t);
+  tab_free (t);
+  if (!win->cur)
     tab_select (win, g_ptr_array_index (win->tabs, MIN (idx, win->tabs->len - 1)));
   else
     update_chrome (win);
@@ -1273,9 +1379,9 @@ show_list (KbWindow *win, ListKind kind)
     title = _("Tabs");
     for (guint i = 0; i < win->tabs->len; i++) {
       KbTab *tt = g_ptr_array_index (win->tabs, i);
-      const char *ti = webkit_web_view_get_title (tt->view);
-      const char *u = webkit_web_view_get_uri (tt->view);
-      g_autofree char *label = g_strdup_printf ("%s%s", tt == t ? "▶ " : "", ti && *ti ? ti : (u ? u : ""));
+      const char *ti = tab_title (tt);
+      const char *u = tab_uri (tt);
+      g_autofree char *label = g_strdup_printf ("%s%s", tt == t ? "▶ " : "", ti ? ti : "");
       list_add (win, i, label, u, NULL);
     }
     break;
@@ -1607,9 +1713,8 @@ new_tab (KbWindow *win)
     toast (win, _("Too many tabs"));
     return;
   }
-  t = tab_new (win, NULL);
+  t = tab_new (win, win->cfg->home);
   tab_select (win, t);
-  webkit_web_view_load_uri (t->view, win->cfg->home);
   show_browse (win);
 }
 
@@ -1941,6 +2046,8 @@ run_next_test_action (KbWindow *win)
   name = acts[win->test_step++];
   if (g_str_has_prefix (name, "wait")) {
     /* "wait" pauses one extra step */
+  } else if (g_str_has_prefix (name, "open:")) {
+    kb_window_open (win, name + 5);
   } else {
     KbAction a = kb_action_from_name (name);
     if (a == KB_ACTION_NONE)
@@ -2221,7 +2328,8 @@ kb_window_dispose (GObject *o)
   if (win->tabs) {
     for (guint i = 0; i < win->tabs->len; i++) {
       KbTab *t = g_ptr_array_index (win->tabs, i);
-      g_signal_handlers_disconnect_by_data (t->view, t);
+      if (t->view)
+        g_signal_handlers_disconnect_by_data (t->view, t);
       g_signal_handlers_disconnect_by_data (t->ucm, t);
     }
   }

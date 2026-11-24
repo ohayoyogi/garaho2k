@@ -28,8 +28,10 @@
   ビューポートで、サイトのモバイル版が表示されます。拡大（1/3 キー）は
   ページを折り返し直すので、読みやすい文字サイズの調整として使えます。
 - ブックマーク、履歴（テキストファイル）、XDG のダウンロードフォルダへの
-  ダウンロード、1 つの Web プロセスで動く最大 4 つのタブ、スタートページと
-  エラーページ、分かりやすい証明書エラー表示。
+  ダウンロード、スタートページとエラーページ、分かりやすい証明書エラー表示。
+- タブ（標準で 8 つまで）。ページを保持するのは表示中のタブだけで、他の
+  タブは戻る/進むの履歴だけを覚えていて、切り替えたときに読み込み直します。
+  そのため、タブを増やしてもメモリはほとんど増えません。
 - 省メモリ: Web プロセスは 1 つ、キャッシュモデルは「document viewer」、
   Web プロセスのメモリ上限つき。画像や JavaScript はメニューからオフに
   できます。
@@ -184,8 +186,11 @@ meson test -C _build --suite slow    # スモークテストも（weston が必�
 
 ```sh
 keypad-browser --new-instance --print-timing --print-focus \
-  --run-actions=down,down,select,wait,go-back https://example.org/
+  --run-actions=down,down,select,wait,go-back,open:example.com https://example.org/
 ```
+
+操作の名前は `[keys]` グループのものと、`wait`（1 回分何もしない）、
+`open:URL` です。
 
 ## 仕組み
 
