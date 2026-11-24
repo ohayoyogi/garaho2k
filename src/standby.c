@@ -20,7 +20,7 @@
 struct _BshStandby {
   GObject parent;
   char *config_path, *user_config, *power_path;
-  char *wallpaper, *flash_command, *frame_path, *font, *date_format, *clock_format;
+  char *wallpaper, *flash_command, *flash_quality, *frame_path, *font, *date_format, *clock_format;
   char *apps[2], *labels[2], *message;
   char *operator_name, *technology, *power_label, *status_label;
   int battery, signal, wifi;
@@ -102,7 +102,7 @@ static void flash_active(BshStandby *self, gboolean active, int width, int heigh
     g_autofree char *size = g_strdup_printf("%dx%d", width, height);
     g_autofree char *fps = g_strdup_printf("%u", self->animation_fps);
     char *argv[] = { self->flash_command, "--wallpaper", self->frame_path, "--size", size,
-                     "--fps", fps, self->wallpaper, NULL };
+                     "--fps", fps, "--quality", self->flash_quality, self->wallpaper, NULL };
     g_autoptr(GError) error = NULL;
     self->flash_attempts++;
     self->flash_seq = 0;
@@ -216,6 +216,9 @@ void bsh_standby_reload(BshStandby *self)
   flash_stop(self); self->flash_attempts = 0;
   g_free(self->flash_command);
   self->flash_command = setting(file, "flash-command", "flashlite-run");
+  /* Software rendering: high (4x MSAA) costs ~40% more CPU than low on the phone. */
+  g_free(self->flash_quality);
+  self->flash_quality = setting(file, "flash-quality", "low");
   g_free(self->wallpaper);
   g_free(self->font);
   g_free(self->date_format);
@@ -472,7 +475,7 @@ static void standby_finalize(GObject *object)
 {
   BshStandby *self = BSH_STANDBY(object);
   g_free(self->config_path); g_free(self->user_config); g_free(self->power_path);
-  g_free(self->flash_command); g_free(self->frame_path);
+  g_free(self->flash_command); g_free(self->flash_quality); g_free(self->frame_path);
   g_free(self->wallpaper); g_free(self->font);
   g_free(self->date_format); g_free(self->clock_format);
   g_free(self->operator_name); g_free(self->technology); g_free(self->power_label); g_free(self->status_label);
