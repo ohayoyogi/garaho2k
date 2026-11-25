@@ -27,6 +27,18 @@
 
 #define BATTERY_PERCENT_LOW 15
 
+/*
+ * Icon sizes. The symbolic glyphs fill their square differently (the Wi-Fi
+ * fan is about 3/4 as tall as the signal bars or the battery), so each one
+ * gets the size that makes the drawn glyphs about as tall as each other and
+ * a little taller than the clock digits.
+ */
+#define ICON_CELL 11
+#define ICON_WIFI 14
+#define ICON_MANNER 12
+#define ICON_BATTERY 11
+#define ICON_IM 12
+
 struct bsh_top_panel {
 	bWindow *wnd;
 	bCard *card;
@@ -75,7 +87,7 @@ void set_top_panel_input_method_status(struct bsh_top_panel *p, const char *stat
 {
 	if (status) {
 		if (p->im_icon)
-			bSetIcon(p->im_icon, "document-edit-symbolic", 16);
+			bSetIcon(p->im_icon, "document-edit-symbolic", ICON_IM);
 		if (p->im_status)
 			bSetText(p->im_status, status);
 	} else {
@@ -117,11 +129,11 @@ static const char *wifi_icon(BshStandby *standby)
 }
 
 /* Only when it changed: a new icon means a relayout. */
-static gboolean set_icon(bContent *content, const char **shown, const char *icon)
+static gboolean set_icon(bContent *content, const char **shown, const char *icon, int size)
 {
 	if (!content || !g_strcmp0(icon, *shown)) return FALSE;
 	*shown = icon;
-	if (icon) bSetIcon(content, icon, 16);
+	if (icon) bSetIcon(content, icon, size);
 	else bClearContent(content);
 	return TRUE;
 }
@@ -155,11 +167,11 @@ static void update_status(struct bsh_top_panel *p)
 	if (p->tick) g_source_remove(p->tick);
 	p->tick = g_timeout_add(delay + 10, clock_tick, p);
 	/* Repaint only what changed. */
-	gboolean icons = set_icon(p->cell, &p->shown_cell, cell_icon(p->standby));
-	icons |= set_icon(p->wifi, &p->shown_wifi, wifi_icon(p->standby));
-	icons |= set_icon(p->manner, &p->shown_manner, manner_icon(p));
+	gboolean icons = set_icon(p->cell, &p->shown_cell, cell_icon(p->standby), ICON_CELL);
+	icons |= set_icon(p->wifi, &p->shown_wifi, wifi_icon(p->standby), ICON_WIFI);
+	icons |= set_icon(p->manner, &p->shown_manner, manner_icon(p), ICON_MANNER);
 	icons |= set_icon(p->battery_icon, &p->shown_battery,
-		p->standby ? bsh_standby_battery_icon(p->standby) : "battery-missing-symbolic");
+		p->standby ? bsh_standby_battery_icon(p->standby) : "battery-missing-symbolic", ICON_BATTERY);
 	if (!icons && !g_strcmp0(clock, p->shown_clock) && !g_strcmp0(power, p->shown_power))
 		return;
 	if (g_strcmp0(clock, p->shown_clock)) {
