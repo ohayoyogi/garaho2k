@@ -28,6 +28,9 @@ scroll-step=0.6
 # Window decorations and full screen (phones usually want false / true).
 decorated=true
 fullscreen=false
+# Use the soft-key bar of the shell when it offers one (a unix socket at
+# $XDG_RUNTIME_DIR/bananui-softkeys); otherwise the browser draws its own.
+system-softkeys=true
 
 [rendering]
 # Memory limit for the web process in MB. WebKit frees caches as the page
@@ -49,24 +52,27 @@ acceleration=500
 [keys]
 # action=key;key;...  Key names are GDK/xkb keysym names (see
 # /usr/include/xkbcommon/xkbcommon-keysyms.h without the XKB_KEY_ prefix),
-# a single character such as * or #, and optional modifiers like <Control>l.
+# a single character such as * or #, a raw keysym value such as 0x100812b8,
+# and optional modifiers like <Control>l.
 # An empty value removes all keys from the action. ';' cannot be bound.
 up=Up;KP_Up
 down=Down;KP_Down
 left=Left;KP_Left
 right=Right;KP_Right
 select=Return;KP_Enter;XF86Select
-soft-left=F1;Menu
-soft-right=F2;Escape
+# 0x100812b8/0x100812b9 are XF86KbdLcdMenu1/2 (raw keysym values: GDK has
+# no names for them); some phones send them for the soft keys.
+soft-left=F1;0x100812b8;Menu
+soft-right=F2;0x100812b9;Escape
 back=BackSpace;XF86Back
 zoom-out=1;KP_1;XF86Numeric1;<Control>minus
-page-up=2;KP_2;XF86Numeric2;Page_Up
+page-up=2;KP_2;XF86Numeric2;Page_Up;F3
 zoom-in=3;KP_3;XF86Numeric3;<Control>plus;<Control>equal
 go-back=4;KP_4;XF86Numeric4;<Alt>Left
 address=5;KP_5;XF86Numeric5;<Control>l
 go-forward=6;KP_6;XF86Numeric6;<Alt>Right
 top=7;KP_7;XF86Numeric7;Home
-page-down=8;KP_8;XF86Numeric8;Page_Down
+page-down=8;KP_8;XF86Numeric8;Page_Down;F4
 bottom=9;KP_9;XF86Numeric9;End
 bookmarks=0;KP_0;XF86Numeric0;<Control>b
 pointer-toggle=asterisk;KP_Multiply;XF86NumericStar

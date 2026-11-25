@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-core_sources = files('kb-keymap.c', 'kb-store.c', 'kb-config.c')
+core_sources = files('kb-keymap.c', 'kb-store.c', 'kb-config.c', 'kb-softkeys.c')
 core_lib = static_library('kbcore', core_sources,
   dependencies: [gtk, glib],
   include_directories: include_directories('..'))

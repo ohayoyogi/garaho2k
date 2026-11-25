@@ -26,6 +26,7 @@ kb_config_new_default (void)
   c->software_rendering = FALSE;
   c->decorated = TRUE;
   c->fullscreen = FALSE;
+  c->system_softkeys = TRUE;
   c->scroll_step = 0.6;
   c->pointer_speed = 60;
   c->pointer_max_speed = 400;
@@ -127,6 +128,7 @@ kb_config_merge_keyfile (KbConfig *c, GKeyFile *kf, GString *w)
   get_double (kf, G_GENERAL, "scroll-step", &c->scroll_step, 0.1, 1.0, w);
   get_bool (kf, G_GENERAL, "decorated", &c->decorated, w);
   get_bool (kf, G_GENERAL, "fullscreen", &c->fullscreen, w);
+  get_bool (kf, G_GENERAL, "system-softkeys", &c->system_softkeys, w);
   get_uint (kf, G_RENDER, "web-process-memory-limit", &c->web_memory_limit, 65536, w);
   get_bool (kf, G_RENDER, "hardware-acceleration", &c->hardware_acceleration, w);
   get_bool (kf, G_RENDER, "software-rendering", &c->software_rendering, w);

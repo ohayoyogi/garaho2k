@@ -420,3 +420,16 @@ msgstr "[URL]"
 #: src/main.c:95
 msgid "A web browser for phones with a keypad."
 msgstr "テンキーの携帯電話のためのウェブブラウザ。"
+
+#: src/kb-window.c:560
+#, c-format
+msgid "Pointer mode: move with the arrow keys, Select clicks, %s returns to links."
+msgstr "ポインタモード: 十字キーで移動、決定でクリック、%s でリンクモードに戻ります。"
+
+#: src/kb-window.c:604
+msgid "Page up"
+msgstr "前の画面"
+
+#: src/kb-window.c:605
+msgid "Page down"
+msgstr "次の画面"

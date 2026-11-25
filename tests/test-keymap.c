@@ -30,6 +30,9 @@ test_parse (void)
   g_assert_cmpuint (k.keyval, ==, GDK_KEY_minus);
   g_assert_true (kb_key_parse ("  Return ", &k));
   g_assert_cmpuint (k.keyval, ==, GDK_KEY_Return);
+  g_assert_true (kb_key_parse ("0x100812b8", &k));
+  g_assert_cmpuint (k.keyval, ==, 0x100812b8);
+  g_assert_false (kb_key_parse ("0xzz", &k));
   g_assert_false (kb_key_parse ("NoSuchKeyName", &k));
   g_assert_false (kb_key_parse ("", &k));
   g_assert_false (kb_key_parse ("<Hyper>x", &k));
@@ -41,6 +44,10 @@ test_defaults (void)
   KbKeymap *m = kb_keymap_new_default ();
   g_assert_cmpint (kb_keymap_lookup (m, GDK_KEY_F1, 0), ==, KB_ACTION_SOFT_LEFT);
   g_assert_cmpint (kb_keymap_lookup (m, GDK_KEY_F2, 0), ==, KB_ACTION_SOFT_RIGHT);
+  g_assert_cmpint (kb_keymap_lookup (m, 0x100812b8, 0), ==, KB_ACTION_SOFT_LEFT);
+  g_assert_cmpint (kb_keymap_lookup (m, 0x100812b9, 0), ==, KB_ACTION_SOFT_RIGHT);
+  g_assert_cmpint (kb_keymap_lookup (m, GDK_KEY_F3, 0), ==, KB_ACTION_PAGE_UP);
+  g_assert_cmpint (kb_keymap_lookup (m, GDK_KEY_F4, 0), ==, KB_ACTION_PAGE_DOWN);
   g_assert_cmpint (kb_keymap_lookup (m, GDK_KEY_BackSpace, 0), ==, KB_ACTION_BACK);
   g_assert_cmpint (kb_keymap_lookup (m, GDK_KEY_Return, 0), ==, KB_ACTION_SELECT);
   g_assert_cmpint (kb_keymap_lookup (m, GDK_KEY_5, 0), ==, KB_ACTION_ADDRESS);

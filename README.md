@@ -14,12 +14,15 @@ development.
   reading order. If the next link is far away, the page scrolls instead, so
   you can read text that has no links. Left/Right move along a line of links,
   scroll a wide page sideways, or jump to the next column.
-- **Pointer mode**: a virtual cursor that the D-pad moves, with acceleration.
-  At the screen edge the page scrolls. A real touchpad or mouse also works;
-  the cursor follows it.
+- **Pointer mode** (`*`, also in the menu): a virtual cursor that the D-pad
+  moves, with acceleration, for phones without a touchpad. At the screen edge
+  the page scrolls. A real touchpad, touch sensor or mouse works at any time,
+  in either mode, and the virtual cursor follows it.
 - **Number-key shortcuts** that you can change in a config file (see below).
 - **A soft-key bar** at the bottom shows what the left, centre and right keys
-  do right now.
+  do right now. When the phone's shell draws soft-key labels itself (the
+  `bananui-softkeys` socket protocol, see `src/kb-softkeys.h`), the browser
+  sends its labels there instead, including the two lower soft keys.
 - **Text input** uses the standard GTK input method (Wayland text-input-v3),
   so the system IME works. Fields are highlighted first and only become active
   when you press Select, so moving over a form does not start the IME.
@@ -45,8 +48,9 @@ development.
 | Up / Down | previous / next link or field | move the cursor |
 | Left / Right | link on the same line, sideways scroll, other column | move the cursor |
 | Centre (Enter) | open the link, edit the field, choose from a list | click |
-| Left soft key (F1) | menu | menu |
-| Right soft key (F2) | back | back |
+| Left soft key (F1 or XF86KbdLcdMenu1) | menu | menu |
+| Right soft key (F2 or XF86KbdLcdMenu2) | back | back |
+| Lower soft keys (F3 / F4) | page up / down | |
 | Clear (BackSpace) | back (deletes text inside a field) | back |
 | 1 / 3 | zoom out / in | |
 | 2 / 8 | page up / down | |

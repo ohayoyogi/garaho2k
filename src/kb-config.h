@@ -21,6 +21,7 @@ typedef struct {
   gboolean software_rendering;    /* never touch the GPU (see docs) */
   gboolean decorated;
   gboolean fullscreen;
+  gboolean system_softkeys; /* use the shell's soft-key bar when offered */
   double scroll_step;      /* fraction of the view for an Up/Down scroll */
   /* pointer mode, in logical pixels per second */
   double pointer_speed;

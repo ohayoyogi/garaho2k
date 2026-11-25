@@ -15,3 +15,4 @@ test('smoke', smoke,
   args: [browser_exe, meson.current_source_dir() / 'data' / 'nav-test.html'],
   depends: browser_exe,
   timeout: 300, suite: 'slow')
+test('softkeys', executable('test-softkeys', 'test-softkeys.c', dependencies: core_dep))

@@ -12,6 +12,7 @@
 
 #include "kb-pages.h"
 #include "kb-store.h"
+#include "kb-softkeys.h"
 
 #define KB_WORLD "keypad-browser"
 #define BACK_EXIT_MS 2000
@@ -79,7 +80,8 @@ struct _KbWindow {
   GtkWidget *tab_stack;
   GtkWidget *overlay, *cursor_area, *toast;
   GtkWidget *title_label, *sec_label, *tabs_label, *progress;
-  GtkWidget *sk_left, *sk_center, *sk_right;
+  GtkWidget *sk_bar, *sk_left, *sk_center, *sk_right;
+  KbSoftkeys *softkeys;   /* the shell's soft-key bar, or NULL */
 
   GtkWidget *list_title, *listbox;
   ListKind list_kind;
@@ -102,7 +104,6 @@ struct _KbWindow {
   guint pointer_timer;
   guint hover_timer;
   gboolean hover_link;
-  gboolean real_pointer;  /* a real pointer moved last: hide our cursor */
   double scroll_acc_x, scroll_acc_y;
   gboolean scroll_busy;
 
@@ -149,13 +150,25 @@ toast_hide (gpointer data)
 }
 
 static void
-toast (KbWindow *win, const char *text)
+toast_for (KbWindow *win, const char *text, guint ms)
 {
   gtk_label_set_text (GTK_LABEL (win->toast), text);
   gtk_widget_set_visible (win->toast, TRUE);
   if (win->toast_id)
     g_source_remove (win->toast_id);
-  win->toast_id = g_timeout_add (2000, toast_hide, win);
+  win->toast_id = g_timeout_add (ms, toast_hide, win);
+}
+
+static void
+toast (KbWindow *win, const char *text)
+{
+  toast_for (win, text, 2000);
+}
+
+static void
+toast_long (KbWindow *win, const char *text)
+{
+  toast_for (win, text, 5000);
 }
 
 static char *
@@ -358,7 +371,7 @@ cursor_draw (GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer data)
   KbWindow *win = data;
   double s = 1.0;
 
-  if (win->mode != MODE_POINTER || win->real_pointer)
+  if (win->mode != MODE_POINTER)
     return;
   cairo_translate (cr, floor (win->px) + 0.5, floor (win->py) + 0.5);
   cairo_scale (cr, s, s);
@@ -485,7 +498,6 @@ pointer_tick (gpointer data)
 static void
 pointer_press (KbWindow *win, int dx, int dy)
 {
-  win->real_pointer = FALSE;
   if (dx)
     win->held_dx = dx;
   if (dy)
@@ -544,8 +556,12 @@ set_mode (KbWindow *win, NavMode mode)
       win->px = win->view_w / 2.0;
       win->py = win->view_h / 3.0;
     }
-    win->real_pointer = FALSE;
-    toast (win, _("Pointer mode"));
+    {
+      g_autofree char *k = key_label (win, KB_ACTION_POINTER_TOGGLE);
+      g_autofree char *t = g_strdup_printf (_("Pointer mode: move with the arrow keys, Select clicks, %s returns to links."),
+                                            k ? k : "*");
+      toast_long (win, t);
+    }
   } else {
     toast (win, _("Link mode"));
   }
@@ -561,12 +577,13 @@ real_pointer_motion (GtkEventControllerMotion *c, double x, double y, gpointer d
    * D-pad continues from the same spot. */
   if (fabs (x - win->px) < 0.5 && fabs (y - win->py) < 0.5)
     return;
+  /* The virtual cursor is not hidden: a touch sensor on the keypad may
+   * report motion while keys are pressed, which made pointer mode look as
+   * if it did nothing. Both cursors are at the same spot anyway. */
   win->px = x;
   win->py = y;
-  if (!win->real_pointer) {
-    win->real_pointer = TRUE;
+  if (win->mode == MODE_POINTER)
     gtk_widget_queue_draw (win->cursor_area);
-  }
 }
 
 /* -------------------------------------------------------------- chrome */
@@ -577,12 +594,39 @@ tab_editing (KbTab *t)
   return t && (t->editing_top || t->editing_frame);
 }
 
+/* Label for what a lower soft key (F3/F4 style) does on this page. */
+static const char *
+lower_key_label (KbWindow *win, guint keyval)
+{
+  switch (kb_keymap_lookup (win->cfg->keymap, keyval, 0)) {
+  case KB_ACTION_PAGE_UP: return _("Page up");
+  case KB_ACTION_PAGE_DOWN: return _("Page down");
+  default: return "";
+  }
+}
+
 static void
-set_softkeys (KbWindow *win, const char *l, const char *c, const char *r)
+set_softkeys_full (KbWindow *win, const char *l, const char *c, const char *r, gboolean lower)
 {
   gtk_label_set_text (GTK_LABEL (win->sk_left), l ? l : "");
   gtk_label_set_text (GTK_LABEL (win->sk_center), c ? c : "");
   gtk_label_set_text (GTK_LABEL (win->sk_right), r ? r : "");
+  if (win->softkeys) {
+    /* The shell's bar has no centre cell; it shows the two upper soft keys
+     * and the two lower ones. */
+    kb_softkeys_set_labels (win->softkeys, l, r,
+                            lower ? lower_key_label (win, GDK_KEY_F3) : "",
+                            lower ? lower_key_label (win, GDK_KEY_F4) : "");
+  }
+}
+
+static void
+set_softkeys (KbWindow *win, const char *l, const char *c, const char *r)
+{
+  const char *page = gtk_stack_get_visible_child_name (GTK_STACK (win->main_stack));
+  gboolean lower = !g_strcmp0 (page, "list") ||
+                   (!g_strcmp0 (page, "browse") && !tab_editing (win->cur));
+  set_softkeys_full (win, l, c, r, lower);
 }
 
 static void
@@ -2300,6 +2344,7 @@ build_ui (KbWindow *win)
 
   gtk_box_append (GTK_BOX (vbox), win->main_stack);
   gtk_box_append (GTK_BOX (vbox), sk);
+  win->sk_bar = sk;
   gtk_window_set_child (GTK_WINDOW (win), vbox);
 
   kc = gtk_event_controller_key_new ();
@@ -2314,6 +2359,7 @@ kb_window_dispose (GObject *o)
 {
   KbWindow *win = KB_WINDOW (o);
 
+  g_clear_pointer (&win->softkeys, kb_softkeys_free);
   if (win->history_save_id) {
     g_source_remove (win->history_save_id);
     save_history_cb (win);
@@ -2378,6 +2424,24 @@ kb_window_init (KbWindow *win)
   win->t_start = g_get_monotonic_time ();
 }
 
+/* The shell's soft-key bar appeared or went away: use ours only without it. */
+static void
+softkeys_changed (gpointer data)
+{
+  KbWindow *win = data;
+  if (win->sk_bar)
+    gtk_widget_set_visible (win->sk_bar, !kb_softkeys_connected (win->softkeys));
+  update_softkeys (win);
+}
+
+static void
+on_active (GtkWindow *w, GParamSpec *ps, gpointer data)
+{
+  KbWindow *win = KB_WINDOW (w);
+  if (win->softkeys)
+    kb_softkeys_set_active (win->softkeys, gtk_window_is_active (w));
+}
+
 KbWindow *
 kb_window_new (GtkApplication *app, KbConfig *cfg, const KbTestOptions *test)
 {
@@ -2421,6 +2485,16 @@ kb_window_new (GtkApplication *app, KbConfig *cfg, const KbTestOptions *test)
   gtk_window_set_default_size (GTK_WINDOW (win), 240, 320);
   if (cfg->fullscreen)
     gtk_window_fullscreen (GTK_WINDOW (win));
+
+  if (cfg->system_softkeys) {
+    const char *rt = g_get_user_runtime_dir ();
+    g_autofree char *path = g_build_filename (rt, "bananui-softkeys", NULL);
+    const char *id = g_application_get_application_id (G_APPLICATION (app));
+    win->softkeys = kb_softkeys_new (id ? id : "keypad-browser", path, softkeys_changed, win);
+    kb_softkeys_set_title (win->softkeys, gtk_window_get_title (GTK_WINDOW (win)));
+    g_signal_connect (win, "notify::is-active", G_CALLBACK (on_active), NULL);
+  }
+  gtk_widget_set_visible (win->sk_bar, !kb_softkeys_connected (win->softkeys));
 
   tab_select (win, tab_new (win, NULL));
   return win;

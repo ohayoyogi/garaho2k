@@ -58,17 +58,19 @@ static const struct { KbAction action; const char *keys; } default_bindings[] = 
   { KB_ACTION_LEFT, "Left;KP_Left" },
   { KB_ACTION_RIGHT, "Right;KP_Right" },
   { KB_ACTION_SELECT, "Return;KP_Enter;XF86Select" },
-  { KB_ACTION_SOFT_LEFT, "F1;Menu" },
-  { KB_ACTION_SOFT_RIGHT, "F2;Escape" },
+  /* 0x100812b8/9 are XF86KbdLcdMenu1/2, which phones such as the Kyocera
+   * KYF31 send for the soft keys (GDK has no names for them). */
+  { KB_ACTION_SOFT_LEFT, "F1;0x100812b8;Menu" },
+  { KB_ACTION_SOFT_RIGHT, "F2;0x100812b9;Escape" },
   { KB_ACTION_BACK, "BackSpace;XF86Back" },
   { KB_ACTION_ZOOM_OUT, "1;KP_1;XF86Numeric1;<Control>minus" },
-  { KB_ACTION_PAGE_UP, "2;KP_2;XF86Numeric2;Page_Up" },
+  { KB_ACTION_PAGE_UP, "2;KP_2;XF86Numeric2;Page_Up;F3" },
   { KB_ACTION_ZOOM_IN, "3;KP_3;XF86Numeric3;<Control>plus;<Control>equal" },
   { KB_ACTION_GO_BACK, "4;KP_4;XF86Numeric4;<Alt>Left" },
   { KB_ACTION_ADDRESS, "5;KP_5;XF86Numeric5;<Control>l" },
   { KB_ACTION_GO_FORWARD, "6;KP_6;XF86Numeric6;<Alt>Right" },
   { KB_ACTION_TOP, "7;KP_7;XF86Numeric7;Home" },
-  { KB_ACTION_PAGE_DOWN, "8;KP_8;XF86Numeric8;Page_Down" },
+  { KB_ACTION_PAGE_DOWN, "8;KP_8;XF86Numeric8;Page_Down;F4" },
   { KB_ACTION_BOTTOM, "9;KP_9;XF86Numeric9;End" },
   { KB_ACTION_BOOKMARKS, "0;KP_0;XF86Numeric0;<Control>b" },
   { KB_ACTION_POINTER_TOGGLE, "asterisk;KP_Multiply;XF86NumericStar" },
@@ -174,7 +176,20 @@ kb_key_parse (const char *spec, KbKey *out)
     break;
   }
 
-  guint keyval = gdk_keyval_from_name (p);
+  guint keyval = 0;
+  /* A raw keysym value, for keys GDK has no name for. */
+  if (g_ascii_strncasecmp (p, "0x", 2) == 0 && p[2]) {
+    char *end = NULL;
+    guint64 v = g_ascii_strtoull (p + 2, &end, 16);
+    if (*end || v == 0 || v > 0x1fffffff)
+      return FALSE;
+    if (out) {
+      out->keyval = (guint) v;
+      out->mods = mods;
+    }
+    return TRUE;
+  }
+  keyval = gdk_keyval_from_name (p);
   if (keyval == GDK_KEY_VoidSymbol || keyval == 0) {
     /* Allow "*" / "#" / "+" written literally. */
     keyval = 0;
