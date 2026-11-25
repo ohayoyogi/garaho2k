@@ -385,40 +385,6 @@ var KbNav = (function () {
     lastSent = key;
     post({ type: 'editing', editing, multiline: multi, frame: window !== window.top });
   }
-  // WebKitGTK draws unconfirmed (preedit) text with only a thin underline and
-  // takes no other style from the input method, so colour the field itself
-  // while a composition is open. WebKit keeps the native look of a form field
-  // unless the page's own style changes it, so the colours go into the
-  // element's style (restored afterwards); the attribute lets page.css win
-  // over its own [data-kb-focus] background.
-  const COMPOSING_STYLE = {
-    appearance: 'none', border: '2px solid #1e5cd8', 'border-radius': '4px',
-    'background-color': '#c0d8ff', color: '#000',
-    outline: '3px solid #1e5cd8', 'outline-offset': '1px',
-  };
-  const COMPOSING = 'data-kb-composing';
-  let composing = null, savedStyle = null;
-  function endComposing() {
-    if (!composing) return;
-    composing.removeAttribute(COMPOSING);
-    for (const [name, [value, prio]] of Object.entries(savedStyle))
-      composing.style.setProperty(name, value, prio);
-    composing = savedStyle = null;
-  }
-  document.addEventListener('compositionstart', (e) => {
-    endComposing();
-    const el = e.target;
-    if (!(el instanceof HTMLElement)) return;
-    composing = el;
-    el.setAttribute(COMPOSING, '');
-    savedStyle = {};
-    for (const [name, value] of Object.entries(COMPOSING_STYLE)) {
-      savedStyle[name] = [el.style.getPropertyValue(name), el.style.getPropertyPriority(name)];
-      el.style.setProperty(name, value, 'important');
-    }
-  }, true);
-  document.addEventListener('compositionend', endComposing, true);
-  document.addEventListener('focusout', endComposing, true);
   document.addEventListener('focusin', report, true);
   document.addEventListener('focusout', () => setTimeout(report, 0), true);
   if (window === window.top) {
