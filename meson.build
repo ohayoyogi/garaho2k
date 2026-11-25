@@ -1,0 +1,7 @@
+project('bananui-emu-modem', 'c', version: '0.1.0', default_options: ['c_std=c11', 'warning_level=2'])
+gio = dependency('gio-2.0')
+gnome = import('gnome')
+dbus = gnome.gdbus_codegen('mock-wroomd', 'wroomd.xml', interface_prefix: 'de.abscue.obp.', namespace: 'Mock', object_manager: true)
+executable('bananui-emu-modem', 'modem.c', dbus, dependencies: gio, install: true)
+install_data('bananui-emu-modem-ctl', install_dir: get_option('bindir'), install_mode: 'rwxr-xr-x')
+test('private-bus', find_program('tests/bus.sh'), args: [meson.current_build_dir() / 'bananui-emu-modem', meson.current_source_dir() / 'bananui-emu-modem-ctl'], timeout: 180)
