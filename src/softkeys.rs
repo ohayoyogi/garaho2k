@@ -103,8 +103,11 @@ impl Default for SoftKeys {
 }
 impl SoftKeys {
     pub fn set_labels(&mut self, left: &str, right: &str) {
-        let line = labels_line([left, right, "", ""])
-            .unwrap_or_else(|| labels_line(["", "", "", ""]).unwrap());
+        self.set_all([left, right, "", ""]);
+    }
+    /// All four slots: the top soft keys, then mail (bottom-left) and browser (bottom-right).
+    pub fn set_all(&mut self, labels: [&str; 4]) {
+        let line = labels_line(labels).unwrap_or_else(|| labels_line(["", "", "", ""]).unwrap());
         if self.desired != line {
             self.desired = line;
             self.dirty = true;

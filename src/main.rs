@@ -176,8 +176,10 @@ fn main() -> Result<()> {
     }
     // An explicit quality (--quality, or [flash] quality= in shell.ini, which the settings
     // app writes) is the user's choice: it is kept even when the content sets its own.
-    if quality.is_none() {
-        quality = prefs::app_quality();
+    // Precedence: --quality, then the quality key's choice for this SWF, then the setting.
+    let quality_key = level_store::key(std::path::Path::new(&path));
+    if quality.is_none() && wallpaper_path.is_none() {
+        quality = level_store::load_quality(&quality_key).or_else(prefs::app_quality);
     }
     let locked_quality = quality;
     let start = Instant::now();
@@ -433,6 +435,7 @@ fn main() -> Result<()> {
                 requests,
                 flash_lite,
                 locked_quality,
+                quality_key,
             );
         }
         #[cfg(not(feature = "wayland"))]
@@ -712,14 +715,14 @@ mod prefs {
     }
 }
 
-mod level_store {
+pub(crate) mod level_store {
     use std::path::{Path, PathBuf};
 
-    fn file() -> Option<PathBuf> {
+    fn file(name: &str) -> Option<PathBuf> {
         let base = std::env::var_os("XDG_CACHE_HOME")
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
-        Some(base.join("flashlite-player").join("levels"))
+        Some(base.join("flashlite-player").join(name))
     }
 
     pub fn key(path: &Path) -> String {
@@ -729,16 +732,34 @@ mod level_store {
     }
 
     pub fn load(key: &str) -> Option<f64> {
-        let text = std::fs::read_to_string(file()?).ok()?;
-        text.lines()
-            .filter_map(|l| l.rsplit_once(' '))
-            .find(|(k, _)| *k == key)
-            .and_then(|(_, v)| v.parse::<f64>().ok())
+        load_value("levels", key)
+            .and_then(|v| v.parse::<f64>().ok())
             .filter(|v| (0.05..=1.0).contains(v))
     }
 
     pub fn save(key: &str, level: f64) {
-        let Some(path) = file() else { return };
+        save_value("levels", key, &format!("{level:.3}"));
+    }
+
+    /// The quality chosen with the quality key for this SWF.
+    pub fn load_quality(key: &str) -> Option<ruffle_render::quality::StageQuality> {
+        load_value("quality", key)?.parse().ok()
+    }
+
+    pub fn save_quality(key: &str, quality: ruffle_render::quality::StageQuality) {
+        save_value("quality", key, &quality.to_string().to_ascii_lowercase());
+    }
+
+    fn load_value(name: &str, key: &str) -> Option<String> {
+        let text = std::fs::read_to_string(file(name)?).ok()?;
+        text.lines()
+            .filter_map(|l| l.rsplit_once(' '))
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.to_string())
+    }
+
+    fn save_value(name: &str, key: &str, value: &str) {
+        let Some(path) = file(name) else { return };
         let old = std::fs::read_to_string(&path).unwrap_or_default();
         let mut lines: Vec<String> = old
             .lines()
@@ -749,7 +770,7 @@ mod level_store {
         if lines.len() >= 200 {
             lines.drain(..lines.len() - 199);
         }
-        lines.push(format!("{key} {level:.3}"));
+        lines.push(format!("{key} {value}"));
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }

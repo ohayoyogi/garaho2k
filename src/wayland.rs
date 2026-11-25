@@ -10,6 +10,7 @@ use ruffle_core::{
     Player,
     events::{LogicalKey, PlayerEvent},
 };
+use ruffle_render::quality::StageQuality;
 use std::sync::{Arc, Mutex};
 use std::{
     ffi::{CString, c_char, c_int, c_void},
@@ -158,8 +159,47 @@ pub struct State {
     delay: i32,
     right: RightSoftKey,
     soft: SoftKeys,
+    /// The content's soft-key labels after SetSoftKeys; None while the player owns the
+    /// soft keys (the core drops them until then).
+    content_soft: Option<(String, String)>,
+    /// The quality the user chose (setting, --quality or the quality key), kept even
+    /// when the content changes its own.
+    locked_quality: Option<StageQuality>,
+    quality_key: String,
 }
 impl State {
+    fn update_soft_labels(&mut self) {
+        let q = match self
+            .locked_quality
+            .unwrap_or_else(|| self.player.lock().unwrap().quality())
+        {
+            StageQuality::Low => "画質：低",
+            StageQuality::Medium => "画質：中",
+            _ => "画質：高",
+        };
+        match &self.content_soft {
+            Some((l, r)) => {
+                let (l, r) = (l.clone(), r.clone());
+                self.soft.set_all([&l, &r, q, ""])
+            }
+            None if self.flash_lite => self.soft.set_all(["", "終了", q, ""]),
+            None => self.soft.set_all(["", "長押しで終了", q, ""]),
+        }
+    }
+    /// The quality key (mail, bottom-left): low, medium, high in turn, remembered per SWF.
+    fn cycle_quality(&mut self) {
+        let mut p = self.player.lock().unwrap();
+        let next = match self.locked_quality.unwrap_or_else(|| p.quality()) {
+            StageQuality::Low => StageQuality::Medium,
+            StageQuality::Medium => StageQuality::High,
+            _ => StageQuality::Low,
+        };
+        p.set_quality(next);
+        drop(p);
+        self.locked_quality = Some(next);
+        crate::level_store::save_quality(&self.quality_key, next);
+        self.update_soft_labels();
+    }
     fn init(&mut self, q: &QueueHandle<Self>) {
         if self.xdg.is_none() && self.surface.is_some() && self.wm.is_some() {
             let s = self.surface.as_ref().unwrap();
@@ -221,6 +261,12 @@ impl State {
         if key == Key::End {
             if down {
                 self.running = false;
+            }
+            return;
+        }
+        if key == Key::Function(3) {
+            if down {
+                self.cycle_quality();
             }
             return;
         }
@@ -687,7 +733,13 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                 let sym = s.xkb.sym(key);
                 s.key(sym, down);
                 if from_keysym(sym) == Some(Key::PageDown) {
-                    if down {
+                    // The content's right soft key: hold it to quit. Before SetSoftKeys it
+                    // is the player's "終了" and quits at once.
+                    if s.flash_lite && s.content_soft.is_none() {
+                        if !down {
+                            s.running = false;
+                        }
+                    } else if down {
                         s.right.press(Instant::now());
                     } else if s.right.release(Instant::now()) {
                         s.running = false;
@@ -714,7 +766,8 @@ pub fn run(
     stats: bool,
     requests: flashlite_player::flashlite::SharedRequests,
     flash_lite: bool,
-    locked_quality: Option<ruffle_render::quality::StageQuality>,
+    locked_quality: Option<StageQuality>,
+    quality_key: String,
 ) -> Result<()> {
     let conn = Connection::connect_to_env().context("Wayland 接続に失敗")?;
     let mut queue = conn.new_event_queue();
@@ -749,7 +802,11 @@ pub fn run(
         delay: 600,
         right: RightSoftKey::default(),
         soft: SoftKeys::default(),
+        content_soft: None,
+        locked_quality,
+        quality_key,
     };
+    s.update_soft_labels();
     queue.roundtrip(&mut s)?;
     if s.surface.is_none() || s.shm.is_none() || s.wm.is_none() {
         bail!("Wayland globals missing")
@@ -763,16 +820,20 @@ pub fn run(
         {
             // FSCommand2 requests from the content (made while the player ran a frame).
             let mut r = requests.lock().unwrap();
-            match r.soft_keys.take() {
-                Some(Some((left, right))) => s.soft.set_labels(&left, &right),
-                Some(None) => s.soft.set_labels("メニュー", "終了"),
-                None => {}
+            if let Some(labels) = r.soft_keys.take() {
+                s.content_soft = labels;
+                s.update_soft_labels();
             }
             // The user's quality wins over the content's (SetQuality here, _quality in
             // ActionScript).
-            match (r.quality.take(), locked_quality) {
-                (_, Some(_)) => crate::keep_quality(&mut s.player.lock().unwrap(), locked_quality),
-                (Some(q), None) => s.player.lock().unwrap().set_quality(q),
+            match (r.quality.take(), s.locked_quality) {
+                (_, Some(_)) => {
+                    crate::keep_quality(&mut s.player.lock().unwrap(), s.locked_quality)
+                }
+                (Some(q), None) => {
+                    s.player.lock().unwrap().set_quality(q);
+                    s.update_soft_labels();
+                }
                 (None, None) => {}
             }
             // Always full screen already; nothing to do for FullScreen.
