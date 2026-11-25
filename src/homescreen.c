@@ -17,6 +17,8 @@
  */
 #define G_LOG_DOMAIN "bsh-homescreen"
 
+#include <bananui/device.h>
+#include <linux/input-event-codes.h>
 #include <stdbool.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -628,7 +630,27 @@ static int homescreen_handle_key(void *param, void *data)
 {
 	BshShell *shell = bsh_shell_get_default();
 	struct bsh_homescreen *hs = data;
-	bKeyEvent *ev = param;
+	bKeyEvent normalized = *(bKeyEvent *)param;
+	bKeyEvent *ev = &normalized;
+	bDeviceRole role = bDeviceKeyRole(ev->keycode - 8);
+	/* Virtual keyboards may assign arbitrary keycodes in their keymap. */
+	if (role == B_DEVICE_NONE && ev->sym >= XKB_KEY_F1 && ev->sym <= XKB_KEY_F12)
+		role = bDeviceKeyRole(ev->sym <= XKB_KEY_F10 ? KEY_F1 + ev->sym - XKB_KEY_F1 :
+			KEY_F11 + ev->sym - XKB_KEY_F11);
+	if (role >= B_DEVICE_0 && role <= B_DEVICE_9)
+		ev->sym = XKB_KEY_0 + role - B_DEVICE_0;
+	else switch (role) {
+	case B_DEVICE_UP: ev->sym = XKB_KEY_Up; break;
+	case B_DEVICE_DOWN: ev->sym = XKB_KEY_Down; break;
+	case B_DEVICE_LEFT: ev->sym = XKB_KEY_Left; break;
+	case B_DEVICE_RIGHT: ev->sym = XKB_KEY_Right; break;
+	case B_DEVICE_OK: ev->sym = XKB_KEY_Return; break;
+	case B_DEVICE_CLEAR: ev->sym = BANANUI_KEY_Back; break;
+	case B_DEVICE_END: ev->sym = BANANUI_KEY_EndCall; break;
+	case B_DEVICE_STAR: ev->sym = BANANUI_KEY_Star; break;
+	case B_DEVICE_POUND: ev->sym = BANANUI_KEY_Pound; break;
+	default: break;
+	}
 
 	/* The window may already be hidden (an app mapped over it) while a key
 	 * sent to it is still being delivered: there is nothing left to drive. */
@@ -636,9 +658,9 @@ static int homescreen_handle_key(void *param, void *data)
 		return 1;
 
 	if(hs->state == HOMESCREEN_HOME){
-		if (ev->sym == BANANUI_KEY_SoftLeft || ev->sym == XKB_KEY_F1) {
+		if (role == B_DEVICE_SOFT_LEFT) {
 			queue_action(hs, 0, bsh_standby_shortcut(hs->standby, FALSE));
-		} else if (ev->sym == BANANUI_KEY_SoftRight || ev->sym == XKB_KEY_F2) {
+		} else if (role == B_DEVICE_SOFT_RIGHT) {
 			queue_action(hs, 0, bsh_standby_shortcut(hs->standby, TRUE));
 		} else if (ev->sym == XKB_KEY_Up) {
 			hs->state = HOMESCREEN_NOTIFICATIONS;
@@ -686,10 +708,10 @@ static int homescreen_handle_key(void *param, void *data)
 		if (ev->sym == XKB_KEY_Up && hs->notice_selected) hs->notice_selected--;
 		else if (ev->sym == XKB_KEY_Down && hs->notice_selected + 1 < count) hs->notice_selected++;
 		else if (entry && ev->sym == XKB_KEY_Return) queue_action(hs, entry->id, NULL);
-		else if (entry && (ev->sym == BANANUI_KEY_SoftLeft || ev->sym == XKB_KEY_F1 || ev->sym == XKB_KEY_Delete))
+		else if (entry && (role == B_DEVICE_SOFT_LEFT || ev->sym == XKB_KEY_Delete))
 			bsh_notification_manager_dismiss(manager, entry->id);
 		else if (ev->sym == BANANUI_KEY_Back || ev->sym == BANANUI_KEY_EndCall ||
-			 ev->sym == BANANUI_KEY_SoftRight || ev->sym == XKB_KEY_F2)
+			 role == B_DEVICE_SOFT_RIGHT)
 			hs->state = HOMESCREEN_HOME;
 		bRequestFrame(hs->wnd);
 	}

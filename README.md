@@ -63,14 +63,14 @@ dim-after=15
 blank-after=30
 suspend-after-blank=60
 [keys]
-f1=none
-f2=none
-f3=none
-f3-long=touchpad
+user1=none
+user2=none
+user3=none
+user3-long=touchpad
 ```
 
-Engraved F1-F3 take `fN-long` for a hold of 0.6 s; while one is set, that key's
-short action runs on release instead of on press. `touchpad` turns every
+The `user1`–`user3` roles take `user1-long`–`user3-long` for a hold of 0.6 s; while one is set, that key's
+short action runs on release instead of on press. The older `f1`–`f3` and `f1-long`–`f3-long` names remain aliases. `mail`, `mail-long`, `browser`, `browser-long`, and `side` configure the other roles. `touchpad` turns every
 touchpad (a device udev tags `ID_INPUT_TOUCHPAD`) off or back on: the shell creates or removes
 `/etc/bananui/touchpad-off` and replays those devices' uevents, and
 `data/80-bananui-touchpad-off.rules` (copied to `/etc/udev/rules.d/`) makes

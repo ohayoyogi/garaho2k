@@ -27,6 +27,7 @@
 #include <errno.h>
 #include <anthy/anthy.h>
 #include <bananui/bananui.h>
+#include <bananui/device.h>
 #include <linux/input-event-codes.h>
 #include "bsh_wayland.h"
 #include "shell.h"
@@ -127,6 +128,7 @@ struct bsh_input_method {
 
 #define RELEASE_KEY (1U << 31)
 #define KANA_KEY (1 << 30)
+#define UNBOUND_ROLE_KEY (1U << 29)
 #define KANA_TIMEOUT_MS 1000
 #define PREDICTION_TIMEOUT_MS 300
 #define MAX_PREDICTIONS 20
@@ -1863,12 +1865,16 @@ static void im_load_shortcuts(struct bsh_input_method *im)
 	im->shortcuts[0] = g_strdup("home");
 	for (guint i = 0; i < G_N_ELEMENTS(paths); i++) {
 		if (!g_key_file_load_from_file(file, paths[i], G_KEY_FILE_NONE, NULL)) continue;
-		static const char *const names[SHORTCUTS] = { "f1", "f2", "f3", "side",
-			"mail", "mail-long", "browser", "browser-long", "f1-long", "f2-long", "f3-long" };
+		static const char *const names[SHORTCUTS] = { "user1", "user2", "user3", "side",
+			"mail", "mail-long", "browser", "browser-long", "user1-long", "user2-long", "user3-long" };
+		static const char *const aliases[SHORTCUTS] = { "f1", "f2", "f3", NULL,
+			NULL, NULL, NULL, NULL, "f1-long", "f2-long", "f3-long" };
 		for (int j = 0; j < SHORTCUTS; j++) {
 			const char *key = names[j];
 			char *value = g_key_file_get_string(file, "shortcuts", key, NULL);
 			if (!value) value = g_key_file_get_string(file, "keys", key, NULL);
+			if (!value && aliases[j]) value = g_key_file_get_string(file, "shortcuts", aliases[j], NULL);
+			if (!value && aliases[j]) value = g_key_file_get_string(file, "keys", aliases[j], NULL);
 			if (!value) continue;
 			g_strstrip(value);
 			if (g_str_equal(value, "home") || g_str_equal(value, "none") ||
@@ -1994,7 +2000,8 @@ static bool im_shortcut_key(struct bsh_input_method *im, uint32_t key, bool down
 	/* The camera uses the side key as its shutter. */
 	if (key == KEY_CAMERA && !homescreen_is_active(bsh_shell_get_default()->homescreen) &&
 	    action && g_str_equal(action, "manner") &&
-	    window_manager_app_active(bsh_shell_get_default()->window_manager, "kyf31-camera.desktop"))
+	    (window_manager_app_active(bsh_shell_get_default()->window_manager, "kyf31-camera.desktop") ||
+	     window_manager_app_active(bsh_shell_get_default()->window_manager, "org.bananui.Camera.desktop")))
 		return false;
 	if (down) im_run_shortcut(im, action);
 	return true;
@@ -2224,6 +2231,21 @@ static void keyboard_handle_keymap(void *data,
 static uint32_t im_keycode(struct bsh_input_method *im, uint32_t key)
 {
 	xkb_keysym_t sym;
+	/* Translate device roles to the input method's internal key vocabulary. */
+	static const uint32_t canonical[] = {
+		KEY_KBD_LCD_MENU1, KEY_KBD_LCD_MENU2, KEY_F3, KEY_F4,
+		KEY_F5, KEY_F6, KEY_F7, KEY_CAMERA, KEY_BACKSPACE,
+		KEY_PICKUP_PHONE, KEY_POWER, KEY_ENTER, KEY_UP, KEY_DOWN,
+		KEY_LEFT, KEY_RIGHT, KEY_NUMERIC_STAR, KEY_NUMERIC_POUND,
+		KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9
+	};
+	bDeviceRole role = bDeviceKeyRole(key);
+	if (role != B_DEVICE_NONE) return canonical[role];
+	/* Keep an unassigned phone key out of the internal role vocabulary;
+	 * unhandled events are still forwarded with their original evdev code. */
+	if ((key >= KEY_F1 && key <= KEY_F7) || key == KEY_CAMERA ||
+	    key == KEY_KBD_LCD_MENU1 || key == KEY_KBD_LCD_MENU2)
+		return key | UNBOUND_ROLE_KEY;
 
 	if (key == KEY_OK)
 		return KEY_ENTER;

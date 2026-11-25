@@ -6,6 +6,7 @@
 #include "window_manager.h"
 #include "text-input-unstable-v3-client-protocol.h"
 #include <bananui/bananui.h>
+#include <bananui/device.h>
 #include <linux/input-event-codes.h>
 #include <string.h>
 
@@ -105,9 +106,9 @@ gboolean input_dialog_ime_key(uint32_t key, gboolean down, gboolean composing)
     if (!down && d->handled_back) { d->handled_back = FALSE; return TRUE; }
     return FALSE;
   }
-  if (key == KEY_F1 || key == KEY_F2 || key == KEY_HANGUP_PHONE || key == KEY_END || key == KEY_POWER) {
+  if (key == KEY_F1 || key == KEY_F2 || key == KEY_KBD_LCD_MENU1 || key == KEY_KBD_LCD_MENU2 || key == KEY_HANGUP_PHONE || key == KEY_END || key == KEY_POWER) {
     if (down) {
-      if (key == KEY_F1) { if (!composing && !pending_preedit(d)) action(d, 1); }
+      if (key == KEY_F1 || key == KEY_KBD_LCD_MENU1) { if (!composing && !pending_preedit(d)) action(d, 1); }
       else action(d, 2);
     }
     return TRUE;
@@ -167,8 +168,10 @@ static int keydown(void *param, void *data)
   bKeyEvent *event = param;
   if (password_navigation(d, event->sym)) return 0;
   if (event->sym == XKB_KEY_Return && !pending_preedit(d)) { action(d, 1); return 0; }
-  if (event->sym == XKB_KEY_F1) { if (!pending_preedit(d)) action(d, 1); return 0; }
-  if (event->sym == XKB_KEY_F2 || event->sym == BANANUI_KEY_EndCall) { action(d, 2); return 0; }
+  if (bDeviceRoleMatches(B_DEVICE_SOFT_LEFT, event->keycode - 8) ||
+      (event->sym == XKB_KEY_F1 && bDeviceRoleMatches(B_DEVICE_SOFT_LEFT, KEY_F1))) { if (!pending_preedit(d)) action(d, 1); return 0; }
+  if (bDeviceRoleMatches(B_DEVICE_SOFT_RIGHT, event->keycode - 8) ||
+      (event->sym == XKB_KEY_F2 && bDeviceRoleMatches(B_DEVICE_SOFT_RIGHT, KEY_F2)) || event->sym == BANANUI_KEY_EndCall) { action(d, 2); return 0; }
   if (event->sym == BANANUI_KEY_Back && !*d->input->text && !pending_preedit(d)) { action(d, 2); return 0; }
   return 1;
 }
