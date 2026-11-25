@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
 use flashlite_player::{
-    input::{Key, RightSoftKey, descriptor, from_keysym, phone_key},
+    input::{Key, descriptor, from_keysym, phone_key},
     pacing::FramePacer,
     pixels::{Dirty, Rect, letterbox, letterbox_rect, letterbox_region},
     softkeys::SoftKeys,
@@ -157,7 +157,6 @@ pub struct State {
     repeat: Option<(u32, Instant)>,
     rate: i32,
     delay: i32,
-    right: RightSoftKey,
     soft: SoftKeys,
     /// The content's soft-key labels after SetSoftKeys; None while the player owns the
     /// soft keys (the core drops them until then).
@@ -182,8 +181,7 @@ impl State {
                 let (l, r) = (l.clone(), r.clone());
                 self.soft.set_all([&l, &r, q, ""])
             }
-            None if self.flash_lite => self.soft.set_all(["", "終了", q, ""]),
-            None => self.soft.set_all(["", "長押しで終了", q, ""]),
+            None => self.soft.set_all(["", "", q, ""]),
         }
     }
     /// The quality key (mail, bottom-left): low, medium, high in turn, remembered per SWF.
@@ -644,7 +642,6 @@ impl Dispatch<wl_seat::WlSeat, ()> for State {
             } else if let Some(k) = s.keyboard.take() {
                 k.release();
                 s.repeat = None;
-                s.right.cancel();
             }
         }
     }
@@ -711,7 +708,6 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                 }
                 s.soft.set_foreground(false);
                 s.repeat = None;
-                s.right.cancel();
                 s.player
                     .lock()
                     .unwrap()
@@ -732,19 +728,6 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                 let down = v == wl_keyboard::KeyState::Pressed;
                 let sym = s.xkb.sym(key);
                 s.key(sym, down);
-                if from_keysym(sym) == Some(Key::PageDown) {
-                    // The content's right soft key: hold it to quit. Before SetSoftKeys it
-                    // is the player's "終了" and quits at once.
-                    if s.flash_lite && s.content_soft.is_none() {
-                        if !down {
-                            s.running = false;
-                        }
-                    } else if down {
-                        s.right.press(Instant::now());
-                    } else if s.right.release(Instant::now()) {
-                        s.running = false;
-                    }
-                }
                 if down && s.rate > 0 && s.xkb.repeats(key) {
                     s.repeat = Some((
                         key,
@@ -800,7 +783,6 @@ pub fn run(
         repeat: None,
         rate: 25,
         delay: 600,
-        right: RightSoftKey::default(),
         soft: SoftKeys::default(),
         content_soft: None,
         locked_quality,
@@ -844,9 +826,6 @@ pub fn run(
         }
         let now = Instant::now();
         s.soft.dispatch(now);
-        if s.right.deadline().is_some_and(|t| now >= t) {
-            break;
-        }
         if let Some((key, at)) = s.repeat {
             if now >= at {
                 let sym = s.xkb.sym(key);
@@ -888,13 +867,9 @@ pub fn run(
         } else {
             None
         };
-        for t in [
-            s.repeat.map(|x| x.1),
-            s.right.deadline(),
-            s.soft.retry_deadline(),
-        ]
-        .into_iter()
-        .flatten()
+        for t in [s.repeat.map(|x| x.1), s.soft.retry_deadline()]
+            .into_iter()
+            .flatten()
         {
             let d = t.saturating_duration_since(Instant::now());
             timeout = Some(timeout.map_or(d, |x| x.min(d)));
