@@ -598,7 +598,9 @@ fn register_device_fonts(player: &std::sync::Arc<std::sync::Mutex<ruffle_core::P
     use ruffle_core::backend::ui::FontDefinition;
     use ruffle_core::font::{DefaultFont, FontFileData};
     let setting = std::env::var("FLASHLITE_DEVICE_FONT")
-        .unwrap_or_else(|_| "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc:0".into());
+        // Noto Sans Mono CJK JP: phone fonts have half-width letters half an em wide, and
+        // content lines text up with spaces on that assumption.
+        .unwrap_or_else(|_| "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc:5".into());
     let (path, index) = match setting.rsplit_once(':') {
         Some((p, i)) if i.parse::<u32>().is_ok() => (p.to_string(), i.parse().unwrap()),
         _ => (setting.clone(), 0),
@@ -623,7 +625,9 @@ fn register_device_fonts(player: &std::sync::Arc<std::sync::Mutex<ruffle_core::P
     };
     let name = "KYF31 device font".to_string();
     let mut p = player.lock().unwrap();
-    p.register_device_font(FontDefinition::FontFile {
+    // Phone fonts are bitmap fonts whose lines are exactly the font size; content made
+    // for them sizes its text fields to that, and Noto's taller lines were clipped.
+    p.register_device_font(FontDefinition::PhoneFontFile {
         name: name.clone(),
         is_bold: false,
         is_italic: false,
