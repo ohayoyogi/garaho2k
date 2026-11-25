@@ -14,5 +14,8 @@ scanner = find_program('wayland-scanner')
 protocol = files('virtual-keyboard-unstable-v1.xml')
 vk_header = custom_target('virtual-keyboard-header', input: protocol, output: 'virtual-keyboard-client.h', command: [scanner, 'client-header', '@INPUT@', '@OUTPUT@'])
 vk_code = custom_target('virtual-keyboard-code', input: protocol, output: 'virtual-keyboard-protocol.c', command: [scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
-executable('bananui-emu-keypad', 'keypad.c', vk_header, vk_code,
+sc_protocol = files('wlr-screencopy-unstable-v1.xml')
+sc_header = custom_target('screencopy-header', input: sc_protocol, output: 'screencopy-client.h', command: [scanner, 'client-header', '@INPUT@', '@OUTPUT@'])
+sc_code = custom_target('screencopy-code', input: sc_protocol, output: 'screencopy-protocol.c', command: [scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
+executable('bananui-emu-keypad', 'keypad.c', vk_header, vk_code, sc_header, sc_code,
   dependencies: [dependency('gtk4'), dependency('wayland-client'), dependency('xkbcommon'), meson.get_compiler('c').find_library('m')], install: true)

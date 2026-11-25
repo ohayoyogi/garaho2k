@@ -10,6 +10,8 @@
 #include <string.h>
 #include <math.h>
 #include "virtual-keyboard-client.h"
+#include "screencopy-client.h"
+#include <fcntl.h>
 
 static struct { const char *name; unsigned code; } names[] = {
 #include "key-names.h"
@@ -35,6 +37,60 @@ static guint watch_id;
 static gboolean held[KEY_MAX+1];
 static gboolean script_started;
 static GtkWidget *canvas;
+static struct zwlr_screencopy_manager_v1 *capture_manager;
+static struct zwlr_screencopy_frame_v1 *capture_frame;
+static struct wl_output *output;
+static struct wl_shm *shm;
+static gboolean one_window;
+static cairo_surface_t *screen;
+static void *pending_pixels;
+static size_t pending_size;
+static int pending_width, pending_height, pending_stride;
+static uint32_t frame_flags;
+static guint capture_timer;
+static gboolean capture_next(gpointer unused);
+static void clear_pending(void) {
+ if (pending_pixels) munmap(pending_pixels,pending_size);
+ pending_pixels=NULL; pending_size=0;
+}
+static void frame_buffer(void *data, struct zwlr_screencopy_frame_v1 *frame, uint32_t format, uint32_t width, uint32_t height, uint32_t stride) {
+ (void)data;
+ if ((format!=WL_SHM_FORMAT_XRGB8888 && format!=WL_SHM_FORMAT_ARGB8888) || !width || !height || stride<width*4 || height>SIZE_MAX/stride) { zwlr_screencopy_frame_v1_destroy(frame); capture_frame=NULL; capture_timer=g_timeout_add(1000,capture_next,NULL); return; }
+ size_t size=(size_t)stride*height;
+ int fd=memfd_create("bananui-screen",MFD_CLOEXEC);
+ if (fd<0 || ftruncate(fd,size)<0) { if(fd>=0) close(fd); zwlr_screencopy_frame_v1_destroy(frame); capture_frame=NULL; capture_timer=g_timeout_add(1000,capture_next,NULL); return; }
+ void *pixels=mmap(NULL,size,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
+ if (pixels==MAP_FAILED) { close(fd); zwlr_screencopy_frame_v1_destroy(frame); capture_frame=NULL; capture_timer=g_timeout_add(1000,capture_next,NULL); return; }
+ struct wl_shm_pool *pool=wl_shm_create_pool(shm,fd,size);
+ struct wl_buffer *buffer=wl_shm_pool_create_buffer(pool,0,width,height,stride,format);
+ wl_shm_pool_destroy(pool); close(fd);
+ pending_pixels=pixels; pending_size=size; pending_width=width; pending_height=height; pending_stride=stride;
+ if (screen) zwlr_screencopy_frame_v1_copy_with_damage(frame,buffer);
+ else zwlr_screencopy_frame_v1_copy(frame,buffer);
+ wl_buffer_destroy(buffer);
+ wl_display_flush(display);
+}
+static void frame_flags_cb(void *data, struct zwlr_screencopy_frame_v1 *frame, uint32_t flags) { (void)data; (void)frame; frame_flags=flags; }
+static void frame_ready(void *data, struct zwlr_screencopy_frame_v1 *frame, uint32_t hi, uint32_t lo, uint32_t ns) {
+ (void)data; (void)hi; (void)lo; (void)ns;
+ cairo_surface_t *next=cairo_image_surface_create(CAIRO_FORMAT_RGB24,pending_width,pending_height);
+ cairo_surface_flush(next);
+ unsigned char *dst=cairo_image_surface_get_data(next);
+ int stride=cairo_image_surface_get_stride(next);
+ for(int y=0;y<pending_height;y++) memcpy(dst+y*stride,(char *)pending_pixels+((frame_flags & ZWLR_SCREENCOPY_FRAME_V1_FLAGS_Y_INVERT)?pending_height-1-y:y)*pending_stride,pending_width*4);
+ cairo_surface_mark_dirty(next); if(screen) cairo_surface_destroy(screen); screen=next; clear_pending();
+ zwlr_screencopy_frame_v1_destroy(frame); capture_frame=NULL; gtk_widget_queue_draw(canvas);
+ capture_timer=g_timeout_add(34,capture_next,NULL);
+}
+static void frame_failed(void *data, struct zwlr_screencopy_frame_v1 *frame) { (void)data; clear_pending(); zwlr_screencopy_frame_v1_destroy(frame); capture_frame=NULL; capture_timer=g_timeout_add(1000,capture_next,NULL); }
+static void frame_damage(void *data, struct zwlr_screencopy_frame_v1 *frame, uint32_t x, uint32_t y, uint32_t w, uint32_t h) { (void)data;(void)frame;(void)x;(void)y;(void)w;(void)h; }
+static const struct zwlr_screencopy_frame_v1_listener frame_listener={.buffer=frame_buffer,.flags=frame_flags_cb,.ready=frame_ready,.failed=frame_failed,.damage=frame_damage};
+static gboolean capture_next(gpointer unused) {
+ (void)unused; capture_timer=0;
+ if (!display || !capture_manager || !output || !shm) return G_SOURCE_REMOVE;
+ frame_flags=0; capture_frame=zwlr_screencopy_manager_v1_capture_output(capture_manager,0,output);
+ zwlr_screencopy_frame_v1_add_listener(capture_frame,&frame_listener,NULL); wl_display_flush(display); return G_SOURCE_REMOVE;
+}
 static int mouse_key=-1, hover_key=-1;
 
 static void send_key(unsigned code, gboolean down) {
@@ -46,6 +102,14 @@ static void send_key(unsigned code, gboolean down) {
 }
 static void disconnect_target(void) {
  if (watch_id) { g_source_remove(watch_id); watch_id=0; }
+ if (capture_timer) { g_source_remove(capture_timer); capture_timer=0; }
+ if (capture_frame) { zwlr_screencopy_frame_v1_destroy(capture_frame); capture_frame=NULL; }
+ clear_pending();
+ if (screen) { cairo_surface_destroy(screen); screen=NULL; }
+ if (capture_manager) zwlr_screencopy_manager_v1_destroy(capture_manager);
+ if (output) wl_output_destroy(output);
+ if (shm) wl_shm_destroy(shm);
+ capture_manager=NULL; output=NULL; shm=NULL;
  if (keyboard) zwp_virtual_keyboard_v1_destroy(keyboard);
  if (manager) zwp_virtual_keyboard_manager_v1_destroy(manager);
  if (seat) wl_seat_destroy(seat);
@@ -56,6 +120,9 @@ static void disconnect_target(void) {
 }
 static void global(void *data, struct wl_registry *reg, uint32_t id, const char *iface, uint32_t version) {
  (void)data; (void)version;
+ if (!strcmp(iface, zwlr_screencopy_manager_v1_interface.name) && version>=2 && !capture_manager) capture_manager=wl_registry_bind(reg,id,&zwlr_screencopy_manager_v1_interface,2);
+ if (!strcmp(iface, wl_output_interface.name) && !output) output=wl_registry_bind(reg,id,&wl_output_interface,1);
+ if (!strcmp(iface, wl_shm_interface.name) && !shm) shm=wl_registry_bind(reg,id,&wl_shm_interface,1);
  if (!strcmp(iface, wl_seat_interface.name) && !seat) seat=wl_registry_bind(reg,id,&wl_seat_interface,1);
  if (!strcmp(iface, zwp_virtual_keyboard_manager_v1_interface.name) && !manager) manager=wl_registry_bind(reg,id,&zwp_virtual_keyboard_manager_v1_interface,1);
 }
@@ -109,15 +176,17 @@ static gboolean connect_target(gpointer unused) {
  if (wl_display_flush(display)<0) { disconnect_target(); return G_SOURCE_CONTINUE; }
  gtk_label_set_text(GTK_LABEL(status), "接続済み");
  watch_id=g_unix_fd_add(wl_display_get_fd(display),G_IO_IN|G_IO_HUP|G_IO_ERR,display_ready,NULL);
+ if (one_window && capture_manager && output && shm) capture_next(NULL);
  const char *script=g_getenv("BANANUI_EMU_KEYPAD_SCRIPT");
  if (script && !script_started) { Script *s=g_new0(Script,1); s->parts=g_strsplit(script,",",-1); script_started=TRUE; g_timeout_add(1000,script_step,s); }
  return G_SOURCE_CONTINUE;
 }
 /* All geometry uses the same logical coordinate system for painting and hit tests. */
 static void coords(GtkWidget *w, double *x, double *y) {
- double scale=MIN(gtk_widget_get_width(w)/360.0,gtk_widget_get_height(w)/570.0);
+ double total=one_window?1100:570;
+ double scale=MIN(gtk_widget_get_width(w)/360.0,gtk_widget_get_height(w)/total);
  *x=(*x-(gtk_widget_get_width(w)-360*scale)/2)/scale;
- *y=(*y-(gtk_widget_get_height(w)-570*scale)/2)/scale;
+ *y=(*y-(gtk_widget_get_height(w)-total*scale)/2)/scale-(one_window?530:0);
 }
 static gboolean inside(double x,double y,double bx,double by,double w,double h,double r) {
  if (x<bx || x>bx+w || y<by || y>by+h) return FALSE;
@@ -157,8 +226,14 @@ static void cap(cairo_t *cr,int i,double x,double y,double w,double h,double rad
  cairo_pattern_add_color_stop_rgb(pat,0,a,a+.01,a+.02); cairo_pattern_add_color_stop_rgb(pat,1,b,b+.01,b+.02); cairo_set_source(cr,pat); cairo_fill_preserve(cr); cairo_pattern_destroy(pat); color(cr,.25,.27,.29); cairo_set_line_width(cr,1); cairo_stroke(cr);
 }
 static void draw(GtkDrawingArea *area,cairo_t *cr,int width,int height,gpointer data) {
- (void)area;(void)data; double scale=MIN(width/360.0,height/570.0); cairo_translate(cr,(width-360*scale)/2,(height-570*scale)/2); cairo_scale(cr,scale,scale);
+ (void)area;(void)data; double total=one_window?1100:570; double scale=MIN(width/360.0,height/total); cairo_translate(cr,(width-360*scale)/2,(height-total*scale)/2); cairo_scale(cr,scale,scale);
  color(cr,.10,.11,.13); cairo_paint(cr);
+ if (one_window) {
+  rounded(cr,22,8,310,530,35); cairo_pattern_t *bezel=cairo_pattern_create_linear(0,8,0,538); cairo_pattern_add_color_stop_rgb(bezel,0,.48,.50,.52); cairo_pattern_add_color_stop_rgb(bezel,1,.19,.21,.23); cairo_set_source(cr,bezel); cairo_fill_preserve(cr); cairo_pattern_destroy(bezel); color(cr,.66,.68,.69); cairo_set_line_width(cr,1.5); cairo_stroke(cr);
+  rounded(cr,39,30,276,483,12); color(cr,.04,.05,.06); cairo_fill(cr);
+  if (screen) { double sw=cairo_image_surface_get_width(screen), sh=cairo_image_surface_get_height(screen); double factor=MIN(268/sw,475/sh); cairo_save(cr); cairo_translate(cr,177-sw*factor/2,271.5-sh*factor/2); cairo_scale(cr,factor,factor); cairo_set_source_surface(cr,screen,0,0); cairo_pattern_set_filter(cairo_get_source(cr),CAIRO_FILTER_BILINEAR); cairo_rectangle(cr,0,0,sw,sh); cairo_fill(cr); cairo_restore(cr); }
+  cairo_translate(cr,0,530);
+ }
  rounded(cr,26,20,310,526,35); color(cr,.04,.05,.06); cairo_fill(cr);
  rounded(cr,22,15,310,526,35); cairo_pattern_t *p=cairo_pattern_create_linear(0,15,0,541); cairo_pattern_add_color_stop_rgb(p,0,.48,.50,.52); cairo_pattern_add_color_stop_rgb(p,.45,.29,.31,.33); cairo_pattern_add_color_stop_rgb(p,1,.19,.21,.23); cairo_set_source(cr,p); cairo_fill_preserve(cr); cairo_pattern_destroy(p); color(cr,.66,.68,.69); cairo_set_line_width(cr,1.5); cairo_stroke(cr);
  rounded(cr,93,15,168,18,8); color(cr,.14,.15,.17); cairo_fill(cr); rounded(cr,108,18,138,6,3); color(cr,.52,.54,.56); cairo_fill(cr);
@@ -199,7 +274,7 @@ static void load_profile(void) {
 }
 static void activate(GtkApplication *app, gpointer data) {
  (void)data; load_profile(); GtkWidget *window=gtk_application_window_new(app);
- gtk_window_set_title(GTK_WINDOW(window),"電話キー"); gtk_window_set_default_size(GTK_WINDOW(window),360,600);
+ gtk_window_set_title(GTK_WINDOW(window),one_window?"bananui エミュレータ":"電話キー"); gtk_window_set_default_size(GTK_WINDOW(window),one_window?330:360,one_window?1010:600);
  GtkWidget *outer=gtk_box_new(GTK_ORIENTATION_VERTICAL,0); gtk_window_set_child(GTK_WINDOW(window),outer);
  canvas=gtk_drawing_area_new(); gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(canvas),draw,NULL,NULL); gtk_widget_set_hexpand(canvas,TRUE); gtk_widget_set_vexpand(canvas,TRUE); gtk_box_append(GTK_BOX(outer),canvas);
  status=gtk_label_new("エミュレータに接続できません"); gtk_widget_set_margin_top(status,3); gtk_widget_set_margin_bottom(status,3); gtk_box_append(GTK_BOX(outer),status);
@@ -209,4 +284,13 @@ static void activate(GtkApplication *app, gpointer data) {
  GtkEventController *focus=gtk_event_controller_focus_new(); g_signal_connect(focus,"leave",G_CALLBACK(focus_leave),NULL); gtk_widget_add_controller(window,focus);
  gtk_window_present(GTK_WINDOW(window)); connect_target(NULL); g_timeout_add_seconds(1,connect_target,NULL);
 }
-int main(int argc,char **argv) { GtkApplication *app=gtk_application_new("org.bananui.Emulator.Keypad",G_APPLICATION_NON_UNIQUE); g_signal_connect(app,"activate",G_CALLBACK(activate),NULL); int result=g_application_run(G_APPLICATION(app),argc,argv); g_object_unref(app); return result; }
+int main(int argc,char **argv) {
+ if (argc==2 && !strcmp(argv[1],"--probe")) {
+  const char *target=g_getenv("BANANUI_EMU_TARGET"); display=target?wl_display_connect(target):NULL;
+  if (!display) return 1;
+  struct wl_registry *reg=wl_display_get_registry(display); wl_registry_add_listener(reg,&registry_listener,NULL);
+  int result=wl_display_roundtrip(display)<0 || !capture_manager || !output || !shm;
+  wl_registry_destroy(reg); wl_display_disconnect(display); return result;
+ }
+ one_window=g_getenv("BANANUI_EMU_ONE_WINDOW")!=NULL;
+ GtkApplication *app=gtk_application_new("org.bananui.Emulator.Keypad",G_APPLICATION_NON_UNIQUE); g_signal_connect(app,"activate",G_CALLBACK(activate),NULL); int result=g_application_run(G_APPLICATION(app),argc,argv); g_object_unref(app); return result; }

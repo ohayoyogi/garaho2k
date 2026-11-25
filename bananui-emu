@@ -4,15 +4,16 @@
 # modem, a fake battery and backlight, and a PC keyboard as the keypad. Nothing here
 # touches the host's radios, modem, backlight or power state.
 #
-#   bananui-emu [--headless] [--no-keypad] [--scale N] [--size WxH]
+#   bananui-emu [--headless] [--no-keypad] [--two-windows] [--scale N] [--size WxH]
 #
 # State (settings, messages, contacts) lives in ${BANANUI_EMU_HOME:-~/.local/share/bananui-emu}.
 set -eu
-headless=; no_keypad=; scale=2; size=480x854
+headless=; no_keypad=; two_windows=; scale=2; size=480x854
 while [ $# -gt 0 ]; do
 	case $1 in
 	--headless) headless=1 ;;
 	--no-keypad) no_keypad=1 ;;
+	--two-windows) two_windows=1 ;;
 	--scale) scale=$2; shift ;;
 	--size) size=$2; shift ;;
 	-h|--help) sed -n '3,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -91,7 +92,12 @@ export WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
 unset DISPLAY_SCALE 2>/dev/null || :
 
 config=$runtime/phoc.ini
-if [ -n "$headless" ]; then
+one_window=
+if [ -z "$headless" ] && [ -z "$no_keypad" ] && [ -z "$two_windows" ]; then
+	[ -n "$host_wayland" ] || [ -n "${DISPLAY:-}" ] || { echo "bananui-emu: no desktop (WAYLAND_DISPLAY or DISPLAY); use --headless" >&2; exit 1; }
+	one_window=1
+fi
+if [ -n "$headless" ] || [ -n "$one_window" ]; then
 	export WLR_BACKENDS=headless
 	output=HEADLESS-1
 elif [ -n "${WAYLAND_DISPLAY:-}" ]; then
@@ -110,7 +116,7 @@ printf '[core]\nxwayland=false\n\n[output:%s]\nmode=%s\nscale=%s\n' "$output" "$
 
 echo "bananui-emu: state in $home"
 echo "bananui-emu: events: DBUS_SYSTEM_BUS_ADDRESS=\$(cat $runtime/bus) bananui-emu-modem-ctl sms 090-0000-0001 テスト"
-export shell modem config runtime keypad host_runtime host_wayland
+export shell modem config runtime keypad host_runtime host_wayland one_window size scale
 dbus-run-session -- sh -eu -c '
 printf "%s\n" "$$" > "$runtime/session-pid"
 export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
@@ -128,8 +134,28 @@ pids="$pids $phoc_pid"
 if [ -n "$keypad" ]; then
     while [ ! -S "$runtime/wayland-0" ] && kill -0 "$phoc_pid" 2>/dev/null; do sleep 0.1; done
     if [ -S "$runtime/wayland-0" ]; then
+        if [ -n "$one_window" ] && ! BANANUI_EMU_TARGET="$runtime/wayland-0" "$keypad" --probe; then
+            echo "bananui-emu: 画面の取得に対応していないため、２つのウィンドウで起動します" >&2
+            kill "$phoc_pid" 2>/dev/null || :
+            wait "$phoc_pid" 2>/dev/null || :
+            if [ -n "$host_wayland" ]; then
+                case $host_wayland in /*) WAYLAND_DISPLAY=$host_wayland ;; *) WAYLAND_DISPLAY=$host_runtime/$host_wayland ;; esac
+                export WAYLAND_DISPLAY WLR_BACKENDS=wayland
+                output=WL-1
+            elif [ -n "${DISPLAY:-}" ]; then
+                export WLR_BACKENDS=x11
+                output=X11-1
+            else
+                echo "bananui-emu: 切り替え先のデスクトップがありません" >&2; exit 1
+            fi
+            printf "[core]\nxwayland=false\n\n[output:%s]\nmode=%s\nscale=%s\n" "$output" "$size" "$scale" > "$config"
+            phoc -C "$config" -E "$shell" & phoc_pid=$!; pids="$pids $phoc_pid"
+            while [ ! -S "$runtime/wayland-0" ] && kill -0 "$phoc_pid" 2>/dev/null; do sleep 0.1; done
+            one_window=
+        fi
         ( export XDG_RUNTIME_DIR="$host_runtime" WAYLAND_DISPLAY="$host_wayland" BANANUI_EMU_TARGET="$runtime/wayland-0"
           unset WLR_BACKENDS WLR_RENDERER WLR_LIBINPUT_NO_DEVICES
+          if [ -n "$one_window" ]; then export BANANUI_EMU_ONE_WINDOW=1; else unset BANANUI_EMU_ONE_WINDOW; fi
           "$keypad" ) &
         pids="$pids $!"
     fi

@@ -9,17 +9,20 @@ battery and backlight are fake too; nothing touches the host's radios, modem or 
 Install bananui (libbananui2, bananui-shell, bananui-utilities) and this package, then:
 
 ```sh
-bananui-emu                 # a 480x854 window at scale 2 on Wayland (or X11)
-bananui-emu --no-keypad     # hide the on-screen keypad window
-bananui-emu --scale 1       # a smaller window
+bananui-emu                 # screen and keypad in one window on Wayland (or X11)
+bananui-emu --two-windows   # nested screen and keypad in separate windows
+bananui-emu --no-keypad     # nested screen only
+bananui-emu --scale 1       # change the phone UI scale
 bananui-emu --headless      # no window, for scripted screenshots (grim -o HEADLESS-1)
 ```
 
 Settings, messages and contacts are kept in `~/.local/share/bananui-emu`
 (`BANANUI_EMU_HOME` to change). The device profile is `emulator.ini`.
 
-The on-screen keypad opens in a separate desktop window by default. Mouse, touch,
-and PC keys while that window has focus send the same phone keys.
+The default window displays the screen above the keypad. Mouse and touch operate the
+keypad; PC keys while the window has focus send the same phone keys. The screen itself
+does not respond to clicks. If screencopy is unavailable, the launcher falls back to
+two windows. In two-window mode, focus the keypad window to forward PC keys.
 
 ### Keys
 
