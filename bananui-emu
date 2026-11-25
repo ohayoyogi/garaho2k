@@ -4,14 +4,15 @@
 # modem, a fake battery and backlight, and a PC keyboard as the keypad. Nothing here
 # touches the host's radios, modem, backlight or power state.
 #
-#   bananui-emu [--headless] [--scale N] [--size WxH] [--keep]
+#   bananui-emu [--headless] [--no-keypad] [--scale N] [--size WxH]
 #
 # State (settings, messages, contacts) lives in ${BANANUI_EMU_HOME:-~/.local/share/bananui-emu}.
 set -eu
-headless=; scale=2; size=480x854
+headless=; no_keypad=; scale=2; size=480x854
 while [ $# -gt 0 ]; do
 	case $1 in
 	--headless) headless=1 ;;
+	--no-keypad) no_keypad=1 ;;
 	--scale) scale=$2; shift ;;
 	--size) size=$2; shift ;;
 	-h|--help) sed -n '3,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -39,6 +40,11 @@ shell=$(find_bin bananui-shell) || { echo 'bananui-emu: bananui-shell not found'
 modem=$(find_bin bananui-emu-modem) || { echo 'bananui-emu: bananui-emu-modem not found' >&2; exit 1; }
 
 host_runtime=${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}
+host_wayland=${WAYLAND_DISPLAY:-}
+keypad=
+if [ -z "$headless" ] && [ -z "$no_keypad" ]; then
+	keypad=$(find_bin bananui-emu-keypad) || { echo "bananui-emu: bananui-emu-keypad not found" >&2; exit 1; }
+fi
 home=${BANANUI_EMU_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/bananui-emu}
 mkdir -p "$home/config/bananui" "$home/data" "$home/state"
 for f in shell.ini home.ini; do
@@ -97,7 +103,7 @@ printf '[core]\nxwayland=false\n\n[output:%s]\nmode=%s\nscale=%s\n' "$output" "$
 
 echo "bananui-emu: state in $home"
 echo "bananui-emu: events: DBUS_SYSTEM_BUS_ADDRESS=\$(cat $runtime/bus) bananui-emu-modem-ctl sms 090-0000-0001 テスト"
-export shell modem config runtime
+export shell modem config runtime keypad host_runtime host_wayland
 dbus-run-session -- sh -eu -c '
 export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
 printf "%s\n" "$DBUS_SESSION_BUS_ADDRESS" > "$runtime/bus"
@@ -107,6 +113,18 @@ pids=$!
 for d in bananui-smsd bananui-calllogd; do
 	if command -v "$d" > /dev/null 2>&1; then "$d" > "$runtime/$d.log" 2>&1 & pids="$pids $!"; fi
 done
-trap "kill $pids 2>/dev/null || :" EXIT INT TERM
-phoc -C "$config" -E "$shell"
+trap '"'"'kill $pids 2>/dev/null || :'"'"' EXIT INT TERM
+phoc -C "$config" -E "$shell" &
+phoc_pid=$!
+pids="$pids $phoc_pid"
+if [ -n "$keypad" ]; then
+    while [ ! -S "$runtime/wayland-0" ] && kill -0 "$phoc_pid" 2>/dev/null; do sleep 0.1; done
+    if [ -S "$runtime/wayland-0" ]; then
+        ( export XDG_RUNTIME_DIR="$host_runtime" WAYLAND_DISPLAY="$host_wayland" BANANUI_EMU_TARGET="$runtime/wayland-0"
+          unset WLR_BACKENDS WLR_RENDERER WLR_LIBINPUT_NO_DEVICES
+          "$keypad" ) &
+        pids="$pids $!"
+    fi
+fi
+wait "$phoc_pid"
 '

@@ -10,6 +10,7 @@ Install bananui (libbananui2, bananui-shell, bananui-utilities) and this package
 
 ```sh
 bananui-emu                 # a 480x854 window at scale 2 on Wayland (or X11)
+bananui-emu --no-keypad     # hide the on-screen keypad window
 bananui-emu --scale 1       # a smaller window
 bananui-emu --headless      # no window, for scripted screenshots (grim -o HEADLESS-1)
 ```
@@ -17,9 +18,12 @@ bananui-emu --headless      # no window, for scripted screenshots (grim -o HEADL
 Settings, messages and contacts are kept in `~/.local/share/bananui-emu`
 (`BANANUI_EMU_HOME` to change). The device profile is `emulator.ini`.
 
+The on-screen keypad opens in a separate desktop window by default. Mouse, touch,
+and PC keys while that window has focus send the same phone keys.
+
 ### Keys
 
-| Phone key | PC key |
+| Phone key (also on the on-screen keypad) | PC key |
 |---|---|
 | Soft keys left / right | F1 / F2 |
 | OK, arrows | Enter, arrow keys |
