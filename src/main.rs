@@ -6,7 +6,7 @@ mod wallpaper;
 mod wayland;
 
 use anyhow::{Context, Result, bail};
-use flashlite_player::{device, flashlite};
+use flashlite_player::{device, flashlite, input};
 use ruffle_core::{
     FloatDuration, PlayerBuilder, limits::ExecutionLimit, tag_utils::movie_from_path,
 };
@@ -279,6 +279,10 @@ fn main() -> Result<()> {
         .with_viewport_dimensions(width, height, scale as f64)
         .build();
     register_device_fonts(&player);
+    // There is no pointer: the core otherwise keeps a mouse at (0, 0) over the stage, and a
+    // button there gets rollOver whenever it appears. drop_150 pauses on rollOver of a
+    // full-stage button, so closing its menu reopened it at once.
+    player.lock().unwrap().set_mouse_in_stage(false);
     if display == "wayland" {
         #[cfg(feature = "wayland")]
         {
@@ -476,9 +480,22 @@ fn main() -> Result<()> {
     let mut interval_frames = 0u32;
     let mut interval_time = std::time::Duration::ZERO;
     let mut interval_max = std::time::Duration::ZERO;
+    // FLASHLITE_KEYS="FRAME:KEY,..." presses handset keys in a headless run, for tests:
+    // a key goes down before FRAME is run and up before the next one. Keys are 0-9, *, #,
+    // U/D/L/R (D-pad), S (select), [ and ] (soft keys).
+    let script = std::env::var("FLASHLITE_KEYS")
+        .map(|v| input::key_script(&v))
+        .unwrap_or_default();
     for i in 0..frames {
         let frame_start = Instant::now();
         let mut p = player.lock().unwrap();
+        for &(at, key) in &script {
+            if at == i {
+                p.handle_phone_key(key, true);
+            } else if at + 1 == i {
+                p.handle_phone_key(key, false);
+            }
+        }
         p.preload(&mut ExecutionLimit::none());
         p.tick(FloatDuration::from_secs(1.0 / fps.clamp(1.0, 120.0)));
         keep_quality(&mut p, locked_quality);

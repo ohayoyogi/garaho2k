@@ -63,6 +63,33 @@ pub fn phone_key(key: &Key) -> Option<ruffle_core::PhoneKey> {
     })
 }
 
+/// Parse "FRAME:KEY,..." (see FLASHLITE_KEYS); entries that do not parse are skipped.
+pub fn key_script(script: &str) -> Vec<(u32, ruffle_core::PhoneKey)> {
+    use ruffle_core::PhoneKey as P;
+    script
+        .split(',')
+        .filter_map(|item| {
+            let (frame, key) = item.trim().split_once(':')?;
+            let key = match key {
+                d @ ("0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9") => {
+                    P::Digit(d.as_bytes()[0] - b'0')
+                }
+                "*" => P::Star,
+                "#" => P::Pound,
+                "U" => P::Up,
+                "D" => P::Down,
+                "L" => P::Left,
+                "R" => P::Right,
+                "S" => P::Select,
+                "[" => P::SoftLeft,
+                "]" => P::SoftRight,
+                _ => return None,
+            };
+            Some((frame.parse().ok()?, key))
+        })
+        .collect()
+}
+
 /// Build Ruffle's logical and distinct physical key identities from a phone keysym.
 pub fn descriptor(sym: u32) -> Option<ruffle_core::events::KeyDescriptor> {
     use ruffle_core::events::{
