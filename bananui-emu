@@ -56,7 +56,14 @@ cp -R "$data/xkb" "$home/config/xkb"
 
 runtime=$(mktemp -d "$host_runtime/bananui-emu.XXXXXX")
 chmod 700 "$runtime"
-cleanup() { rm -rf "$runtime"; }
+session_pid=
+cleanup() {
+    if [ -f "$runtime/session-pid" ]; then
+        kill "$(cat "$runtime/session-pid")" 2>/dev/null || :
+    fi
+    [ -z "$session_pid" ] || kill "$session_pid" 2>/dev/null || :
+    rm -rf "$runtime"
+}
 trap cleanup EXIT INT TERM
 
 # A fake battery and backlight, so that the status bar and settings have something to show.
@@ -105,6 +112,7 @@ echo "bananui-emu: state in $home"
 echo "bananui-emu: events: DBUS_SYSTEM_BUS_ADDRESS=\$(cat $runtime/bus) bananui-emu-modem-ctl sms 090-0000-0001 テスト"
 export shell modem config runtime keypad host_runtime host_wayland
 dbus-run-session -- sh -eu -c '
+printf "%s\n" "$$" > "$runtime/session-pid"
 export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
 printf "%s\n" "$DBUS_SESSION_BUS_ADDRESS" > "$runtime/bus"
 "$modem" > "$runtime/modem.log" 2>&1 &
@@ -127,4 +135,6 @@ if [ -n "$keypad" ]; then
     fi
 fi
 wait "$phoc_pid"
-'
+' &
+session_pid=$!
+wait "$session_pid"
