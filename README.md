@@ -70,11 +70,11 @@ f3-long=touchpad
 ```
 
 Engraved F1-F3 take `fN-long` for a hold of 0.6 s; while one is set, that key's
-short action runs on release instead of on press. `touchpad` turns the keypad
-touch sensor off or back on: the shell creates or removes
-`/etc/bananui/touchpad-off` and replays the device's uevents, and
+short action runs on release instead of on press. `touchpad` turns every
+touchpad (a device udev tags `ID_INPUT_TOUCHPAD`) off or back on: the shell creates or removes
+`/etc/bananui/touchpad-off` and replays those devices' uevents, and
 `data/80-bananui-touchpad-off.rules` (copied to `/etc/udev/rules.d/`) makes
-libinput ignore the device while the flag exists.
+libinput ignore them while the flag exists.
 
 ### Mobile data and airplane mode
 

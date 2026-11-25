@@ -10,8 +10,18 @@
 #include "homescreen.h"
 #include "touchpad.h"
 
-/* The KYF31 keypad touch sensor. */
-#define TOUCHPAD_NAME "pct1332qn"
+/* udev's input_id builtin tags touchpads with ID_INPUT_TOUCHPAD; read its database
+ * entry for the event node, so that no device name has to be known here. */
+static gboolean is_touchpad(const char *entry)
+{
+	g_autofree char *dev_path = g_strdup_printf("/sys/class/input/%s/dev", entry);
+	g_autofree char *dev = NULL, *db_path = NULL, *db = NULL;
+	if (!g_file_get_contents(dev_path, &dev, NULL, NULL)) return FALSE;
+	db_path = g_strdup_printf("/run/udev/data/c%s", g_strstrip(dev));
+	if (!g_file_get_contents(db_path, &db, NULL, NULL)) return FALSE;
+	return g_str_has_prefix(db, "E:ID_INPUT_TOUCHPAD=1\n") ||
+		strstr(db, "\nE:ID_INPUT_TOUCHPAD=1\n") != NULL;
+}
 
 /* A sysfs attribute takes a plain write; g_file_set_contents would make a temp file. */
 static gboolean write_uevent(const char *path, const char *action)
@@ -35,10 +45,7 @@ static gboolean touchpad_replug(void)
 	if (!dir) return FALSE;
 	while ((entry = g_dir_read_name(dir))) {
 		if (!g_str_has_prefix(entry, "event")) continue;
-		g_autofree char *name_path = g_strdup_printf("/sys/class/input/%s/device/name", entry);
-		g_autofree char *name = NULL;
-		if (!g_file_get_contents(name_path, &name, NULL, NULL)) continue;
-		if (!g_str_equal(g_strstrip(name), TOUCHPAD_NAME)) continue;
+		if (!is_touchpad(entry)) continue;
 		g_autofree char *uevent = g_strdup_printf("/sys/class/input/%s/uevent", entry);
 		if (!write_uevent(uevent, "remove") || !write_uevent(uevent, "add")) {
 			g_warning("touchpad: %s: %s", uevent, g_strerror(errno));
