@@ -3,6 +3,7 @@
 #include "radio_status.h"
 #include "cellular_manager.h"
 #include <stdlib.h>
+#include <bananui/device.h>
 #include <string.h>
 
 #define POLL_SECONDS 20
@@ -30,16 +31,16 @@ static gboolean wroomd_present(void)
  * Only one client can have the QMI port open; if another one has it, the
  * modem part fails and the last values stay. */
 static const char script[] =
-	"w=/usr/sbin/wpa_cli q=/usr/bin/qmicli d=/dev/wwan0qmi0\n"
-	"if [ -e /sys/class/net/wlan0 ] && [ -x $w ]; then\n"
-	"  $w -i wlan0 status | grep '^wpa_state='\n"
-	"  $w -i wlan0 signal_poll | grep '^RSSI='\n"
+	"w=/usr/sbin/wpa_cli q=/usr/bin/qmicli d=$4\n"
+	"if [ -e \"/sys/class/net/$3\" ] && [ -x $w ]; then\n"
+	"  $w -i \"$3\" status | grep '^wpa_state='\n"
+	"  $w -i \"$3\" signal_poll | grep '^RSSI='\n"
 	"fi\n"
-	"if [ -z \"$2\" ] && [ -c $d ] && [ -x $q ]; then\n"
+	"if [ -z \"$2\" ] && [ -c \"$d\" ] && [ -x $q ]; then\n"
 	"  echo modem=1\n"
-	"  timeout 5 $q -d $d --nas-get-serving-system\n"
-	"  timeout 5 $q -d $d --nas-get-signal-info\n"
-	"  [ -n \"$1\" ] || timeout 5 $q -d $d --nas-get-home-network\n"
+	"  timeout 5 $q -d \"$d\" --nas-get-serving-system\n"
+	"  timeout 5 $q -d \"$d\" --nas-get-signal-info\n"
+	"  [ -n \"$1\" ] || timeout 5 $q -d \"$d\" --nas-get-home-network\n"
 	"fi\n";
 
 /* The integer after `key` (as in "RSRP: '-103 dBm'"), or `fallback`. */
@@ -119,10 +120,12 @@ static void poll_now(struct bsh_radio_status *r)
 {
 	if (r->running) return;
 	g_autoptr(GError) error = NULL;
+	const char *wifi = bDeviceGetString("network", "wifi");
+	const char *qmux = bDeviceGetString("network", "qmux");
 	g_autoptr(GSubprocess) p = g_subprocess_new(
 		G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, &error,
 		"/bin/sh", "-c", script, "sh", r->home_operator ? "1" : "",
-		wroomd_present() ? "1" : NULL, NULL);
+		wroomd_present() ? "1" : "", wifi ? wifi : "", qmux ? qmux : "", NULL);
 	if (!p) {
 		g_debug("radio status: %s", error->message);
 		return;

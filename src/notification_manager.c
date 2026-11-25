@@ -297,6 +297,7 @@ handle_notify (BshNotifyDBusNotifications *skeleton,
   g_autofree char        *plain = NULL, *popup_summary = NULL, *popup_body = NULL;
   g_autoptr(GObject)      popup = NULL;
   gboolean                transient = FALSE, resident = FALSE;
+  gboolean                unread = FALSE, missed = FALSE, hint = FALSE;
   guchar                  urgency = 0;
   guint                   action_count;
   unsigned int            id;
@@ -351,7 +352,12 @@ handle_notify (BshNotifyDBusNotifications *skeleton,
   g_variant_lookup (hints, "transient", "b", &transient);
   g_variant_lookup (hints, "category", "&s", &category);
   event = find_event (category);
-  entry->indicator = g_strcmp0(category, "x-bananui.sms") == 0 ? 1 : 0;
+  g_variant_lookup(hints, "x-kyf31-unread-message", "b", &unread);
+  if (g_variant_lookup(hints, "x-bananui-unread-message", "b", &hint)) unread |= hint;
+  hint = FALSE;
+  g_variant_lookup(hints, "x-kyf31-missed-call", "b", &missed);
+  if (g_variant_lookup(hints, "x-bananui-missed-call", "b", &hint)) missed |= hint;
+  entry->indicator = (unread || g_strcmp0(category, "x-bananui.sms") == 0) ? 1 : missed ? 2 : 0;
   update_indicators(self);
   entry->resident = resident;
   entry->revision++;
