@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT
+// A PC keyboard as a feature phone keypad (see README.md for the key table).
+default partial alphanumeric_keys
+xkb_symbols "basic" {
+    include "us(basic)"
+    name[Group1] = "bananui emulator";
+    // Soft keys: F1 / F2 (also Insert / Page Up, near the arrow keys).
+    key <FK01> { [ XF86KbdLcdMenu1 ] };
+    key <FK02> { [ XF86KbdLcdMenu2 ] };
+    // Call and end (end also goes home): F9 / F10, Home / End.
+    key <FK09> { [ XF86PickupPhone ] };
+    key <FK10> { [ XF86HangupPhone ] };
+    // * and #: the keypad's * and /, or F11 / F12.
+    key <KPMU> { [ XF86NumericStar ] };
+    key <KPDV> { [ XF86NumericPound ] };
+    key <FK11> { [ XF86NumericStar ] };
+    key <FK12> { [ XF86NumericPound ] };
+};
