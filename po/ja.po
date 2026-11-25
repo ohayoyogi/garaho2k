@@ -433,3 +433,6 @@ msgstr "前の画面"
 #: src/kb-window.c:605
 msgid "Pg down"
 msgstr "次の画面"
+
+msgid "Touch works here, so pointer mode is off."
+msgstr "タッチで操作できるので、ポインタモードは使いません。"

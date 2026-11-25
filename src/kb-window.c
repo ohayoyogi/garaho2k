@@ -546,9 +546,23 @@ pointer_click (KbWindow *win)
   run_js (win->cur, js);
 }
 
+/* A touch sensor or a mouse already points at things; the D-pad pointer
+ * would only fight it, so pointer mode is offered only without one. */
+static gboolean
+has_real_pointer (KbWindow *win)
+{
+  GdkSeat *seat = gdk_display_get_default_seat (gtk_widget_get_display (GTK_WIDGET (win)));
+  return seat && (gdk_seat_get_capabilities (seat) &
+                  (GDK_SEAT_CAPABILITY_POINTER | GDK_SEAT_CAPABILITY_TOUCH));
+}
+
 static void
 set_mode (KbWindow *win, NavMode mode)
 {
+  if (mode == MODE_POINTER && has_real_pointer (win)) {
+    toast (win, _("Touch works here, so pointer mode is off."));
+    return;
+  }
   win->mode = mode;
   pointer_stop (win);
   if (mode == MODE_POINTER) {
@@ -582,8 +596,13 @@ real_pointer_motion (GtkEventControllerMotion *c, double x, double y, gpointer d
    * if it did nothing. Both cursors are at the same spot anyway. */
   win->px = x;
   win->py = y;
-  if (win->mode == MODE_POINTER)
+  if (win->mode == MODE_POINTER) {
+    /* Touch and the D-pad pointer are exclusive: touching leaves pointer mode. */
+    win->mode = MODE_LINK;
+    pointer_stop (win);
     gtk_widget_queue_draw (win->cursor_area);
+    update_softkeys (win);
+  }
 }
 
 /* -------------------------------------------------------------- chrome */
@@ -1388,7 +1407,8 @@ show_list (KbWindow *win, ListKind kind)
     menu_add (win, loading ? M_STOP : M_RELOAD, loading ? _("Stop") : _("Reload"), KB_ACTION_RELOAD);
     if (t && webkit_web_view_can_go_forward (t->view))
       menu_add (win, M_FORWARD, _("Forward"), KB_ACTION_GO_FORWARD);
-    menu_add (win, M_POINTER, win->mode == MODE_POINTER ? _("Link mode") : _("Pointer mode"), KB_ACTION_POINTER_TOGGLE);
+    if (win->mode == MODE_POINTER || !has_real_pointer (win))
+      menu_add (win, M_POINTER, win->mode == MODE_POINTER ? _("Link mode") : _("Pointer mode"), KB_ACTION_POINTER_TOGGLE);
     menu_add (win, M_ZOOM_IN, _("Zoom in"), KB_ACTION_ZOOM_IN);
     menu_add (win, M_ZOOM_OUT, _("Zoom out"), KB_ACTION_ZOOM_OUT);
     if (fabs (win->user_zoom - 1.0) > 0.01)
