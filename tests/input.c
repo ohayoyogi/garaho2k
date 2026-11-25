@@ -47,6 +47,16 @@ static void input(void)
     PangoAttribute *underline = pango_attr_iterator_get(iter, PANGO_ATTR_UNDERLINE);
     g_assert_nonnull(underline);
     g_assert_cmpint(((PangoAttrInt *)underline)->value, ==, PANGO_UNDERLINE_DOUBLE);
+    /* The clause being converted is inverted; the rest of the preedit is on a pale band. */
+    PangoAttrColor *bg = (PangoAttrColor *)pango_attr_iterator_get(iter, PANGO_ATTR_BACKGROUND);
+    g_assert_nonnull(bg);
+    g_assert_cmpuint(bg->color.red, ==, 0x1e1e);
+    g_assert_true(pango_attr_iterator_next(iter));
+    bg = (PangoAttrColor *)pango_attr_iterator_get(iter, PANGO_ATTR_BACKGROUND);
+    g_assert_nonnull(bg);
+    g_assert_cmpuint(bg->color.red, ==, 0xc0c0);
+    underline = pango_attr_iterator_get(iter, PANGO_ATTR_UNDERLINE);
+    g_assert_cmpint(((PangoAttrInt *)underline)->value, ==, PANGO_UNDERLINE_SINGLE);
     pango_attr_iterator_destroy(iter);
     bRenderCard(&wnd, card);
     g_assert_nonnull(pango_layout_get_attributes(inp->cont->lt));

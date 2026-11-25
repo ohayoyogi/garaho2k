@@ -81,15 +81,31 @@ static void inp_update(bInputWidget *inp)
 		while (begin > 0 && inp->preedit && (inp->preedit[begin] & 0xc0) == 0x80) begin--;
 		while (end > 0 && inp->preedit && (inp->preedit[end] & 0xc0) == 0x80) end--;
 		if (preedit_size) {
-			PangoAttribute *underline = pango_attr_underline_new(PANGO_UNDERLINE_SINGLE);
-			underline->start_index = inp->cursor;
-			underline->end_index = inp->cursor + preedit_size;
-			pango_attr_list_insert(attrs, underline);
+			/* Unconfirmed text sits on a pale band, underlined; the clause being
+			 * converted is inverted. Both set their own colours, so they read on
+			 * light and dark fields alike. */
+			guint start = inp->cursor, stop = inp->cursor + preedit_size;
+			PangoAttribute *attr[] = {
+				pango_attr_underline_new(PANGO_UNDERLINE_SINGLE),
+				pango_attr_background_new(0xc0c0, 0xd8d8, 0xffff),
+				pango_attr_foreground_new(0, 0, 0),
+			};
+			for (guint i = 0; i < G_N_ELEMENTS(attr); i++) {
+				attr[i]->start_index = start;
+				attr[i]->end_index = stop;
+				pango_attr_list_insert(attrs, attr[i]);
+			}
 			if (begin != end) {
-				PangoAttribute *active = pango_attr_underline_new(PANGO_UNDERLINE_DOUBLE);
-				active->start_index = inp->cursor + MIN(begin, end);
-				active->end_index = inp->cursor + MAX(begin, end);
-				pango_attr_list_change(attrs, active);
+				PangoAttribute *active[] = {
+					pango_attr_underline_new(PANGO_UNDERLINE_DOUBLE),
+					pango_attr_background_new(0x1e1e, 0x5c5c, 0xd8d8),
+					pango_attr_foreground_new(0xffff, 0xffff, 0xffff),
+				};
+				for (guint i = 0; i < G_N_ELEMENTS(active); i++) {
+					active[i]->start_index = start + MIN(begin, end);
+					active[i]->end_index = start + MAX(begin, end);
+					pango_attr_list_change(attrs, active[i]);
+				}
 			}
 		}
 		inp->cont->text_attrs = attrs;
