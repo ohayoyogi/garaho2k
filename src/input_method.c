@@ -36,6 +36,7 @@
 #include "power_request.h"
 #include "input_method.h"
 #include "screen_record.h"
+#include "touchpad.h"
 #include "input_dialog.h"
 #include "text_edit.h"
 #include "text-input-unstable-v3-client-protocol.h"
@@ -56,11 +57,12 @@ struct im_candidate {
 	int anthy_index;
 };
 
-#define SHORTCUTS 8
+#define SHORTCUTS 11
 struct bsh_input_method {
-	/* f1, f2, f3, side, mail, mail-long, browser, browser-long */
+	/* f1, f2, f3, side, mail, mail-long, browser, browser-long, f1-long, f2-long, f3-long */
 	char *shortcuts[SHORTCUTS];
-	/* Mail (KEY_F3) or browser (KEY_F4) held on the standby: short press or hold. */
+	/* A key with a hold action (mail and browser on the standby, engraved F1-F3 with
+	 * fN-long set) is down: its short action waits for the release. */
 	uint32_t hold_key;
 	unsigned int hold_timer;
 	bool hold_long;
@@ -1807,7 +1809,7 @@ static void im_load_shortcuts(struct bsh_input_method *im)
 	for (guint i = 0; i < G_N_ELEMENTS(paths); i++) {
 		if (!g_key_file_load_from_file(file, paths[i], G_KEY_FILE_NONE, NULL)) continue;
 		static const char *const names[SHORTCUTS] = { "f1", "f2", "f3", "side",
-			"mail", "mail-long", "browser", "browser-long" };
+			"mail", "mail-long", "browser", "browser-long", "f1-long", "f2-long", "f3-long" };
 		for (int j = 0; j < SHORTCUTS; j++) {
 			const char *key = names[j];
 			char *value = g_key_file_get_string(file, "shortcuts", key, NULL);
@@ -1816,7 +1818,7 @@ static void im_load_shortcuts(struct bsh_input_method *im)
 			g_strstrip(value);
 			if (g_str_equal(value, "home") || g_str_equal(value, "none") ||
 				g_str_equal(value, "switcher") || g_str_equal(value, "manner") ||
-				g_str_equal(value, "record") ||
+				g_str_equal(value, "record") || g_str_equal(value, "touchpad") ||
 				(g_str_has_prefix(value, "launch:") && value[7]) ||
 				(g_str_has_prefix(value, "toast:") && value[6]))
 				{ g_free(im->shortcuts[j]); im->shortcuts[j] = value; }
@@ -1854,32 +1856,55 @@ static void im_run_shortcut(struct bsh_input_method *im, const char *action)
 	else if (g_str_equal(action, "switcher")) im_switch_open(im);
 	else if (g_str_equal(action, "manner")) im_manner_open(im);
 	else if (g_str_equal(action, "record")) bsh_screen_record_toggle();
+	else if (g_str_equal(action, "touchpad")) bsh_touchpad_toggle();
 	else if (g_str_has_prefix(action, "launch:"))
 		g_idle_add_once(im_launch_shortcut, g_strdup(action + 7));
 	else if (g_str_has_prefix(action, "toast:"))
 		homescreen_toast(bsh_shell_get_default()->homescreen, action + 6);
 }
 
+static bool im_hold_slots(uint32_t key, int *short_i, int *long_i);
+
 static gboolean im_hold_fired(gpointer data)
 {
 	struct bsh_input_method *im = data;
 	im->hold_timer = 0;
 	im->hold_long = true;
-	im_run_shortcut(im, im->shortcuts[im->hold_key == KEY_F3 ? 5 : 7]);
+	int short_i, long_i;
+	if (im_hold_slots(im->hold_key, &short_i, &long_i))
+		im_run_shortcut(im, im->shortcuts[long_i]);
 	return G_SOURCE_REMOVE;
 }
 
+/* The shortcuts a short press and a hold of key run, if key can be held. */
+static bool im_hold_slots(uint32_t key, int *short_i, int *long_i)
+{
+	if (key == KEY_F3 || key == KEY_F4) {
+		*short_i = key == KEY_F3 ? 4 : 6;
+		*long_i = *short_i + 1;
+	} else if (key >= KEY_F5 && key <= KEY_F7) {
+		*short_i = key - KEY_F5;
+		*long_i = 8 + *short_i;
+	} else {
+		return false;
+	}
+	return true;
+}
+
 /* Mail and browser keys on the standby: a press runs mail/browser, a hold of 0.6 s
- * mail-long/browser-long. In apps they stay app keys (F3 is newline while typing). */
+ * mail-long/browser-long. In apps they stay app keys (F3 is newline while typing).
+ * Engraved F1-F3 with fN-long set work the same way everywhere. */
 static bool im_hold_key(struct bsh_input_method *im, uint32_t key, bool down)
 {
-	if (key != KEY_F3 && key != KEY_F4) return false;
+	int i, long_i;
+	if (!im_hold_slots(key, &i, &long_i)) return false;
 	if (down) {
 		if (im->hold_key) return im->hold_key == key; /* autorepeat */
-		if (!homescreen_is_active(bsh_shell_get_default()->homescreen)) return false;
+		bool engraved = key >= KEY_F5;
+		if (!engraved && !homescreen_is_active(bsh_shell_get_default()->homescreen)) return false;
 		im_load_shortcuts(im);
-		int i = key == KEY_F3 ? 4 : 6;
-		if (!im->shortcuts[i] && !im->shortcuts[i + 1]) return false;
+		if (engraved ? !im->shortcuts[long_i] : !im->shortcuts[i] && !im->shortcuts[long_i])
+			return false;
 		im->hold_key = key;
 		im->hold_long = false;
 		im->hold_timer = g_timeout_add(600, im_hold_fired, im);
@@ -1891,7 +1916,7 @@ static bool im_hold_key(struct bsh_input_method *im, uint32_t key, bool down)
 		g_source_remove(im->hold_timer);
 		im->hold_timer = 0;
 	}
-	if (!im->hold_long) im_run_shortcut(im, im->shortcuts[key == KEY_F3 ? 4 : 6]);
+	if (!im->hold_long) im_run_shortcut(im, im->shortcuts[i]);
 	return true;
 }
 
@@ -2233,7 +2258,8 @@ static void keyboard_handle_key(void *data,
 			ret |= im_editing_key(im, action_key, false);
 		else if (action_key == KEY_POWER)
 			ret |= im_power_key(im, action_key, false);
-		else if (action_key == KEY_F3 || action_key == KEY_F4)
+		else if (action_key == KEY_F3 || action_key == KEY_F4 ||
+			 (action_key >= KEY_F5 && action_key <= KEY_F7))
 			ret |= im_hold_key(im, action_key, false) ||
 				im_handle_key(im, time, action_key, false);
 		else if (!kana)

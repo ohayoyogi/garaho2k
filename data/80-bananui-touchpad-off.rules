@@ -1,0 +1,4 @@
+# Keep libinput off the KYF31 keypad touch sensor (pct1332qn) while the flag exists.
+# The shell's "touchpad" shortcut creates or removes the flag and replays the device.
+# Copy to /etc/udev/rules.d/.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="pct1332qn", TEST=="/etc/bananui/touchpad-off", ENV{LIBINPUT_IGNORE_DEVICE}="1"

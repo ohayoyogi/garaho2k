@@ -28,6 +28,7 @@ shell_sources = files(
   'homescreen.c',
   'input_method.c',
   'screen_record.c',
+  'touchpad.c',
   'dialog_input_method.c',
   'input_dialog_protocol.c',
   'input_dialog_server.c',
