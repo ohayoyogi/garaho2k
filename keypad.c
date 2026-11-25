@@ -193,18 +193,25 @@ static gboolean inside(double x,double y,double bx,double by,double w,double h,d
  double cx=CLAMP(x,bx+r,bx+w-r), cy=CLAMP(y,by+r,by+h-r);
  return (x-cx)*(x-cx)+(y-cy)*(y-cy)<=r*r;
 }
+/* Layout: the four upper keys sit on the corners of a rectangle around the D-pad (soft keys
+ * above, mail and browser below); call, clear and end form a row over 1, 2 and 3. */
+#define PAD_X 180
+#define PAD_Y 116
+#define CORNER_W 76
+#define CORNER_H 34
+#define ROW_Y 182
 static int hit(double x,double y) {
- if (inside(x,y,48,57,107,28,12)) return 0;
- if (inside(x,y,205,57,107,28,12)) return 1;
- if (inside(x,y,48,96,50,32,12)) return 2;
- if (inside(x,y,262,96,50,32,12)) return 3;
- double dx=x-180,dy=y-143, d=dx*dx+dy*dy;
+ if (inside(x,y,48,57,CORNER_W,CORNER_H,12)) return 0;
+ if (inside(x,y,312-CORNER_W,57,CORNER_W,CORNER_H,12)) return 1;
+ if (inside(x,y,48,141,CORNER_W,CORNER_H,12)) return 2;
+ if (inside(x,y,312-CORNER_W,141,CORNER_W,CORNER_H,12)) return 3;
+ double dx=x-PAD_X,dy=y-PAD_Y, d=dx*dx+dy*dy;
  if (d<=22*22) return 6;
  if (d<=55*55 && d>=25*25) return fabs(dx)>fabs(dy)?(dx<0?5:7):(dy<0?4:8);
- if (inside(x,y,48,140,57,43,14)) return 9;
- if (inside(x,y,255,140,57,43,14)) return 11;
- if (inside(x,y,260,190,50,21,9)) return 10;
- for (int j=0;j<12;j++) { int col=j%3,row=j/3; double by=224+56*row+(row==3?(col==1?4:2):0); if(inside(x,y,48+88*col,by,84,52,9)) return 12+j; }
+ if (inside(x,y,48,ROW_Y,84,36,10)) return 9;
+ if (inside(x,y,136,ROW_Y,84,36,10)) return 10;
+ if (inside(x,y,224,ROW_Y,84,36,10)) return 11;
+ for (int j=0;j<12;j++) { int col=j%3,row=j/3; double by=226+56*row+(row==3?(col==1?4:2):0); if(inside(x,y,48+88*col,by,84,52,9)) return 12+j; }
  for (int j=0;j<3;j++) if(inside(x,y,96+j*56,466,50,24,9)) return 24+j;
  if (inside(x,y,326,120,12,66,5)) return 27;
  return -1;
@@ -238,20 +245,26 @@ static void draw(GtkDrawingArea *area,cairo_t *cr,int width,int height,gpointer 
  rounded(cr,22,15,310,526,35); cairo_pattern_t *p=cairo_pattern_create_linear(0,15,0,541); cairo_pattern_add_color_stop_rgb(p,0,.48,.50,.52); cairo_pattern_add_color_stop_rgb(p,.45,.29,.31,.33); cairo_pattern_add_color_stop_rgb(p,1,.19,.21,.23); cairo_set_source(cr,p); cairo_fill_preserve(cr); cairo_pattern_destroy(p); color(cr,.66,.68,.69); cairo_set_line_width(cr,1.5); cairo_stroke(cr);
  rounded(cr,93,15,168,18,8); color(cr,.14,.15,.17); cairo_fill(cr); rounded(cr,108,18,138,6,3); color(cr,.52,.54,.56); cairo_fill(cr);
  cap(cr,27,326,120,12,66,5);
- cap(cr,0,48,57,107,28,12); cap(cr,1,205,57,107,28,12);
- color(cr,.22,.24,.25); cairo_set_line_width(cr,2); cairo_move_to(cr,91,71); cairo_line_to(cr,112,71); cairo_move_to(cr,248,71); cairo_line_to(cr,269,71); cairo_stroke(cr);
- cap(cr,2,48,96,50,32,12); cap(cr,3,262,96,50,32,12);
- /* Envelope and globe are drawn as line icons. */
- color(cr,.18,.20,.22); cairo_set_line_width(cr,1.6); cairo_rectangle(cr,63,105,20,13); cairo_move_to(cr,63,105); cairo_line_to(cr,73,112); cairo_line_to(cr,83,105); cairo_stroke(cr);
- cairo_arc(cr,287,112,9,0,2*G_PI); cairo_move_to(cr,278,112); cairo_line_to(cr,296,112); cairo_move_to(cr,287,103); cairo_curve_to(cr,281,108,281,116,287,121); cairo_curve_to(cr,293,116,293,108,287,103); cairo_stroke(cr);
- cairo_arc(cr,180,143,55,0,2*G_PI); color(cr,.12,.14,.16); cairo_fill(cr);
- for(int i=4;i<=8;i++) if(i!=6) { double a=(i==4?-G_PI/2:i==5?G_PI:i==7?0:G_PI/2); cairo_arc(cr,180,143,53,a-G_PI/4+.025,a+G_PI/4-.025); cairo_arc_negative(cr,180,143,25,a+G_PI/4-.025,a-G_PI/4+.025); cairo_close_path(cr); gboolean down=held[keys[i].code]; double c=down?.35:(hover_key==i?.80:.66); color(cr,c,c+.01,c+.02); cairo_fill(cr); }
- cap(cr,6,158,121,44,44,22); label(cr,"OK",180,143+(held[keys[6].code]?1:0),13,TRUE,.12,.14,.16);
- label(cr,"▲",180,104,11,TRUE,.16,.18,.20); label(cr,"◀",141,143,11,TRUE,.16,.18,.20); label(cr,"▶",219,143,11,TRUE,.16,.18,.20); label(cr,"▼",180,182,11,TRUE,.16,.18,.20);
- cap(cr,9,48,140,57,43,14); cap(cr,11,255,140,57,43,14); label(cr,"☎",76,153,19,TRUE,.08,.42,.20); label(cr,"☎",284,153,19,TRUE,.67,.10,.12); label(cr,"通話",76,173,10,TRUE,.12,.17,.14); label(cr,"終話/電源",284,173,9,TRUE,.24,.12,.13);
- cap(cr,10,260,190,50,21,9); label(cr,"クリア",285,200,9,TRUE,.16,.18,.20);
+ /* Soft keys (upper corners) with a line mark, mail and browser (lower corners) with icons. */
+ cap(cr,0,48,57,CORNER_W,CORNER_H,12); cap(cr,1,312-CORNER_W,57,CORNER_W,CORNER_H,12);
+ color(cr,.22,.24,.25); cairo_set_line_width(cr,2); cairo_move_to(cr,75,74); cairo_line_to(cr,97,74); cairo_move_to(cr,263,74); cairo_line_to(cr,285,74); cairo_stroke(cr);
+ cap(cr,2,48,141,CORNER_W,CORNER_H,12); cap(cr,3,312-CORNER_W,141,CORNER_W,CORNER_H,12);
+ { double ex=76,ey=152, mail_shift=held[keys[2].code]?1:0, web_shift=held[keys[3].code]?1:0;
+   color(cr,.18,.20,.22); cairo_set_line_width(cr,1.6); cairo_rectangle(cr,ex,ey+mail_shift,20,13); cairo_move_to(cr,ex,ey+mail_shift); cairo_line_to(cr,ex+10,ey+7+mail_shift); cairo_line_to(cr,ex+20,ey+mail_shift); cairo_stroke(cr);
+   double gx=274,gy=158+web_shift;
+   cairo_arc(cr,gx,gy,9,0,2*G_PI); cairo_move_to(cr,gx-9,gy); cairo_line_to(cr,gx+9,gy); cairo_move_to(cr,gx,gy-9); cairo_curve_to(cr,gx-6,gy-4,gx-6,gy+4,gx,gy+9); cairo_curve_to(cr,gx+6,gy+4,gx+6,gy-4,gx,gy-9); cairo_stroke(cr); }
+ cairo_arc(cr,PAD_X,PAD_Y,55,0,2*G_PI); color(cr,.12,.14,.16); cairo_fill(cr);
+ for(int i=4;i<=8;i++) if(i!=6) { double a=(i==4?-G_PI/2:i==5?G_PI:i==7?0:G_PI/2); cairo_arc(cr,PAD_X,PAD_Y,53,a-G_PI/4+.025,a+G_PI/4-.025); cairo_arc_negative(cr,PAD_X,PAD_Y,25,a+G_PI/4-.025,a-G_PI/4+.025); cairo_close_path(cr); gboolean down=held[keys[i].code]; double c=down?.35:(hover_key==i?.80:.66); color(cr,c,c+.01,c+.02); cairo_fill(cr); }
+ cap(cr,6,PAD_X-22,PAD_Y-22,44,44,22); label(cr,"OK",PAD_X,PAD_Y+(held[keys[6].code]?1:0),13,TRUE,.12,.14,.16);
+ label(cr,"▲",PAD_X,PAD_Y-39,11,TRUE,.16,.18,.20); label(cr,"◀",PAD_X-39,PAD_Y,11,TRUE,.16,.18,.20); label(cr,"▶",PAD_X+39,PAD_Y,11,TRUE,.16,.18,.20); label(cr,"▼",PAD_X,PAD_Y+39,11,TRUE,.16,.18,.20);
+ /* Call, clear and end over 1, 2 and 3. */
+ for(int j=0;j<3;j++) cap(cr,9+j,48+88*j,ROW_Y,84,36,10);
+ { int c=held[keys[9].code]?1:0, l=held[keys[10].code]?1:0, e=held[keys[11].code]?1:0;
+   label(cr,"☎",72,ROW_Y+18+c,17,TRUE,.08,.42,.20); label(cr,"通話",104,ROW_Y+18+c,11,TRUE,.12,.17,.14);
+   label(cr,"クリア",178,ROW_Y+18+l,11,TRUE,.16,.18,.20);
+   label(cr,"☎",242,ROW_Y+18+e,17,TRUE,.67,.10,.12); label(cr,"終話/電源",280,ROW_Y+18+e,9,TRUE,.24,.12,.13); }
  const char *digits[]={"1","2","3","4","5","6","7","8","9","＊","0","＃"}; const char *kana[]={"あ","か","さ","た","な","は","ま","や","ら","゛゜","わ","文字"}; const char *latin[]={"","ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ","","","A/a"};
- for(int j=0;j<12;j++) { int col=j%3,row=j/3; double x=48+88*col,y=224+56*row+(row==3?(col==1?4:2):0); cap(cr,12+j,x,y,84,52,9); int shift=held[keys[12+j].code]?1:0; label(cr,digits[j],x+28,y+21+shift,23,TRUE,.12,.14,.16); label(cr,kana[j],x+59,y+18+shift,11,TRUE,.21,.23,.25); label(cr,latin[j],x+55,y+38+shift,9,TRUE,.24,.26,.28); }
+ for(int j=0;j<12;j++) { int col=j%3,row=j/3; double x=48+88*col,y=226+56*row+(row==3?(col==1?4:2):0); cap(cr,12+j,x,y,84,52,9); int shift=held[keys[12+j].code]?1:0; label(cr,digits[j],x+28,y+21+shift,23,TRUE,.12,.14,.16); label(cr,kana[j],x+59,y+18+shift,11,TRUE,.21,.23,.25); label(cr,latin[j],x+55,y+38+shift,9,TRUE,.24,.26,.28); }
  for(int j=0;j<3;j++) { cap(cr,24+j,96+j*56,466,50,24,9); char text[3]={'F','1'+j,0}; label(cr,text,121+j*56,478,10,TRUE,.20,.22,.24); }
 }
 static void pressed(GtkGestureClick *gesture,int n,double x,double y,gpointer data) { (void)gesture;(void)n; GtkWidget *w=data; coords(w,&x,&y); int i=hit(x,y); if(i>=0 && mouse_key<0) { mouse_key=i; send_key(keys[i].code,TRUE); gtk_widget_queue_draw(w); } }
