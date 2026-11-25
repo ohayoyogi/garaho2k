@@ -116,6 +116,12 @@ struct bsh_input_method {
 	guint clear_timer;
 	uint32_t content_hint;
 	bool conversion_commit, have_surrounding;
+	/* Some apps (WebKit) report surrounding text but ignore delete_surrounding_text.
+	 * After a deletion the text it should have removed is kept here until the app
+	 * reports back; if the report is unchanged, Clear sends BackSpace instead. */
+	char *delete_check;
+	guint delete_check_cursor, delete_check_chars, delete_check_timer;
+	bool delete_by_key;
 };
 
 #define RELEASE_KEY (1U << 31)
@@ -1092,6 +1098,40 @@ static guint32 im_clear_now(void)
 	return (guint32)(g_get_monotonic_time() / 1000);
 }
 
+static void im_delete_check_stop(struct bsh_input_method *im)
+{
+	if (im->delete_check_timer) g_source_remove(im->delete_check_timer);
+	im->delete_check_timer = 0;
+	g_clear_pointer(&im->delete_check, g_free);
+}
+
+static gboolean im_delete_check_expired(gpointer data)
+{
+	struct bsh_input_method *im = data;
+	im->delete_check_timer = 0;
+	im_delete_check_stop(im);
+	return G_SOURCE_REMOVE;
+}
+
+/* Press and release the keymap's BackSpace key on the virtual keyboard. */
+static void im_send_backspace(struct bsh_input_method *im)
+{
+	if (!im->xkb_state) return;
+	struct xkb_keymap *keymap = xkb_state_get_keymap(im->xkb_state);
+	for (xkb_keycode_t kc = xkb_keymap_min_keycode(keymap);
+	     kc <= xkb_keymap_max_keycode(keymap); kc++) {
+		const xkb_keysym_t *syms;
+		if (xkb_keymap_key_get_syms_by_level(keymap, kc, 0, 0, &syms) < 1 ||
+		    syms[0] != XKB_KEY_BackSpace) continue;
+		guint32 now = im_clear_now();
+		zwp_virtual_keyboard_v1_key(im->virtual_keyboard, now, kc - 8, 1);
+		zwp_virtual_keyboard_v1_key(im->virtual_keyboard, now, kc - 8, 0);
+		wl_display_flush(bsh_shell_get_default()->disp);
+		return;
+	}
+	g_warning("No BackSpace key in the keymap");
+}
+
 static void im_clear_delete(struct bsh_input_method *im, bool phrase)
 {
 	if (im->reading->len) {
@@ -1109,11 +1149,25 @@ static void im_clear_delete(struct bsh_input_method *im, bool phrase)
 		im_remove_preedit(im);
 		im_commit(im);
 	} else {
-		if (!im->have_surrounding) return;
+		/* Without the surrounding text (WebKit sends none) the app deletes
+		 * committed text itself: pass it a BackSpace. */
+		if (!im->have_surrounding) { im_send_backspace(im); return; }
+		g_autofree char *before = g_strdup(im->edit.text->str);
+		guint cursor = im->edit.cursor;
 		guint bytes = im_text_edit_delete(&im->edit, phrase);
 		if (!bytes) return;
+		guint chars = g_utf8_strlen(before + im->edit.cursor, bytes);
+		if (im->delete_by_key) {
+			for (guint i = 0; i < chars; i++) im_send_backspace(im);
+			return;
+		}
 		zwp_input_method_v2_delete_surrounding_text(im->input_method, bytes, 0);
 		im_commit(im);
+		im_delete_check_stop(im);
+		im->delete_check = g_steal_pointer(&before);
+		im->delete_check_cursor = cursor;
+		im->delete_check_chars = chars;
+		im->delete_check_timer = g_timeout_add(500, im_delete_check_expired, im);
 	}
 }
 
@@ -2347,6 +2401,8 @@ static void handle_activate(void *data, struct zwp_input_method_v2 *input_method
 	im_clear_cancel(im);
 	im_text_edit_focus(&im->edit);
 	im->have_surrounding = false;
+	im->delete_by_key = false;
+	im_delete_check_stop(im);
 	im->content_hint = 0;
 	im->mode_initialized = false;
 	im_kana_reset(im);
@@ -2405,6 +2461,17 @@ static void handle_surrounding_text(void *data,
 		return;
 	}
 	im->have_surrounding = true;
+	if (im->delete_check) {
+		/* The first report after a deletion: unchanged means it was ignored. */
+		bool ignored = cursor == im->delete_check_cursor && !strcmp(text, im->delete_check);
+		guint chars = im->delete_check_chars;
+		im_delete_check_stop(im);
+		if (ignored) {
+			g_message("delete_surrounding_text ignored; Clear sends BackSpace in this field");
+			im->delete_by_key = true;
+			for (guint i = 0; i < chars; i++) im_send_backspace(im);
+		}
+	}
 	im_text_edit_surrounding(&im->edit, text, cursor);
 	if(!(im->next_state & IM_FLAG_PENDING_AFFECTS_CASE))
 	{
