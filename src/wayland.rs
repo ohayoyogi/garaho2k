@@ -714,6 +714,7 @@ pub fn run(
     stats: bool,
     requests: flashlite_player::flashlite::SharedRequests,
     flash_lite: bool,
+    locked_quality: Option<ruffle_render::quality::StageQuality>,
 ) -> Result<()> {
     let conn = Connection::connect_to_env().context("Wayland 接続に失敗")?;
     let mut queue = conn.new_event_queue();
@@ -767,8 +768,12 @@ pub fn run(
                 Some(None) => s.soft.set_labels("メニュー", "終了"),
                 None => {}
             }
-            if let Some(q) = r.quality.take() {
-                s.player.lock().unwrap().set_quality(q);
+            // The user's quality wins over the content's (SetQuality here, _quality in
+            // ActionScript).
+            match (r.quality.take(), locked_quality) {
+                (_, Some(_)) => crate::keep_quality(&mut s.player.lock().unwrap(), locked_quality),
+                (Some(q), None) => s.player.lock().unwrap().set_quality(q),
+                (None, None) => {}
             }
             // Always full screen already; nothing to do for FullScreen.
             r.fullscreen = None;

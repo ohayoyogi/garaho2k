@@ -174,6 +174,12 @@ fn main() -> Result<()> {
         scale = 1;
         quality = Some(quality.unwrap_or(ruffle_render::quality::StageQuality::Low));
     }
+    // An explicit quality (--quality, or [flash] quality= in shell.ini, which the settings
+    // app writes) is the user's choice: it is kept even when the content sets its own.
+    if quality.is_none() {
+        quality = prefs::app_quality();
+    }
+    let locked_quality = quality;
     let start = Instant::now();
     let movie = movie_from_path(&path, None).map_err(|e| anyhow::anyhow!(e.to_string()))?;
     let fps = movie.frame_rate().to_f64();
@@ -426,6 +432,7 @@ fn main() -> Result<()> {
                 stats,
                 requests,
                 flash_lite,
+                locked_quality,
             );
         }
         #[cfg(not(feature = "wayland"))]
@@ -439,6 +446,7 @@ fn main() -> Result<()> {
             let mut p = player.lock().unwrap();
             p.preload(&mut ExecutionLimit::none());
             p.tick(FloatDuration::from_secs(period.as_secs_f64()));
+            keep_quality(&mut p, locked_quality);
             if p.needs_render() {
                 p.render();
                 let damage = frames_source
@@ -467,6 +475,7 @@ fn main() -> Result<()> {
         let mut p = player.lock().unwrap();
         p.preload(&mut ExecutionLimit::none());
         p.tick(FloatDuration::from_secs(1.0 / fps.clamp(1.0, 120.0)));
+        keep_quality(&mut p, locked_quality);
         p.render();
         frames_source.read(p.renderer_mut(), |pixels, stride| {
             for (dst, src) in rgba
@@ -629,6 +638,80 @@ fn register_device_fonts(player: &std::sync::Arc<std::sync::Mutex<ruffle_core::P
 
 /// Remembered render levels for `--resolution auto`, one line per SWF:
 /// "<size>:<path> <level>" in $XDG_CACHE_HOME/flashlite-player/levels.
+/// Put the user's quality back if the content changed it (`_quality`, SetQuality).
+pub(crate) fn keep_quality(
+    player: &mut ruffle_core::Player,
+    locked: Option<ruffle_render::quality::StageQuality>,
+) {
+    if let Some(q) = locked {
+        if player.quality() != q {
+            player.set_quality(q);
+        }
+    }
+}
+
+mod prefs {
+    use ruffle_render::quality::StageQuality;
+    use std::path::PathBuf;
+
+    /// The shell config the settings app edits: the user's copy if there is one.
+    fn shell_ini() -> PathBuf {
+        let user = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+            .map(|d| d.join("bananui").join("shell.ini"));
+        match user {
+            Some(p) if p.exists() => p,
+            _ => PathBuf::from("/etc/bananui/shell.ini"),
+        }
+    }
+
+    /// `[group] key=` from an ini text; the last one wins, as in GKeyFile.
+    pub fn value(text: &str, group: &str, key: &str) -> Option<String> {
+        let mut inside = false;
+        let mut found = None;
+        for line in text.lines() {
+            let line = line.trim();
+            if line.starts_with('[') {
+                inside = line == format!("[{group}]");
+            } else if inside {
+                if let Some((k, v)) = line.split_once('=') {
+                    if k.trim() == key {
+                        found = Some(v.trim().to_string());
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// `[flash] quality=low|medium|high`; anything else (auto, missing) lets the content
+    /// decide, starting at high.
+    pub fn app_quality() -> Option<StageQuality> {
+        let text = std::fs::read_to_string(shell_ini()).ok()?;
+        match value(&text, "flash", "quality")?.as_str() {
+            "low" => Some(StageQuality::Low),
+            "medium" => Some(StageQuality::Medium),
+            "high" => Some(StageQuality::High),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn reads_the_flash_group() {
+            let ini = "[home]\nquality=low\n[flash]\n quality = medium \n[x]\nquality=high\n";
+            assert_eq!(
+                super::value(ini, "flash", "quality").as_deref(),
+                Some("medium")
+            );
+            assert_eq!(super::value(ini, "flash", "other"), None);
+            assert_eq!(super::value("quality=low", "flash", "quality"), None);
+        }
+    }
+}
+
 mod level_store {
     use std::path::{Path, PathBuf};
 
