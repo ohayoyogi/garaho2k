@@ -15,4 +15,4 @@ protocol = files('virtual-keyboard-unstable-v1.xml')
 vk_header = custom_target('virtual-keyboard-header', input: protocol, output: 'virtual-keyboard-client.h', command: [scanner, 'client-header', '@INPUT@', '@OUTPUT@'])
 vk_code = custom_target('virtual-keyboard-code', input: protocol, output: 'virtual-keyboard-protocol.c', command: [scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
 executable('bananui-emu-keypad', 'keypad.c', vk_header, vk_code,
-  dependencies: [dependency('gtk4'), dependency('wayland-client'), dependency('xkbcommon')], install: true)
+  dependencies: [dependency('gtk4'), dependency('wayland-client'), dependency('xkbcommon'), meson.get_compiler('c').find_library('m')], install: true)

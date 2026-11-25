@@ -8,6 +8,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <string.h>
+#include <math.h>
 #include "virtual-keyboard-client.h"
 
 static struct { const char *name; unsigned code; } names[] = {
@@ -33,10 +34,13 @@ static GtkWidget *status;
 static guint watch_id;
 static gboolean held[KEY_MAX+1];
 static gboolean script_started;
+static GtkWidget *canvas;
+static int mouse_key=-1, hover_key=-1;
 
 static void send_key(unsigned code, gboolean down) {
  if (!keyboard || code > KEY_MAX || held[code] == down) return;
  held[code] = down;
+ if (canvas) gtk_widget_queue_draw(canvas);
  zwp_virtual_keyboard_v1_key(keyboard, (uint32_t)(g_get_monotonic_time()/1000), code, down);
  wl_display_flush(display);
 }
@@ -109,9 +113,77 @@ static gboolean connect_target(gpointer unused) {
  if (script && !script_started) { Script *s=g_new0(Script,1); s->parts=g_strsplit(script,",",-1); script_started=TRUE; g_timeout_add(1000,script_step,s); }
  return G_SOURCE_CONTINUE;
 }
-static void pressed(GtkGestureClick *gesture, int n, double x, double y, gpointer data) { (void)gesture;(void)n;(void)x;(void)y; send_key(((Key*)data)->code,TRUE); }
-static void released(GtkGestureClick *gesture, int n, double x, double y, gpointer data) { (void)gesture;(void)n;(void)x;(void)y; send_key(((Key*)data)->code,FALSE); }
-static void cancelled(GtkGesture *gesture, GdkEventSequence *seq, gpointer data) { (void)gesture;(void)seq; send_key(((Key*)data)->code,FALSE); }
+/* All geometry uses the same logical coordinate system for painting and hit tests. */
+static void coords(GtkWidget *w, double *x, double *y) {
+ double scale=MIN(gtk_widget_get_width(w)/360.0,gtk_widget_get_height(w)/570.0);
+ *x=(*x-(gtk_widget_get_width(w)-360*scale)/2)/scale;
+ *y=(*y-(gtk_widget_get_height(w)-570*scale)/2)/scale;
+}
+static gboolean inside(double x,double y,double bx,double by,double w,double h,double r) {
+ if (x<bx || x>bx+w || y<by || y>by+h) return FALSE;
+ double cx=CLAMP(x,bx+r,bx+w-r), cy=CLAMP(y,by+r,by+h-r);
+ return (x-cx)*(x-cx)+(y-cy)*(y-cy)<=r*r;
+}
+static int hit(double x,double y) {
+ if (inside(x,y,48,57,107,28,12)) return 0;
+ if (inside(x,y,205,57,107,28,12)) return 1;
+ if (inside(x,y,48,96,50,32,12)) return 2;
+ if (inside(x,y,262,96,50,32,12)) return 3;
+ double dx=x-180,dy=y-143, d=dx*dx+dy*dy;
+ if (d<=22*22) return 6;
+ if (d<=55*55 && d>=25*25) return fabs(dx)>fabs(dy)?(dx<0?5:7):(dy<0?4:8);
+ if (inside(x,y,48,140,57,43,14)) return 9;
+ if (inside(x,y,255,140,57,43,14)) return 11;
+ if (inside(x,y,260,190,50,21,9)) return 10;
+ for (int j=0;j<12;j++) { int col=j%3,row=j/3; double by=224+56*row+(row==3?(col==1?4:2):0); if(inside(x,y,48+88*col,by,84,52,9)) return 12+j; }
+ for (int j=0;j<3;j++) if(inside(x,y,96+j*56,466,50,24,9)) return 24+j;
+ if (inside(x,y,326,120,12,66,5)) return 27;
+ return -1;
+}
+static void rounded(cairo_t *cr,double x,double y,double w,double h,double r) {
+ cairo_new_sub_path(cr); cairo_arc(cr,x+w-r,y+r,r,-G_PI/2,0); cairo_arc(cr,x+w-r,y+h-r,r,0,G_PI/2); cairo_arc(cr,x+r,y+h-r,r,G_PI/2,G_PI); cairo_arc(cr,x+r,y+r,r,G_PI,3*G_PI/2); cairo_close_path(cr);
+}
+static void color(cairo_t *cr,double r,double g,double b) { cairo_set_source_rgb(cr,r,g,b); }
+static void label(cairo_t *cr,const char *text,double x,double y,int size,gboolean bold,double r,double g,double b) {
+ PangoLayout *layout=pango_cairo_create_layout(cr); PangoFontDescription *font=pango_font_description_new();
+ pango_font_description_set_family(font,"Sans"); pango_font_description_set_absolute_size(font,size*PANGO_SCALE); if(bold) pango_font_description_set_weight(font,PANGO_WEIGHT_BOLD);
+ pango_layout_set_font_description(layout,font); pango_layout_set_text(layout,text,-1); int w,h; pango_layout_get_pixel_size(layout,&w,&h); color(cr,r,g,b); cairo_move_to(cr,x-w/2.0,y-h/2.0); pango_cairo_show_layout(cr,layout); pango_font_description_free(font); g_object_unref(layout);
+}
+static void cap(cairo_t *cr,int i,double x,double y,double w,double h,double radius) {
+ gboolean down=held[keys[i].code]; y+=down?1:0;
+ rounded(cr,x,y+2,w,h,radius); color(cr,.13,.15,.17); cairo_fill(cr);
+ rounded(cr,x,y,w,h,radius); cairo_pattern_t *pat=cairo_pattern_create_linear(0,y,0,y+h);
+ double a=down?.39:(hover_key==i?.88:.78), b=down?.32:(hover_key==i?.71:.62);
+ cairo_pattern_add_color_stop_rgb(pat,0,a,a+.01,a+.02); cairo_pattern_add_color_stop_rgb(pat,1,b,b+.01,b+.02); cairo_set_source(cr,pat); cairo_fill_preserve(cr); cairo_pattern_destroy(pat); color(cr,.25,.27,.29); cairo_set_line_width(cr,1); cairo_stroke(cr);
+}
+static void draw(GtkDrawingArea *area,cairo_t *cr,int width,int height,gpointer data) {
+ (void)area;(void)data; double scale=MIN(width/360.0,height/570.0); cairo_translate(cr,(width-360*scale)/2,(height-570*scale)/2); cairo_scale(cr,scale,scale);
+ color(cr,.10,.11,.13); cairo_paint(cr);
+ rounded(cr,26,20,310,526,35); color(cr,.04,.05,.06); cairo_fill(cr);
+ rounded(cr,22,15,310,526,35); cairo_pattern_t *p=cairo_pattern_create_linear(0,15,0,541); cairo_pattern_add_color_stop_rgb(p,0,.48,.50,.52); cairo_pattern_add_color_stop_rgb(p,.45,.29,.31,.33); cairo_pattern_add_color_stop_rgb(p,1,.19,.21,.23); cairo_set_source(cr,p); cairo_fill_preserve(cr); cairo_pattern_destroy(p); color(cr,.66,.68,.69); cairo_set_line_width(cr,1.5); cairo_stroke(cr);
+ rounded(cr,93,15,168,18,8); color(cr,.14,.15,.17); cairo_fill(cr); rounded(cr,108,18,138,6,3); color(cr,.52,.54,.56); cairo_fill(cr);
+ cap(cr,27,326,120,12,66,5);
+ cap(cr,0,48,57,107,28,12); cap(cr,1,205,57,107,28,12);
+ color(cr,.22,.24,.25); cairo_set_line_width(cr,2); cairo_move_to(cr,91,71); cairo_line_to(cr,112,71); cairo_move_to(cr,248,71); cairo_line_to(cr,269,71); cairo_stroke(cr);
+ cap(cr,2,48,96,50,32,12); cap(cr,3,262,96,50,32,12);
+ /* Envelope and globe are drawn as line icons. */
+ color(cr,.18,.20,.22); cairo_set_line_width(cr,1.6); cairo_rectangle(cr,63,105,20,13); cairo_move_to(cr,63,105); cairo_line_to(cr,73,112); cairo_line_to(cr,83,105); cairo_stroke(cr);
+ cairo_arc(cr,287,112,9,0,2*G_PI); cairo_move_to(cr,278,112); cairo_line_to(cr,296,112); cairo_move_to(cr,287,103); cairo_curve_to(cr,281,108,281,116,287,121); cairo_curve_to(cr,293,116,293,108,287,103); cairo_stroke(cr);
+ cairo_arc(cr,180,143,55,0,2*G_PI); color(cr,.12,.14,.16); cairo_fill(cr);
+ for(int i=4;i<=8;i++) if(i!=6) { double a=(i==4?-G_PI/2:i==5?G_PI:i==7?0:G_PI/2); cairo_arc(cr,180,143,53,a-G_PI/4+.025,a+G_PI/4-.025); cairo_arc_negative(cr,180,143,25,a+G_PI/4-.025,a-G_PI/4+.025); cairo_close_path(cr); gboolean down=held[keys[i].code]; double c=down?.35:(hover_key==i?.80:.66); color(cr,c,c+.01,c+.02); cairo_fill(cr); }
+ cap(cr,6,158,121,44,44,22); label(cr,"OK",180,143+(held[keys[6].code]?1:0),13,TRUE,.12,.14,.16);
+ label(cr,"▲",180,104,11,TRUE,.16,.18,.20); label(cr,"◀",141,143,11,TRUE,.16,.18,.20); label(cr,"▶",219,143,11,TRUE,.16,.18,.20); label(cr,"▼",180,182,11,TRUE,.16,.18,.20);
+ cap(cr,9,48,140,57,43,14); cap(cr,11,255,140,57,43,14); label(cr,"☎",76,153,19,TRUE,.08,.42,.20); label(cr,"☎",284,153,19,TRUE,.67,.10,.12); label(cr,"通話",76,173,10,TRUE,.12,.17,.14); label(cr,"終話/電源",284,173,9,TRUE,.24,.12,.13);
+ cap(cr,10,260,190,50,21,9); label(cr,"クリア",285,200,9,TRUE,.16,.18,.20);
+ const char *digits[]={"1","2","3","4","5","6","7","8","9","＊","0","＃"}; const char *kana[]={"あ","か","さ","た","な","は","ま","や","ら","゛゜","わ","文字"}; const char *latin[]={"","ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ","","","A/a"};
+ for(int j=0;j<12;j++) { int col=j%3,row=j/3; double x=48+88*col,y=224+56*row+(row==3?(col==1?4:2):0); cap(cr,12+j,x,y,84,52,9); int shift=held[keys[12+j].code]?1:0; label(cr,digits[j],x+28,y+21+shift,23,TRUE,.12,.14,.16); label(cr,kana[j],x+59,y+18+shift,11,TRUE,.21,.23,.25); label(cr,latin[j],x+55,y+38+shift,9,TRUE,.24,.26,.28); }
+ for(int j=0;j<3;j++) { cap(cr,24+j,96+j*56,466,50,24,9); char text[3]={'F','1'+j,0}; label(cr,text,121+j*56,478,10,TRUE,.20,.22,.24); }
+}
+static void pressed(GtkGestureClick *gesture,int n,double x,double y,gpointer data) { (void)gesture;(void)n; GtkWidget *w=data; coords(w,&x,&y); int i=hit(x,y); if(i>=0 && mouse_key<0) { mouse_key=i; send_key(keys[i].code,TRUE); gtk_widget_queue_draw(w); } }
+static void released(GtkGestureClick *gesture,int n,double x,double y,gpointer data) { (void)gesture;(void)n;(void)x;(void)y; if(mouse_key>=0) { send_key(keys[mouse_key].code,FALSE); mouse_key=-1; gtk_widget_queue_draw(data); } }
+static void cancelled(GtkGesture *gesture,GdkEventSequence *seq,gpointer data) { (void)gesture;(void)seq; released(NULL,0,0,0,data); }
+static void motion(GtkEventControllerMotion *c,double x,double y,gpointer data) { (void)c; coords(data,&x,&y); int i=hit(x,y); if(i!=hover_key) { hover_key=i; gtk_widget_queue_draw(data); } }
+static void leave(GtkEventControllerMotion *c,gpointer data) { (void)c; hover_key=-1; gtk_widget_queue_draw(data); }
 static gboolean pc_press(GtkEventControllerKey *c,guint val,guint code,GdkModifierType state,gpointer data) { (void)c;(void)val;(void)state;(void)data; if(code>=8) send_key(code-8,TRUE); return TRUE; }
 static void pc_release(GtkEventControllerKey *c,guint val,guint code,GdkModifierType state,gpointer data) { (void)c;(void)val;(void)state;(void)data; if(code>=8) send_key(code-8,FALSE); }
 static void focus_leave(GtkEventControllerFocus *c,gpointer data) { (void)c;(void)data; for(unsigned i=0;i<=KEY_MAX;i++) if(held[i]) send_key(i,FALSE); }
@@ -127,25 +199,12 @@ static void load_profile(void) {
 }
 static void activate(GtkApplication *app, gpointer data) {
  (void)data; load_profile(); GtkWidget *window=gtk_application_window_new(app);
- gtk_window_set_title(GTK_WINDOW(window),"電話キー"); gtk_window_set_default_size(GTK_WINDOW(window),480,720);
- GtkCssProvider *css=gtk_css_provider_new();
- gtk_css_provider_load_from_string(css,"window {background: #292d36;} .body {background: linear-gradient(to bottom,#6b707b,#343840); border: 3px solid #9ca0aa; border-radius: 32px; padding: 18px;} button {background: linear-gradient(to bottom,#f6f7f8,#c5c8d0); color:#20242b; border-radius: 12px; font-weight:bold; min-height: 0; padding: 2px; font-size: 14px;} button:active {background: #929bac;} .call {color:#167638;} .end {color:#b1232d;} .nav {border-radius: 30px;} label.status {color: white;}");
- gtk_style_context_add_provider_for_display(gdk_display_get_default(),GTK_STYLE_PROVIDER(css),GTK_STYLE_PROVIDER_PRIORITY_APPLICATION); g_object_unref(css);
- GtkWidget *outer=gtk_box_new(GTK_ORIENTATION_VERTICAL,6); gtk_widget_set_margin_start(outer,12); gtk_widget_set_margin_end(outer,12); gtk_widget_set_margin_top(outer,12); gtk_widget_set_margin_bottom(outer,12); gtk_window_set_child(GTK_WINDOW(window),outer);
- status=gtk_label_new("エミュレータに接続できません"); gtk_widget_add_css_class(status,"status"); gtk_box_append(GTK_BOX(outer),status);
- GtkWidget *grid=gtk_grid_new(); gtk_widget_add_css_class(grid,"body"); gtk_grid_set_row_spacing(GTK_GRID(grid),5); gtk_grid_set_column_spacing(GTK_GRID(grid),5); gtk_grid_set_row_homogeneous(GTK_GRID(grid),TRUE); gtk_grid_set_column_homogeneous(GTK_GRID(grid),TRUE); gtk_widget_set_vexpand(grid,TRUE); gtk_box_append(GTK_BOX(outer),grid);
- // Six columns allow the navigation cluster and the numeric keys to align.
- int pos[][4]={{0,0,3,1},{3,0,3,1},{0,1,3,1},{3,1,3,1},{2,2,2,1},{0,3,2,1},{2,3,2,1},{4,3,2,1},{2,4,2,1},{0,5,2,1},{2,5,2,1},{4,5,2,1},{0,6,2,1},{2,6,2,1},{4,6,2,1},{0,7,2,1},{2,7,2,1},{4,7,2,1},{0,8,2,1},{2,8,2,1},{4,8,2,1},{0,9,2,1},{2,9,2,1},{4,9,2,1},{0,10,2,1},{2,10,2,1},{4,10,2,1},{5,2,1,1}};
- for(guint i=0;i<G_N_ELEMENTS(keys);i++) {
-  GtkWidget *b=gtk_button_new_with_label(keys[i].label);
-  if (i==3) gtk_button_set_icon_name(GTK_BUTTON(b), "web-browser-symbolic");
-  gtk_widget_set_focusable(b,FALSE);
-  if(i>=4&&i<=8) gtk_widget_add_css_class(b,"nav");
-  if(i==9) gtk_widget_add_css_class(b,"call");
-  if(i==11) gtk_widget_add_css_class(b,"end");
-  gtk_grid_attach(GTK_GRID(grid),b,pos[i][0],pos[i][1],pos[i][2],pos[i][3]);
-  GtkGesture *g=gtk_gesture_click_new(); gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(g),GTK_PHASE_CAPTURE); gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(g),0); g_signal_connect(g,"pressed",G_CALLBACK(pressed),&keys[i]); g_signal_connect(g,"released",G_CALLBACK(released),&keys[i]); g_signal_connect(g,"cancel",G_CALLBACK(cancelled),&keys[i]); gtk_widget_add_controller(b,GTK_EVENT_CONTROLLER(g));
- }
+ gtk_window_set_title(GTK_WINDOW(window),"電話キー"); gtk_window_set_default_size(GTK_WINDOW(window),360,600);
+ GtkWidget *outer=gtk_box_new(GTK_ORIENTATION_VERTICAL,0); gtk_window_set_child(GTK_WINDOW(window),outer);
+ canvas=gtk_drawing_area_new(); gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(canvas),draw,NULL,NULL); gtk_widget_set_hexpand(canvas,TRUE); gtk_widget_set_vexpand(canvas,TRUE); gtk_box_append(GTK_BOX(outer),canvas);
+ status=gtk_label_new("エミュレータに接続できません"); gtk_widget_set_margin_top(status,3); gtk_widget_set_margin_bottom(status,3); gtk_box_append(GTK_BOX(outer),status);
+ GtkGesture *g=gtk_gesture_click_new(); gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(g),0); g_signal_connect(g,"pressed",G_CALLBACK(pressed),canvas); g_signal_connect(g,"released",G_CALLBACK(released),canvas); g_signal_connect(g,"cancel",G_CALLBACK(cancelled),canvas); gtk_widget_add_controller(canvas,GTK_EVENT_CONTROLLER(g));
+ GtkEventController *m=gtk_event_controller_motion_new(); g_signal_connect(m,"motion",G_CALLBACK(motion),canvas); g_signal_connect(m,"leave",G_CALLBACK(leave),canvas); gtk_widget_add_controller(canvas,m);
  GtkEventController *key=gtk_event_controller_key_new(); g_signal_connect(key,"key-pressed",G_CALLBACK(pc_press),NULL); g_signal_connect(key,"key-released",G_CALLBACK(pc_release),NULL); gtk_widget_add_controller(window,key);
  GtkEventController *focus=gtk_event_controller_focus_new(); g_signal_connect(focus,"leave",G_CALLBACK(focus_leave),NULL); gtk_widget_add_controller(window,focus);
  gtk_window_present(GTK_WINDOW(window)); connect_target(NULL); g_timeout_add_seconds(1,connect_target,NULL);
