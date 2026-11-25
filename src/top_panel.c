@@ -23,6 +23,9 @@
 #include "layerwindow.h"
 #include "cellular_manager.h"
 #include "cellular_icon.h"
+#include "shell_ini.h"
+
+#define BATTERY_PERCENT_LOW 15
 
 struct bsh_top_panel {
 	bWindow *wnd;
@@ -139,7 +142,11 @@ static void update_status(struct bsh_top_panel *p)
 	g_autofree char *clock = p->standby ? bsh_standby_format_clock(p->standby, now) :
 		g_date_time_format(now, "%H:%M");
 	int percent = p->standby ? bsh_standby_battery_percent(p->standby) : -1;
-	g_autofree char *power = percent >= 0 ? g_strdup_printf("%d%%", percent) : NULL;
+	/* The icon already shows the level; the number takes width, so it is
+	 * only shown when low unless [panel] battery-percent=true. */
+	gboolean show_percent = percent >= 0 && (percent <= BATTERY_PERCENT_LOW ||
+		bsh_shell_ini_get_boolean("panel", "battery-percent", FALSE));
+	g_autofree char *power = show_percent ? g_strdup_printf("%d%%", percent) : NULL;
 	gboolean seconds = p->standby && bsh_standby_clock_has_seconds(p->standby);
 	/* Wake for the next second or the next minute, whichever the clock shows. */
 	int ms = g_date_time_get_microsecond(now) / 1000;

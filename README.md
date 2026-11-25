@@ -76,6 +76,16 @@ touchpad (a device udev tags `ID_INPUT_TOUCHPAD`) off or back on: the shell crea
 `data/80-bananui-touchpad-off.rules` (copied to `/etc/udev/rules.d/`) makes
 libinput ignore them while the flag exists.
 
+### Top panel
+
+The battery shows as an icon only; its number appears at 15% or below. Set
+`battery-percent=true` to always show the number:
+
+```ini
+[panel]
+battery-percent=false
+```
+
 ### Mobile data and airplane mode
 
 The shell keeps the radios in line with `shell.ini` and watches the file, so the
