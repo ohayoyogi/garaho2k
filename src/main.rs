@@ -302,6 +302,7 @@ fn main() -> Result<()> {
                 1.0
             };
             let mut saved_level = level;
+            let mut clock = flashlite_player::pacing::FrameClock::new(fps);
             let mut target = (0u32, 0u32);
             let mut window = (0u32, std::time::Duration::ZERO);
             let budget = std::time::Duration::from_secs_f64(1.0 / fps.clamp(1.0, 120.0));
@@ -345,6 +346,8 @@ fn main() -> Result<()> {
                         );
                     }
                     p.preload(&mut ExecutionLimit::none());
+                    let real = p.time_since_start().as_secs_f64() * 1000.0;
+                    p.set_timer_override(Some(clock.advance(real)));
                     p.tick(FloatDuration::from_secs(1.0 / fps.clamp(1.0, 120.0)));
                     let t1 = Instant::now();
                     // Ruffle knows when the stage did not change (a still title screen, a

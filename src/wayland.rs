@@ -154,7 +154,9 @@ pub struct State {
     xkb: Xkb,
     player: Arc<Mutex<Player>>,
     flash_lite: bool,
-    repeat: Option<(u32, Instant)>,
+    /// Each held key that repeats, with its next repeat. Every held key repeats on its
+    /// own: games that move a step per key press keep moving while another key is tapped.
+    repeat: Vec<(u32, Instant)>,
     rate: i32,
     delay: i32,
     soft: SoftKeys,
@@ -641,7 +643,7 @@ impl Dispatch<wl_seat::WlSeat, ()> for State {
                 }
             } else if let Some(k) = s.keyboard.take() {
                 k.release();
-                s.repeat = None;
+                s.repeat.clear();
             }
         }
     }
@@ -707,7 +709,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                     eprintln!("keyboard leave");
                 }
                 s.soft.set_foreground(false);
-                s.repeat = None;
+                s.repeat.clear();
                 s.player
                     .lock()
                     .unwrap()
@@ -717,7 +719,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                 s.rate = rate;
                 s.delay = delay;
                 if rate <= 0 {
-                    s.repeat = None;
+                    s.repeat.clear();
                 }
             }
             wl_keyboard::Event::Key {
@@ -728,13 +730,12 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                 let down = v == wl_keyboard::KeyState::Pressed;
                 let sym = s.xkb.sym(key);
                 s.key(sym, down);
+                s.repeat.retain(|&(k, _)| k != key);
                 if down && s.rate > 0 && s.xkb.repeats(key) {
-                    s.repeat = Some((
+                    s.repeat.push((
                         key,
                         Instant::now() + Duration::from_millis(s.delay.max(0) as u64),
                     ));
-                } else if !down && s.repeat.is_some_and(|(k, _)| k == key) {
-                    s.repeat = None;
                 }
             }
             _ => (),
@@ -780,7 +781,7 @@ pub fn run(
         xkb: Xkb::new(),
         player,
         flash_lite,
-        repeat: None,
+        repeat: Vec::new(),
         rate: 25,
         delay: 600,
         soft: SoftKeys::default(),
@@ -826,14 +827,13 @@ pub fn run(
         }
         let now = Instant::now();
         s.soft.dispatch(now);
-        if let Some((key, at)) = s.repeat {
+        let period = Duration::from_secs_f64(1.0 / s.rate.clamp(1, 1000) as f64);
+        for i in 0..s.repeat.len() {
+            let (key, at) = s.repeat[i];
             if now >= at {
                 let sym = s.xkb.sym(key);
                 s.key(sym, true);
-                s.repeat = Some((
-                    key,
-                    now + Duration::from_secs_f64(1.0 / s.rate.clamp(1, 1000) as f64),
-                ));
+                s.repeat[i].1 = now + period;
             }
         }
         if s.configured
@@ -867,10 +867,7 @@ pub fn run(
         } else {
             None
         };
-        for t in [s.repeat.map(|x| x.1), s.soft.retry_deadline()]
-            .into_iter()
-            .flatten()
-        {
+        for t in s.repeat.iter().map(|x| x.1).chain(s.soft.retry_deadline()) {
             let d = t.saturating_duration_since(Instant::now());
             timeout = Some(timeout.map_or(d, |x| x.min(d)));
         }
