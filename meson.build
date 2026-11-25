@@ -95,3 +95,5 @@ endif
 subdir('examples')
 subdir('themes')
 subdir('tests')
+
+install_subdir('data/devices', install_dir: join_paths(get_option('datadir'), 'bananui'))

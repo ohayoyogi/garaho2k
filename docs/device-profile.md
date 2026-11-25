@@ -1,0 +1,7 @@
+# デバイスプロファイル
+
+`BANANUI_DEVICE_PROFILE` が設定されている場合、そのファイルを読みます。それ以外では `/proc/device-tree/compatible` の NUL 区切りの文字列を先頭から探し、各文字列に対して `$XDG_DATA_DIRS/bananui/devices/<compatible>.ini` を検索します。最初に見つかったファイル、または `generic.ini` を基本設定とし、`/etc/bananui/device.ini` の項目で上書きします。ファイルがない項目には組み込みの既定値を使います。
+
+GKeyFile 形式です。`[device]` は `name`, `model`、`[network]` は `wifi`, `qmux`、`[display]` は `subdisplay` を指定します。`[keys]` の各値は Linux evdev の `KEY_` 名をカンマ区切りで指定し、空欄は割り当てなしを意味します。役割は `soft-left`, `soft-right`, `mail`, `browser`, `user1`, `user2`, `user3`, `side`, `clear`, `call`, `end`, `ok`, `up`, `down`, `left`, `right`, `star`, `pound`, `0`〜`9` です。未知のキー名は無視します。
+
+プロファイルは通常 `/usr/local/share/bananui/devices/` にインストールされます。端末ごとの差分だけを `/etc/bananui/device.ini` に記述できます。組み込みと generic のキー割り当ては PC 向けです。

@@ -2,6 +2,7 @@ bananui_sources = [
   'button.c',
   'card.c',
   'display.c',
+  'device.c',
   'input.c',
   'input_method.c',
   'menu.c',
