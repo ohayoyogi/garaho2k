@@ -6,3 +6,9 @@
   outline-offset: 1px !important;
   background-color: rgba(21, 101, 192, 0.14) !important;
 }
+/* A text field with unconfirmed input-method text (see nav.js). */
+[data-kb-composing] {
+  outline: 3px solid #1e5cd8 !important;
+  background-color: #c0d8ff !important;
+  color: #000 !important;
+}
