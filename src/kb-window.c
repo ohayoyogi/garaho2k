@@ -599,8 +599,8 @@ static const char *
 lower_key_label (KbWindow *win, guint keyval)
 {
   switch (kb_keymap_lookup (win->cfg->keymap, keyval, 0)) {
-  case KB_ACTION_PAGE_UP: return _("Page up");
-  case KB_ACTION_PAGE_DOWN: return _("Page down");
+  case KB_ACTION_PAGE_UP: return _("Pg up");
+  case KB_ACTION_PAGE_DOWN: return _("Pg down");
   default: return "";
   }
 }

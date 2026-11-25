@@ -13,6 +13,8 @@ gtk = dependency('gtk4', version: '>= 4.12')
 webkit = dependency('webkitgtk-6.0', version: '>= 2.44')
 jsc = dependency('javascriptcoregtk-6.0')
 glib = dependency('glib-2.0', version: '>= 2.76')
+# GDK has no names for newer XF86 keysyms such as XF86NumericStar.
+xkbcommon = dependency('xkbcommon')
 libm = cc.find_library('m', required: false)
 
 

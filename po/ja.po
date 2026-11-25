@@ -427,9 +427,9 @@ msgid "Pointer mode: move with the arrow keys, Select clicks, %s returns to link
 msgstr "ポインタモード: 十字キーで移動、決定でクリック、%s でリンクモードに戻ります。"
 
 #: src/kb-window.c:604
-msgid "Page up"
+msgid "Pg up"
 msgstr "前の画面"
 
 #: src/kb-window.c:605
-msgid "Page down"
+msgid "Pg down"
 msgstr "次の画面"

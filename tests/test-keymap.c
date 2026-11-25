@@ -33,6 +33,11 @@ test_parse (void)
   g_assert_true (kb_key_parse ("0x100812b8", &k));
   g_assert_cmpuint (k.keyval, ==, 0x100812b8);
   g_assert_false (kb_key_parse ("0xzz", &k));
+  /* names GDK does not know */
+  g_assert_true (kb_key_parse ("XF86NumericStar", &k));
+  g_assert_cmpuint (k.keyval, ==, 0x1008120a);
+  g_assert_true (kb_key_parse ("XF86KbdLcdMenu2", &k));
+  g_assert_cmpuint (k.keyval, ==, 0x100812b9);
   g_assert_false (kb_key_parse ("NoSuchKeyName", &k));
   g_assert_false (kb_key_parse ("", &k));
   g_assert_false (kb_key_parse ("<Hyper>x", &k));
@@ -47,6 +52,9 @@ test_defaults (void)
   g_assert_cmpint (kb_keymap_lookup (m, 0x100812b8, 0), ==, KB_ACTION_SOFT_LEFT);
   g_assert_cmpint (kb_keymap_lookup (m, 0x100812b9, 0), ==, KB_ACTION_SOFT_RIGHT);
   g_assert_cmpint (kb_keymap_lookup (m, GDK_KEY_F3, 0), ==, KB_ACTION_PAGE_UP);
+  g_assert_cmpint (kb_keymap_lookup (m, 0x1008120a, 0), ==, KB_ACTION_POINTER_TOGGLE);
+  g_assert_cmpint (kb_keymap_lookup (m, 0x1008120b, 0), ==, KB_ACTION_RELOAD);
+  g_assert_cmpint (kb_keymap_lookup (m, 0x10081205, 0), ==, KB_ACTION_ADDRESS);
   g_assert_cmpint (kb_keymap_lookup (m, GDK_KEY_F4, 0), ==, KB_ACTION_PAGE_DOWN);
   g_assert_cmpint (kb_keymap_lookup (m, GDK_KEY_BackSpace, 0), ==, KB_ACTION_BACK);
   g_assert_cmpint (kb_keymap_lookup (m, GDK_KEY_Return, 0), ==, KB_ACTION_SELECT);

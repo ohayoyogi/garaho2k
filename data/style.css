@@ -35,7 +35,7 @@ progressbar.kb-progress progress { background: #42a5f5; margin: 0; min-width: 0;
   color: #ffffff;
   font-size: 10pt;
 }
-.kb-list row { padding: 3px 4px; min-height: 0; }
+.kb-list row { padding: 3px 16px 3px 4px; min-height: 0; }
 .kb-list row:selected { background: #1565c0; color: #ffffff; }
 .kb-sub { font-size: 8pt; opacity: 0.75; }
 .kb-hint { font-size: 9pt; opacity: 0.8; }

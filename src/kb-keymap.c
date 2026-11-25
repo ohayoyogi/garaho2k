@@ -3,6 +3,7 @@
 #include "kb-keymap.h"
 
 #include <gdk/gdk.h>
+#include <xkbcommon/xkbcommon.h>
 #include <string.h>
 
 #define KB_MOD_MASK (GDK_SHIFT_MASK | GDK_CONTROL_MASK | GDK_ALT_MASK)
@@ -58,10 +59,9 @@ static const struct { KbAction action; const char *keys; } default_bindings[] = 
   { KB_ACTION_LEFT, "Left;KP_Left" },
   { KB_ACTION_RIGHT, "Right;KP_Right" },
   { KB_ACTION_SELECT, "Return;KP_Enter;XF86Select" },
-  /* 0x100812b8/9 are XF86KbdLcdMenu1/2, which phones such as the Kyocera
-   * KYF31 send for the soft keys (GDK has no names for them). */
-  { KB_ACTION_SOFT_LEFT, "F1;0x100812b8;Menu" },
-  { KB_ACTION_SOFT_RIGHT, "F2;0x100812b9;Escape" },
+  /* Phones such as the Kyocera KYF31 send XF86KbdLcdMenu1/2 for the soft keys. */
+  { KB_ACTION_SOFT_LEFT, "F1;XF86KbdLcdMenu1;Menu" },
+  { KB_ACTION_SOFT_RIGHT, "F2;XF86KbdLcdMenu2;Escape" },
   { KB_ACTION_BACK, "BackSpace;XF86Back" },
   { KB_ACTION_ZOOM_OUT, "1;KP_1;XF86Numeric1;<Control>minus" },
   { KB_ACTION_PAGE_UP, "2;KP_2;XF86Numeric2;Page_Up;F3" },
@@ -190,6 +190,11 @@ kb_key_parse (const char *spec, KbKey *out)
     return TRUE;
   }
   keyval = gdk_keyval_from_name (p);
+  /* GDK's name table lacks newer keysyms (XF86NumericStar, XF86KbdLcdMenu1,
+   * ...) that phone keypads send; GDK keyvals are X keysyms, so xkbcommon
+   * can name them. */
+  if (keyval == GDK_KEY_VoidSymbol || keyval == 0)
+    keyval = xkb_keysym_from_name (p, XKB_KEYSYM_NO_FLAGS);
   if (keyval == GDK_KEY_VoidSymbol || keyval == 0) {
     /* Allow "*" / "#" / "+" written literally. */
     keyval = 0;

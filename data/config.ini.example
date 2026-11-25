@@ -60,10 +60,9 @@ down=Down;KP_Down
 left=Left;KP_Left
 right=Right;KP_Right
 select=Return;KP_Enter;XF86Select
-# 0x100812b8/0x100812b9 are XF86KbdLcdMenu1/2 (raw keysym values: GDK has
-# no names for them); some phones send them for the soft keys.
-soft-left=F1;0x100812b8;Menu
-soft-right=F2;0x100812b9;Escape
+# Some phones send XF86KbdLcdMenu1/2 for the soft keys.
+soft-left=F1;XF86KbdLcdMenu1;Menu
+soft-right=F2;XF86KbdLcdMenu2;Escape
 back=BackSpace;XF86Back
 zoom-out=1;KP_1;XF86Numeric1;<Control>minus
 page-up=2;KP_2;XF86Numeric2;Page_Up;F3
