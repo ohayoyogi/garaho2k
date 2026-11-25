@@ -37,6 +37,7 @@
 #include "input_method.h"
 #include "screen_record.h"
 #include "touchpad.h"
+#include "shell_ini.h"
 #include "input_dialog.h"
 #include "text_edit.h"
 #include "text-input-unstable-v3-client-protocol.h"
@@ -2530,6 +2531,17 @@ static void handle_content_type(void *data,
 		 0 : IM_FLAG_AUTOCAPITALIZE);
 	if (purpose == ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_TERMINAL)
 		im->next_state &= ~IM_FLAG_UPPERCASE;
+	/* Ordinary text and names start in hiragana, as on Japanese feature phones,
+	 * unless shell.ini [input] default=alphabet. URLs, mail addresses, passwords
+	 * and the like keep the alphabet. */
+	if ((purpose == ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_NORMAL ||
+	     purpose == ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_NAME) &&
+	    !(hint & ZWP_TEXT_INPUT_V3_CONTENT_HINT_SENSITIVE_DATA)) {
+		g_autofree char *mode = bsh_shell_ini_get_string("input", "default");
+		if (g_strcmp0(mode ? g_strstrip(mode) : NULL, "alphabet"))
+			im->next_state = (im->next_state & ~(IM_FLAG_AUTOCAPITALIZE |
+				IM_FLAG_UPPERCASE | IM_FLAG_KATAKANA)) | IM_FLAG_HIRAGANA;
+	}
 	set_top_panel_input_method_status(bsh_shell_get_default()->top_panel, get_mode_string(im));
 	g_debug("Content type: 0x%03x %u, mode %s", hint, purpose, get_mode_string(im));
 }
