@@ -668,11 +668,13 @@ static int homescreen_handle_key(void *param, void *data)
 		} else if (role == B_DEVICE_SOFT_RIGHT) {
 			queue_action(hs, 0, bsh_standby_shortcut(hs->standby, TRUE));
 		} else if (ev->sym == XKB_KEY_Up) {
+			/* Up: the quick settings; Down: the notifications, which the standby
+			 * shows at the bottom of the screen. */
+			settings_show(shell->settings);
+		} else if (ev->sym == XKB_KEY_Down) {
 			hs->state = HOMESCREEN_NOTIFICATIONS;
 			hs->notice_selected = 0;
 			bRequestFrame(hs->wnd);
-		} else if (ev->sym == XKB_KEY_Down) {
-			settings_show(shell->settings);
 		} else if (ev->sym == XKB_KEY_1 ||
 			ev->sym == XKB_KEY_2 ||
 			ev->sym == XKB_KEY_3 ||
@@ -713,7 +715,9 @@ static int homescreen_handle_key(void *param, void *data)
 		BshNotificationManager *manager = shell->notification_manager;
 		guint count = bsh_notification_manager_count(manager);
 		const BshStoredNotification *entry = bsh_notification_manager_get(manager, hs->notice_selected);
-		if (ev->sym == XKB_KEY_Up && hs->notice_selected) hs->notice_selected--;
+		/* Up from the first notification leaves the list, the way Down entered it. */
+		if (ev->sym == XKB_KEY_Up && !hs->notice_selected) hs->state = HOMESCREEN_HOME;
+		else if (ev->sym == XKB_KEY_Up) hs->notice_selected--;
 		else if (ev->sym == XKB_KEY_Down && hs->notice_selected + 1 < count) hs->notice_selected++;
 		else if (entry && ev->sym == XKB_KEY_Return) queue_action(hs, entry->id, NULL);
 		else if (entry && (role == B_DEVICE_SOFT_LEFT || ev->sym == XKB_KEY_Delete))

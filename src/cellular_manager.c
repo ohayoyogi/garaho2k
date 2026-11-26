@@ -114,6 +114,8 @@ notify_done_cb (GObject *source, GAsyncResult *result, gpointer data)
     g_warning ("Could not show a received SMS: %s", error->message);
 }
 
+#define MESSAGES_DESKTOP_ID "org.bananui.Messages"
+
 /* A received SMS (wroomd has stored it already): show it as a notification. */
 static void
 message_received_cb (WroomdDBusWroomdSlot *slot,
@@ -139,6 +141,8 @@ message_received_cb (WroomdDBusWroomdSlot *slot,
   g_variant_builder_init (&hints, G_VARIANT_TYPE ("a{sv}"));
   g_variant_builder_add (&hints, "{sv}", "category", g_variant_new_string ("x-bananui.sms"));
   g_variant_builder_add (&hints, "{sv}", "resident", g_variant_new_boolean (TRUE));
+  /* Opening the notification opens the messages app. */
+  g_variant_builder_add (&hints, "{sv}", "desktop-entry", g_variant_new_string (MESSAGES_DESKTOP_ID));
   g_dbus_connection_call (bus, "org.freedesktop.Notifications",
                           "/org/freedesktop/Notifications",
                           "org.freedesktop.Notifications", "Notify",
