@@ -3,7 +3,8 @@ set -eu
 scale=$(sed -n 's/^scale *= *//p' /etc/bananui/shell.ini 2>/dev/null | tail -n 1)
 case "$scale" in ''|*[!0-9.]*) scale=2;; esac
 if [ -f /etc/bananui/phoc.ini ]; then
-    cat /etc/bananui/phoc.ini > "$XDG_RUNTIME_DIR/phoc.ini"
+    # shell.ini owns the scale: drop any scale the base config sets.
+    sed '/^scale *=/d' /etc/bananui/phoc.ini > "$XDG_RUNTIME_DIR/phoc.ini"
 else
     : > "$XDG_RUNTIME_DIR/phoc.ini"
 fi

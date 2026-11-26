@@ -1,5 +1,5 @@
 [Unit]
-Description=Bananui のサービス
+Description=Bananui phone session on tty7
 After=systemd-user-sessions.service
 
 [Service]
