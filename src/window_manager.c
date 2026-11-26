@@ -156,7 +156,9 @@ static void handle_toplevel_closed(void *data,
 	wm->toplevels = g_list_delete_link(wm->toplevels, toplevel->link);
 	for (GList *tl = wm->toplevels; tl; tl = tl->next) {
 		struct wm_toplevel *other = tl->data;
-		if (other->opener == toplevel) other->opener = NULL;
+		/* Keep the chain: a window opened by this one now counts as opened by
+		 * whoever opened this (データフォルダ -> J2ME launcher -> micromidp). */
+		if (other->opener == toplevel) other->opener = toplevel->opener;
 	}
 	update_softkey_focus(wm);
 	zwlr_foreign_toplevel_handle_v1_destroy(handle);
@@ -319,13 +321,26 @@ void window_manager_close(struct bsh_window_manager *wm)
  * it (an alarm, say) does not take its opener along. */
 static void close_file_manager_opener(struct wm_toplevel *toplevel)
 {
-	struct wm_toplevel *opener = toplevel->opener;
+	struct wm_toplevel *o;
+	int depth = 0;
 
-	if (opener && !opener->closing &&
-	    g_strcmp0(opener->app_id, FILE_MANAGER_APP_ID) == 0) {
-		g_debug("Closing the file manager that opened %s too", toplevel->app_id);
-		opener->closing = 1;
-		zwlr_foreign_toplevel_handle_v1_close(opener->handle);
+	/* Up the chain of openers to the file manager, if there is one; a launcher in
+	 * between (the J2ME manager) closes with it. */
+	for (o = toplevel->opener; o && depth < 8; o = o->opener, depth++) {
+		if (g_strcmp0(o->app_id, FILE_MANAGER_APP_ID) == 0)
+			break;
+	}
+	if (!o || depth >= 8)
+		return;
+	for (o = toplevel->opener, depth = 0; o && depth < 8; o = o->opener, depth++) {
+		gboolean last = g_strcmp0(o->app_id, FILE_MANAGER_APP_ID) == 0;
+		if (!o->closing) {
+			g_debug("Closing %s, which opened %s", o->app_id, toplevel->app_id);
+			o->closing = 1;
+			zwlr_foreign_toplevel_handle_v1_close(o->handle);
+		}
+		if (last)
+			break;
 	}
 }
 
