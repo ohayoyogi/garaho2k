@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+scale=$(sed -n 's/^scale *= *//p' /etc/bananui/shell.ini 2>/dev/null | tail -n 1)
+case "$scale" in ''|*[!0-9.]*) scale=2;; esac
+if [ -f /etc/bananui/phoc.ini ]; then
+    cat /etc/bananui/phoc.ini > "$XDG_RUNTIME_DIR/phoc.ini"
+else
+    : > "$XDG_RUNTIME_DIR/phoc.ini"
+fi
+printf '\n[output:*]\nscale=%s\n' "$scale" >> "$XDG_RUNTIME_DIR/phoc.ini"
+for hook in /etc/bananui/session.d/*.sh; do
+    [ -f "$hook" ] && . "$hook"
+done
+exec /usr/bin/phoc -C "$XDG_RUNTIME_DIR/phoc.ini" -E /usr/libexec/bananui-shell

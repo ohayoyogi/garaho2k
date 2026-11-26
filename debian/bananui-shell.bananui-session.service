@@ -1,0 +1,21 @@
+[Unit]
+Description=Bananui のサービス
+After=systemd-user-sessions.service
+
+[Service]
+Type=simple
+PAMName=login
+TTYPath=/dev/tty7
+StandardInput=tty
+TTYReset=yes
+TTYVHangup=yes
+RuntimeDirectory=bananui
+Environment=XDG_RUNTIME_DIR=/run/bananui
+Environment=XDG_DATA_DIRS=/usr/local/share:/usr/share
+Environment=LANG=C.UTF-8
+ExecStart=/usr/bin/dbus-run-session -- /usr/libexec/bananui-system-session
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
