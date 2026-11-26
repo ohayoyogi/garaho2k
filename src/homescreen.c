@@ -85,6 +85,8 @@ struct bsh_homescreen {
 	GList *pages;
 	struct app_list_app *selected;
 	GAppInfoMonitor *monitor;
+	/* The desktop ids the app list shows, to notice changes the monitor misses. */
+	char *applist_ids;
 	GnomeWallClock *wall_clock;
 	unsigned long slot_handler;
 	BshStandby *standby;
@@ -288,6 +290,9 @@ static void queue_action(struct bsh_homescreen *hs, guint notice, const char *sh
 	hs->pending_shortcut = g_strdup(shortcut);
 	hs->pending_action = g_idle_add(run_pending_action, hs);
 }
+
+static char *applist_ids(void);
+static void regenerate_applist(GAppInfoMonitor *monitor, struct bsh_homescreen *hs);
 
 static inline bCard *get_selected_card(struct bsh_homescreen *hs)
 {
@@ -686,6 +691,9 @@ static int homescreen_handle_key(void *param, void *data)
 		}
 		else if(ev->sym == XKB_KEY_Return)
 		{
+			g_autofree char *ids = applist_ids();
+			if (g_strcmp0(ids, hs->applist_ids) != 0)
+				regenerate_applist(NULL, hs);
 			/* The app list appears at once: no slide or fade. */
 			bFadeCard(hs->home_card, 0, 0);
 
@@ -982,6 +990,21 @@ static void app_create_widgets(struct app_list_app *app, bBox *row)
 	bAddContent(iconbox, icon);
 }
 
+/* The ids of the apps to show, in order. GLib hides an app whose Exec program is not
+ * installed, and installing that program later (after its desktop file) changes no
+ * desktop file, so the monitor never fires for it. */
+static char *applist_ids(void)
+{
+	GList *apps = g_app_info_get_all();
+	GString *ids = g_string_new(NULL);
+	for (GList *app = apps; app; app = app->next) {
+		if (g_app_info_should_show(G_APP_INFO(app->data)))
+			g_string_append_printf(ids, "%s\n", g_app_info_get_id(G_APP_INFO(app->data)));
+	}
+	g_list_free_full(apps, g_object_unref);
+	return g_string_free(ids, FALSE);
+}
+
 static void regenerate_applist(GAppInfoMonitor *monitor,
 		struct bsh_homescreen *hs)
 {
@@ -995,6 +1018,8 @@ static void regenerate_applist(GAppInfoMonitor *monitor,
 	hs->animated = NULL;
 	g_clear_list(&hs->pages, destroy_page);
 
+	g_free(hs->applist_ids);
+	hs->applist_ids = applist_ids();
 	apps = g_app_info_get_all();
 	for (app = apps; app; app = app->next) {
 		if (!g_app_info_should_show(G_APP_INFO(app->data)))
@@ -1203,6 +1228,7 @@ void destroy_homescreen(struct bsh_homescreen *hs)
 	bDestroyCard(hs->overview_card);
 	bDestroyCard(hs->apps_card);
 	g_object_unref(hs->monitor);
+	g_free(hs->applist_ids);
 	g_free(hs);
 }
 
