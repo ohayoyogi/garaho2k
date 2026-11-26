@@ -2,8 +2,9 @@ Source: bananui
 Section: misc
 Build-Depends: meson, debhelper-compat (=13), libpango1.0-dev, librsvg2-dev, libwayland-dev, wayland-protocols, libxkbcommon-dev
 Priority: optional
-Maintainer: Affe Null <affenull2345@gmail.com>
-Standards-Version: 4.5.1
+Maintainer: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
 
 Package: libbananui2-0
 Section: libs

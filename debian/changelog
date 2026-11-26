@@ -1,5 +1,5 @@
-bananui (2.0.0) UNRELEASED; urgency=medium
+bananui (0.1.0~kyf31) unstable; urgency=medium
 
-  * Initial release.
+  * Initial Debian packaging.
 
- -- Affe Null <affenull2345@gmail.com>  Mon, 26 Dec 2022 11:42:25 +0100
+ -- ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>  Thu, 26 Nov 2026 00:00:00 +0000
