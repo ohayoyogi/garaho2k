@@ -29,6 +29,9 @@
 #include "input_method.h"
 #include "softkey_server.h"
 
+/* The data folder: content opened from it ends with it on the end key. */
+#define FILE_MANAGER_APP_ID "org.bananui.Files"
+
 struct wm_toplevel {
 	struct bsh_window_manager *wm;
 	struct zwlr_foreign_toplevel_handle_v1 *handle;
@@ -322,16 +325,17 @@ gboolean window_manager_close_focused(struct bsh_window_manager *wm)
 		g_debug("Closing the app in front: %s", toplevel->app_id);
 		toplevel->closing = 1;
 		zwlr_foreign_toplevel_handle_v1_close(toplevel->handle);
-		/* A SWF opened from the data folder: the end key ends both and goes to the
-		 * standby, like the old phones, instead of leaving the folder behind. */
-		if (g_strcmp0(toplevel->app_id, "org.bananui.FlashLitePlayer") == 0) {
-			for (GList *o = wm->toplevels; o; o = o->next) {
-				struct wm_toplevel *other = o->data;
-				if (other->closing || g_strcmp0(other->app_id, "org.bananui.Files") != 0)
-					continue;
-				other->closing = 1;
-				zwlr_foreign_toplevel_handle_v1_close(other->handle);
-			}
+		/* Content opened from データフォルダ (a SWF or a video, say): the end key ends
+		 * the folder too and goes to the standby, like the old phones, instead of
+		 * leaving the folder running behind. Clear inside the content still returns
+		 * to the folder (handle_toplevel_closed). Only the file manager: an app another
+		 * app happened to open over it (an alarm, say) does not take its opener along. */
+		struct wm_toplevel *opener = toplevel->opener;
+		if (opener && !opener->closing &&
+		    g_strcmp0(opener->app_id, FILE_MANAGER_APP_ID) == 0) {
+			g_debug("Closing the file manager that opened it too");
+			opener->closing = 1;
+			zwlr_foreign_toplevel_handle_v1_close(opener->handle);
 		}
 		return TRUE;
 	}
