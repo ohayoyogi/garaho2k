@@ -2,5 +2,10 @@
 %:
 	dh $@ --buildsystem=meson
 
+# One binary package: install to debian/tmp so bananui-shell.install picks the files.
+override_dh_auto_install:
+	dh_auto_install --destdir=debian/tmp
+
+# Shipped, not enabled: a device turns the session on explicitly.
 override_dh_installsystemd:
-	dh_installsystemd --no-enable --no-start
+	dh_installsystemd --no-enable --no-start --name=bananui-session
