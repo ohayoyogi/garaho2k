@@ -995,7 +995,7 @@ static void foreground(BshStandby *self, cairo_t *cr, int width, int height,
     cairo_set_source_rgb(cr, .68, .84, .97);
     text(self, cr, notices, 20, y + 9, width - 40, 14, PANGO_ALIGN_LEFT, TRUE, 1);
     cairo_set_source_rgb(cr, 1, 1, 1);
-    text(self, cr, notice_count ? latest_summary : "↑ 通知一覧   ↓ 設定", 20,
+    text(self, cr, notice_count ? latest_summary : "↑ 設定   ↓ 通知一覧", 20,
          y + 36, width - 40, 12, PANGO_ALIGN_LEFT, FALSE, 1);
   }
   if (self->message)

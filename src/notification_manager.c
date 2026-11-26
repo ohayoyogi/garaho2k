@@ -194,7 +194,8 @@ bsh_notification_manager_add_missed_call(BshNotificationManager *self, const cha
   entry->app_name = g_strdup("電話");
   entry->summary = g_strdup("不在着信");
   entry->body = g_strdup(number && *number ? number : "不明");
-  entry->desktop_entry = g_strdup("");
+  /* Opening it shows the call history (the contacts app, started on that page). */
+  entry->desktop_entry = g_strdup("org.bananui.CallHistory");
   entry->actions = g_new0(char *, 1);
   entry->indicator = 2;
   entry->popup = G_OBJECT(bsh_notification_new(NULL, FALSE));
