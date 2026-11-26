@@ -314,6 +314,32 @@ void window_manager_close(struct bsh_window_manager *wm)
 	zwlr_foreign_toplevel_handle_v1_close(toplevel->handle);
 }
 
+/* Content opened from データフォルダ ends with the folder: close the window's opener when
+ * it is the file manager. Only the file manager: an app another app happened to open over
+ * it (an alarm, say) does not take its opener along. */
+static void close_file_manager_opener(struct wm_toplevel *toplevel)
+{
+	struct wm_toplevel *opener = toplevel->opener;
+
+	if (opener && !opener->closing &&
+	    g_strcmp0(opener->app_id, FILE_MANAGER_APP_ID) == 0) {
+		g_debug("Closing the file manager that opened %s too", toplevel->app_id);
+		opener->closing = 1;
+		zwlr_foreign_toplevel_handle_v1_close(opener->handle);
+	}
+}
+
+/* The end key ended or suspended app_id without closing its window here (micromidp's
+ * dialog): close the data folder it was opened from, as for any other content. */
+void window_manager_close_opener_of(struct bsh_window_manager *wm, const char *app_id)
+{
+	for (GList *tl = wm->toplevels; tl; tl = tl->next) {
+		struct wm_toplevel *toplevel = tl->data;
+		if (g_strcmp0(toplevel->app_id, app_id) == 0)
+			close_file_manager_opener(toplevel);
+	}
+}
+
 /* Close the app in front (EndCall); FALSE when no app is in front. */
 gboolean window_manager_close_focused(struct bsh_window_manager *wm)
 {
@@ -330,13 +356,7 @@ gboolean window_manager_close_focused(struct bsh_window_manager *wm)
 		 * leaving the folder running behind. Clear inside the content still returns
 		 * to the folder (handle_toplevel_closed). Only the file manager: an app another
 		 * app happened to open over it (an alarm, say) does not take its opener along. */
-		struct wm_toplevel *opener = toplevel->opener;
-		if (opener && !opener->closing &&
-		    g_strcmp0(opener->app_id, FILE_MANAGER_APP_ID) == 0) {
-			g_debug("Closing the file manager that opened it too");
-			opener->closing = 1;
-			zwlr_foreign_toplevel_handle_v1_close(opener->handle);
-		}
+		close_file_manager_opener(toplevel);
 		return TRUE;
 	}
 	return FALSE;

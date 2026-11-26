@@ -29,6 +29,7 @@ void window_manager_go_prev(struct bsh_window_manager *wm);
 void window_manager_close(struct bsh_window_manager *wm);
 gboolean window_manager_has_window(struct bsh_window_manager *wm);
 /* Going home ends the apps: ask every window except keep_app_id's (may be NULL) to close. */
+void window_manager_close_opener_of(struct bsh_window_manager *wm, const char *app_id);
 gboolean window_manager_close_focused(struct bsh_window_manager *wm);
 void window_manager_close_all(struct bsh_window_manager *wm, const char *keep_app_id);
 /* The apps that still have a window, for the home screen: "名前" per window, with

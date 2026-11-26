@@ -1400,6 +1400,10 @@ static void im_mm_choose(struct bsh_input_method *im, int choice)
 	if (choice == 1 && !im->mm_ready)
 		return;
 	im_mm_close(im);
+	/* Ending or suspending the Java app goes to the standby: a JAR opened from
+	 * データフォルダ ends the folder too, like any content opened from it. */
+	if (choice == 0 || choice == 1)
+		window_manager_close_opener_of(bsh_shell_get_default()->window_manager, MMCTL_APP_ID);
 	if (choice == 0)
 		mmctl_dialog_exit();
 	else if (choice == 1)
