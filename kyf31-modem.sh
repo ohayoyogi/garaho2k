@@ -98,6 +98,11 @@ start() {
 	[ -n "$1" ] && [ "$(cat $1/state)" != running ] && echo start > $1/state
 }
 rp=$(rproc 4080000.remoteproc)      # the modem, with the QDSP6 audio services
+# The modem reports a crash (fatal error, watchdog bark) over smp2p, whose wakeup the driver
+# leaves to user space. Without it a crash during s2idle only wakes the CPU briefly, the phone
+# sleeps on with a dead modem (no vmin from then on: ~9%/h) and recovers only on the next resume.
+echo enabled > /sys/bus/platform/devices/smp2p-hexagon/power/wakeup 2>/dev/null ||
+	say "could not make modem crashes wake the phone"
 start $rp
 start $(rproc a204000.remoteproc)   # WCNSS: Wi-Fi and Bluetooth
 for i in $(seq 1 30); do
@@ -140,7 +145,19 @@ if [ "$1" != "--no-watch" ] && ! [ -e /run/kyf31-modem-watch ]; then
 	(
 		echo $$ > /run/kyf31-modem-watch
 		had=0
+		dead=0
 		while true; do
+			# A failed recovery leaves the modem offline for good (a restart fails MPSS
+			# authentication until the phone reboots) and keeps the SoC out of vmin.
+			# Say so once and leave a marker for the UI.
+			if [ -n "$rp" ] && [ "$(cat $rp/state)" = offline ]; then
+				[ $dead = 0 ] && say "modem offline after a crash: reboot to get it back" &&
+					: > /run/kyf31-modem-dead
+				dead=1
+			elif [ $dead = 1 ]; then
+				dead=0
+				rm -f /run/kyf31-modem-dead
+			fi
 			if [ -e /proc/asound/card0/id ]; then
 				if [ $had = 0 ]; then
 					sleep 1
