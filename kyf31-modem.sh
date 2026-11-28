@@ -142,6 +142,19 @@ wwan_up() {
 
 # The sound card comes and goes with the modem (it is re-created after a modem restart, and
 # its mixer settings with it): route it again every time it appears.
+# Tell the user through the shell's notification server (it lights the screen). The session
+# bus address changes every boot, so take it from the running shell.
+notify_dead() {
+	p=$(pidof bananui-shell) || return 0
+	bus=$(tr '\0' '\n' < /proc/${p%% *}/environ | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p')
+	[ -n "$bus" ] || return 0
+	chroot $R /usr/bin/env DBUS_SESSION_BUS_ADDRESS="$bus" /usr/bin/gdbus call --session \
+		--dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
+		--method org.freedesktop.Notifications.Notify "モデム" 0 "" "モデムが停止しました" \
+		"再起動すると戻ります" "[]" \
+		"{'urgency': <byte 2>, 'resident': <true>}" 0 > /dev/null 2>&1 ||
+		say "could not show the modem notification"
+}
 if [ "$1" != "--no-watch" ] && ! [ -e /run/kyf31-modem-watch ]; then
 	mkdir -p /run
 	(
@@ -154,7 +167,7 @@ if [ "$1" != "--no-watch" ] && ! [ -e /run/kyf31-modem-watch ]; then
 			# Say so once and leave a marker for the UI.
 			if [ -n "$rp" ] && [ "$(cat $rp/state)" = offline ]; then
 				[ $dead = 0 ] && say "modem offline after a crash: reboot to get it back" &&
-					: > /run/kyf31-modem-dead
+					: > /run/kyf31-modem-dead && notify_dead
 				dead=1
 			elif [ $dead = 1 ]; then
 				dead=0
