@@ -3,13 +3,18 @@
 #   kyf31-audio [speaker|earpiece|headphones]     (default speaker)
 #   kyf31-audio volume [MASTER MUTED]              re-apply only the volume (MASTER 0..10,
 #                                                  MUTED true|false; default: audio.ini)
+#   kyf31-audio level media|ring N                 set one use's software volume (0..10)
 # Runs on the phone. The card is re-created whenever the modem restarts; kyf31-modem's
 # watcher runs this again then, with the output last chosen (/run/kyf31-audio-output).
 # The volume is the settings app's [volume] master=0..10 / muted= in the UI rootfs's
 # /etc/bananui/audio.ini; without it the digital gain stays at 0 dB (84) as before.
+# The UI rootfs's /etc/asound.conf mixes all playback (dmix) through one software volume per
+# use (softvol "Media/Ring Playback Volume", 0..10, from media= and ring=, default 10).
+# A softvol control only exists once its PCM has been opened, and goes with the card.
 C="chroot $(kyf31-sysroot) /usr/bin/amixer -q -c 0 cset"
 set_() { $C name="$1" "$2" || echo "kyf31-audio: cannot set '$1'" >&2; }
-ini=${KYF31_AUDIO_INI:-/data/local/trixie/etc/bananui/audio.ini}
+UI=${KYF31_UI_ROOT:-/data/local/trixie}
+ini=${KYF31_AUDIO_INI:-$UI/etc/bananui/audio.ini}
 ini_get() { sed -n "/^\[volume\]/,/^\[/ s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$ini" 2>/dev/null | head -1 | tr -d '\r '; }
 # Digital volume: 84 is 0 dB, one step 4 dB down to level 1 (-36 dB); 0 or muted: 0 (-84 dB).
 dv() {
@@ -21,6 +26,26 @@ dv() {
 	fi
 	case $m in [0-9]|10) ;; *) m=10 ;; esac
 	if [ "$mu" = true ] || [ "$m" = 0 ]; then echo 0; else echo $((84 - (10 - m) * 4)); fi
+}
+# level USE N: the softvol control of USE (media|ring) to N (0..10)
+level() {
+	grep -q "kyf31_$1_vol" "$UI/etc/asound.conf" 2>/dev/null || return 0
+	case $1 in media) c="Media Playback Volume" ;; ring) c="Ring Playback Volume" ;; *) return 2 ;; esac
+	case $2 in [0-9]|10) ;; *) return 2 ;; esac
+	if ! chroot "$UI" /usr/bin/amixer -q -c 0 cget name="$c" >/dev/null 2>&1; then
+		# open the PCM once (no samples) so that softvol creates its control
+		chroot "$UI" /usr/bin/env KYF31_SOUND=$1 /usr/bin/aplay -q -t raw -f S16_LE -r 48000 \
+			-c 2 /dev/null 2>/dev/null
+	fi
+	chroot "$UI" /usr/bin/amixer -q -c 0 cset name="$c" "$2" ||
+		echo "kyf31-audio: cannot set '$c'" >&2
+}
+apply_levels() {
+	for u in media ring; do
+		n=$(ini_get $u)
+		case $n in [0-9]|10) ;; *) n=10 ;; esac
+		level $u $n
+	done
 }
 apply_volume() {
 	v=$(dv)
@@ -35,6 +60,11 @@ cur=$(cat /run/kyf31-audio-output 2>/dev/null || echo speaker)
 if [ "${1:-}" = volume ]; then
 	vol_master=${2:-}; vol_muted=${3:-}
 	apply_volume "$cur"
+	exit 0
+fi
+if [ "${1:-}" = level ]; then
+	level "${2:-}" "${3:-}" || { echo "usage: kyf31-audio level media|ring 0..10" >&2; exit 2; }
+	echo "kyf31-audio: $2 level $3"
 	exit 0
 fi
 out=${1:-$cur}
@@ -79,4 +109,5 @@ set_ "ADC1 Volume" 6
 mkdir -p /run
 echo $out > /run/kyf31-audio-output
 apply_volume $out
+apply_levels
 echo "kyf31-audio: $out"

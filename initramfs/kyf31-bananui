@@ -277,7 +277,8 @@ export WLR_DRM_DEVICES=${main_card:-/dev/dri/card0} LC_ALL=C.UTF-8 TZ=JST-9
 # Alarms (clock app): wakes the system with CLOCK_REALTIME_ALARM and starts its ringing
 # screen on the compositor below, so it needs the session's environment (and TZ).
 if [ -x "$R/usr/local/bin/bananui-alarmd" ] && ! pidof bananui-alarmd > /dev/null; then
-	WAYLAND_DISPLAY=wayland-0 setsid chroot "$R" /usr/local/bin/bananui-alarmd \
+	# KYF31_SOUND=ring: its alarm tone (aplay) plays at the ringtone volume (/etc/asound.conf)
+	KYF31_SOUND=ring WAYLAND_DISPLAY=wayland-0 setsid chroot "$R" /usr/local/bin/bananui-alarmd \
 		>> "$R/tmp/bananui-alarmd.log" 2>&1 &
 fi
 # Keep this boot and the preceding boot, including across UI retries.

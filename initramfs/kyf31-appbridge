@@ -3,6 +3,7 @@
 # Started by kyf31-bananui, as root, outside the chroot. The apps only write request lines
 # to FIFOs in the UI's runtime directory; see bananui-src/codex/apps-report.md.
 #   audio-request:  volume N (0..10) | mute 0|1        -> kyf31-audio volume
+#                   media N | ring N (0..10)           -> kyf31-audio level
 #   camera-request: preview-start W H | preview-stop | shoot ID
 #     camera/preview.ppm  replaced atomically while previewing (kyf31-pixcam -p)
 #     camera/status       appended: focusing ID | shooting ID | done ID PATH | error ID MSG
@@ -31,12 +32,19 @@ audio_loop() {
 	muted=$(sed -n '/^\[volume\]/,/^\[/ s/^[[:space:]]*muted[[:space:]]*=[[:space:]]*//p' "$ini" 2>/dev/null | head -1)
 	case $master in [0-9]|10) ;; *) master=10 ;; esac
 	[ "$muted" = true ] || muted=false
+	# the software volumes, in case the card came up before the UI rootfs did
+	for u in media ring; do
+		n=$(sed -n "/^\[volume\]/,/^\[/ s/^[[:space:]]*$u[[:space:]]*=[[:space:]]*//p" "$ini" 2>/dev/null | head -1)
+		case $n in [0-9]|10) log "$(kyf31-audio level $u $n 2>&1)" ;; esac
+	done
 	while :; do
 		while IFS= read -r line; do
 			case $line in
 			"volume "[0-9]|"volume 10") master=${line#volume } ;;
 			"mute 1") muted=true ;;
 			"mute 0") muted=false ;;
+			"media "[0-9]|"media 10"|"ring "[0-9]|"ring 10")
+				log "$(kyf31-audio level $line 2>&1)"; continue ;;
 			*) log "audio: ignored request"; continue ;;
 			esac
 			log "$(kyf31-audio volume $master $muted 2>&1)"
