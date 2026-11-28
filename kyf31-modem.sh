@@ -103,6 +103,8 @@ rp=$(rproc 4080000.remoteproc)      # the modem, with the QDSP6 audio services
 # sleeps on with a dead modem (no vmin from then on: ~9%/h) and recovers only on the next resume.
 echo enabled > /sys/bus/platform/devices/smp2p-hexagon/power/wakeup 2>/dev/null ||
 	say "could not make modem crashes wake the phone"
+# Keep a copy of the modem's memory when it crashes (devcoredump; the watcher below saves it)
+[ -n "$rp" ] && echo enabled > $rp/coredump 2>/dev/null
 start $rp
 start $(rproc a204000.remoteproc)   # WCNSS: Wi-Fi and Bluetooth
 for i in $(seq 1 30); do
@@ -158,6 +160,23 @@ if [ "$1" != "--no-watch" ] && ! [ -e /run/kyf31-modem-watch ]; then
 				dead=0
 				rm -f /run/kyf31-modem-dead
 			fi
+			# Save the latest modem crash dump (~85 MB of modem memory, gzip) with the
+			# kernel log, for working out why it crashed; writing to "data" frees it.
+			for d in /sys/class/devcoredump/devcd*; do
+				[ -e "$d/data" ] || continue
+				case "$(readlink -f $d/failing_device)" in *4080000.remoteproc*) ;; *) continue;; esac
+				C=/data/kyf31-modem-crash
+				mkdir -p $C && rm -f $C/new.*
+				if gzip -1 < $d/data > $C/new.core.gz; then
+					dmesg > $C/new.dmesg
+					mv $C/new.core.gz $C/last.core.gz; mv $C/new.dmesg $C/last.dmesg
+					say "modem crash dump saved to $C/last.core.gz"
+				else
+					rm -f $C/new.*
+					say "could not save the modem crash dump"
+				fi
+				echo 1 > $d/data
+			done
 			if [ -e /proc/asound/card0/id ]; then
 				if [ $had = 0 ]; then
 					sleep 1
