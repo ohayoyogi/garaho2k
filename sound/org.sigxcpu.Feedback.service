@@ -1,0 +1,5 @@
+# Overrides /usr/share/dbus-1/services (the session bus searches /usr/local/share first):
+# feedbackd's sounds (ringtone, SMS, battery) play at the ringtone volume of /etc/asound.conf.
+[D-BUS Service]
+Name=org.sigxcpu.Feedback
+Exec=/usr/bin/env KYF31_SOUND=ring /usr/libexec/feedbackd
