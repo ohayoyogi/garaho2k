@@ -9,7 +9,7 @@
 # The volume is the settings app's [volume] master=0..10 / muted= in the UI rootfs's
 # /etc/bananui/audio.ini; without it the digital gain stays at 0 dB (84) as before.
 # The UI rootfs's /etc/asound.conf mixes all playback (dmix) through one software volume per
-# use (softvol "Media/Ring Playback Volume", 0..10, from media= and ring=, default 10).
+# use (softvol "Media/Ring Playback Volume", 31 steps; media= and ring= 0..10, default 10).
 # A softvol control only exists once its PCM has been opened, and goes with the card.
 C="chroot $(kyf31-sysroot) /usr/bin/amixer -q -c 0 cset"
 set_() { $C name="$1" "$2" || echo "kyf31-audio: cannot set '$1'" >&2; }
@@ -37,7 +37,9 @@ level() {
 		chroot "$UI" /usr/bin/env KYF31_SOUND=$1 /usr/bin/aplay -q -t raw -f S16_LE -r 48000 \
 			-c 2 /dev/null 2>/dev/null
 	fi
-	chroot "$UI" /usr/bin/amixer -q -c 0 cset name="$c" "$2" ||
+	# 0 is the lowest softvol step (-90 dB: silent); 1..10 are the top ten 3 dB steps
+	if [ "$2" = 0 ]; then raw=0; else raw=$(($2 + 20)); fi
+	chroot "$UI" /usr/bin/amixer -q -c 0 cset name="$c" "$raw" ||
 		echo "kyf31-audio: cannot set '$c'" >&2
 }
 apply_levels() {
