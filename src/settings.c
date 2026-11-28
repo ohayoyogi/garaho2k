@@ -65,42 +65,54 @@ static void airplane_update(struct bsh_settings *s)
 
 static void audio_update(struct bsh_settings *s)
 {
- const char *icon = s->muted || s->volume_level == 0 ? "audio-volume-muted-symbolic" :
-   s->volume_level <= 3 ? "audio-volume-low-symbolic" :
-   s->volume_level <= 6 ? "audio-volume-medium-symbolic" : "audio-volume-high-symbolic";
- bSetIcon(s->volume_icon, icon, 24);
- s->volume_fill_style.items.min_width = s->volume_level * SLIDER_WIDTH / 10;
- bBindStyle(s->mute_switch, s->muted ? "shell settings switch on" : "shell settings switch");
- bBindStyle(s->mute_knob, s->muted ? "shell settings switch knob on" : "shell settings switch knob");
- bInvalidateWithChildren(s->card->box);
- if (s->wnd) bRequestFrame(s->wnd);
+	const char *icon = s->muted || s->volume_level == 0 ? "audio-volume-muted-symbolic" :
+		s->volume_level <= 3 ? "audio-volume-low-symbolic" :
+		s->volume_level <= 6 ? "audio-volume-medium-symbolic" : "audio-volume-high-symbolic";
+	bSetIcon(s->volume_icon, icon, 24);
+	s->volume_fill_style.items.min_width = s->volume_level * SLIDER_WIDTH / 10;
+	bBindStyle(s->mute_switch, s->muted ? "shell settings switch on" : "shell settings switch");
+	bBindStyle(s->mute_knob, s->muted ? "shell settings switch knob on" : "shell settings switch knob");
+	bInvalidateWithChildren(s->card->box);
+	if(s->wnd) bRequestFrame(s->wnd);
 }
 
+/* The rows are plain boxes, not focusable ones, so that the card does not move between
+ * them on its own (it wraps around, and Down from the last row must close the panel):
+ * select them here and give the selected one the " :focus" style. The selected slider
+ * shows arrows, for Left and Right. */
 static void select_row(struct bsh_settings *s, bBox *row)
 {
- bBindStyle(s->airplane, row == s->airplane ? "shell settings toggle :focus" : "shell settings toggle");
- bBindStyle(s->brightness.box, row == s->brightness.box ? "shell settings brightness :focus" : "shell settings brightness");
- bBindStyle(s->volume, row == s->volume ? "shell settings brightness :focus" : "shell settings brightness");
- bBindStyle(s->mute, row == s->mute ? "shell settings toggle :focus" : "shell settings toggle");
- bContent *left[] = {s->arrow_left, s->volume_left};
- bContent *right[] = {s->arrow_right, s->volume_right};
- for (int i = 0; i < 2; i++) {
-   if (row == (i ? s->volume : s->brightness.box)) {
-     bSetIcon(left[i], "go-previous-symbolic", 16);
-     bSetIcon(right[i], "go-next-symbolic", 16);
-   } else { bClearContent(left[i]); bClearContent(right[i]); }
- }
- bFocusBox(s->wnd, s->card, row);
- bInvalidateWithChildren(s->card->box);
- if (s->wnd) bRequestFrame(s->wnd);
+	bool brightness = row == s->brightness.box;
+	bBindStyle(s->airplane, row == s->airplane ?
+		"shell settings toggle :focus" : "shell settings toggle");
+	bBindStyle(s->brightness.box, brightness ?
+		"shell settings brightness :focus" : "shell settings brightness");
+	bBindStyle(s->volume, row == s->volume ?
+		"shell settings brightness :focus" : "shell settings brightness");
+	bBindStyle(s->mute, row == s->mute ?
+		"shell settings toggle :focus" : "shell settings toggle");
+	bContent *left[] = {s->arrow_left, s->volume_left};
+	bContent *right[] = {s->arrow_right, s->volume_right};
+	for(int i = 0; i < 2; i++){
+		if(row == (i ? s->volume : s->brightness.box)){
+			bSetIcon(left[i], "go-previous-symbolic", 16);
+			bSetIcon(right[i], "go-next-symbolic", 16);
+		} else {
+			bClearContent(left[i]);
+			bClearContent(right[i]);
+		}
+	}
+	bFocusBox(s->wnd, s->card, row);
+	bInvalidateWithChildren(s->card->box);
+	if(s->wnd) bRequestFrame(s->wnd);
 }
 
 static void set_audio(struct bsh_settings *s, gboolean mute, int value)
 {
- g_autoptr(GError) error = NULL;
- if (!audio_set(mute, value, &error)) g_warning("Cannot save audio: %s", error->message);
- audio_read(&s->volume_level, &s->muted);
- audio_update(s);
+	g_autoptr(GError) error = NULL;
+	if(!audio_set(mute, value, &error)) g_warning("Cannot save audio: %s", error->message);
+	audio_read(&s->volume_level, &s->muted);
+	audio_update(s);
 }
 
 static void set_airplane(struct bsh_settings *s, gboolean on)
@@ -111,36 +123,58 @@ static void set_airplane(struct bsh_settings *s, gboolean on)
 	airplane_update(s);
 }
 
+/* Up and Down move between the rows; Down from the last row closes the panel.
+ * Return 0 for a key handled here, so that the card does not also act on it. */
 static int settings_handle_key(void *param, void *data)
 {
- struct bsh_settings *s = data;
- bKeyEvent *ev = param;
- bBox *rows[] = {s->airplane, s->brightness.box, s->volume, s->mute};
- int i = 0;
- while (i < 4 && s->card->focus != rows[i]) i++;
- if (ev->sym == BANANUI_KEY_Back || ev->sym == BANANUI_KEY_EndCall) {
-   settings_hide(s); return 0;
- }
- if (ev->sym == XKB_KEY_Up && i > 0 && i < 4) { select_row(s, rows[i - 1]); return 0; }
- if (ev->sym == XKB_KEY_Down) {
-   if (i < 3) select_row(s, rows[i + 1]); else settings_hide(s);
-   return 0;
- }
- if (i == 0 && (ev->sym == XKB_KEY_Return || ev->sym == XKB_KEY_Left || ev->sym == XKB_KEY_Right)) {
-   set_airplane(s, ev->sym == XKB_KEY_Return ? !bsh_cellular_manager_get_airplane_mode(bsh_cellular_manager_get_default()) : ev->sym == XKB_KEY_Right);
-   return 0;
- }
- if (i == 3 && (ev->sym == XKB_KEY_Return || ev->sym == XKB_KEY_Left || ev->sym == XKB_KEY_Right)) {
-   set_audio(s, TRUE, ev->sym == XKB_KEY_Return ? !s->muted : ev->sym == XKB_KEY_Right);
-   return 0;
- }
- if ((i == 1 || i == 2) && (ev->sym == XKB_KEY_Left || ev->sym == XKB_KEY_Right)) {
-   int delta = ev->sym == XKB_KEY_Right ? 1 : -1;
-   if (i == 1) { if (delta > 0) brightness_increase(&s->brightness); else brightness_decrease(&s->brightness); }
-   else { int value = CLAMP(s->volume_level + delta, 0, 10); if (value != s->volume_level) set_audio(s, FALSE, value); }
-   return 0;
- }
- return 1;
+	struct bsh_settings *s = data;
+	bKeyEvent *ev = param;
+	bBox *rows[] = {s->airplane, s->brightness.box, s->volume, s->mute};
+	int i = 0;
+	while(i < 4 && s->card->focus != rows[i]) i++;
+	if(s->card->focus == s->airplane && ev->sym == XKB_KEY_Return){
+		set_airplane(s, !bsh_cellular_manager_get_airplane_mode(
+			bsh_cellular_manager_get_default()));
+		return 0;
+	}
+	/* Like the switch it shows: Left is off, Right is on. */
+	else if(s->card->focus == s->airplane &&
+			(ev->sym == XKB_KEY_Left || ev->sym == XKB_KEY_Right)){
+		set_airplane(s, ev->sym == XKB_KEY_Right);
+		return 0;
+	}
+	else if(ev->sym == XKB_KEY_Up && i > 0 && i < 4){
+		select_row(s, rows[i - 1]);
+		return 0;
+	}
+	else if(ev->sym == XKB_KEY_Down){
+		if(i < 3) select_row(s, rows[i + 1]);
+		else settings_hide(s);
+		return 0;
+	}
+	else if(ev->sym == BANANUI_KEY_Back || ev->sym == BANANUI_KEY_EndCall){
+		settings_hide(s);
+	}
+	else if(s->card->focus == s->brightness.box && ev->sym == XKB_KEY_Left){
+		brightness_decrease(&s->brightness);
+		return 0;
+	}
+	else if(s->card->focus == s->brightness.box && ev->sym == XKB_KEY_Right){
+		brightness_increase(&s->brightness);
+		return 0;
+	}
+	else if(i == 3 && (ev->sym == XKB_KEY_Return ||
+			 ev->sym == XKB_KEY_Left || ev->sym == XKB_KEY_Right)){
+		set_audio(s, TRUE, ev->sym == XKB_KEY_Return ? !s->muted : ev->sym == XKB_KEY_Right);
+		return 0;
+	}
+	else if(i == 2 && (ev->sym == XKB_KEY_Left || ev->sym == XKB_KEY_Right)){
+		int delta = ev->sym == XKB_KEY_Right ? 1 : -1;
+		int value = CLAMP(s->volume_level + delta, 0, 10);
+		if(value != s->volume_level) set_audio(s, FALSE, value);
+		return 0;
+	}
+	return 1;
 }
 
 void settings_show(struct bsh_settings *s)
@@ -227,32 +261,32 @@ struct bsh_settings *create_settings(struct wl_output *output)
 	bAddContent(arrow, s->arrow_right = bCreateEmpty());
 
 	bBox *row, *label, *icon, *slider, *handle;
- bAddBox(s->card->box, row = bCreateBox("shell settings wide row"));
- bAddBox(row, label = bCreateBox("shell settings volume label"));
- bAddContent(label, bCreateText("全体の音量"));
- bAddBox(row, s->volume = bCreateBox("shell settings brightness"));
- bAddBox(s->volume, arrow = bCreateBox("shell settings arrow"));
- bAddContent(arrow, s->volume_left = bCreateEmpty());
- bAddBox(s->volume, icon = bCreateBox("shell settings brightness icon"));
- bAddContent(icon, s->volume_icon = bCreateIcon("audio-volume-medium-symbolic", 24));
- bAddBox(s->volume, gap = bCreateBox("shell settings gap"));
- bAddBox(s->volume, slider = bCreateBox("shell settings slider"));
- bAddBox(slider, s->volume_fill = bCreateBox("shell settings slider fill"));
- bAddBox(slider, handle = bCreateBox("shell settings slider handle"));
- s->volume_fill_style.override_min_width = 1;
- s->volume_fill->custom_style = &s->volume_fill_style;
- bAddBox(s->volume, arrow = bCreateBox("shell settings arrow right"));
- bAddContent(arrow, s->volume_right = bCreateEmpty());
+	bAddBox(s->card->box, row = bCreateBox("shell settings wide row"));
+	bAddBox(row, label = bCreateBox("shell settings volume label"));
+	bAddContent(label, bCreateText("全体の音量"));
+	bAddBox(row, s->volume = bCreateBox("shell settings brightness"));
+	bAddBox(s->volume, arrow = bCreateBox("shell settings arrow"));
+	bAddContent(arrow, s->volume_left = bCreateEmpty());
+	bAddBox(s->volume, icon = bCreateBox("shell settings brightness icon"));
+	bAddContent(icon, s->volume_icon = bCreateIcon("audio-volume-medium-symbolic", 24));
+	bAddBox(s->volume, gap = bCreateBox("shell settings gap"));
+	bAddBox(s->volume, slider = bCreateBox("shell settings slider"));
+	bAddBox(slider, s->volume_fill = bCreateBox("shell settings slider fill"));
+	bAddBox(slider, handle = bCreateBox("shell settings slider handle"));
+	s->volume_fill_style.override_min_width = 1;
+	s->volume_fill->custom_style = &s->volume_fill_style;
+	bAddBox(s->volume, arrow = bCreateBox("shell settings arrow right"));
+	bAddContent(arrow, s->volume_right = bCreateEmpty());
 
- bAddBox(s->card->box, row = bCreateBox("shell settings wide row"));
- bAddBox(row, s->mute = bCreateBox("shell settings toggle"));
- bAddBox(s->mute, icon = bCreateBox("shell settings toggle icon"));
- bAddContent(icon, bCreateIcon("audio-volume-muted-symbolic", 24));
- bAddBox(s->mute, label = bCreateBox("shell settings toggle label"));
- bAddContent(label, bCreateText("ミュート"));
- bAddBox(s->mute, gap = bCreateBox("shell settings gap"));
- bAddBox(s->mute, s->mute_switch = bCreateBox("shell settings switch"));
- bAddBox(s->mute_switch, s->mute_knob = bCreateBox("shell settings switch knob"));
+	bAddBox(s->card->box, row = bCreateBox("shell settings wide row"));
+	bAddBox(row, s->mute = bCreateBox("shell settings toggle"));
+	bAddBox(s->mute, icon = bCreateBox("shell settings toggle icon"));
+	bAddContent(icon, bCreateIcon("audio-volume-muted-symbolic", 24));
+	bAddBox(s->mute, label = bCreateBox("shell settings toggle label"));
+	bAddContent(label, bCreateText("ミュート"));
+	bAddBox(s->mute, gap = bCreateBox("shell settings gap"));
+	bAddBox(s->mute, s->mute_switch = bCreateBox("shell settings switch"));
+	bAddBox(s->mute_switch, s->mute_knob = bCreateBox("shell settings switch knob"));
 
 	bAddBox(s->card->box, close_box = bCreateBox("shell settings row"));
 	bAddBox(close_box, close_icon_box = bCreateBox("shell settings close"));

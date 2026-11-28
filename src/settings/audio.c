@@ -24,7 +24,8 @@ void audio_read(int *volume, gboolean *muted)
   *volume = error ? 5 : CLAMP(value, 0, 10);
   g_clear_error(&error);
   *muted = g_key_file_get_boolean(file, "volume", "muted", &error);
-  if (error) *muted = FALSE;
+  if (error)
+    *muted = FALSE;
 }
 
 static void send_request(gboolean mute, int value)
@@ -36,7 +37,8 @@ static void send_request(gboolean mute, int value)
     path = fallback;
   }
   int fd = open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
-  if (fd < 0) return;
+  if (fd < 0)
+    return;
   struct stat st;
   if (fstat(fd, &st) == 0 && S_ISFIFO(st.st_mode)) {
     g_autofree char *line = g_strdup_printf("%s %d\n", mute ? "mute" : "volume", value);
@@ -54,7 +56,8 @@ static void send_request(gboolean mute, int value)
         sigtimedwait(&mask, NULL, &zero);
       }
       pthread_sigmask(SIG_SETMASK, &old, NULL);
-      if (written != (ssize_t)strlen(line)) g_debug("Could not send audio request");
+      if (written != (ssize_t)strlen(line))
+        g_debug("Could not send audio request");
     }
   }
   close(fd);
@@ -67,10 +70,15 @@ gboolean audio_set(gboolean mute, int value, GError **error)
   g_autofree char *lock = g_strconcat(path, ".lock", NULL);
   g_autoptr(GKeyFile) file = NULL;
   g_autoptr(GError) local = NULL;
-  if (g_mkdir_with_parents(dir, 0755) < 0) goto fail;
+  if (g_mkdir_with_parents(dir, 0755) < 0)
+    goto fail;
   int fd = open(lock, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-  if (fd < 0) goto fail;
-  if (flock(fd, LOCK_EX) < 0) { close(fd); goto fail; }
+  if (fd < 0)
+    goto fail;
+  if (flock(fd, LOCK_EX) < 0) {
+    close(fd);
+    goto fail;
+  }
   file = g_key_file_new();
   gboolean ok = g_key_file_load_from_file(file, path,
       G_KEY_FILE_KEEP_COMMENTS | G_KEY_FILE_KEEP_TRANSLATIONS, &local);
@@ -78,8 +86,10 @@ gboolean audio_set(gboolean mute, int value, GError **error)
     g_propagate_error(error, g_steal_pointer(&local));
   } else {
     value = mute ? !!value : CLAMP(value, 0, 10);
-    if (mute) g_key_file_set_boolean(file, "volume", "muted", value);
-    else g_key_file_set_integer(file, "volume", "master", value);
+    if (mute)
+      g_key_file_set_boolean(file, "volume", "muted", value);
+    else
+      g_key_file_set_integer(file, "volume", "master", value);
     gsize len;
     g_autofree char *data = g_key_file_to_data(file, &len, error);
     struct stat st;
@@ -89,9 +99,11 @@ gboolean audio_set(gboolean mute, int value, GError **error)
   }
   flock(fd, LOCK_UN);
   close(fd);
-  if (ok) send_request(mute, value);
+  if (ok)
+    send_request(mute, value);
   return ok;
 fail:
-  g_set_error_literal(error, G_FILE_ERROR, g_file_error_from_errno(errno), "Cannot save audio configuration");
+  g_set_error_literal(error, G_FILE_ERROR, g_file_error_from_errno(errno),
+      "Cannot save audio configuration");
   return FALSE;
 }
