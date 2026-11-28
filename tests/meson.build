@@ -68,3 +68,7 @@ missed_call_test = executable('test-missed-call', 'test-missed-call.c',
 test('missed-call', missed_call_test)
 test('jp-holiday', executable('test-jp-holiday', 'test-jp-holiday.c', '../src/jp_holiday.c',
   dependencies: [gobject]))
+
+quick_audio_test = executable('test-quick-audio', 'test-quick-audio.c',
+  '../src/settings/audio.c', include_directories: include_directories('../src'), dependencies: gio)
+test('quick-audio', quick_audio_test)

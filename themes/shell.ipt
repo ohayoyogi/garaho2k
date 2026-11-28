@@ -1,4 +1,8 @@
 ;< "themes/default.ipt"
+[style shell settings volume label]{
+	.[font-size [12]]
+	.[margin [0] [0] [0] [14]]
+}
 [style shell settings slider fill]{
 	.[vfill]
 	.[background-color	[0xFF] [0xFF] [0xFF] [0xFF]]
