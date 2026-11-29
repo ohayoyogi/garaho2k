@@ -12,6 +12,7 @@
 
 #include "kb-pages.h"
 #include "kb-store.h"
+#include "kb-site-ua.h"
 #include "kb-softkeys.h"
 
 #define KB_WORLD "keypad-browser"
@@ -35,12 +36,13 @@ typedef enum {
   LIST_DOWNLOADS,
   LIST_SELECT,
   LIST_INFO,
+  LIST_SITE_UA,
 } ListKind;
 
 typedef enum {
   M_ADDRESS = 1, M_RELOAD, M_STOP, M_ADD_BOOKMARK, M_BOOKMARKS, M_HISTORY, M_TABS,
   M_NEW_TAB, M_CLOSE_TAB, M_POINTER, M_ZOOM_IN, M_ZOOM_OUT, M_ZOOM_RESET, M_IMAGES,
-  M_JAVASCRIPT, M_DOWNLOADS, M_INFO, M_TLS_CONTINUE, M_FORWARD, M_HOME, M_QUIT,
+  M_SITE_UA, M_JAVASCRIPT, M_DOWNLOADS, M_INFO, M_TLS_CONTINUE, M_FORWARD, M_HOME, M_QUIT,
 } MenuId;
 
 typedef struct _KbTab KbTab;
@@ -49,6 +51,8 @@ struct _KbTab {
   KbWindow *win;
   WebKitWebView *view;
   WebKitUserContentManager *ucm;
+  char *ua, *ua_guard, *decision_uri, *decision_method;
+  gboolean post_warned;
   gboolean editing_top, editing_frame, multiline;
   char *current_tag;      /* tag of the highlighted element ("" for none) */
   gboolean nav_busy;      /* a navigation script is still running */
@@ -72,7 +76,7 @@ struct _KbWindow {
   WebKitWebContext *context;
   WebKitNetworkSession *session;
   WebKitSettings *settings;
-  KbStore *bookmarks, *history;
+  KbStore *bookmarks, *history, *site_ua;
   guint history_save_id;
   GPtrArray *downloads; /* WebKitDownload* */
 
@@ -752,6 +756,10 @@ tab_free (KbTab *t)
   g_clear_pointer (&t->bg_state, webkit_web_view_session_state_unref);
   g_free (t->bg_uri);
   g_free (t->bg_title);
+  g_free (t->ua);
+  g_free (t->ua_guard);
+  g_free (t->decision_uri);
+  g_free (t->decision_method);
   g_clear_object (&t->tls_cert);
   g_free (t->tls_uri);
   g_free (t->current_tag);
@@ -799,6 +807,40 @@ test_step_cb (gpointer data)
   return G_SOURCE_REMOVE;
 }
 
+static const char *
+ua_for_uri (KbWindow *win, const char *uri)
+{
+  const char *fallback = win->cfg->user_agent && *win->cfg->user_agent ? win->cfg->user_agent : DEFAULT_UA;
+  return kb_site_ua_string (win->site_ua, uri, fallback);
+}
+
+static void
+tab_set_ua (KbTab *t, const char *uri)
+{
+  const char *ua = ua_for_uri (t->win, uri);
+  if (g_strcmp0 (t->ua, ua)) {
+    g_free (t->ua);
+    t->ua = g_strdup (ua);
+  }
+  webkit_settings_set_user_agent (webkit_web_view_get_settings (t->view), t->ua);
+}
+
+/* All browser-initiated URI loads and reloads set the UA before starting. */
+static void
+tab_load (KbTab *t, const char *uri, gboolean reload_page)
+{
+  g_autofree char *target = g_strdup (uri);
+  g_clear_pointer (&t->ua_guard, g_free);
+  g_clear_pointer (&t->decision_uri, g_free);
+  g_clear_pointer (&t->decision_method, g_free);
+  t->post_warned = FALSE;
+  tab_set_ua (t, target);
+  if (reload_page)
+    webkit_web_view_reload (t->view);
+  else
+    webkit_web_view_load_uri (t->view, target);
+}
+
 static void
 on_load_changed (WebKitWebView *v, WebKitLoadEvent ev, KbTab *t)
 {
@@ -809,6 +851,32 @@ on_load_changed (WebKitWebView *v, WebKitLoadEvent ev, KbTab *t)
     static const char *const names[] = { "started", "redirected", "committed", "finished" };
     printf ("timing: %s %.0f ms %s\n", names[ev], (g_get_monotonic_time () - win->t_start) / 1000.0, uri ? uri : "");
     fflush (stdout);
+  }
+
+  /* STARTED may still expose the previous URI after a policy decision. */
+  if ((ev == WEBKIT_LOAD_REDIRECTED ||
+       (ev == WEBKIT_LOAD_STARTED && (!t->decision_uri || !g_strcmp0 (uri, t->decision_uri)))) && uri) {
+    if (t->ua_guard && g_strcmp0 (t->ua_guard, uri))
+      g_clear_pointer (&t->ua_guard, g_free);
+    if (g_strcmp0 (t->ua, ua_for_uri (win, uri))) {
+      if (!g_strcmp0 (t->decision_uri, uri) &&
+          !g_ascii_strcasecmp (t->decision_method ? t->decision_method : "", "POST")) {
+        if (!t->post_warned) {
+          g_warning ("site UA: keeping current UA for POST navigation");
+          t->post_warned = TRUE;
+        }
+      } else if (g_strcmp0 (t->ua_guard, uri)) {
+        g_autofree char *target = g_strdup (uri);
+        tab_set_ua (t, target);
+        g_free (t->ua_guard);
+        t->ua_guard = g_strdup (target);
+        webkit_web_view_stop_loading (v);
+        webkit_web_view_load_uri (v, target);
+        return;
+      }
+    }
+  } else if (ev == WEBKIT_LOAD_FINISHED) {
+    g_clear_pointer (&t->ua_guard, g_free);
   }
 
   if (ev == WEBKIT_LOAD_STARTED) {
@@ -886,6 +954,20 @@ on_process_terminated (WebKitWebView *v, WebKitWebProcessTerminationReason reaso
 static gboolean
 on_decide_policy (WebKitWebView *v, WebKitPolicyDecision *d, WebKitPolicyDecisionType type, KbTab *t)
 {
+  if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
+    WebKitNavigationAction *action = webkit_navigation_policy_decision_get_navigation_action (WEBKIT_NAVIGATION_POLICY_DECISION (d));
+    WebKitURIRequest *request = webkit_navigation_action_get_request (action);
+    WebKitNavigationType nav = webkit_navigation_action_get_navigation_type (action);
+    const char *uri = webkit_uri_request_get_uri (request);
+    g_free (t->decision_uri);
+    g_free (t->decision_method);
+    t->decision_uri = g_strdup (uri);
+    t->decision_method = g_strdup (webkit_uri_request_get_http_method (request));
+    t->post_warned = FALSE;
+    if ((nav == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED && webkit_navigation_action_is_user_gesture (action)) ||
+        nav == WEBKIT_NAVIGATION_TYPE_BACK_FORWARD)
+      tab_set_ua (t, uri);
+  }
   if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) {
     WebKitResponsePolicyDecision *r = WEBKIT_RESPONSE_POLICY_DECISION (d);
     if (webkit_response_policy_decision_is_main_frame_main_resource (r) &&
@@ -946,7 +1028,7 @@ on_create (WebKitWebView *v, WebKitNavigationAction *a, KbTab *t)
   if (!uri || !*uri || g_str_has_prefix (uri, "about:"))
     return NULL;
   if (win->tabs->len >= win->cfg->max_tabs) {
-    webkit_web_view_load_uri (v, uri);
+    tab_load (t, uri, FALSE);
     toast (win, _("Too many tabs: opened here"));
     return NULL;
   }
@@ -1220,10 +1302,11 @@ tab_resume (KbWindow *win, KbTab *t)
     webkit_web_view_restore_session_state (t->view, t->bg_state);
     item = webkit_back_forward_list_get_current_item (webkit_web_view_get_back_forward_list (t->view));
   }
-  if (item)
+  if (item) {
+    tab_set_ua (t, webkit_back_forward_list_item_get_uri (item));
     webkit_web_view_go_to_back_forward_list_item (t->view, item);
-  else
-    webkit_web_view_load_uri (t->view, t->bg_uri ? t->bg_uri : win->cfg->home);
+  } else
+    tab_load (t, t->bg_uri ? t->bg_uri : win->cfg->home, FALSE);
 }
 
 static const char *
@@ -1255,7 +1338,7 @@ tab_close (KbWindow *win, KbTab *t)
     return;
   if (win->tabs->len == 1) {
     /* The last tab stays, showing the start page. */
-    webkit_web_view_load_uri (t->view, win->cfg->home);
+    tab_load (t, win->cfg->home, FALSE);
     return;
   }
   g_ptr_array_remove_index (win->tabs, idx);
@@ -1436,6 +1519,7 @@ show_list (KbWindow *win, ListKind kind)
     menu_add (win, M_BOOKMARKS, _("Bookmarks"), KB_ACTION_BOOKMARKS);
     menu_add (win, M_ADD_BOOKMARK, _("Add bookmark"), KB_ACTION_ADD_BOOKMARK);
     menu_add (win, M_HISTORY, _("History"), KB_ACTION_HISTORY);
+    menu_add (win, M_SITE_UA, _("User agent"), KB_ACTION_NONE);
     if (t && t->tls_cert && t->tls_uri && !g_strcmp0 (t->tls_uri, webkit_web_view_get_uri (t->view)))
       menu_add (win, M_TLS_CONTINUE, _("Continue anyway (unsafe)"), KB_ACTION_NONE);
     menu_add (win, loading ? M_STOP : M_RELOAD, loading ? _("Stop") : _("Reload"), KB_ACTION_RELOAD);
@@ -1463,6 +1547,20 @@ show_list (KbWindow *win, ListKind kind)
     menu_add (win, M_INFO, _("Page info"), KB_ACTION_NONE);
     menu_add (win, M_HOME, _("Start page"), KB_ACTION_NONE);
     menu_add (win, M_QUIT, _("Quit"), KB_ACTION_QUIT);
+    break;
+  }
+  case LIST_SITE_UA: {
+    const char *uri = t ? webkit_web_view_get_uri (t->view) : NULL;
+    g_autofree char *host = kb_site_ua_host (uri);
+    KbUa selected = kb_site_ua_get (win->site_ua, uri);
+    const char *labels[] = { _("Default"), "au (EZweb)", "docomo (iモード)", "SoftBank" };
+    title = _("User agent");
+    if (!host) {
+      list_add (win, -1, _("No current site"), NULL, NULL);
+      break;
+    }
+    for (int i = 0; i < KB_UA_COUNT; i++)
+      list_add (win, i, labels[i], i == 0 ? host : NULL, i == selected ? "●" : NULL);
     break;
   }
   case LIST_BOOKMARKS:
@@ -1601,6 +1699,19 @@ list_activate (KbWindow *win)
       KbStore *s = win->list_kind == LIST_BOOKMARKS ? win->bookmarks : win->history;
       g_autofree char *u = g_strdup (kb_store_get (s, id)->url);
       open_uri_in_current (win, u);
+    }
+    break;
+  case LIST_SITE_UA:
+    if (id >= 0 && win->cur) {
+      const char *uri = webkit_web_view_get_uri (win->cur->view);
+      g_autoptr (GError) error = NULL;
+      kb_site_ua_set (win->site_ua, uri, id);
+      if (!kb_store_save (win->site_ua, &error)) {
+        g_warning ("site UA: %s", error->message);
+        toast (win, _("Could not save setting"));
+      }
+      show_browse (win);
+      tab_load (win->cur, webkit_web_view_get_uri (win->cur->view), TRUE);
     }
     break;
   case LIST_TABS:
@@ -1800,7 +1911,7 @@ reload (KbWindow *win)
   if (webkit_web_view_is_loading (t->view))
     webkit_web_view_stop_loading (t->view);
   else
-    webkit_web_view_reload (t->view);
+    tab_load (t, webkit_web_view_get_uri (t->view), TRUE);
 }
 
 static void
@@ -1824,7 +1935,7 @@ toggle_images (KbWindow *win)
   save_state (win);
   toast (win, on ? _("Images on") : _("Images off"));
   if (on && win->cur)
-    webkit_web_view_reload (win->cur->view);
+    tab_load (win->cur, webkit_web_view_get_uri (win->cur->view), TRUE);
 }
 
 static void
@@ -1839,11 +1950,12 @@ do_menu (KbWindow *win, MenuId id)
   case M_TABS: show_list (win, LIST_TABS); return;
   case M_DOWNLOADS: show_list (win, LIST_DOWNLOADS); return;
   case M_INFO: show_list (win, LIST_INFO); return;
+  case M_SITE_UA: show_list (win, LIST_SITE_UA); return;
   default: break;
   }
   show_browse (win);
   switch (id) {
-  case M_RELOAD: if (t) webkit_web_view_reload (t->view); break;
+  case M_RELOAD: if (t) tab_load (t, webkit_web_view_get_uri (t->view), TRUE); break;
   case M_STOP: if (t) webkit_web_view_stop_loading (t->view); break;
   case M_FORWARD: if (t) webkit_web_view_go_forward (t->view); break;
   case M_ADD_BOOKMARK: add_bookmark (win); break;
@@ -1860,7 +1972,7 @@ do_menu (KbWindow *win, MenuId id)
     save_state (win);
     toast (win, on ? _("JavaScript on") : _("JavaScript off"));
     if (t)
-      webkit_web_view_reload (t->view);
+      tab_load (t, webkit_web_view_get_uri (t->view), TRUE);
     break;
   }
   case M_TLS_CONTINUE:
@@ -1870,11 +1982,11 @@ do_menu (KbWindow *win, MenuId id)
         g_autofree char *uri = g_strdup (t->tls_uri);
         webkit_network_session_allow_tls_certificate_for_host (win->session, t->tls_cert, g_uri_get_host (u));
         g_clear_object (&t->tls_cert);
-        webkit_web_view_load_uri (t->view, uri);
+        tab_load (t, uri, FALSE);
       }
     }
     break;
-  case M_HOME: if (t) webkit_web_view_load_uri (t->view, win->cfg->home); break;
+  case M_HOME: if (t) tab_load (t, win->cfg->home, FALSE); break;
   case M_QUIT: gtk_window_close (GTK_WINDOW (win)); break;
   default: break;
   }
@@ -2452,6 +2564,7 @@ kb_window_finalize (GObject *o)
   g_array_unref (win->list_ids);
   kb_store_free (win->bookmarks);
   kb_store_free (win->history);
+  kb_store_free (win->site_ua);
   g_clear_object (&win->settings);
   g_clear_object (&win->session);
   g_clear_object (&win->context);
@@ -2503,6 +2616,7 @@ kb_window_new (GtkApplication *app, KbConfig *cfg, const KbTestOptions *test)
   KbWindow *win = g_object_new (KB_TYPE_WINDOW, "application", app, NULL);
   g_autofree char *bpath = g_build_filename (g_get_user_data_dir (), "keypad-browser", "bookmarks.tsv", NULL);
   g_autofree char *hpath = g_build_filename (g_get_user_data_dir (), "keypad-browser", "history.tsv", NULL);
+  g_autofree char *upath = g_build_filename (g_get_user_data_dir (), "keypad-browser", "site-ua.tsv", NULL);
   g_autoptr (GError) e = NULL;
 
   win->cfg = cfg;
@@ -2522,6 +2636,11 @@ kb_window_new (GtkApplication *app, KbConfig *cfg, const KbTestOptions *test)
     win->test.run_actions = g_strdupv (test->run_actions);
     if (!win->test.action_delay)
       win->test.action_delay = 800;
+  }
+  win->site_ua = kb_store_new (upath, 0);
+  if (!kb_store_load (win->site_ua, &e)) {
+    g_warning ("site UA: %s", e->message);
+    g_clear_error (&e);
   }
   win->bookmarks = kb_store_new (bpath, 0);
   win->history = kb_store_new (hpath, cfg->history_size);
@@ -2565,6 +2684,6 @@ kb_window_open (KbWindow *win, const char *uri)
   u = kb_input_to_url (uri, win->cfg->search_url);
   if (!u)
     u = g_strdup (win->cfg->home);
-  webkit_web_view_load_uri (win->cur->view, u);
+  tab_load (win->cur, u, FALSE);
   gtk_widget_grab_focus (GTK_WIDGET (win->cur->view));
 }

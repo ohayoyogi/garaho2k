@@ -436,3 +436,15 @@ msgstr "次の画面"
 
 msgid "Touch works here, so pointer mode is off."
 msgstr "タッチで操作できるので、ポインタモードは使いません。"
+
+msgid "User agent"
+msgstr "サイト別UA"
+
+msgid "Default"
+msgstr "標準"
+
+msgid "No current site"
+msgstr "サイトを開いていません"
+
+msgid "Could not save setting"
+msgstr "設定を保存できませんでした"

@@ -230,3 +230,7 @@ keypad-browser --new-instance --print-timing --print-focus \
 
 GPL-3.0-or-later。[LICENSE](LICENSE) を参照してください。すべての
 ソースファイルに SPDX ヘッダがあります。
+
+メニューの「サイト別UA」から、表示中のホストごとに標準または
+au・docomo・SoftBank の携帯電話向け設定を選べます。「標準」を選ぶと
+保存済みの設定を削除します。端末 ID や契約者 ID は追加しません。

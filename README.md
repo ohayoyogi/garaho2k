@@ -229,3 +229,7 @@ pages out at 320 CSS pixels.
 
 GPL-3.0-or-later. See [LICENSE](LICENSE). Every source file carries an SPDX
 header.
+
+The menu's User agent entry selects the configured default or an au, docomo,
+or SoftBank feature-phone preset for the current host. The selection is saved
+per host; choosing Default removes it. No terminal or subscriber ID is added.
