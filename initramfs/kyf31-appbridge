@@ -32,8 +32,9 @@ audio_loop() {
 	muted=$(sed -n '/^\[volume\]/,/^\[/ s/^[[:space:]]*muted[[:space:]]*=[[:space:]]*//p' "$ini" 2>/dev/null | head -1)
 	case $master in [0-9]|10) ;; *) master=10 ;; esac
 	[ "$muted" = true ] || muted=false
-	# the software volumes, in case the card came up before the UI rootfs did
-	for u in media ring; do
+	# the software volumes, in case the card came up before the UI rootfs did (without the
+	# card yet, kyf31-modem applies them when it routes the audio)
+	[ -e /proc/asound/card0 ] && for u in media ring; do
 		n=$(sed -n "/^\[volume\]/,/^\[/ s/^[[:space:]]*$u[[:space:]]*=[[:space:]]*//p" "$ini" 2>/dev/null | head -1)
 		case $n in [0-9]|10) log "$(kyf31-audio level $u $n 2>&1)" ;; esac
 	done
