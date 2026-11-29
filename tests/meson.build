@@ -16,3 +16,4 @@ test('smoke', smoke,
   depends: browser_exe,
   timeout: 300, suite: 'slow')
 test('softkeys', executable('test-softkeys', 'test-softkeys.c', dependencies: core_dep))
+test('site-ua', executable('test-site-ua', 'test-site-ua.c', dependencies: core_dep))
