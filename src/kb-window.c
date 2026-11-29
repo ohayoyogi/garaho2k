@@ -114,7 +114,7 @@ struct _KbWindow {
   gint64 back_exit_armed;
   gint64 t_start;
   guint test_step;
-  gboolean test_started;
+  gboolean test_started, test_print_busy;
 };
 
 G_DEFINE_FINAL_TYPE (KbWindow, kb_window, GTK_TYPE_APPLICATION_WINDOW)
@@ -267,6 +267,8 @@ js_done (GObject *source, GAsyncResult *res, gpointer data)
         t->nav_busy = FALSE;
     }
   }
+  if (c->print)
+    c->win->test_print_busy = FALSE;
   if (c->print && v) {
     g_autofree char *s = jsc_value_to_string (v);
     printf ("focus: %s\n", s ? s : "");
@@ -788,7 +790,12 @@ static void run_next_test_action (KbWindow *win);
 static gboolean
 test_step_cb (gpointer data)
 {
-  run_next_test_action (data);
+  KbWindow *win = data;
+  if ((win->cur && win->cur->nav_busy) || win->test_print_busy) {
+    g_timeout_add (250, test_step_cb, win);
+    return G_SOURCE_REMOVE;
+  }
+  run_next_test_action (win);
   return G_SOURCE_REMOVE;
 }
 
@@ -2149,6 +2156,7 @@ run_next_test_action (KbWindow *win)
   if (win->test.print_focus && win->cur) {
     printf ("action: %s\n", name);
     fflush (stdout);
+    win->test_print_busy = TRUE;
     run_js_full (win->cur, "typeof KbNav!=='undefined'?KbNav.describe():'(no nav)'", FALSE, TRUE);
   }
   g_timeout_add (win->test.action_delay, test_step_cb, win);
