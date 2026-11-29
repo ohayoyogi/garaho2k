@@ -1085,6 +1085,32 @@ setup_user_content (KbWindow *win, WebKitUserContentManager *ucm)
   webkit_user_content_manager_register_script_message_handler (ucm, "kb", KB_WORLD);
 }
 
+/* Share ordinary settings with the window, while keeping the UA view-local. */
+static WebKitSettings *
+tab_settings_new (WebKitSettings *source)
+{
+  WebKitSettings *settings = webkit_settings_new ();
+  guint count;
+  GParamSpec **properties = g_object_class_list_properties (G_OBJECT_GET_CLASS (source), &count);
+  WebKitFeatureList *features = webkit_settings_get_all_features ();
+
+  for (guint i = 0; i < count; i++) {
+    GParamSpec *p = properties[i];
+    if ((p->flags & G_PARAM_READABLE) && (p->flags & G_PARAM_WRITABLE) &&
+        !(p->flags & (G_PARAM_CONSTRUCT_ONLY | G_PARAM_DEPRECATED)) && g_strcmp0 (p->name, "user-agent"))
+      g_object_bind_property (source, p->name, settings, p->name, G_BINDING_SYNC_CREATE);
+  }
+  g_free (properties);
+  for (gsize i = 0; i < webkit_feature_list_get_length (features); i++) {
+    WebKitFeature *feature = webkit_feature_list_get (features, i);
+    webkit_settings_set_feature_enabled (settings, feature,
+                                         webkit_settings_get_feature_enabled (source, feature));
+  }
+  webkit_feature_list_unref (features);
+  webkit_settings_set_user_agent (settings, webkit_settings_get_user_agent (source));
+  return settings;
+}
+
 /* Only the current tab has a live WebKitWebView. A background tab keeps its
  * back/forward list as session state and is restored when it is selected
  * again. This keeps one web process and the memory of one page, whatever
@@ -1093,12 +1119,13 @@ static void
 tab_make_view (KbWindow *win, KbTab *t)
 {
   WebKitWebsitePolicies *pol;
+  g_autoptr (WebKitSettings) settings = tab_settings_new (win->settings);
 
   pol = webkit_website_policies_new_with_policies ("autoplay", WEBKIT_AUTOPLAY_DENY, NULL);
   t->view = g_object_new (WEBKIT_TYPE_WEB_VIEW,
                           "web-context", win->context,
                           "network-session", win->session,
-                          "settings", win->settings,
+                          "settings", settings,
                           "user-content-manager", t->ucm,
                           "website-policies", pol,
                           NULL);
