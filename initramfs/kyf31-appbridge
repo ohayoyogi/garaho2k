@@ -5,6 +5,8 @@
 #   audio-request:  volume N (0..10) | mute 0|1        -> kyf31-audio volume
 #                   media N | ring N (0..10)           -> kyf31-audio level
 #   camera-request: preview-start W H | preview-stop | shoot ID
+#   usb-request:    mtp 1 | mtp 0                       -> kyf31-mtp on | off
+#     usb-mtp       on | off | error (written by kyf31-mtp)
 #     camera/preview.ppm  replaced atomically while previewing (kyf31-pixcam -p)
 #     camera/status       appended: focusing ID | shooting ID | done ID PATH | error ID MSG
 # Photos go to the UI rootfs's /root/Pictures (the path in "done" is the one the app sees).
@@ -18,7 +20,7 @@ PICS=/root/Pictures
 log() { echo "$(date +%T) $*" >> $LOG; }
 
 mkdir -p "$CAM" "$R$PICS"
-for f in audio-request camera-request; do
+for f in audio-request camera-request usb-request; do
 	rm -f "$RT/$f"
 	mkfifo -m 600 "$RT/$f" || { log "cannot create $RT/$f"; exit 1; }
 done
@@ -50,6 +52,19 @@ audio_loop() {
 			esac
 			log "$(kyf31-audio volume $master $muted 2>&1)"
 		done < "$RT/audio-request"
+	done
+}
+
+# ------------------------------------------------------------------ usb
+usb_loop() {
+	while :; do
+		while IFS= read -r line; do
+			case $line in
+			"mtp 1") log "mtp on"; kyf31-mtp on ;;
+			"mtp 0") log "mtp off"; kyf31-mtp off ;;
+			*) log "usb: ignored request" ;;
+			esac
+		done < "$RT/usb-request"
 	done
 }
 
@@ -178,6 +193,10 @@ audio_loop &
 audio_pid=$!
 camera_loop &
 camera_pid=$!
-trap 'kill -TERM $camera_pid $audio_pid 2>/dev/null; killall kyf31-pixcam 2>/dev/null; wait; exit 0' TERM INT HUP
+usb_loop &
+usb_pid=$!
+# the UI shows the MTP state from the start (kyf31-mtp rewrites it when it starts or stops)
+[ -e "$RT/usb-mtp" ] || { [ -e /data/local/kyf31/mtp-on ] && echo on || echo off; } > "$RT/usb-mtp"
+trap 'kill -TERM $camera_pid $audio_pid $usb_pid 2>/dev/null; killall kyf31-pixcam 2>/dev/null; wait; exit 0' TERM INT HUP
 log "started"
 wait
