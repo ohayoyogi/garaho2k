@@ -26,6 +26,8 @@ struct wl_output;
 void homescreen_show(struct bsh_homescreen *hs);
 bool homescreen_is_active(struct bsh_homescreen *hs);
 void homescreen_toast(struct bsh_homescreen *hs, const char *text);
+void homescreen_toast_persistent(struct bsh_homescreen *hs, const char *text);
+void homescreen_toast_clear_if(struct bsh_homescreen *hs, const char *text);
 void homescreen_show_overview(struct bsh_homescreen *hs);
 void homescreen_hide(struct bsh_homescreen *hs);
 void homescreen_wake(struct bsh_homescreen *hs);

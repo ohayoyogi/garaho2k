@@ -257,6 +257,7 @@ static gboolean run_pending_action(gpointer data)
 	gboolean launched = FALSE;
 	hs->pending_action = 0;
 	if (hs->pending_notice) {
+		bsh_app_launch_cancel();
 		gboolean launch_queued;
 		launched = bsh_notification_manager_activate(shell->notification_manager,
 							 hs->pending_notice, &launch_queued, &error);
@@ -360,6 +361,8 @@ static void render_toast(struct bsh_homescreen *hs)
 	pango_font_description_free(font);
 	pango_layout_set_width(layout, (hs->wnd->width - 24) * PANGO_SCALE);
 	pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
+	pango_layout_set_height(layout, -3);
+	pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
 	pango_layout_set_text(layout, hs->toast, -1);
 	cairo_move_to(cr, 12, hs->wnd->height - 90);
 	pango_cairo_show_layout(cr, layout);
@@ -663,6 +666,11 @@ static int homescreen_handle_key(void *param, void *data)
 		return 1;
 
 	if(hs->state == HOMESCREEN_HOME){
+		if (bsh_app_launch_pending() && (ev->sym == BANANUI_KEY_Back ||
+		    ev->sym == BANANUI_KEY_EndCall)) {
+			bsh_app_launch_cancel();
+			return 1;
+		}
 		if (role == B_DEVICE_SOFT_LEFT) {
 			queue_action(hs, 0, bsh_standby_shortcut(hs->standby, FALSE));
 		} else if (role == B_DEVICE_SOFT_RIGHT) {
@@ -670,6 +678,7 @@ static int homescreen_handle_key(void *param, void *data)
 		} else if (ev->sym == XKB_KEY_Up) {
 			/* Up: the quick settings; Down: the notifications, which the standby
 			 * shows at the bottom of the screen. */
+			bsh_app_launch_cancel();
 			settings_show(shell->settings);
 		} else if (ev->sym == XKB_KEY_Down) {
 			hs->state = HOMESCREEN_NOTIFICATIONS;
@@ -688,6 +697,7 @@ static int homescreen_handle_key(void *param, void *data)
 			ev->sym == XKB_KEY_0 ||
 			ev->sym == BANANUI_KEY_Pound)
 		{
+			bsh_app_launch_cancel();
 			bsh_dialer_show(shell->dialer);
 			bsh_dialer_key(shell->dialer, ev->sym);
 		}
@@ -738,6 +748,7 @@ static int homescreen_handle_key(void *param, void *data)
 			homescreen_show(hs);
 		} else if (ev->sym == XKB_KEY_Return) {
 			if (window_manager_has_window(shell->window_manager)) {
+				bsh_app_launch_cancel();
 				bTranslateCard(hs->home_card, 0, 0, 0);
 				bFadeCard(hs->home_card, 1, 0);
 				hs->state = HOMESCREEN_HOME;
@@ -759,6 +770,7 @@ static int homescreen_handle_key(void *param, void *data)
 			if(hs->active){
 				homescreen_show(hs);
 			}
+			bsh_app_launch_cancel();
 			settings_show(shell->settings);
 			if(!hs->active) {
 				homescreen_hide(hs);
@@ -1244,12 +1256,23 @@ static gboolean clear_toast(gpointer data)
     if (hs->wnd) bRequestFrame(hs->wnd);
     return G_SOURCE_REMOVE;
 }
-void homescreen_toast(struct bsh_homescreen *hs, const char *text)
+void homescreen_toast_persistent(struct bsh_homescreen *hs, const char *text)
 {
     if (hs->toast_timer) g_source_remove(hs->toast_timer);
+    hs->toast_timer = 0;
     g_free(hs->toast); hs->toast = g_strdup(text);
-    hs->toast_timer = g_timeout_add_seconds(5, clear_toast, hs);
     if (hs->wnd) bRequestFrame(hs->wnd);
+}
+void homescreen_toast(struct bsh_homescreen *hs, const char *text)
+{
+    homescreen_toast_persistent(hs, text);
+    hs->toast_timer = g_timeout_add_seconds(5, clear_toast, hs);
+}
+void homescreen_toast_clear_if(struct bsh_homescreen *hs, const char *text)
+{
+    if (g_strcmp0(hs->toast, text) != 0) return;
+    if (hs->toast_timer) g_source_remove(hs->toast_timer);
+    clear_toast(hs);
 }
 
 void homescreen_refresh(struct bsh_homescreen *hs)

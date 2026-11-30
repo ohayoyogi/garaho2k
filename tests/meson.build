@@ -72,3 +72,7 @@ test('jp-holiday', executable('test-jp-holiday', 'test-jp-holiday.c', '../src/jp
 quick_audio_test = executable('test-quick-audio', 'test-quick-audio.c',
   '../src/settings/audio.c', include_directories: include_directories('../src'), dependencies: gio)
 test('quick-audio', quick_audio_test)
+
+app_launch_timing_test = executable('test-app-launch-timing', 'test-app-launch-timing.c',
+  include_directories: include_directories('../src'), dependencies: gio)
+test('app-launch-timing', app_launch_timing_test)

@@ -122,12 +122,25 @@ static void handle_toplevel_done(void *data,
 	struct wm_toplevel *toplevel = data;
     gboolean first = !toplevel->mapped;
     gboolean pending = bsh_app_launch_pending();
+    gboolean abandoned = first && bsh_app_launch_ignore_mapped(toplevel->app_id);
     toplevel->mapped = TRUE;
     update_softkey_focus(toplevel->wm);
+    if (abandoned && toplevel->activated &&
+        !homescreen_visible(bsh_shell_get_default()->homescreen)) {
+        /* The compositor may have activated the late window itself. Restore
+         * the most recently used mapped window that was already present. */
+        for (GList *l = toplevel->wm->toplevels; l; l = l->next) {
+            struct wm_toplevel *other = l->data;
+            if (other == toplevel || !other->mapped || other->closing) continue;
+            zwlr_foreign_toplevel_handle_v1_activate(other->handle,
+                bsh_wayland_get_wl_seat(bsh_wayland_get_default()));
+            break;
+        }
+    }
 	bsh_app_launch_mapped(toplevel->app_id);
     /* External launches should also reveal their newly mapped window. During
      * a tracked launch only its matching window may uncover the home screen. */
-    if (first && !pending) {
+    if (first && !pending && !abandoned) {
         struct bsh_homescreen *hs = bsh_shell_get_default()->homescreen;
         /* Opened by the app in front (not from the home screen or a daemon): the most
          * recently used other window, while no shell screen covers the apps. */

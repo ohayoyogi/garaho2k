@@ -6,16 +6,54 @@
 #include "window_manager.h"
 #include "util.h"
 #include "dialer.h"
+#include "app_launch_timing.h"
 
 static GDesktopAppInfo *pending;
 static guint timer, generation;
-static gint64 deadline, exited_at;
+static gint64 started_at, exited_at;
+static char *waiting_text;
+/* Launches given up on (cancelled or timed out): a late window of one of
+ * these must not take the focus. Entries expire, so a later launch of the
+ * same app by other means (a link, a notification) is shown as usual. */
+struct abandoned_launch { GDesktopAppInfo *app; gint64 at; };
+static GList *abandoned;
+#define ABANDONED_TTL (60 * G_USEC_PER_SEC)
+
+static void abandoned_free(gpointer data)
+{
+    struct abandoned_launch *a = data;
+    g_object_unref(a->app);
+    g_free(a);
+}
+static void abandoned_expire(void)
+{
+    gint64 now = g_get_monotonic_time();
+    for (GList *l = abandoned, *next; l; l = next) {
+        struct abandoned_launch *a = l->data;
+        next = l->next;
+        if (now - a->at >= ABANDONED_TTL) {
+            abandoned_free(a);
+            abandoned = g_list_delete_link(abandoned, l);
+        }
+    }
+}
 
 void bsh_app_launch_cancel(void)
 {
     if (timer) g_source_remove(timer);
     timer = 0;
-    g_clear_object(&pending);
+    if (waiting_text) {
+        homescreen_toast_clear_if(bsh_shell_get_default()->homescreen, waiting_text);
+        g_clear_pointer(&waiting_text, g_free);
+    }
+    abandoned_expire();
+    if (pending) {
+        struct abandoned_launch *a = g_new(struct abandoned_launch, 1);
+        a->app = pending;
+        a->at = g_get_monotonic_time();
+        abandoned = g_list_prepend(abandoned, a);
+        pending = NULL;
+    }
     generation++;
 }
 static void failed(void)
@@ -30,8 +68,13 @@ static void failed(void)
 static gboolean check(gpointer data)
 {
     gint64 now = g_get_monotonic_time();
-    if (now >= deadline || (exited_at && now - exited_at >= 200000)) {
+    if (bsh_app_launch_should_fail(now, started_at, exited_at)) {
         timer = 0; failed(); return G_SOURCE_REMOVE;
+    }
+    if (!waiting_text && now - started_at >= G_USEC_PER_SEC) {
+        waiting_text = g_strdup_printf("%s を起動しています…",
+            g_app_info_get_display_name(G_APP_INFO(pending)));
+        homescreen_toast_persistent(bsh_shell_get_default()->homescreen, waiting_text);
     }
     return G_SOURCE_CONTINUE;
 }
@@ -50,6 +93,15 @@ static void launch_idle(gpointer data)
     BshShell *shell = bsh_shell_get_default();
     bsh_app_launch_cancel();
     bsh_dialer_hide(shell->dialer);
+    /* A new request for the same app supersedes an abandoned request. */
+    for (GList *l = abandoned, *next; l; l = next) {
+        struct abandoned_launch *a = l->data;
+        next = l->next;
+        if (g_app_info_equal(G_APP_INFO(a->app), G_APP_INFO(app))) {
+            abandoned_free(a);
+            abandoned = g_list_delete_link(abandoned, l);
+        }
+    }
     if (window_manager_open_app(shell->window_manager, G_APP_INFO(app))) {
         g_object_unref(app);
         homescreen_hide(shell->homescreen);
@@ -57,7 +109,7 @@ static void launch_idle(gpointer data)
     }
     g_debug("Launching: %s", g_app_info_get_id(G_APP_INFO(app)));
     pending = app;
-    exited_at = 0; deadline = g_get_monotonic_time() + 5 * G_USEC_PER_SEC;
+    exited_at = 0; started_at = g_get_monotonic_time();
     homescreen_show(shell->homescreen);
     GError *error = NULL;
     gboolean ok = g_desktop_app_info_launch_uris_as_manager(app, NULL, shell->launch_context,
@@ -89,8 +141,27 @@ void bsh_app_launch_mapped(const char *app_id)
     g_debug("Mapped requested app: %s", app_id);
     /* Activate only the matching toplevel; never the previous background app. */
     window_manager_open_app(shell->window_manager, G_APP_INFO(pending));
+    g_clear_object(&pending);
     bsh_app_launch_cancel();
     homescreen_hide(shell->homescreen);
+}
+
+gboolean bsh_app_launch_ignore_mapped(const char *app_id)
+{
+    if (!app_id || (pending && bsh_app_matches(G_APP_INFO(pending), app_id)))
+        return FALSE;
+    gboolean found = FALSE;
+    abandoned_expire();
+    for (GList *l = abandoned, *next; l; l = next) {
+        struct abandoned_launch *a = l->data;
+        next = l->next;
+        if (bsh_app_matches(G_APP_INFO(a->app), app_id)) {
+            abandoned_free(a);
+            abandoned = g_list_delete_link(abandoned, l);
+            found = TRUE;
+        }
+    }
+    return found;
 }
 
 gboolean bsh_app_launch_pending(void)

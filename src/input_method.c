@@ -1514,6 +1514,7 @@ static void im_switch_choose(struct bsh_input_method *im, int choice)
 	if (choice < 0 || choice >= (int)im->switch_names->len)
 		return;
 	im_switch_close(im);
+	bsh_app_launch_cancel();
 	if (window_manager_switch_to(shell->window_manager, choice) &&
 	    homescreen_visible(shell->homescreen))
 		homescreen_hide(shell->homescreen);
@@ -2140,8 +2141,10 @@ static int im_handle_key(struct bsh_input_method *im, uint32_t time,
 				homescreen_show_overview(shell->homescreen);
 			else if (*action == 'h')
 				homescreen_show(shell->homescreen);
-			else if (*action == 's')
+			else if (*action == 's') {
+				bsh_app_launch_cancel();
 				settings_show(shell->settings);
+			}
 			else
 				g_warning("Invalid operator /%c", *action);
 		} else if (*action == 'X') {
