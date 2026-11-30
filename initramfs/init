@@ -121,6 +121,8 @@ for i in $(seq 1 50); do [ -n "$(part userdata)" ] && break; sleep 0.1; done
 if ! grep -q kyf31.nodata /proc/cmdline && mount -t ext4 -o noatime $(part userdata) /data; then
 	say "userdata on /data"
 	kyf31-services > /dev/null 2>&1
+	# MTP for a PC's file manager; it re-binds the USB gadget once (see kyf31-mtp)
+	kyf31-mtp > /dev/null 2>&1 &
 	kyf31-net > /dev/null 2>&1 &
 	kyf31-ui > /dev/null 2>&1 &
 else

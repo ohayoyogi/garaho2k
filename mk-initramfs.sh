@@ -5,7 +5,7 @@ set -eu
 M=$(cd "$(dirname "$0")" && pwd)
 RF=$M/rootfs-init
 install -m 755 "$M/initramfs/init" "$RF/init"
-for f in kyf31-net kyf31-udhcpc kyf31-services kyf31-ui kyf31-bananui kyf31-status kyf31-appbridge kyf31-sysroot kyf31-wwan; do
+for f in kyf31-net kyf31-udhcpc kyf31-services kyf31-ui kyf31-bananui kyf31-status kyf31-appbridge kyf31-sysroot kyf31-wwan kyf31-mtp; do
 	install -m 755 "$M/initramfs/$f" "$RF/bin/$f"
 done
 # Audio routing/volume and the camera tools the app bridge calls
@@ -17,6 +17,10 @@ install -m 644 "$M/build/drivers/net/wwan/qcom_bam_dmux.ko" "$M/build/drivers/ne
 install -m 644 "$M/build/drivers/media/v4l2-core/v4l2-mem2mem.ko" \
 	"$M/build/drivers/media/platform/qcom/venus/venus-core.ko" \
 	"$M/build/drivers/media/platform/qcom/venus/venus-dec.ko" "$RF/lib/modules/"
+# MTP: FunctionFS as a module while the kernel lacks CONFIG_USB_CONFIGFS_F_FS (mk-usb-f-fs.sh)
+if [ -f "$M/build/usb_f_fs/usb_f_fs.ko" ]; then
+	install -m 644 "$M/build/usb_f_fs/usb_f_fs.ko" "$RF/lib/modules/"
+fi
 install -m 644 "$M/tools/kyf31-wds.py" "$RF/bin/kyf31-wds.py"
 install -m 755 "$M/kyf31-pixshot.sh" "$RF/bin/kyf31-pixshot"
 install -m 755 "$M/tools/kyf31-pixcam" "$RF/bin/kyf31-pixcam"
