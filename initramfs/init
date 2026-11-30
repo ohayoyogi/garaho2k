@@ -190,6 +190,23 @@ fi
 			mkdir -p /mnt/pstore/last
 			cp /sys/fs/pstore/* /mnt/pstore/last/
 		fi
+		# Every boot that follows a recorded sleep (sleep-trace) or a PMIC watchdog
+		# reset, in /cache/pstore/hist/NNN (the last 20): PON registers, the previous
+		# boot's stage records and its console.
+		mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+		pon=/sys/kernel/debug/regmap/0-00/registers
+		if dmesg | grep -q 'sleep-trace: cpu' || grep -q '^080c: 04' $pon 2>/dev/null; then
+			n=$(ls /mnt/pstore/hist 2>/dev/null | sort -n | tail -1)
+			n=$(printf %03d $(( 1${n:-000} - 1000 + 1 )))
+			mkdir -p /mnt/pstore/hist/$n
+			{ date; grep -E '^08(0[89abcd]|c[0-3]):' $pon; dmesg | grep 'sleep-trace'; } \
+				> /mnt/pstore/hist/$n/trace.txt 2>&1
+			cp /sys/kernel/debug/qcom_sleep_trace_prev /mnt/pstore/hist/$n/trace.bin 2>/dev/null
+			cp /sys/fs/pstore/console-ramoops-0 /mnt/pstore/hist/$n/ 2>/dev/null
+			ls /mnt/pstore/hist | sort -n | head -n -20 | while read o; do
+				rm -rf /mnt/pstore/hist/$o
+			done
+		fi
 		sync
 		umount /mnt
 		say "log saved to $cachedev"
@@ -201,4 +218,9 @@ fi
 		reboot -f
 	fi
 ) &
+# Unattended tests: a script on userdata, started on every boot (e.g. to resume a
+# night test after a watchdog reset). Remove the file to stop it.
+if [ -f /data/local/kyf31/boot-hook.sh ]; then
+	(sleep 60; sh /data/local/kyf31/boot-hook.sh >> /data/local/kyf31/boot-hook.log 2>&1) &
+fi
 while true; do sleep 3600; done
