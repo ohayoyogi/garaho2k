@@ -93,6 +93,15 @@ telnetd -l /bin/sh -b 172.16.42.1:23 && say "telnetd on 172.16.42.1:23"
 # A shell on the USB serial line too
 (while true; do setsid getty -n -l /bin/sh 115200 ttyGS0; sleep 1; done) &
 
+# PMIC (PM8916 PON) watchdog: a hard reset 60 s after the system stops petting it. The
+# kernel keeps it running in sleep (pm8916_wdt.sleep_timeout) and pets it from the bark
+# interrupt, so a hang in suspend-to-idle resets within about 2 min instead of hours.
+# It is stopped on reboot. The APSS watchdog cannot be used: TZ keeps its bite.
+for w in /sys/class/watchdog/watchdog*; do
+	[ "$(cat $w/identity 2>/dev/null)" = "QCOM PM8916 PON WDT" ] || continue
+	watchdog -T 60 -t 10 /dev/${w##*/} && say "PMIC watchdog on /dev/${w##*/}"
+done
+
 say "ready"
 
 # The outer display (LD7032) is a module so that the main display stays fb0: load it once
