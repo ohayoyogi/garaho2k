@@ -75,6 +75,7 @@ struct bsh_homescreen {
 	bool home_drawn;
 	char *home_key;
 	char *toast;
+	char *splash; /* app name while a launch is pending, or NULL */
 	guint toast_timer;
 	struct wl_output *output;
 	enum bsh_homescreen_state state;
@@ -368,6 +369,35 @@ static void render_toast(struct bsh_homescreen *hs)
 	pango_cairo_show_layout(cr, layout);
 }
 
+static void render_splash(struct bsh_homescreen *hs)
+{
+	cairo_t *cr = hs->wnd->renderer;
+	int w, h;
+	cairo_set_source_rgb(cr, 0.2, 0.2, 0.2);
+	cairo_paint(cr);
+	g_autoptr(PangoLayout) layout = pango_cairo_create_layout(cr);
+	PangoFontDescription *font = pango_font_description_from_string("Sans Bold 16");
+	pango_layout_set_font_description(layout, font);
+	pango_font_description_free(font);
+	pango_layout_set_width(layout, (hs->wnd->width - 24) * PANGO_SCALE);
+	pango_layout_set_alignment(layout, PANGO_ALIGN_CENTER);
+	pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
+	pango_layout_set_height(layout, -2);
+	pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+	pango_layout_set_text(layout, hs->splash, -1);
+	pango_layout_get_pixel_size(layout, &w, &h);
+	cairo_set_source_rgb(cr, 1, 1, 1);
+	cairo_move_to(cr, 12, hs->wnd->height / 2 - h);
+	pango_cairo_show_layout(cr, layout);
+	font = pango_font_description_from_string("Sans 11");
+	pango_layout_set_font_description(layout, font);
+	pango_font_description_free(font);
+	pango_layout_set_text(layout, "起動しています…", -1);
+	cairo_set_source_rgb(cr, .8, .8, .8);
+	cairo_move_to(cr, 12, hs->wnd->height / 2 + 8);
+	pango_cairo_show_layout(cr, layout);
+}
+
 static void stop_animation(struct bsh_homescreen *hs)
 {
 	if (hs->animation_timer) {
@@ -392,6 +422,14 @@ static int homescreen_render(void *param, void *data)
 	if (!hs->wnd)
 		return 1;
 	stop_animation(hs);
+	if (hs->splash && hs->active) {
+		/* A launch is pending: a plain screen that the app's window replaces. */
+		bsh_standby_flash_pause(hs->standby);
+		hs->home_drawn = false;
+		render_splash(hs);
+		render_toast(hs);
+		return 1;
+	}
 	if (!hs->active || hs->state != HOMESCREEN_HOME) bsh_standby_flash_pause(hs->standby);
 	/* The window keeps its canvas between frames for the standby; everything else
 	 * starts from a transparent one. */
@@ -1256,23 +1294,18 @@ static gboolean clear_toast(gpointer data)
     if (hs->wnd) bRequestFrame(hs->wnd);
     return G_SOURCE_REMOVE;
 }
-void homescreen_toast_persistent(struct bsh_homescreen *hs, const char *text)
-{
-    if (hs->toast_timer) g_source_remove(hs->toast_timer);
-    hs->toast_timer = 0;
-    g_free(hs->toast); hs->toast = g_strdup(text);
-    if (hs->wnd) bRequestFrame(hs->wnd);
-}
 void homescreen_toast(struct bsh_homescreen *hs, const char *text)
 {
-    homescreen_toast_persistent(hs, text);
-    hs->toast_timer = g_timeout_add_seconds(5, clear_toast, hs);
-}
-void homescreen_toast_clear_if(struct bsh_homescreen *hs, const char *text)
-{
-    if (g_strcmp0(hs->toast, text) != 0) return;
     if (hs->toast_timer) g_source_remove(hs->toast_timer);
-    clear_toast(hs);
+    g_free(hs->toast); hs->toast = g_strdup(text);
+    hs->toast_timer = g_timeout_add_seconds(5, clear_toast, hs);
+    if (hs->wnd) bRequestFrame(hs->wnd);
+}
+void homescreen_splash(struct bsh_homescreen *hs, const char *name)
+{
+    if (!g_strcmp0(hs->splash, name)) return;
+    g_free(hs->splash); hs->splash = g_strdup(name);
+    if (hs->wnd) bRequestFrame(hs->wnd);
 }
 
 void homescreen_refresh(struct bsh_homescreen *hs)

@@ -11,7 +11,6 @@
 static GDesktopAppInfo *pending;
 static guint timer, generation;
 static gint64 started_at, exited_at;
-static char *waiting_text;
 /* Launches given up on (cancelled or timed out): a late window of one of
  * these must not take the focus. Entries expire, so a later launch of the
  * same app by other means (a link, a notification) is shown as usual. */
@@ -42,10 +41,7 @@ void bsh_app_launch_cancel(void)
 {
     if (timer) g_source_remove(timer);
     timer = 0;
-    if (waiting_text) {
-        homescreen_toast_clear_if(bsh_shell_get_default()->homescreen, waiting_text);
-        g_clear_pointer(&waiting_text, g_free);
-    }
+    homescreen_splash(bsh_shell_get_default()->homescreen, NULL);
     abandoned_expire();
     if (pending) {
         struct abandoned_launch *a = g_new(struct abandoned_launch, 1);
@@ -70,11 +66,6 @@ static gboolean check(gpointer data)
     gint64 now = g_get_monotonic_time();
     if (bsh_app_launch_should_fail(now, started_at, exited_at)) {
         timer = 0; failed(); return G_SOURCE_REMOVE;
-    }
-    if (!waiting_text && now - started_at >= G_USEC_PER_SEC) {
-        waiting_text = g_strdup_printf("%s を起動しています…",
-            g_app_info_get_display_name(G_APP_INFO(pending)));
-        homescreen_toast_persistent(bsh_shell_get_default()->homescreen, waiting_text);
     }
     return G_SOURCE_CONTINUE;
 }
@@ -111,6 +102,7 @@ static void launch_idle(gpointer data)
     pending = app;
     exited_at = 0; started_at = g_get_monotonic_time();
     homescreen_show(shell->homescreen);
+    homescreen_splash(shell->homescreen, g_app_info_get_display_name(G_APP_INFO(app)));
     GError *error = NULL;
     gboolean ok = g_desktop_app_info_launch_uris_as_manager(app, NULL, shell->launch_context,
         G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD, NULL, NULL,
