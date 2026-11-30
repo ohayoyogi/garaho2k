@@ -24,6 +24,7 @@
 #include "settings.h"
 #include "settings/brightness.h"
 #include "settings/audio.h"
+#include "settings/usb.h"
 #include "cellular_manager.h"
 
 struct bsh_settings {
@@ -39,6 +40,10 @@ struct bsh_settings {
 	bStyleSpec volume_fill_style;
 	int volume_level;
 	gboolean muted;
+	bBox *mtp, *mtp_switch, *mtp_knob;
+	bContent *mtp_label;
+	UsbMtpState mtp_state;
+	guint mtp_timer;
 	bool open;
 	struct bsh_setting_brightness brightness;
 };
@@ -61,6 +66,38 @@ static void airplane_update(struct bsh_settings *s)
 	bBindStyle(s->airplane_knob, on ? "shell settings switch knob on" : "shell settings switch knob");
 	bInvalidateWithChildren(s->airplane);
 	if(s->wnd) bRequestFrame(s->wnd);
+}
+
+static void mtp_update(struct bsh_settings *s)
+{
+	gboolean on = s->mtp_state == USB_MTP_ON;
+	bBindStyle(s->mtp_switch, on ? "shell settings switch on" : "shell settings switch");
+	bBindStyle(s->mtp_knob, on ? "shell settings switch knob on" : "shell settings switch knob");
+	bSetText(s->mtp_label, s->mtp_state == USB_MTP_ERROR ? "USB 転送\n使えません" :
+		s->mtp_state == USB_MTP_UNAVAILABLE ? "USB 転送\n準備中" : "USB 転送");
+	bInvalidateWithChildren(s->card->box);
+	if(s->wnd) bRequestFrame(s->wnd);
+}
+
+/* kyf31-mtp takes a few seconds (it re-binds the USB gadget): poll the state a while. */
+static gboolean mtp_poll(gpointer data)
+{
+	struct bsh_settings *s = data;
+	UsbMtpState state = usb_mtp_read();
+	if(state != s->mtp_state){
+		s->mtp_state = state;
+		mtp_update(s);
+	}
+	if(s->open) return G_SOURCE_CONTINUE;
+	s->mtp_timer = 0;
+	return G_SOURCE_REMOVE;
+}
+
+static void set_mtp(struct bsh_settings *s, gboolean on)
+{
+	if((s->mtp_state == USB_MTP_ON) == on) return;
+	if(!usb_mtp_request(on)) g_warning("Cannot send the MTP request");
+	if(!s->mtp_timer) s->mtp_timer = g_timeout_add(500, mtp_poll, s);
 }
 
 static void audio_update(struct bsh_settings *s)
@@ -90,6 +127,8 @@ static void select_row(struct bsh_settings *s, bBox *row)
 	bBindStyle(s->volume, row == s->volume ?
 		"shell settings brightness :focus" : "shell settings brightness");
 	bBindStyle(s->mute, row == s->mute ?
+		"shell settings toggle :focus" : "shell settings toggle");
+	bBindStyle(s->mtp, row == s->mtp ?
 		"shell settings toggle :focus" : "shell settings toggle");
 	bContent *left[] = {s->arrow_left, s->volume_left};
 	bContent *right[] = {s->arrow_right, s->volume_right};
@@ -129,9 +168,10 @@ static int settings_handle_key(void *param, void *data)
 {
 	struct bsh_settings *s = data;
 	bKeyEvent *ev = param;
-	bBox *rows[] = {s->airplane, s->brightness.box, s->volume, s->mute};
+	bBox *rows[] = {s->airplane, s->brightness.box, s->volume, s->mute, s->mtp};
+	const int n = G_N_ELEMENTS(rows);
 	int i = 0;
-	while(i < 4 && s->card->focus != rows[i]) i++;
+	while(i < n && s->card->focus != rows[i]) i++;
 	if(s->card->focus == s->airplane && ev->sym == XKB_KEY_Return){
 		set_airplane(s, !bsh_cellular_manager_get_airplane_mode(
 			bsh_cellular_manager_get_default()));
@@ -143,12 +183,12 @@ static int settings_handle_key(void *param, void *data)
 		set_airplane(s, ev->sym == XKB_KEY_Right);
 		return 0;
 	}
-	else if(ev->sym == XKB_KEY_Up && i > 0 && i < 4){
+	else if(ev->sym == XKB_KEY_Up && i > 0 && i < n){
 		select_row(s, rows[i - 1]);
 		return 0;
 	}
 	else if(ev->sym == XKB_KEY_Down){
-		if(i < 3) select_row(s, rows[i + 1]);
+		if(i < n - 1) select_row(s, rows[i + 1]);
 		else settings_hide(s);
 		return 0;
 	}
@@ -166,6 +206,11 @@ static int settings_handle_key(void *param, void *data)
 	else if(i == 3 && (ev->sym == XKB_KEY_Return ||
 			 ev->sym == XKB_KEY_Left || ev->sym == XKB_KEY_Right)){
 		set_audio(s, TRUE, ev->sym == XKB_KEY_Return ? !s->muted : ev->sym == XKB_KEY_Right);
+		return 0;
+	}
+	else if(i == 4 && (ev->sym == XKB_KEY_Return ||
+			 ev->sym == XKB_KEY_Left || ev->sym == XKB_KEY_Right)){
+		set_mtp(s, ev->sym == XKB_KEY_Return ? s->mtp_state != USB_MTP_ON : ev->sym == XKB_KEY_Right);
 		return 0;
 	}
 	else if(i == 2 && (ev->sym == XKB_KEY_Left || ev->sym == XKB_KEY_Right)){
@@ -211,7 +256,10 @@ void settings_show(struct bsh_settings *s)
 	audio_update(s);
 	select_row(s, s->brightness.box);
 	airplane_update(s);
+	s->mtp_state = usb_mtp_read();
+	mtp_update(s);
 	s->open = true;
+	if(!s->mtp_timer) s->mtp_timer = g_timeout_add(500, mtp_poll, s);
 }
 
 void settings_hide_now(struct bsh_settings *s)
@@ -288,6 +336,16 @@ struct bsh_settings *create_settings(struct wl_output *output)
 	bAddBox(s->mute, s->mute_switch = bCreateBox("shell settings switch"));
 	bAddBox(s->mute_switch, s->mute_knob = bCreateBox("shell settings switch knob"));
 
+	bAddBox(s->card->box, row = bCreateBox("shell settings wide row"));
+	bAddBox(row, s->mtp = bCreateBox("shell settings toggle"));
+	bAddBox(s->mtp, icon = bCreateBox("shell settings toggle icon"));
+	bAddContent(icon, bCreateIcon("drive-removable-media-symbolic", 24));
+	bAddBox(s->mtp, label = bCreateBox("shell settings toggle label"));
+	bAddContent(label, s->mtp_label = bCreateText("USB 転送"));
+	bAddBox(s->mtp, gap = bCreateBox("shell settings gap"));
+	bAddBox(s->mtp, s->mtp_switch = bCreateBox("shell settings switch"));
+	bAddBox(s->mtp_switch, s->mtp_knob = bCreateBox("shell settings switch knob"));
+
 	bAddBox(s->card->box, close_box = bCreateBox("shell settings row"));
 	bAddBox(close_box, close_icon_box = bCreateBox("shell settings close"));
 	bAddContent(close_icon_box, bCreateIcon("go-down-symbolic", 32));
@@ -297,6 +355,7 @@ struct bsh_settings *create_settings(struct wl_output *output)
 void destroy_settings(struct bsh_settings *s)
 {
 	settings_hide_now(s);
+	if(s->mtp_timer) g_source_remove(s->mtp_timer);
 	bDestroyCard(s->card);
 	g_free(s);
 }
