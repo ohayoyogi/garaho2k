@@ -203,6 +203,7 @@ fi
 				> /mnt/pstore/hist/$n/trace.txt 2>&1
 			cp /sys/kernel/debug/qcom_sleep_trace_prev /mnt/pstore/hist/$n/trace.bin 2>/dev/null
 			cp /sys/fs/pstore/console-ramoops-0 /mnt/pstore/hist/$n/ 2>/dev/null
+			dmesg > /mnt/pstore/hist/$n/dmesg-boot.txt 2>&1
 			ls /mnt/pstore/hist | sort -n | head -n -20 | while read o; do
 				rm -rf /mnt/pstore/hist/$o
 			done
