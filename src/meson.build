@@ -27,6 +27,7 @@ shell_sources = files(
   'dialer.c',
   'homescreen.c',
   'input_method.c',
+  'key_forward.c',
   'screen_record.c',
   'touchpad.c',
   'dialog_input_method.c',

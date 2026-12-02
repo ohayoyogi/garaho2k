@@ -76,3 +76,10 @@ test('quick-audio', quick_audio_test)
 app_launch_timing_test = executable('test-app-launch-timing', 'test-app-launch-timing.c',
   include_directories: include_directories('../src'), dependencies: gio)
 test('app-launch-timing', app_launch_timing_test)
+
+key_forward_test = executable('test-key-forward', 'test-key-forward.c', '../src/key_forward.c',
+  include_directories: include_directories('../src'), dependencies: bananui)
+test('key-forward-kyf31', key_forward_test, args: ['kyf31'],
+  env: ['BANANUI_DEVICE_PROFILE=' + meson.current_source_dir() / 'profiles/kyf31.ini'])
+test('key-forward-remapped', key_forward_test, args: ['remapped'],
+  env: ['BANANUI_DEVICE_PROFILE=' + meson.current_source_dir() / 'profiles/remapped.ini'])

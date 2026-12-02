@@ -36,6 +36,7 @@
 #include "homescreen.h"
 #include "power_request.h"
 #include "input_method.h"
+#include "key_forward.h"
 #include "screen_record.h"
 #include "touchpad.h"
 #include "shell_ini.h"
@@ -98,6 +99,7 @@ struct bsh_input_method {
 	struct xkb_context *xkb_context;
 	struct xkb_state *xkb_state;
 	GHashTable *pressed_keys;
+	GHashTable *forwarded_keys;
 	bool post_keys[KEY_CNT];
 	char *post_key_hint;
 	GString *reading;
@@ -2319,6 +2321,7 @@ static void keyboard_handle_key(void *data,
 	struct bsh_input_method *im = data;
 	uint32_t old_flags = im->next_state;
 	uint32_t action_key;
+	uint32_t forward_key = bsh_forward_key(im->forwarded_keys, key, down, bDeviceKeyRole(key));
 	gpointer saved;
 	bool ret, kana = false;
 
@@ -2392,7 +2395,7 @@ static void keyboard_handle_key(void *data,
 		zwp_input_method_v2_commit(im->input_method, im->serial);
 	}
 
-	zwp_virtual_keyboard_v1_key(im->virtual_keyboard, time, key, down);
+	zwp_virtual_keyboard_v1_key(im->virtual_keyboard, time, forward_key, down);
 	/* Key events should arrive immediately */
 	wl_display_flush(shell->disp);
 }
@@ -2610,6 +2613,7 @@ struct bsh_input_method *create_input_method(void)
 	im->reading = g_string_new(NULL);
 	im->kana_taps = g_array_new(FALSE, FALSE, sizeof(struct im_kana_tap));
 	im->pressed_keys = g_hash_table_new(g_direct_hash, g_direct_equal);
+	im->forwarded_keys = g_hash_table_new(g_direct_hash, g_direct_equal);
 	im->xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	im_load_config(im);
 	im->input_method = zwp_input_method_manager_v2_get_input_method(
