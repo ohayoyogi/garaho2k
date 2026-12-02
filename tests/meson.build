@@ -80,3 +80,9 @@ test('app-launch-timing', app_launch_timing_test)
 im_cycle_test = executable('test-im-cycle', 'test-im-cycle.c',
   include_directories: include_directories('../src'), dependencies: gio)
 test('im-cycle-back', im_cycle_test)
+key_forward_test = executable('test-key-forward', 'test-key-forward.c', '../src/key_forward.c',
+  include_directories: include_directories('../src'), dependencies: bananui)
+test('key-forward-kyf31', key_forward_test, args: ['kyf31'],
+  env: ['BANANUI_DEVICE_PROFILE=' + meson.current_source_dir() / 'profiles/kyf31.ini'])
+test('key-forward-remapped', key_forward_test, args: ['remapped'],
+  env: ['BANANUI_DEVICE_PROFILE=' + meson.current_source_dir() / 'profiles/remapped.ini'])
