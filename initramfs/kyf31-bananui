@@ -155,11 +155,27 @@ mkdir -p "$R/run/dbus"
 if [ ! -S "$R/run/dbus/system_bus_socket" ]; then
 	chroot "$R" /usr/bin/dbus-daemon --system --fork --nopidfile
 fi
+# Userland daemons were renamed kyf31-* -> bananui-* (the phone keeps kyf31-* symlinks for a
+# while): use the new name when the rootfs has it, else the old one. Prints the path, or
+# nothing when neither is installed or one of them is already running.
+daemon_path() {
+	for n in bananui-$1 kyf31-$1; do
+		pidof $n > /dev/null && return 0
+	done
+	for n in bananui-$1 kyf31-$1; do
+		if [ -x "$R/usr/local/bin/$n" ]; then
+			echo /usr/local/bin/$n
+			return 0
+		fi
+	done
+	return 0
+}
 # SMS storage (messages-app): keeps received and sent messages from wroomd's signals, so it
 # starts first.
-if [ -x "$R/usr/local/bin/kyf31-smsd" ] && ! pidof kyf31-smsd > /dev/null; then
+d=$(daemon_path smsd)
+if [ -n "$d" ]; then
 	setsid chroot "$R" /usr/bin/env LANG=C.UTF-8 BANANUI_SMS_DIR=/var/lib/bananui \
-		/usr/local/bin/kyf31-smsd >> "$R/tmp/kyf31-smsd.log" 2>&1 &
+		$d >> "$R/tmp/bananui-smsd.log" 2>&1 &
 fi
 # SIM, network state and SMS for the shell (de.abscue.obp.Wroomd). It owns the modem's
 # QMUX port, waiting for kyf31-modem to map it; nothing else may use /dev/wwan0qmi0.
@@ -170,9 +186,10 @@ if [ -x "$R/usr/local/bin/wroomd" ] && ! pidof wroomd > /dev/null; then
 		/usr/local/bin/wroomd > "$R/tmp/wroomd.log" 2>&1 &
 fi
 # Call history (contacts-app): records calls from wroomd's call objects on the system bus.
-if [ -x "$R/usr/local/bin/kyf31-calllogd" ] && ! pidof kyf31-calllogd > /dev/null; then
+d=$(daemon_path calllogd)
+if [ -n "$d" ]; then
 	setsid chroot "$R" /usr/bin/env BANANUI_CONTACTS_DIR=/var/lib/bananui \
-		/usr/local/bin/kyf31-calllogd >> "$R/tmp/kyf31-calllogd.log" 2>&1 &
+		$d >> "$R/tmp/bananui-calllogd.log" 2>&1 &
 fi
 # Call audio (callaudio): opens the modem's VoLTE voice path while a call carries audio and
 # puts the codec back afterwards; de.abscue.obp.CallAudio picks earpiece or speaker.
@@ -182,9 +199,10 @@ if [ -x "$R/usr/local/bin/kyf31-callaudio" ] && ! pidof kyf31-callaudio > /dev/n
 fi
 # Location (gps-app): runs the modem's GNSS session only while a client holds a reference
 # (de.abscue.obp.Location), standalone mode only; raw NMEA goes to the FIFO.
-if [ -x "$R/usr/local/bin/kyf31-locd" ] && ! pidof kyf31-locd > /dev/null; then
+d=$(daemon_path locd)
+if [ -n "$d" ]; then
 	setsid chroot "$R" /usr/bin/env LANG=C.UTF-8 \
-		/usr/local/bin/kyf31-locd --nmea-fifo=/run/bananui/location.nmea >> "$R/tmp/kyf31-locd.log" 2>&1 &
+		$d --nmea-fifo=/run/bananui/location.nmea >> "$R/tmp/bananui-locd.log" 2>&1 &
 fi
 # Keypad touch sensor (pointer): the PCT1332QN sometimes stops reporting until it is probed
 # again; kyf31-touchwd (rootfs /usr/local/sbin, from initramfs/kyf31-touchwd) rebinds it.
