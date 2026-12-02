@@ -76,3 +76,7 @@ test('quick-audio', quick_audio_test)
 app_launch_timing_test = executable('test-app-launch-timing', 'test-app-launch-timing.c',
   include_directories: include_directories('../src'), dependencies: gio)
 test('app-launch-timing', app_launch_timing_test)
+
+im_cycle_test = executable('test-im-cycle', 'test-im-cycle.c',
+  include_directories: include_directories('../src'), dependencies: gio)
+test('im-cycle-back', im_cycle_test)

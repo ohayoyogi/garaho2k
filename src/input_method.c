@@ -36,6 +36,7 @@
 #include "homescreen.h"
 #include "power_request.h"
 #include "input_method.h"
+#include "im_cycle.h"
 #include "screen_record.h"
 #include "touchpad.h"
 #include "shell_ini.h"
@@ -328,10 +329,10 @@ static void im_remove_preedit(struct bsh_input_method *im)
 	zwp_input_method_v2_set_preedit_string(im->input_method, "", 0, 0);
 }
 
+static void im_render_pending(struct bsh_input_method *im);
+
 static void im_update_preedit(struct bsh_input_method *im, const char *chars)
 {
-	gunichar uch;
-	char preedit[6] = {};
 	if(im->current_chars == chars){
 		im->current_char = g_utf8_next_char(im->current_char);
 		if(*im->current_char == '\n' || !*im->current_char){
@@ -343,6 +344,13 @@ static void im_update_preedit(struct bsh_input_method *im, const char *chars)
 		im->current_state = im->next_state;
 		im->current_char = im->current_chars = chars;
 	}
+	im_render_pending(im);
+}
+
+static void im_render_pending(struct bsh_input_method *im)
+{
+	gunichar uch;
+	char preedit[6] = {};
 	uch = g_utf8_get_char(im->current_char);
 	g_unichar_to_utf8(uch, preedit);
 	zwp_input_method_v2_set_preedit_string(im->input_method, preedit,
@@ -363,6 +371,16 @@ static void im_update_preedit(struct bsh_input_method *im, const char *chars)
 		g_debug("no case preference for pending");
 		im->next_state &= ~IM_FLAG_PENDING_AFFECTS_CASE;
 	}
+}
+
+static bool im_back_pending(struct bsh_input_method *im, uint32_t key, bool down)
+{
+	if (!down || key != KEY_NUMERIC_POUND || !im->current_char)
+		return false;
+	im->current_char = im_cycle_previous(im->current_chars, im->current_char);
+	im_render_pending(im);
+	im_commit(im);
+	return true;
 }
 
 static void im_kana_fix_pending(struct bsh_input_method *im)
@@ -992,6 +1010,23 @@ static bool im_handle_kana_key(struct bsh_input_method *im, uint32_t key, bool d
 	if (im->next_state & IM_FLAG('z')) {
 		im_kana_commit(im);
 		return false;
+	}
+	if (key == KEY_NUMERIC_POUND && im->kana_key &&
+			!im->prediction_active && !im->segments) {
+		int pending_digit = im->kana_key == KEY_0 ? 0 : im->kana_key - KEY_1 + 1;
+		const char *cycle = kana[pending_digit];
+		const char *current = g_utf8_offset_to_pointer(cycle,
+				im->kana_index % g_utf8_strlen(cycle, -1));
+		const char *previous = im_cycle_previous(cycle, current);
+		im->kana_index = g_utf8_pointer_to_offset(cycle, previous);
+		im_kana_delete_last(im);
+		g_string_append_unichar(im->reading, g_utf8_get_char(previous));
+		struct im_kana_tap tap = { im->kana_key, im->kana_index + 1 };
+		g_array_append_val(im->kana_taps, tap);
+		if (im->kana_timeout) g_source_remove(im->kana_timeout);
+		im->kana_timeout = g_timeout_add(KANA_TIMEOUT_MS, im_kana_timeout, im);
+		im_kana_reading_changed(im);
+		return true;
 	}
 	if (im->prediction_active) {
 		if (key == KEY_UP || key == KEY_DOWN) {
@@ -2350,8 +2385,7 @@ static void keyboard_handle_key(void *data,
 			ret |= im_handle_key(im, time, action_key, false);
 	} else {
 		action_key = im_keycode(im, key);
-		if (down && (action_key == KEY_NUMERIC_POUND ||
-				(action_key == KEY_RIGHTALT && (im->next_state & IM_FLAG('z')))) &&
+		if (down && action_key == KEY_RIGHTALT && (im->next_state & IM_FLAG('z')) &&
 				im->current_char) {
 			im_remove_preedit(im);
 			im_commit_pending(im);
@@ -2362,6 +2396,9 @@ static void keyboard_handle_key(void *data,
 			im_symbols_key(im, action_key, down) ||
 			im_shortcut_key(im, action_key, down) ||
 			im_editing_key(im, action_key, down) ||
+			im_back_pending(im, action_key, down) ||
+			(down && action_key == KEY_NUMERIC_POUND && im->kana_key &&
+			 im_handle_kana_key(im, action_key, down)) ||
 			(down && im_handle_post_key(im, key, action_key)) ||
 			im_handle_kana_key(im, action_key, down);
 		ret = kana || im_handle_key(im, time, action_key, down);
