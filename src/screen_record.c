@@ -109,15 +109,21 @@ void bsh_screen_record_toggle(void)
 	g_autofree char *name = g_date_time_format(now, "rec-%Y%m%d-%H%M%S.mp4");
 	recording_path = g_build_filename(dir, name, NULL);
 	const char *fps = g_getenv("BANANUI_RECORD_FPS");
-	char *argv[] = { "wf-recorder", "-y", "-c", "libx264", "-x", "yuv420p",
+	if (!fps || !*fps) fps = "15";
+	/* The helper adds the sound the phone plays when the ALSA loopback is set up; it
+	 * stops on SIGINT like wf-recorder. Without it, plain wf-recorder. */
+	g_autofree char *helper = g_build_filename(BSH_LIBEXECDIR, "bananui-screen-record", NULL);
+	char *helper_argv[] = { helper, recording_path, (char *)fps, NULL };
+	char *wf_argv[] = { "wf-recorder", "-y", "-c", "libx264", "-x", "yuv420p",
 		"-p", "preset=ultrafast", "-p", "tune=zerolatency", "-p", "crf=26",
-		"-r", (char *)(fps && *fps ? fps : "15"), "-f", recording_path, NULL };
+		"-r", (char *)fps, "-f", recording_path, NULL };
+	char **argv = g_file_test(helper, G_FILE_TEST_IS_EXECUTABLE) ? helper_argv : wf_argv;
 	g_autoptr(GError) error = NULL;
 	if (!g_spawn_async(NULL, argv, NULL,
 	                   G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD |
 	                   G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDIN_FROM_DEV_NULL,
 	                   NULL, NULL, &recorder, &error)) {
-		g_warning("Cannot start wf-recorder: %s", error->message);
+		g_warning("Cannot start %s: %s", argv[0], error->message);
 		g_clear_pointer(&recording_path, g_free);
 		recorder = 0;
 		say("録画を開始できませんでした");

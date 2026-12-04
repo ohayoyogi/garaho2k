@@ -1,5 +1,6 @@
 conf = configuration_data()
 install_data('home.ini', install_dir: join_paths(get_option('sysconfdir'), 'bananui'))
+install_data('bananui-screen-record', install_dir: libexecdir, install_mode: 'rwxr-xr-x')
 conf.set('bindir', bindir)
 conf.set('libexecdir', libexecdir)
 conf.set('pkgdatadir', pkgdatadir)
