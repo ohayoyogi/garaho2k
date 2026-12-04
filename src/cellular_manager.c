@@ -39,6 +39,8 @@ enum {
   BSH_CELLULAR_MANAGER_PROP_LAST_PROP,
 };
 static GParamSpec *props[BSH_CELLULAR_MANAGER_PROP_LAST_PROP];
+/* "airplane-mode-applied" (gboolean on): Wi-Fi and Bluetooth were just blocked or unblocked. */
+static guint airplane_applied_signal;
 
 struct _BshCellularManager {
   GObject parent;
@@ -341,6 +343,7 @@ reconcile (BshCellularManager *self)
       g_timeout_add_seconds (30, renew_dhcp_cb, NULL);
     }
     self->rfkill_applied = airplane;
+    g_signal_emit (self, airplane_applied_signal, 0, airplane);
   }
   if (self->radio_applied != !airplane && g_hash_table_size (self->slots)) {
     g_debug ("Modem radio %s", airplane ? "off" : "on");
@@ -733,6 +736,9 @@ bsh_cellular_manager_class_init (BshCellularManagerClass *klass)
                           G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY);
 
   g_object_class_install_properties (object_class, BSH_CELLULAR_MANAGER_PROP_LAST_PROP, props);
+  airplane_applied_signal = g_signal_new ("airplane-mode-applied", G_TYPE_FROM_CLASS (klass),
+                                          G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                                          G_TYPE_NONE, 1, G_TYPE_BOOLEAN);
 }
 
 

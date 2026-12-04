@@ -16,6 +16,9 @@ struct bsh_radio_status {
 	gboolean active, running;
 	gint64 polled_at;
 	char *home_operator;
+	/* Polls soon after airplane mode changed Wi-Fi, instead of at the next tick. */
+	gulong airplane_id;
+	guint recheck[2];
 };
 
 /* wroomd owns the modem: the cellular state comes from it (homescreen.c). */
@@ -141,11 +144,40 @@ static gboolean tick(gpointer data)
 	return G_SOURCE_CONTINUE;
 }
 
+static gboolean recheck_cb(gpointer data)
+{
+	struct bsh_radio_status *r = data;
+	/* One that is still reading gives an answer from before: read again a moment later. */
+	if (r->running)
+		return G_SOURCE_CONTINUE;
+	for (int i = 0; i < 2; i++)
+		if (r->recheck[i] == g_source_get_id(g_main_current_source()))
+			r->recheck[i] = 0;
+	poll_now(r);
+	return G_SOURCE_REMOVE;
+}
+
+/* The panel only polled every 20 s, so Wi-Fi looked connected that long after airplane
+ * mode had blocked it. Blocking takes the link down at once: hide the icon now and check
+ * shortly after. Unblocking needs wpa_supplicant to associate again (a few seconds). */
+static void airplane_applied(BshCellularManager *cm, gboolean on, gpointer data)
+{
+	struct bsh_radio_status *r = data;
+	if (on)
+		bsh_standby_set_wifi(r->standby, -1);
+	for (int i = 0; i < 2; i++) {
+		g_clear_handle_id(&r->recheck[i], g_source_remove);
+		r->recheck[i] = g_timeout_add_seconds(on ? 2 + i * 3 : 5 + i * 5, recheck_cb, r);
+	}
+}
+
 struct bsh_radio_status *bsh_radio_status_new(BshStandby *standby)
 {
 	struct bsh_radio_status *r = g_new0(struct bsh_radio_status, 1);
 	r->standby = g_object_ref(standby);
 	r->cancel = g_cancellable_new();
+	r->airplane_id = g_signal_connect(bsh_cellular_manager_get_default(),
+	                                  "airplane-mode-applied", G_CALLBACK(airplane_applied), r);
 	bsh_radio_status_set_active(r, TRUE);
 	return r;
 }
@@ -169,6 +201,9 @@ void bsh_radio_status_free(struct bsh_radio_status *r)
 {
 	if (!r) return;
 	bsh_radio_status_set_active(r, FALSE);
+	g_clear_signal_handler(&r->airplane_id, bsh_cellular_manager_get_default());
+	for (int i = 0; i < 2; i++)
+		g_clear_handle_id(&r->recheck[i], g_source_remove);
 	g_cancellable_cancel(r->cancel);
 	g_object_unref(r->cancel);
 	g_object_unref(r->standby);
