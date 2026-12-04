@@ -18,6 +18,7 @@
 *.o
 !/tools/kyf31-wroomd-net
 !/tools/wroomd.default
+!/tools/kyf31-audio-tee.conf
 !/tools/kyf31-sleep-cycle
 !/standalone/
 /standalone/*

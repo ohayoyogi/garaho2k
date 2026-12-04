@@ -21,6 +21,14 @@ if [ -x "$R/usr/lib/systemd/systemd-udevd" ] && [ ! -S "$R/run/udev/control" ]; 
 fi
 mkdir -p "$R/run/bananui"
 chmod 700 "$R/run/bananui"
+# Sound for the screen recorder: the ALSA loopback card, and asound.conf's optional tee
+# that sends what media/ring play to it as well. The tee file is only put in /run when the
+# module loaded, so a kernel without a matching snd-aloop keeps the plain audio path.
+m=$R/usr/local/lib/modules/$(uname -r)/snd-aloop.ko
+if [ -f "$m" ] && [ -f "$R/usr/local/share/kyf31/kyf31-audio-tee.conf" ] &&
+   { grep -q '^snd_aloop ' /proc/modules || insmod "$m" index=1 pcm_substreams=2; }; then
+	cp "$R/usr/local/share/kyf31/kyf31-audio-tee.conf" "$R/run/kyf31-audio-tee.conf"
+fi
 # Private FIFO accepts only explicit menu actions. A UI retry gets a fresh reader.
 power_fifo=$R/run/bananui/power-request
 rm -f "$power_fifo"
