@@ -23,9 +23,19 @@ static void test_cycle(void)
 	g_assert_true(im_cycle_previous(single, single) == single);
 }
 
+static void test_paging(void)
+{
+	g_assert_cmpuint(im_page_move(0, 0, 3, TRUE), ==, 0);
+	g_assert_cmpuint(im_page_move(2, 7, 3, TRUE), ==, 3);
+	g_assert_cmpuint(im_page_move(5, 7, 3, TRUE), ==, 6);
+	g_assert_cmpuint(im_page_move(6, 7, 3, TRUE), ==, 0);
+	g_assert_cmpuint(im_page_move(0, 7, 3, FALSE), ==, 6);
+}
+
 int main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
 	g_test_add_func("/ime/cycle-back", test_cycle);
+	g_test_add_func("/ime/paging", test_paging);
 	return g_test_run();
 }

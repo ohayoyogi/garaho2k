@@ -88,6 +88,24 @@ static void cyclic_echoes(void)
     im_text_edit_clear(&edit);
 }
 
+static void delete_right_else_left(void)
+{
+    ImTextEdit edit = {0};
+    gboolean after;
+    im_text_edit_init(&edit);
+    im_text_edit_surrounding(&edit, "あb字", strlen("あ"));
+    g_assert_cmpuint(im_text_edit_delete_forward(&edit, &after), ==, 1);
+    g_assert_true(after);
+    g_assert_cmpstr(edit.text->str, ==, "あ字");
+    g_assert_cmpuint(edit.cursor, ==, strlen("あ"));
+    g_assert_cmpuint(im_text_edit_delete_forward(&edit, &after), ==, strlen("字"));
+    g_assert_true(after);
+    g_assert_cmpuint(im_text_edit_delete_forward(&edit, &after), ==, strlen("あ"));
+    g_assert_false(after);
+    g_assert_cmpuint(im_text_edit_delete_forward(&edit, &after), ==, 0);
+    im_text_edit_clear(&edit);
+}
+
 static void hold(void)
 {
     ImClearHold hold = {0};
@@ -115,6 +133,7 @@ static void hold(void)
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
+    g_test_add_func("/text-edit/delete-right-else-left", delete_right_else_left);
     g_test_add_func("/text-edit/classes", classes);
     g_test_add_func("/text-edit/conversion-boundaries", boundaries);
     g_test_add_func("/text-edit/middle-and-external", middle);

@@ -73,7 +73,9 @@ struct bsh_input_method {
 	/* Manner mode chooser (the side key): 通常 / マナー / サイレント */
 	bWindow *manner_window;
 	int manner_choice, manner_current;
-	bWindow *power_window, *symbols_window;
+	bWindow *power_window, *symbols_window, *mode_window;
+	bool mode_open;
+	guint mode_idle, mode_choice;
 	bWindow *mm_window;	/* microMIDP: 終了/中断/キャンセル */
 	int mm_choice;
 	bWindow *switch_window;	/* task switcher (the "switcher" shortcut, F3) */
@@ -126,6 +128,7 @@ struct bsh_input_method {
 	 * reports back; if the report is unchanged, Clear sends BackSpace instead. */
 	char *delete_check;
 	guint delete_check_cursor, delete_check_chars, delete_check_timer;
+	bool delete_check_after;
 	bool delete_by_key;
 };
 
@@ -272,8 +275,6 @@ static void im_load_keymap(struct bsh_input_method *im)
 	im_add_keymap_key(im, KEY_9, "d;\ntn_9\ntu:WXYZ9\nt:wxyz9");
 	im_add_keymap_key(im, KEY_0, "d:\ntn_0\nt: 0");
 
-	/* Cycle: autocapitalize -> uppercase -> numeric -> lowercase -> あ -> ア */
-	im_add_keymap_key(im, KEY_NUMERIC_POUND, "td-d.\nta-a+u.\ntu-u+n.\ntn-n.\nth-h+k.\ntk-k+a.\nt+h.");
 
 	/* Shortcuts */
 	im_add_keymap_key(im, KEY_NUMERIC_STAR, "+z");
@@ -1013,23 +1014,26 @@ static bool im_handle_kana_key(struct bsh_input_method *im, uint32_t key, bool d
 		im_kana_commit(im);
 		return false;
 	}
-	if (key == KEY_NUMERIC_POUND && im->kana_key &&
-			!im->prediction_active && !im->segments) {
-		int pending_digit = im->kana_key == KEY_0 ? 0 : im->kana_key - KEY_1 + 1;
-		const char *cycle = kana[pending_digit];
-		const char *current = g_utf8_offset_to_pointer(cycle,
-				im->kana_index % g_utf8_strlen(cycle, -1));
+	if (key == KEY_NUMERIC_POUND && im->segments)
+		return true;
+	if (key == KEY_NUMERIC_POUND && im->reading->len && im->kana_taps->len) {
+		struct im_kana_tap tap = g_array_index(im->kana_taps, struct im_kana_tap, im->kana_taps->len - 1);
+		int d = tap.key == KEY_0 ? 0 : tap.key - KEY_1 + 1;
+		const char *cycle = kana[d];
+		const char *current = g_utf8_offset_to_pointer(cycle, (tap.count - 1) % g_utf8_strlen(cycle, -1));
 		const char *previous = im_cycle_previous(cycle, current);
-		im->kana_index = g_utf8_pointer_to_offset(cycle, previous);
+		im_kana_fix_pending(im);
 		im_kana_delete_last(im);
 		g_string_append_unichar(im->reading, g_utf8_get_char(previous));
-		struct im_kana_tap tap = { im->kana_key, im->kana_index + 1 };
+		tap.count = g_utf8_pointer_to_offset(cycle, previous) + 1;
 		g_array_append_val(im->kana_taps, tap);
-		if (im->kana_timeout) g_source_remove(im->kana_timeout);
+		im->kana_key = tap.key;
+		im->kana_index = tap.count - 1;
 		im->kana_timeout = g_timeout_add(KANA_TIMEOUT_MS, im_kana_timeout, im);
 		im_kana_reading_changed(im);
 		return true;
 	}
+
 	if (im->prediction_active) {
 		if (key == KEY_UP || key == KEY_DOWN) {
 			im->candidate_cursor = (im->candidate_cursor + im->candidates->len +
@@ -1153,8 +1157,8 @@ static gboolean im_delete_check_expired(gpointer data)
 	return G_SOURCE_REMOVE;
 }
 
-/* Press and release the keymap's BackSpace key on the virtual keyboard. */
-static void im_send_backspace(struct bsh_input_method *im)
+/* Press and release the corresponding key on the virtual keyboard. */
+static void im_send_delete_key(struct bsh_input_method *im, bool after)
 {
 	if (!im->xkb_state) return;
 	struct xkb_keymap *keymap = xkb_state_get_keymap(im->xkb_state);
@@ -1162,14 +1166,14 @@ static void im_send_backspace(struct bsh_input_method *im)
 	     kc <= xkb_keymap_max_keycode(keymap); kc++) {
 		const xkb_keysym_t *syms;
 		if (xkb_keymap_key_get_syms_by_level(keymap, kc, 0, 0, &syms) < 1 ||
-		    syms[0] != XKB_KEY_BackSpace) continue;
+		    syms[0] != (after ? XKB_KEY_Delete : XKB_KEY_BackSpace)) continue;
 		guint32 now = im_clear_now();
 		zwp_virtual_keyboard_v1_key(im->virtual_keyboard, now, kc - 8, 1);
 		zwp_virtual_keyboard_v1_key(im->virtual_keyboard, now, kc - 8, 0);
 		wl_display_flush(bsh_shell_get_default()->disp);
 		return;
 	}
-	g_warning("No BackSpace key in the keymap");
+	g_warning("No deletion key in the keymap");
 }
 
 static void im_clear_delete(struct bsh_input_method *im, bool phrase)
@@ -1189,24 +1193,27 @@ static void im_clear_delete(struct bsh_input_method *im, bool phrase)
 		im_remove_preedit(im);
 		im_commit(im);
 	} else {
+		im_prediction_cancel(im);
 		/* Without the surrounding text (WebKit sends none) the app deletes
 		 * committed text itself: pass it a BackSpace. */
-		if (!im->have_surrounding) { im_send_backspace(im); return; }
+		if (!im->have_surrounding) { im_send_delete_key(im, false); return; }
 		g_autofree char *before = g_strdup(im->edit.text->str);
 		guint cursor = im->edit.cursor;
-		guint bytes = im_text_edit_delete(&im->edit, phrase);
-		if (!bytes) return;
-		guint chars = g_utf8_strlen(before + im->edit.cursor, bytes);
+		gboolean after = false;
+		guint bytes = im_text_edit_delete_forward(&im->edit, &after);
+		if (!bytes) { im_send_delete_key(im, false); return; }
+		guint chars = g_utf8_strlen(before + (after ? cursor : im->edit.cursor), bytes);
 		if (im->delete_by_key) {
-			for (guint i = 0; i < chars; i++) im_send_backspace(im);
+			for (guint i = 0; i < chars; i++) im_send_delete_key(im, after);
 			return;
 		}
-		zwp_input_method_v2_delete_surrounding_text(im->input_method, bytes, 0);
+		zwp_input_method_v2_delete_surrounding_text(im->input_method, after ? 0 : bytes, after ? bytes : 0);
 		im_commit(im);
 		im_delete_check_stop(im);
 		im->delete_check = g_steal_pointer(&before);
 		im->delete_check_cursor = cursor;
 		im->delete_check_chars = chars;
+		im->delete_check_after = after;
 		im->delete_check_timer = g_timeout_add(500, im_delete_check_expired, im);
 	}
 }
@@ -1222,7 +1229,7 @@ static gboolean im_clear_timeout(gpointer data)
 {
 	struct bsh_input_method *im = data;
 	if (im_clear_tick(&im->clear_hold, im_clear_now()))
-		im_clear_delete(im, true);
+		im_clear_delete(im, false);
 	return G_SOURCE_CONTINUE;
 }
 
@@ -1237,24 +1244,27 @@ static bool im_editing_key(struct bsh_input_method *im, uint32_t key, bool down)
 		} else {
 			int action = im_clear_release(&im->clear_hold, im_clear_now());
 			im_clear_cancel(im);
-			if (action) im_clear_delete(im, action == 2);
+			if (action) im_clear_delete(im, false);
 		}
 		return true;
 	}
-	/* The lower-left soft key (mail, KEY_F3) inserts a newline, as on feature phones. */
-	if (key == KEY_F3) {
-		if (down && (im->content_hint & ZWP_TEXT_INPUT_V3_CONTENT_HINT_MULTILINE)) {
-			im_kana_commit(im);
-			if (im->current_char) {
-				im_commit_pending(im);
-				im_commit(im);
-			}
-			im_remove_preedit(im);
-			im_commit_text(im, "\n");
-			im_commit(im);
-		}
+	if (down && !im->reading->len && !im->current_char && !im->segments &&
+	    (im->content_hint & ZWP_TEXT_INPUT_V3_CONTENT_HINT_MULTILINE) &&
+	    ((key == KEY_DOWN && im->have_surrounding && im->edit.cursor == im->edit.text->len) ||
+	     (key == KEY_NUMERIC_POUND && !(im->next_state & IM_FLAG_NUMERIC)))) {
+		im_prediction_cancel(im);
+		im_commit_text(im, "\n");
+		im_commit(im);
 		return true;
 	}
+	if (down && key == KEY_NUMERIC_POUND && !im->reading->len && !im->current_char &&
+	    (im->next_state & IM_FLAG_NUMERIC)) {
+		im_prediction_cancel(im);
+		im_commit_text(im, "#");
+		im_commit(im);
+		return true;
+	}
+
 	if (key == KEY_ENTER && im->current_char) {
 		if (down) {
 			im_remove_preedit(im);
@@ -1880,8 +1890,8 @@ static bool im_symbols_key(struct bsh_input_method *im, uint32_t key, bool down)
 	case KEY_RIGHT: delta = 1; break;
 	case KEY_UP: delta = -3; break;
 	case KEY_DOWN: delta = 3; break;
-	case KEY_NUMERIC_POUND:
-		im->symbol_cursor = ((im->symbol_cursor / 12 + 1) % 5) * 12;
+	case KEY_F3: case KEY_F4: case KEY_NUMERIC_POUND:
+		im->symbol_cursor = im_page_move(im->symbol_cursor, G_N_ELEMENTS(symbols), 12, key != KEY_F3);
 		break;
 	case KEY_ENTER:
 		im_commit_text(im, symbols[im->symbol_cursor]);
@@ -1995,7 +2005,7 @@ static bool im_hold_slots(uint32_t key, int *short_i, int *long_i)
 }
 
 /* Mail and browser keys on the standby: a press runs mail/browser, a hold of 0.6 s
- * mail-long/browser-long. In apps they stay app keys (F3 is newline while typing).
+ * mail-long/browser-long. In apps they stay app keys unless the IME handles them.
  * Engraved F1-F3 with fN-long set work the same way everywhere. */
 static bool im_hold_key(struct bsh_input_method *im, uint32_t key, bool down)
 {
@@ -2348,6 +2358,93 @@ static uint32_t im_keycode(struct bsh_input_method *im, uint32_t key)
 	}
 }
 
+static const char *const im_mode_labels[] = { "1 あ漢", "2 カナ", "3 英字（自動）", "4 英字（大文字）", "5 数字", "6 英字（小文字）" };
+static const uint32_t im_mode_flags[] = { IM_FLAG_HIRAGANA, IM_FLAG_KATAKANA, IM_FLAG_AUTOCAPITALIZE, IM_FLAG_UPPERCASE, IM_FLAG_NUMERIC, 0 };
+
+static void im_mode_close(struct bsh_input_method *im)
+{
+	im->mode_open = false;
+	if (im->mode_idle) g_source_remove(im->mode_idle);
+	im->mode_idle = 0;
+	g_clear_pointer(&im->mode_window, bDestroyWindow);
+}
+
+static int im_mode_render(void *param, void *data)
+{
+	struct bsh_input_method *im = data;
+	bWindow *wnd = im->mode_window;
+	cairo_set_source_rgb(wnd->renderer, .08, .08, .08);
+	cairo_paint(wnd->renderer);
+	for (guint i = 0; i < G_N_ELEMENTS(im_mode_labels); i++) {
+		if (i == im->mode_choice) {
+			cairo_set_source_rgb(wnd->renderer, .2, .35, .65);
+			cairo_rectangle(wnd->renderer, 0, i * 28, wnd->width, 28);
+			cairo_fill(wnd->renderer);
+		}
+		cairo_set_source_rgb(wnd->renderer, 1, 1, 1);
+		im_candidate_draw_text(wnd, im_mode_labels[i], i * 28 + 4, 16, NULL);
+	}
+	return 1;
+}
+
+static gboolean im_mode_show(gpointer data)
+{
+	struct bsh_input_method *im = data;
+	im->mode_idle = 0;
+	bWindow *wnd = bCreateLayerWindow("bananui input modes", NULL, 0, 168,
+		ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, 0, 0, 0, 0,
+		ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+		ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT, 0, 0);
+	if (!im->mode_open) { if (wnd) bDestroyWindow(wnd); return G_SOURCE_REMOVE; }
+	im->mode_window = wnd;
+	if (wnd) { bRegisterEventHandler(&wnd->redraw, im_mode_render, im); bRequestFrame(wnd); }
+	else im->mode_open = false;
+	return G_SOURCE_REMOVE;
+}
+
+static bool im_mode_key(struct bsh_input_method *im, uint32_t key, bool down)
+{
+	if (!(im->next_state & IM_FLAG_EDITING) || (im->next_state & IM_FLAG_VIRTUAL_POINTER)) return false;
+	if (key == KEY_PICKUP_PHONE || key == KEY_POWER) return false;
+	if (im->mode_open) {
+		if (!down) return true;
+		if (key == KEY_BACKSPACE || key == KEY_ESC || key == KEY_F3) im_mode_close(im);
+		else if (key == KEY_UP || key == KEY_DOWN) {
+			im->mode_choice = (im->mode_choice + (key == KEY_DOWN ? 1 : 5)) % 6;
+			if (im->mode_window) bRequestFrame(im->mode_window);
+		} else if (key == KEY_ENTER || (key >= KEY_1 && key <= KEY_6)) {
+			guint choice = key == KEY_ENTER ? im->mode_choice : key - KEY_1;
+			im->next_state &= ~(IM_FLAG_KANA | IM_FLAG_AUTOCAPITALIZE | IM_FLAG_UPPERCASE | IM_FLAG_NUMERIC | IM_FLAG_DISABLED);
+			im->next_state |= im_mode_flags[choice];
+			im_mode_close(im);
+		}
+		return true;
+	}
+	if (key != KEY_F3 && key != KEY_F4) return false;
+	if (im->candidates && im->candidates->len) {
+		if (down) {
+			im->candidate_cursor = im_page_move(im->candidate_cursor, im->candidates->len, 3, key == KEY_F4);
+			if (im->segments && im->segment < im->segments->len) {
+				struct im_candidate *c = g_ptr_array_index(im->candidates, im->candidate_cursor);
+				im->selected[im->segment] = c->anthy_index;
+				g_free(g_ptr_array_index(im->segments, im->segment));
+				g_ptr_array_index(im->segments, im->segment) = g_strdup(c->text);
+			} else if (im->reading->len) im->prediction_active = true;
+			im_kana_update(im);
+		}
+		return true;
+	}
+	if (key == KEY_F4) return false;
+	if (down) {
+		im_kana_commit(im);
+		if (im->current_char) { im_remove_preedit(im); im_commit_pending(im); im_commit(im); }
+		im->mode_open = true;
+		im->mode_choice = 0;
+		im->mode_idle = g_idle_add(im_mode_show, im);
+	}
+	return true;
+}
+
 static void keyboard_handle_key(void *data,
 		struct zwp_input_method_keyboard_grab_v2 *grab,
 		uint32_t serial, uint32_t time, uint32_t key, uint32_t down)
@@ -2397,10 +2494,11 @@ static void keyboard_handle_key(void *data,
 		kana = input_dialog_ime_key(action_key, down, im->current_char || im->reading->len) ||
 			im_power_key(im, action_key, down) ||
 			im_symbols_key(im, action_key, down) ||
+			im_mode_key(im, action_key, down) ||
 			im_shortcut_key(im, action_key, down) ||
 			im_editing_key(im, action_key, down) ||
 			im_back_pending(im, action_key, down) ||
-			(down && action_key == KEY_NUMERIC_POUND && im->kana_key &&
+			(down && action_key == KEY_NUMERIC_POUND && im->reading->len &&
 			 im_handle_kana_key(im, action_key, down)) ||
 			(down && im_handle_post_key(im, key, action_key)) ||
 			im_handle_kana_key(im, action_key, down);
@@ -2432,6 +2530,15 @@ static void keyboard_handle_key(void *data,
 		zwp_input_method_v2_commit(im->input_method, im->serial);
 	}
 
+	/* Some clients do not report cursor-only motion. Track horizontal moves
+	 * until their next surrounding-text update, without changing client text. */
+	if (down && (im->next_state & IM_FLAG_EDITING) && im->have_surrounding &&
+	    !im->reading->len && !im->current_char) {
+		if (action_key == KEY_LEFT && im->edit.cursor)
+			im->edit.cursor = g_utf8_prev_char(im->edit.text->str + im->edit.cursor) - im->edit.text->str;
+		else if (action_key == KEY_RIGHT && im->edit.cursor < im->edit.text->len)
+			im->edit.cursor = g_utf8_next_char(im->edit.text->str + im->edit.cursor) - im->edit.text->str;
+	}
 	zwp_virtual_keyboard_v1_key(im->virtual_keyboard, time, forward_key, down);
 	/* Key events should arrive immediately */
 	wl_display_flush(shell->disp);
@@ -2488,6 +2595,7 @@ static void im_deactivated(struct bsh_input_method *im)
 
 	im_clear_cancel(im);
 	im_symbols_close(im);
+	im_mode_close(im);
 	im_kana_reset(im);
 	im->current_state = im->next_state = 0;
 	im->current_char = im->current_chars = NULL;
@@ -2535,11 +2643,12 @@ static void handle_surrounding_text(void *data,
 		/* The first report after a deletion: unchanged means it was ignored. */
 		bool ignored = cursor == im->delete_check_cursor && !strcmp(text, im->delete_check);
 		guint chars = im->delete_check_chars;
+		bool after = im->delete_check_after;
 		im_delete_check_stop(im);
 		if (ignored) {
 			g_message("delete_surrounding_text ignored; Clear sends BackSpace in this field");
 			im->delete_by_key = true;
-			for (guint i = 0; i < chars; i++) im_send_backspace(im);
+			for (guint i = 0; i < chars; i++) im_send_delete_key(im, after);
 		}
 	}
 	im_text_edit_surrounding(&im->edit, text, cursor);
@@ -2585,7 +2694,7 @@ static void handle_content_type(void *data,
 {
 	struct bsh_input_method *im = data;
 	im->content_hint = hint;
-	/* Default once per activation. Repeated hints must preserve a user's # mode. */
+	/* Default once per activation. Repeated hints must preserve the user's selected mode. */
 	if (im->mode_initialized || !(im->next_state & IM_FLAG_EDITING)) return;
 	im->mode_initialized = true;
 	im_remove_preedit(im);

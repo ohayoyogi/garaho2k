@@ -19,6 +19,7 @@ void im_text_edit_focus(ImTextEdit *edit);
 void im_text_edit_surrounding(ImTextEdit *edit, const char *text, guint cursor);
 void im_text_edit_insert(ImTextEdit *edit, const char *text, gboolean phrase);
 guint im_text_edit_delete(ImTextEdit *edit, gboolean phrase);
+guint im_text_edit_delete_forward(ImTextEdit *edit, gboolean *after);
 guint im_text_phrase_begin(const ImTextEdit *edit);
 gboolean im_clear_press(ImClearHold *hold, guint32 now);
 gboolean im_clear_tick(ImClearHold *hold, guint32 now);

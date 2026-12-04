@@ -142,6 +142,27 @@ guint im_text_edit_delete(ImTextEdit *edit, gboolean phrase)
     return length;
 }
 
+guint im_text_edit_delete_forward(ImTextEdit *edit, gboolean *after)
+{
+    *after = edit->cursor < edit->text->len;
+    if (!*after) return im_text_edit_delete(edit, FALSE);
+    guint begin = edit->cursor;
+    guint end = g_utf8_next_char(edit->text->str + begin) - edit->text->str;
+    guint length = end - begin;
+    remember(edit);
+    for (guint i = 0; i < edit->phrases->len;) {
+        ImPhrase *p = &g_array_index(edit->phrases, ImPhrase, i);
+        if (p->begin < end && p->end > begin) {
+            p->begin = MIN(p->begin, begin);
+            p->end = p->end > end ? p->end - length : begin;
+            if (p->begin == p->end) { g_array_remove_index(edit->phrases, i); continue; }
+        } else if (p->begin >= end) { p->begin -= length; p->end -= length; }
+        i++;
+    }
+    g_string_erase(edit->text, begin, length);
+    return length;
+}
+
 gboolean im_clear_press(ImClearHold *hold, guint32 now)
 {
     if (hold->down) return FALSE;
