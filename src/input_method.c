@@ -1828,7 +1828,7 @@ static int im_symbols_render(void *param, void *data)
 	bWindow *wnd = im->symbols_window;
 	cairo_t *cr = wnd->renderer;
 	int page = im->symbol_cursor / 12;
-	char *header = g_strdup_printf("記号 %d/5   # 次頁   クリア 戻る", page + 1);
+	char *header = g_strdup_printf("記号 %d/5   クリア 戻る", page + 1);
 	cairo_set_source_rgb(cr, .08, .08, .08);
 	cairo_paint(cr);
 	cairo_set_source_rgb(cr, 1, 1, 1);
@@ -1898,7 +1898,7 @@ static bool im_symbols_key(struct bsh_input_method *im, uint32_t key, bool down)
 	case KEY_RIGHT: delta = 1; break;
 	case KEY_UP: delta = -3; break;
 	case KEY_DOWN: delta = 3; break;
-	case KEY_F3: case KEY_F4: case KEY_NUMERIC_POUND:
+	case KEY_F3: case KEY_F4:
 		im->symbol_cursor = im_page_move(im->symbol_cursor, G_N_ELEMENTS(symbols), 12, key != KEY_F3);
 		break;
 	case KEY_ENTER:
