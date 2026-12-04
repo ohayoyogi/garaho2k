@@ -1238,6 +1238,11 @@ static bool im_editing_key(struct bsh_input_method *im, uint32_t key, bool down)
 	if (!(im->next_state & IM_FLAG_EDITING) ||
 			(im->next_state & IM_FLAG_VIRTUAL_POINTER)) return false;
 	if (key == KEY_BACKSPACE) {
+		if (down && im->have_surrounding && !im->edit.text->len &&
+		    !im->reading->len && !im->current_char) {
+			im_prediction_cancel(im);
+			return false;
+		}
 		if (down) {
 			if (im_clear_press(&im->clear_hold, im_clear_now()))
 				im->clear_timer = g_timeout_add(50, im_clear_timeout, im);
@@ -2473,7 +2478,7 @@ static void keyboard_handle_key(void *data,
 		action_key &= ~(KANA_KEY | RELEASE_KEY);
 		if (input_dialog_ime_key(action_key, false, im->current_char || im->reading->len))
 			ret = true;
-		else if (action_key == KEY_BACKSPACE)
+		else if (action_key == KEY_BACKSPACE && ret)
 			ret |= im_editing_key(im, action_key, false);
 		else if (action_key == KEY_POWER)
 			ret |= im_power_key(im, action_key, false);
