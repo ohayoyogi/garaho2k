@@ -129,6 +129,8 @@ struct bsh_input_method {
 	char *delete_check;
 	guint delete_check_cursor, delete_check_chars, delete_check_timer;
 	bool delete_check_after;
+	/* Up/Down moved the cursor and the client has not reported where to. */
+	bool cursor_stale;
 	bool delete_by_key;
 };
 
@@ -1255,7 +1257,8 @@ static bool im_editing_key(struct bsh_input_method *im, uint32_t key, bool down)
 	}
 	if (down && !im->reading->len && !im->current_char && !im->segments &&
 	    (im->content_hint & ZWP_TEXT_INPUT_V3_CONTENT_HINT_MULTILINE) &&
-	    ((key == KEY_DOWN && im->have_surrounding && im->edit.cursor == im->edit.text->len) ||
+	    ((key == KEY_DOWN && im->have_surrounding && !im->cursor_stale &&
+	      im->edit.cursor == im->edit.text->len) ||
 	     (key == KEY_NUMERIC_POUND && !(im->next_state & IM_FLAG_NUMERIC)))) {
 		im_prediction_cancel(im);
 		im_commit_text(im, "\n");
@@ -2543,6 +2546,8 @@ static void keyboard_handle_key(void *data,
 			im->edit.cursor = g_utf8_prev_char(im->edit.text->str + im->edit.cursor) - im->edit.text->str;
 		else if (action_key == KEY_RIGHT && im->edit.cursor < im->edit.text->len)
 			im->edit.cursor = g_utf8_next_char(im->edit.text->str + im->edit.cursor) - im->edit.text->str;
+		else if (action_key == KEY_UP || action_key == KEY_DOWN)
+			im->cursor_stale = true;
 	}
 	zwp_virtual_keyboard_v1_key(im->virtual_keyboard, time, forward_key, down);
 	/* Key events should arrive immediately */
@@ -2656,6 +2661,7 @@ static void handle_surrounding_text(void *data,
 			for (guint i = 0; i < chars; i++) im_send_delete_key(im, after);
 		}
 	}
+	im->cursor_stale = false;
 	im_text_edit_surrounding(&im->edit, text, cursor);
 	if(!(im->next_state & IM_FLAG_PENDING_AFFECTS_CASE))
 	{
