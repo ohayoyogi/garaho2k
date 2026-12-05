@@ -20,6 +20,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/rfkill.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -193,6 +194,27 @@ set_rfkill (gboolean block)
   const char *root = rfkill_root ();
   g_autoptr(GDir) dir = root ? g_dir_open (root, 0, NULL) : NULL;
   const char *name;
+
+  /* The shell starts before the Wi-Fi chip is there (wlan0 comes once the modem has
+   * started WCNSS), so the loop below blocked nothing at boot and Wi-Fi connected in
+   * airplane mode. CHANGE_ALL also sets the kernel's default for the type, which a
+   * device registered later starts with. Only on the real /sys/class/rfkill. */
+  if (root && !g_getenv ("BANANUI_RFKILL_DIR")) {
+    int fd = open ("/dev/rfkill", O_WRONLY | O_CLOEXEC);
+    const guint8 types[] = { RFKILL_TYPE_WLAN, RFKILL_TYPE_BLUETOOTH };
+
+    for (guint i = 0; fd >= 0 && i < G_N_ELEMENTS (types); i++) {
+      struct rfkill_event ev = { .type = types[i], .op = RFKILL_OP_CHANGE_ALL,
+                                 .soft = block ? 1 : 0 };
+      if (write (fd, &ev, sizeof ev) != sizeof ev)
+        g_warning ("Cannot %s rfkill type %u: %s", block ? "block" : "unblock",
+                   types[i], g_strerror (errno));
+    }
+    if (fd < 0)
+      g_debug ("/dev/rfkill: %s", g_strerror (errno));
+    else
+      close (fd);
+  }
 
   while (dir && (name = g_dir_read_name (dir))) {
     g_autofree char *type_path = g_build_filename (root, name, "type", NULL);
