@@ -101,8 +101,17 @@ for w in /sys/class/watchdog/watchdog*; do
 	[ "$(cat $w/identity 2>/dev/null)" = "QCOM PM8916 PON WDT" ] || continue
 	watchdog -T 60 -t 10 /dev/${w##*/} && say "PMIC watchdog on /dev/${w##*/}"
 done
-# Where an awake freeze waits (see kyf31-hangwatch), kept by the console ramoops.
+# Always-on hang monitoring (this phone is a test device): where an awake freeze waits
+# (kyf31-hangwatch), hung tasks after 30 s, the sleep steps in the log, and the console
+# (so the ramoops) kept on through suspend so a hang there leaves its last lines. The
+# whole log of each boot goes to /data as well (kyf31-kmsglog), so the 256 KiB ramoops
+# only has to hold the end.
 setsid kyf31-hangwatch < /dev/null > /dev/null 2>&1 &
+echo 30 > /proc/sys/kernel/hung_task_timeout_secs
+echo 20 > /proc/sys/kernel/hung_task_warnings
+echo 1 > /sys/power/pm_debug_messages
+echo N > /sys/module/printk/parameters/console_suspend
+setsid kyf31-kmsglog < /dev/null > /dev/null 2>&1 &
 
 say "ready"
 
