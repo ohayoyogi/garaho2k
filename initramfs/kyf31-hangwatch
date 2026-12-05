@@ -1,0 +1,49 @@
+#!/bin/sh
+# kyf31-hangwatch: catch where an awake freeze waits, for the reset history.
+#
+# Runs from the initramfs (busybox in RAM), so it keeps going when eMMC I/O or the Debian
+# userland is stuck. Every 10 s it lists the threads in D (uninterruptible) with their
+# context switch counts. A thread seen in D three times in a row without switching (stuck
+# 20 s or more) is written to the kernel log with its wchan, followed by SysRq-w (every
+# blocked task's stack). The console ramoops keeps that across a reset, and init copies it
+# to /cache/pstore/hist. At most 3 dumps, 5 min apart. Display commits wait in D every
+# frame (up to 50 ms), which is why the switch count is part of the check. A heartbeat
+# every 10 min shows when the watcher last ran. Touch /run/kyf31-hangwatch.stop to end it.
+k() { echo "kyf31-hangwatch: $*" > /dev/kmsg; }
+prev=""; prev2=""; dumps=0; last=-300; hb=0
+k "started"
+while [ ! -e /run/kyf31-hangwatch.stop ]; do
+	read up _ < /proc/uptime; now=${up%.*}
+	cur=""
+	for s in /proc/[0-9]*/task/[0-9]*/stat; do
+		{ read -r l < $s; } 2>/dev/null || continue
+		case "$l" in *") D "*)
+			t=${s%/stat}
+			c=$(grep -h ctxt_switches $t/status 2>/dev/null | tr -dc 0-9)
+			cur="$cur ${t##*/}:$c";;
+		esac
+	done
+	stuck=""
+	for t in $cur; do
+		case " $prev2 " in *" $t "*) case " $prev " in *" $t "*) stuck="$stuck $t";; esac;; esac
+	done
+	if [ -n "$stuck" ] && [ $dumps -lt 3 ] && [ $((now - last)) -ge 300 ]; then
+		dumps=$((dumps + 1)); last=$now
+		k "dump $dumps at $up: in D 20 s+:$stuck mmcblk0 inflight $(cat /sys/block/mmcblk0/inflight)"
+		n=0
+		for t in $stuck; do
+			t=${t%%:*}
+			n=$((n + 1)); [ $n -gt 8 ] && break
+			p=$(ls -d /proc/[0-9]*/task/$t 2>/dev/null | head -1)
+			k "task $t $(cat $p/comm 2>/dev/null) wchan=$(cat $p/wchan 2>/dev/null)"
+		done
+		echo w > /proc/sysrq-trigger
+	fi
+	prev2=$prev; prev=$cur
+	if [ $((now - hb)) -ge 600 ]; then
+		hb=$now
+		k "hb $up D:$(echo $cur | wc -w) $(grep -E '^(Dirty|Writeback):' /proc/meminfo | tr -s ' ' | tr '\n' ' ')"
+	fi
+	sleep 10
+done
+k "stopped"

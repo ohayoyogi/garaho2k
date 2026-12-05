@@ -5,7 +5,7 @@ set -eu
 M=$(cd "$(dirname "$0")" && pwd)
 RF=$M/rootfs-init
 install -m 755 "$M/initramfs/init" "$RF/init"
-for f in kyf31-net kyf31-udhcpc kyf31-services kyf31-ui kyf31-bananui kyf31-status kyf31-appbridge kyf31-sysroot kyf31-wwan kyf31-mtp; do
+for f in kyf31-net kyf31-udhcpc kyf31-services kyf31-ui kyf31-bananui kyf31-status kyf31-appbridge kyf31-sysroot kyf31-wwan kyf31-mtp kyf31-hangwatch; do
 	install -m 755 "$M/initramfs/$f" "$RF/bin/$f"
 done
 # Audio routing/volume and the camera tools the app bridge calls
