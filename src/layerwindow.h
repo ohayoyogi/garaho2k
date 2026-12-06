@@ -28,6 +28,10 @@ void bLayerSetLayer(bWindow *window, int layer);
 /* Partial presentation: the window's redraw handler clears the canvas itself (keep=1)
  * and reports what it changed with bLayerSetDamage (surface units). */
 void bLayerSetKeepCanvas(bWindow *window, int keep);
+/* Called after each layer window is created (height 0: as tall as the output). Layer
+ * surfaces in the same layer stack in the order they were made, so a window that must
+ * stay on top has to be made again after a new one. */
+void bLayerSetCreatedHook(void (*hook)(const char *namespace, int layer, int height));
 void bLayerSetDamage(bWindow *window, double x, double y, double w, double h);
 
 bWindow *bCreateLayerWindow(const char *namespace,

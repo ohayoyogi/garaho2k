@@ -58,6 +58,29 @@ static void mark_show(gboolean show)
 	bRequestFrame(mark);
 }
 
+/* The compositor stacks layer surfaces of one layer in the order they were made. The
+ * homescreen is made again each time it shows (after an app, say), and it covered the
+ * mark: make the mark again, on top, after any window as tall as the screen. */
+static guint raise_id;
+
+static gboolean raise_mark(gpointer data)
+{
+	raise_id = 0;
+	if (mark) {
+		mark_show(FALSE);
+		mark_show(TRUE);
+	}
+	return G_SOURCE_REMOVE;
+}
+
+static void layer_created(const char *namespace, int layer, int height)
+{
+	if (!mark || raise_id || height != 0 || layer != ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY ||
+	    g_strcmp0(namespace, "bananui recording") == 0)
+		return;
+	raise_id = g_idle_add(raise_mark, NULL);
+}
+
 static void feedback(const char *event)
 {
 	g_autoptr(LfbEvent) fb = lfb_event_new(event);
@@ -76,6 +99,7 @@ static void recorder_exited(GPid pid, gint status, gpointer data)
 	g_spawn_close_pid(pid);
 	if (pid != recorder) return;
 	recorder = 0;
+	g_clear_handle_id(&raise_id, g_source_remove);
 	mark_show(FALSE);
 	g_autofree char *path = g_steal_pointer(&recording_path);
 	if (path && g_file_test(path, G_FILE_TEST_EXISTS)) {
@@ -130,6 +154,7 @@ void bsh_screen_record_toggle(void)
 		return;
 	}
 	g_child_watch_add(recorder, recorder_exited, NULL);
+	bLayerSetCreatedHook(layer_created);
 	mark_show(TRUE);
 	g_message("Screen recording to %s", recording_path);
 	feedback("screen-capture");

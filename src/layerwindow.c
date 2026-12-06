@@ -592,6 +592,13 @@ static const bWindowOps layer_wnd_ops = {
 	.get_input_method = layer_wnd_get_input_method
 };
 
+static void (*created_hook)(const char *namespace, int layer, int height);
+
+void bLayerSetCreatedHook(void (*hook)(const char *namespace, int layer, int height))
+{
+	created_hook = hook;
+}
+
 static bWindow *create_layer_window(const char *namespace,
 		struct wl_output *output,
 		int w, int h, int layer,
@@ -718,6 +725,8 @@ static bWindow *create_layer_window(const char *namespace,
 	wl_surface_attach(ww->wlsurf, ww->buffers[0].buffer, 0, 0);
 	wl_surface_damage(ww->wlsurf, 0, 0, wnd->width, wnd->height);
 	wl_surface_commit(ww->wlsurf);
+	if (created_hook)
+		created_hook(namespace, layer, h);
 	return wnd;
 destroy:
 	bDestroyWindow(wnd);
