@@ -51,16 +51,27 @@ if ! grep -q kyf31.nossh /proc/cmdline && [ -x $R/usr/sbin/dropbear ]; then
 	chroot $R /usr/sbin/dropbear -R -s -g -p 22 -P /run/dropbear.pid && say "dropbear on port 22"
 fi
 
-# Clock: the PMIC RTC first (if it holds anything sensible), then SNTP once the network
-# is up and every hour after that.
-hwclock -s -u 2>/dev/null
+# Clock: the PMIC RTC keeps counting seconds but cannot be set (RTC_SET_TIME fails with
+# ENODEV), so on its own it reads as 1970 and only SNTP put the time right; a boot without
+# a network (airplane mode, no SIM) stayed in 1970. Each SNTP success saves "RTC seconds,
+# wall seconds" in $CLK, and at boot the time is the saved one plus how far the RTC has
+# counted since. An RTC that went back (reset with the battery) leaves the RTC time.
+CLK=/data/local/kyf31/clock-offset
+rtc_s() { cat /sys/class/rtc/rtc0/since_epoch 2>/dev/null; }
+if read r0 w0 < $CLK 2>/dev/null && r=$(rtc_s) && [ "$r" -ge "$r0" ] 2>/dev/null &&
+   date -u -s "@$((w0 + r - r0))" > /dev/null; then
+	say "clock from the saved RTC offset: $(date)"
+else
+	hwclock -s -u 2>/dev/null
+fi
+# SNTP once the network is up and every hour after that.
 (
 	ok=0
 	while true; do
 		if kyf31-sntp > /tmp/kyf31-sntp.log 2>&1; then
 			[ $ok = 0 ] && say "clock set: $(date)"
 			ok=1
-			hwclock -w -u 2>/dev/null
+			echo "$(rtc_s) $(date +%s)" > $CLK.new && mv -f $CLK.new $CLK
 			sleep 3600
 		else
 			sleep 15
