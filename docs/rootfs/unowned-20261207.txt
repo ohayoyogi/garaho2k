@@ -1,8 +1,13 @@
 # Files in the KYF31's /data/local/trixie that no Debian package owns, 2026-12-07.
 # Paths only. /usr/local, /opt, /root, /home, /tmp, caches and logs are not listed.
+# *.prev / *.pre-* files are backups left by our install scripts.
 
-## state: Runtime state and per-device data: never put into an image (host keys, PAM state, the modem EFS copies, the UI's and wroomd's data files, machine ids) (42)
+## state: Runtime state and per-device data: never put into an image (host keys, PAM state, the modem EFS copies, the UI's and wroomd's data files, machine ids) (46)
 /etc/.pwd.lock
+/etc/bananui/audio.ini
+/etc/bananui/audio.ini.lock
+/etc/bananui/shell.ini.lock
+/etc/bananui/touchpad-off
 /etc/dropbear/dropbear_ed25519_host_key
 /etc/group
 /etc/group-
@@ -45,11 +50,8 @@
 /var/lib/pam/session-noninteractive
 /var/lib/wroomd/messages.jsonl
 
-## udev: udev 257.13-1~deb13u1 unpacked with dpkg -x instead of installed: install the udev package instead (125)
+## udev: udev 257.13-1~deb13u1 unpacked with dpkg -x instead of installed: install the udev package instead (122)
 /etc/udev/iocost.conf
-/etc/udev/rules.d/77-wroomd-net-qcom.rules
-/etc/udev/rules.d/80-bananui-touchpad-off.rules
-/etc/udev/rules.d/90-feedbackd.rules
 /etc/udev/udev.conf
 /usr/bin/systemd-hwdb
 /usr/bin/udevadm
@@ -172,41 +174,37 @@
 /usr/share/man/man8/udevadm.8.gz
 /usr/share/zsh/vendor-completions/_udevadm
 
-## own: Our own configuration and data (to go into a kyf31-config package or the packages of our programs) (64)
-/etc/apt/sources.list
+## boot: Written by the initramfs (kyf31-bananui) at every UI start: not part of the rootfs (4)
+/etc/bananui/phoc-kyf31.ini
+/etc/xkb/rules/evdev
+/etc/xkb/symbols/kyf31-phone
+/usr/share/X11/xkb/symbols/kyf31
+
+## own: Our own configuration and data: rootfs/kyf31-config, or installed with our programs (dbus policies, icons, /etc/default/wroomd) (54)
+/etc/udev/rules.d/77-wroomd-net-qcom.rules
+/etc/udev/rules.d/80-bananui-touchpad-off.rules
+/etc/udev/rules.d/90-feedbackd.rules
 /etc/asound.conf
-/etc/bananui/audio.ini
 /etc/bananui/audio.ini.example
 /etc/bananui/audio.ini.example.prev
-/etc/bananui/audio.ini.lock
 /etc/bananui/audio.ini.pre-volume
 /etc/bananui/home.ini
 /etc/bananui/home.ini.pre-kyf31ui
 /etc/bananui/home.ini.prev
 /etc/bananui/input-method.ini
-/etc/bananui/phoc-kyf31.ini
 /etc/bananui/shell.ini
 /etc/bananui/shell.ini.before-switcher
-/etc/bananui/shell.ini.lock
 /etc/bananui/shell.ini.pre-browser
 /etc/bananui/shell.ini.pre-kyf31ui
 /etc/bananui/shell.ini.pre-record
 /etc/bananui/shell.ini.pre-touchpad
 /etc/bananui/shell.ini.prev
-/etc/bananui/touchpad-off
 /etc/dbus-1/system.d/de.abscue.obp.CallAudio.conf
 /etc/dbus-1/system.d/de.abscue.obp.Location.conf
 /etc/dbus-1/system.d/de.abscue.obp.Messages.conf
 /etc/dbus-1/system.d/de.abscue.obp.Wroomd.conf
-/etc/default/locale
 /etc/default/wroomd
-/etc/fonts/conf.d/10-hinting-slight.conf
-/etc/fonts/conf.d/70-no-bitmaps-except-emoji.conf
 /etc/libinput/local-overrides.quirks
-/etc/systemd/system/dbus-fi.w1.wpa_supplicant1.service
-/etc/xkb/rules/evdev
-/etc/xkb/symbols/kyf31-phone
-/usr/share/X11/xkb/symbols/kyf31
 /usr/share/feedbackd/themes/kyf31.json
 /usr/share/feedbackd/themes/kyocera,kyf31.json
 /usr/share/feedbackd/themes/kyocera,kyf31.json.pre-fbevents
@@ -238,7 +236,7 @@
 /usr/share/icons/Adwaita/symbolic/status/bananui-cellular-4-none-symbolic.svg
 /usr/share/icons/Adwaita/symbolic/status/bananui-vibration-symbolic.svg
 
-## firmware: Firmware read from the phone's own modem partition: never redistributed (122)
+## firmware: Not in the rootfs: /usr/lib/firmware is the phone's modem partition (p1, vfat) mounted read-only at boot; the scan walked into the mount (122)
 /usr/lib/firmware/cmnlib.b00
 /usr/lib/firmware/cmnlib.b01
 /usr/lib/firmware/cmnlib.b02
@@ -362,7 +360,7 @@
 /usr/lib/firmware/widevine.b03
 /usr/lib/firmware/widevine.mdt
 
-## generated: Created by package scripts, debootstrap or tools (alternatives, rc links, catalogs, caches): come back by themselves (300)
+## generated: Created by package scripts, mmdebstrap/debootstrap or tools (alternatives, rc links, catalogs, fontconfig links, sources.list): come back by themselves (305)
 /etc/alternatives/awk
 /etc/alternatives/awk.1.gz
 /etc/alternatives/builtins.7.gz
@@ -448,12 +446,16 @@
 /etc/alternatives/x-cursor-theme
 /etc/alternatives/x-terminal-emulator
 /etc/alternatives/x-terminal-emulator.1.gz
+/etc/apt/sources.list
 /etc/asound.conf.pre-silent0
 /etc/asound.conf.pre-tee
 /etc/ca-certificates.conf
+/etc/default/locale
 /etc/dictionaries-common/ispell-default
 /etc/dpkg/origins/default
 /etc/environment
+/etc/fonts/conf.d/10-hinting-slight.conf
+/etc/fonts/conf.d/70-no-bitmaps-except-emoji.conf
 /etc/fstab
 /etc/gai.conf.pre-ipv4
 /etc/hosts
@@ -488,6 +490,7 @@
 /etc/rcS.d/S01x11-common
 /etc/sgml/catalog
 /etc/shells
+/etc/systemd/system/dbus-fi.w1.wpa_supplicant1.service
 /etc/systemd/system/getty.target.wants/getty@tty1.service
 /etc/systemd/system/multi-user.target.wants/remote-fs.target
 /etc/systemd/system/multi-user.target.wants/rmtfs.service

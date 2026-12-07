@@ -1,0 +1,56 @@
+#!/bin/sh
+# Make the KYF31's Debian trixie armhf rootfs (the tree that goes to /data/local/trixie) as a
+# tarball, from Debian and this repository only:
+#   1. mmdebstrap, variant "minbase" (as the phone's debootstrap), plus packages.txt;
+#   2. the patched feedbackd (mk-feedbackd.sh) and kyf31-config (mk-kyf31-config.sh);
+#   3. customize.sh: host name, time zone, no machine id, sources.list.
+# Our own programs (/usr/local, /opt) are not part of it: they are built in their
+# repositories and installed on top (docs/REPRODUCE-KYF31.md).
+#
+# Runs as root on a Debian host with mmdebstrap >= 1.3 and qemu-user binfmt for armhf; the
+# kyf31-tools build chroot has both:
+#   kyf31-tools/scripts/mm_chroot.sh --root '<this repo>/rootfs/mk-rootfs.sh OUT.tar'
+#
+# Usage: mk-rootfs.sh OUT.tar
+# Env:   SNAPSHOT=YYYYMMDDTHHMMSSZ  take trixie as it was then (see mirror.sh). Not needed:
+#                                   the tested versions are a record, not a requirement.
+#        MIRROR=URL                 another Debian mirror.
+#        FEEDBACKD_DEBS=DIR         prebuilt feedbackd packages (else built into out/feedbackd).
+set -eu
+[ $# -eq 1 ] || { echo "usage: $0 OUT.tar" >&2; exit 2; }
+R=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+OUT=$1
+. "$R/mirror.sh"
+
+FB=${FEEDBACKD_DEBS:-$R/out/feedbackd}
+if ! ls "$FB"/feedbackd_*+kyf31_armhf.deb >/dev/null 2>&1; then
+	sh "$R/mk-feedbackd.sh" "$FB"
+fi
+sh "$R/mk-kyf31-config.sh" "$R/out"
+D=$(mktemp -d)
+trap 'rm -rf "$D"' EXIT
+for p in feedbackd feedbackd-common libfeedback-0.0-0 gir1.2-lfb-0.0 libfeedback-dev; do
+	cp "$FB"/${p}_*+kyf31_*.deb "$D/"
+done
+cp "$R"/out/kyf31-config_*_all.deb "$D/"
+
+PKGS=$(grep -v '^#' "$R/packages.txt" | paste -sd, -)
+
+# The same paths the phone's rootfs was copied without (documentation, translations,
+# headers, compiler internals), except the copyright files.
+mmdebstrap --mode=root --architectures=armhf --variant=minbase \
+	--aptopt="$APTOPT" \
+	--dpkgopt='path-exclude=/usr/share/doc/*' \
+	--dpkgopt='path-include=/usr/share/doc/*/copyright' \
+	--dpkgopt='path-exclude=/usr/share/man/*' \
+	--dpkgopt='path-exclude=/usr/share/locale/*' \
+	--dpkgopt='path-include=/usr/share/locale/locale.alias' \
+	--dpkgopt='path-exclude=/usr/include/*' \
+	--dpkgopt='path-exclude=/usr/lib/gcc/*' \
+	--dpkgopt='path-exclude=/usr/lib/llvm-19/*' \
+	--include="$PKGS" \
+	--customize-hook="copy-in $D /tmp" \
+	--customize-hook="chroot \"\$1\" sh -eu -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/${D##*/}/*.deb && rm -rf /tmp/${D##*/}'" \
+	--customize-hook="sh $R/customize.sh \"\$1\"" \
+	trixie "$OUT" "deb $MIRROR_URL trixie main"
+ls -l "$OUT"

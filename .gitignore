@@ -33,3 +33,5 @@
 /standalone/out/charger/*
 !/standalone/out/charger/supervise.sh
 !/docs/
+!/rootfs/
+/rootfs/out/

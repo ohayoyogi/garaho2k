@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+# /etc/gai.conf and /etc/umtprd/umtprd.conf belong to other packages. Ours are shipped as
+# FILE.kyf31 (our own conffiles); the Debian file is diverted to FILE.debian and FILE becomes
+# a symlink to FILE.kyf31 (the config-package-dev "displace" scheme).
+if [ "$1" = configure ]; then
+	for f in /etc/gai.conf /etc/umtprd/umtprd.conf; do
+		dpkg-divert --package kyf31-config --add --rename --divert "$f.debian" "$f" >/dev/null
+		[ -L "$f" ] || ln -s "${f##*/}.kyf31" "$f"
+	done
+fi

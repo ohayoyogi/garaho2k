@@ -1,0 +1,21 @@
+# The packages in packages.txt that are there only to build our programs on the phone's
+# rootfs (it started as the build rootfs). Not left out yet: a runtime-only rootfs needs the
+# shared libraries these pull in to be listed by name first.
+build-essential
+cargo
+git
+libanthy-dev
+libcairo2-dev
+libcallaudio-dev
+libdbus-1-dev
+libglib2.0-dev
+libgnome-desktop-3-dev
+libpango1.0-dev
+librsvg2-dev
+libwayland-dev
+libxkbcommon-dev
+meson
+ninja-build
+pkg-config
+rustc
+wayland-protocols

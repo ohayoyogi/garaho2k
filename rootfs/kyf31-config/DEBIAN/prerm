@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ] || [ "$1" = deconfigure ]; then
+	for f in /etc/gai.conf /etc/umtprd/umtprd.conf; do
+		[ -L "$f" ] && rm -f "$f"
+		dpkg-divert --package kyf31-config --remove --rename --divert "$f.debian" "$f" >/dev/null
+	done
+fi

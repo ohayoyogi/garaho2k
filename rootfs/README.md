@@ -1,0 +1,75 @@
+# KYF31 の Debian rootfs を作る
+
+`/data/local/trixie`（Debian 13 trixie armhf）を、Debian とこのリポジトリだけから作るスクリプト。
+実機の中身の記録と照合の材料は `../docs/rootfs/`。
+
+## 使い方
+
+Debian のホストで、root で動かす。mmdebstrap 1.3 以上と、armhf の qemu-user binfmt が要る。
+kyf31-tools のビルド用 chroot（Debian 12）には両方ある（`apt-get install mmdebstrap arch-test`）。
+
+```sh
+kyf31-tools/scripts/mm_chroot.sh --root "$PWD/rootfs/mk-rootfs.sh $PWD/rootfs/out/kyf31-rootfs.tar"
+mkdir t && sudo tar -C t -xf rootfs/out/kyf31-rootfs.tar
+rootfs/compare-rootfs.sh t            # 実機の記録（docs/rootfs）と比べる
+```
+
+| スクリプト | すること |
+|---|---|
+| `mk-rootfs.sh OUT.tar` | 全体。feedbackd が無ければ先に作り、kyf31-config を作ってから mmdebstrap |
+| `mk-feedbackd.sh [OUT]` | Debian の feedbackd 0.8.2-1 のソースに `../feedback/debian-patches` を当てて armhf の .deb を作る（使い捨ての chroot、qemu で 20 分ほど） |
+| `mk-kyf31-config.sh [OUT]` | `kyf31-config_1.0_all.deb`。中身は下の表 |
+| `customize.sh` | mmdebstrap の customize hook。ホスト名 `kyf31`、時間帯 Asia/Tokyo、空の machine-id、sources.list |
+| `compare-rootfs.sh TREE` | TREE のパッケージ一覧と、パッケージに属さないファイルを作り、実機の記録と比べる（版は比べない） |
+| `packages.txt` | 入れるパッケージ。実機の `apt-mark showmanual` から feedbackd の 3 つを抜き、udev を足したもの |
+| `packages-build.txt` | `packages.txt` のうち、ビルドにしか使わないもの（記録だけ。まだ抜いていない） |
+
+### 版
+版は固定しない。いまの trixie の最新が入る。実機で動作確認したときの版は
+`../docs/rootfs/packages-20261207.tsv` にあるが、たまたまその版だったというだけで要件ではない。
+同じ版で作り直したいとき（新しい版で動かなくなり、切り分けたいときなど）だけ
+`SNAPSHOT=20261124T000000Z` のように snapshot.debian.org の時点を指定する。
+
+### 実機の rootfs と同じにしたこと
+- 実機の rootfs を写したときに除いたもの（ドキュメント、man、翻訳、ヘッダー、`/usr/lib/gcc`、
+  `/usr/lib/llvm-19`）は、dpkg の path-exclude で入れない。copyright のファイルは残す。
+- 実機の rootfs にはビルド用のパッケージ（コンパイラ、`-dev`）も入っているので、それも入れる。
+
+## kyf31-config パッケージ
+
+| 置き場所 | 元 |
+|---|---|
+| `/etc/bananui/shell.ini` | `kyf31-config/etc/bananui/shell.ini`（実機のもの。機内モードだけ off にした） |
+| `/etc/bananui/home.ini` | `kyf31-config/etc/bananui/home.ini`（実機のもの） |
+| `/etc/bananui/input-method.ini` | `kyf31-config/etc/bananui/input-method.ini`（右ソフトキーで後変換） |
+| `/etc/gai.conf` | `kyf31-config/gai.conf`（IPv4 を優先）を `/etc/gai.conf.kyf31` に置き、`/etc/gai.conf` はそれへの symlink。Debian のものは `/etc/gai.conf.debian` に divert |
+| `/etc/umtprd/umtprd.conf` | `../initramfs/umtprd.conf`。gai.conf と同じく `.kyf31` と symlink |
+| `/etc/libinput/local-overrides.quirks` | `../initramfs/local-overrides.quirks` |
+| `/etc/asound.conf` | `../feedback/sound/asound.conf` |
+| `/etc/udev/rules.d/90-feedbackd.rules` | `../feedback/udev/90-feedbackd.rules` |
+| `/etc/udev/rules.d/80-bananui-touchpad-off.rules` | `kyf31-config/`（bananui-shell の `data/` の写し） |
+| `/usr/share/feedbackd/themes/kyocera,kyf31.json` | `../feedback/themes/kyf31.json` |
+| `/usr/local/share/dbus-1/services/org.sigxcpu.Feedback.service` | `../feedback/sound/`（feedbackd を KYF31_SOUND=ring で起動） |
+
+`/etc` のファイルは conffile なので、実機で書き換えた設定はパッケージの更新で消えない。
+
+## rootfs に入れないもの
+
+- **自作のプログラム**（/usr/local、/opt）：各リポジトリでビルドして上に入れる
+  （`../docs/REPRODUCE-KYF31.md`、`../standalone/out/apps/`）。dbus のポリシー、アイコン、
+  `/etc/default/wroomd` もそちらで入る。
+- **起動のたびに initramfs が書くもの**：`/etc/bananui/phoc-kyf31.ini`、`/etc/xkb/`、
+  `/usr/share/X11/xkb/symbols/kyf31`、`keycodes/evdev` への 1 行。
+- **ファームウェア**：rootfs には無い。起動時に、端末のモデムパーティション（p1）を
+  `/usr/lib/firmware` に読み取り専用で mount している。
+- **端末ごとのデータ**：ssh のホスト鍵（dropbear が初回に作る）、`/root/.ssh/authorized_keys`、
+  Wi-Fi の設定（`/data/local/kyf31/wpa_supplicant.conf`、rootfs の外）、モデムの EFS の写し、
+  SMS・通話履歴・連絡先・アラーム（`/var/lib/bananui`、`/var/lib/wroomd`）、machine-id。
+  実機に入れるときに、machine-id を `dbus-uuidgen > /etc/machine-id` で作る。
+
+## まだ無いもの
+
+- 実機へ入れるスクリプト。実機の /data は 4 GB で 90% 使っていて、今の rootfs の横に新しい
+  rootfs を置く空きが無い。入れ替えるときは、上の「端末ごとのデータ」を移す手順と合わせて作る。
+- ビルド用のパッケージを除いた、実機用だけの rootfs（`packages-build.txt`）。除くと、
+  それらが依存で入れていた共有ライブラリが足りなくなるので、先に名前で並べる必要がある。

@@ -1,0 +1,13 @@
+Package: kyf31-config
+Version: @VERSION@
+Architecture: all
+Maintainer: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Depends: feedbackd (>= 0.8.2-1+kyf31), umtp-responder, libc-bin, udev
+Section: misc
+Priority: optional
+Description: KYF31 system configuration for the bananui rootfs
+ The configuration the KYF31 (Kyocera GRATINA 4G) rootfs needs on top of Debian:
+ bananui shell and input method defaults, IPv4-first address selection, the MTP
+ responder, libinput quirks, ALSA, feedbackd's theme, udev rules and D-Bus service.
+ /etc/gai.conf and /etc/umtprd/umtprd.conf become symlinks to the *.kyf31 files;
+ the Debian files are diverted to *.debian.

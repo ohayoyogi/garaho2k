@@ -19,28 +19,21 @@
   （48 個はいまの trixie より古い版）。
 - 同じ版で再現したい場合（新しい版で動かなくなり、原因を切り分けたいときなど）は、
   snapshot.debian.org のその日付の時点を取得元にすれば入れられる。
-- Debian 以外の版は `feedbackd` 一式の `0.8.2-1+kyf31` だけ（下の「apt の外」）。
+- Debian 以外の版は `feedbackd` 一式の `0.8.2-1+kyf31` だけ（`feedback/` のパッチで作り直したもの）。
 
-## 作り直す手順（案）
+## 作り直す
 
-1. mmdebstrap で trixie armhf の最小構成を作り、`manual-20261207.txt` のパッケージを入れる
-   （開発用のパッケージ（`-dev`、コンパイラなど）は、実機に置かずビルド用 rootfs だけに入れる案もある）。
-2. apt の外にあるものを足す：
-   - **feedbackd**：`kyf31-mainline/feedback/` のパッチで Debian のソースから .deb を作り
-     （`feedback/build.sh`）、ローカルの apt リポジトリから入れる。
-   - **udev**：実機では `udev_257.13-1~deb13u1` の .deb を `dpkg -x` で展開して置いただけで、
-     dpkg の管理外になっている。作り直すときは普通に apt で `udev` を入れる。
-   - **自作の設定と変更**（`unowned` の `own` の節）：`/etc/bananui`、`/etc/xkb`、dbus のポリシー、
-     udev のルール、feedbackd のテーマ、アイコン、`/etc/asound.conf` など。
-     `kyf31-config` パッケージにまとめる案。
-   - **パッケージのファイルを書き換えたもの**（`dpkg-verify`）：
-     `/usr/share/X11/xkb/keycodes/evdev`（キー割り当ての修正）、`/etc/gai.conf`（IPv4 優先）、
-     `/etc/umtprd/umtprd.conf`（MTP）。dpkg-divert か `/etc` 側の上書きにして kyf31-config に入れる。
-3. 自作のプログラム（/usr/local、/opt）は、各リポジトリでビルドして入れる（`../REPRODUCE-KYF31.md`）。
-4. **入れてはいけないもの**：
-   - `firmware` の節：端末のモデムパーティションから取り出したもの。配布しない。
-     作り直したあと、端末ごとに取り出して置く。
-   - `state` の節：ssh のホスト鍵、PAM の状態、モデムの EFS の写し、SMS・通話履歴・アラーム、
-     machine-id など。端末ごとのデータなので、イメージには入れない。
-5. 照合：作り直した rootfs で同じ 4 つの一覧を取り、差を見る。版の違いは問題にしない。
-   見るのは、パッケージの有無、`own` の節のファイル、`dpkg --verify` で出る書き換え。
+スクリプトは `../../rootfs/`（使い方は `../../rootfs/README.md`）。
+mmdebstrap で minbase と `rootfs/packages.txt` を入れ、パッチを当てた feedbackd と
+自作の設定パッケージ `kyf31-config` を足す。udev は普通にパッケージとして入る。
+
+この一覧と比べるには `rootfs/compare-rootfs.sh TREE`。版は比べない。
+
+`unowned-20261207.txt` の節の意味：
+- `state`：端末ごとのデータ。イメージに入れない。
+- `udev`：dpkg を通さずに展開されていた udev。作り直した rootfs ではパッケージになる。
+- `boot`：起動のたびに initramfs が書く。
+- `own`：自作の設定。kyf31-config か、自作のプログラムと一緒に入る。
+- `firmware`：rootfs の中身ではない。起動時にモデムパーティション（p1）を
+  `/usr/lib/firmware` に読み取り専用で mount していて、調べたときにそこへ入ってしまった。
+- `generated`：パッケージのスクリプトなどが作るもの。
