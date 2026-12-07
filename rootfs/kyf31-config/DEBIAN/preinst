@@ -1,4 +1,0 @@
-#!/bin/sh
-set -e
-# Nothing to do before unpacking: the replaced Debian files are diverted in postinst.
-exit 0
