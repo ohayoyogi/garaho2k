@@ -32,3 +32,4 @@
 !/standalone/out/charger/
 /standalone/out/charger/*
 !/standalone/out/charger/supervise.sh
+!/docs/
