@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+data/io.github.keypad_browser.KeypadBrowser.desktop.in
+src/kb-pages.c
+src/kb-window.c
+src/main.c
