@@ -12,10 +12,15 @@ Usage: kyf31_flash_part.py PART IMAGE [--expect CURRENT.img] [--write]
 After writing, the partition is checked with the same device-side sum.
 """
 import argparse
+import os
 import sys
 from pathlib import Path
 
-KEDL_DIR = Path(__file__).resolve().parents[1] / "kedl"
+_SCRIPT_DIR = Path(__file__).resolve().parent
+KEDL_DIR = Path(
+    os.environ.get("KEDL_DIR")
+    or (_SCRIPT_DIR.parent / "kedl" if (_SCRIPT_DIR.parent / "kedl").is_dir() else _SCRIPT_DIR.parents[2] / "tools" / "kedl")
+)
 sys.path.insert(0, str(KEDL_DIR))
 from kedl import Qdl  # noqa: E402
 
