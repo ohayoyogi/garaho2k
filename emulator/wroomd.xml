@@ -1,0 +1,64 @@
+<node>
+  <interface name="de.abscue.obp.Wroomd">
+    <property name="Version" type="s" access="read" />
+  </interface>
+  <interface name="de.abscue.obp.Wroomd.Call">
+    <property name="Direction" type="s" access="read" />
+    <property name="Number" type="s" access="read" />
+    <property name="State" type="s" access="read" />
+    <method name="Accept" />
+    <method name="Hangup" />
+  </interface>
+  <interface name="de.abscue.obp.Wroomd.Network">
+    <property name="Apn" type="s" access="read" />
+    <property name="Ipv4State" type="s" access="read" />
+    <property name="Ipv6State" type="s" access="read" />
+    <property name="Ipv4" type="a{ss}" access="read" />
+    <property name="Ipv6" type="a{ss}" access="read" />
+    <method name="Start" />
+    <method name="StartWithApn">
+      <arg name="apn" direction="in" type="s" />
+    </method>
+    <method name="Stop" />
+  </interface>
+  <interface name="de.abscue.obp.Wroomd.Slot">
+    <property name="CardPresent" type="b" access="read" />
+    <property name="Codes" type="a(s(buu))" access="read" />
+    <property name="Lock" type="s" access="read" />
+    <property name="NetworkOperator" type="s" access="read" />
+    <property name="NetworkState" type="s" access="read" />
+    <property name="NetworkTechnology" type="s" access="read" />
+    <property name="Priority" type="u" access="read" />
+    <property name="Roaming" type="b" access="read" />
+    <property name="Signal" type="u" access="read" />
+    <signal name="MessageReceived">
+      <arg name="sender" type="s" />
+      <arg name="text" type="s" />
+      <arg name="time" type="s" />
+      <arg name="part" type="(qyy)" />
+    </signal>
+    <method name="SendMessage"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="out"/></method>
+    <signal name="MessageSending"><arg type="s"/><arg type="s"/><arg type="s"/></signal>
+    <signal name="MessageSent"><arg type="s"/><arg type="s"/><arg type="s"/><arg type="b"/><arg type="s"/></signal>
+    <method name="Activate" />
+    <method name="Deactivate" />
+    <method name="Dial">
+      <arg name="number" direction="in" type="s" />
+    </method>
+    <method name="SetPowerSave">
+      <arg name="on" direction="in" type="b" />
+    </method>
+    <method name="SetRadioPower">
+      <arg name="on" direction="in" type="b" />
+    </method>
+    <method name="Unblock">
+      <arg name="code_kind" direction="in" type="s" />
+      <arg name="puk" direction="in" type="s" />
+      <arg name="new_code" direction="in" type="s" />
+    </method>
+    <method name="Unlock">
+      <arg name="code_kind" direction="in" type="s" />
+      <arg name="code" direction="in" type="s" />
+    </method>
+  </interface>
+</node>

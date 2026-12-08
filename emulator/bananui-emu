@@ -1,0 +1,166 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Run the bananui phone UI in a window on a Linux desktop (Wayland or X11), with a fake
+# modem, a fake battery and backlight, and a PC keyboard as the keypad. Nothing here
+# touches the host's radios, modem, backlight or power state.
+#
+#   bananui-emu [--headless] [--no-keypad] [--two-windows] [--scale N] [--size WxH]
+#
+# State (settings, messages, contacts) lives in ${BANANUI_EMU_HOME:-~/.local/share/bananui-emu}.
+set -eu
+headless=; no_keypad=; two_windows=; scale=2; size=480x854
+while [ $# -gt 0 ]; do
+	case $1 in
+	--headless) headless=1 ;;
+	--no-keypad) no_keypad=1 ;;
+	--two-windows) two_windows=1 ;;
+	--scale) scale=$2; shift ;;
+	--size) size=$2; shift ;;
+	-h|--help) sed -n '3,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	*) echo "bananui-emu: unknown option $1" >&2; exit 2 ;;
+	esac
+	shift
+done
+
+here=$(cd "$(dirname "$0")" && pwd)
+data=${BANANUI_EMU_DATA:-}
+for d in "$here/data" "$here/../share/bananui-emu"; do
+	[ -n "$data" ] || [ ! -f "$d/emulator.ini" ] || data=$(cd "$d" && pwd)
+done
+[ -n "$data" ] || { echo 'bananui-emu: data directory not found (set BANANUI_EMU_DATA)' >&2; exit 1; }
+find_bin() {
+	for c in "$@"; do
+		command -v "$c" 2>/dev/null && return 0
+		for d in "$here" /usr/local/libexec /usr/libexec; do
+			[ -x "$d/$c" ] && { echo "$d/$c"; return 0; }
+		done
+	done
+	return 1
+}
+shell=$(find_bin bananui-shell) || { echo 'bananui-emu: bananui-shell not found' >&2; exit 1; }
+modem=$(find_bin bananui-emu-modem) || { echo 'bananui-emu: bananui-emu-modem not found' >&2; exit 1; }
+
+host_runtime=${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}
+host_wayland=${WAYLAND_DISPLAY:-}
+keypad=
+if [ -z "$headless" ] && [ -z "$no_keypad" ]; then
+	keypad=$(find_bin bananui-emu-keypad) || { echo "bananui-emu: bananui-emu-keypad not found" >&2; exit 1; }
+fi
+home=${BANANUI_EMU_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/bananui-emu}
+mkdir -p "$home/config/bananui" "$home/data" "$home/state"
+for f in shell.ini home.ini; do
+	[ -f "$home/config/bananui/$f" ] || cp "$data/$f" "$home/config/bananui/$f"
+done
+# libxkbcommon reads $XDG_CONFIG_HOME/xkb before the system tree: the keypad layout.
+rm -rf "$home/config/xkb"
+cp -R "$data/xkb" "$home/config/xkb"
+
+runtime=$(mktemp -d "$host_runtime/bananui-emu.XXXXXX")
+chmod 700 "$runtime"
+session_pid=
+cleanup() {
+    if [ -f "$runtime/session-pid" ]; then
+        kill "$(cat "$runtime/session-pid")" 2>/dev/null || :
+    fi
+    [ -z "$session_pid" ] || kill "$session_pid" 2>/dev/null || :
+    rm -rf "$runtime"
+}
+trap cleanup EXIT INT TERM
+
+# A fake battery and backlight, so that the status bar and settings have something to show.
+mkdir -p "$runtime/power/battery" "$runtime/backlight/panel"
+printf 'Battery\n' > "$runtime/power/battery/type"
+printf '80\n' > "$runtime/power/battery/capacity"
+printf 'Discharging\n' > "$runtime/power/battery/status"
+printf '1\n' > "$runtime/power/battery/present"
+printf '255\n' > "$runtime/backlight/panel/max_brightness"
+printf '200\n' > "$runtime/backlight/panel/brightness"
+printf '200\n' > "$runtime/backlight/panel/actual_brightness"
+
+export XDG_RUNTIME_DIR="$runtime" XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data"
+export XDG_STATE_HOME="$home/state"
+export XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+export BANANUI_DEVICE_PROFILE="$data/emulator.ini"
+export BANANUI_RFKILL_DIR= BANANUI_BACKLIGHT_DIR="$runtime/backlight"
+export BANANUI_TEST_POWER_SUPPLY_DIR="$runtime/power" BANANUI_POWER_SUPPLY_DIR="$runtime/power"
+export BANANUI_WIFI_IFACE=none
+# The phone daemons keep their stores in /var/lib/bananui; keep them with the emulator.
+mkdir -p "$home/data/bananui"
+export BANANUI_SMS_DIR="$home/data/bananui" BANANUI_CONTACTS_DIR="$home/data/bananui"
+export XKB_DEFAULT_LAYOUT=bananui-emu XKB_DEFAULT_RULES=evdev
+export WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
+unset DISPLAY_SCALE 2>/dev/null || :
+
+config=$runtime/phoc.ini
+one_window=
+if [ -z "$headless" ] && [ -z "$no_keypad" ] && [ -z "$two_windows" ]; then
+	[ -n "$host_wayland" ] || [ -n "${DISPLAY:-}" ] || { echo "bananui-emu: no desktop (WAYLAND_DISPLAY or DISPLAY); use --headless" >&2; exit 1; }
+	one_window=1
+fi
+if [ -n "$headless" ] || [ -n "$one_window" ]; then
+	export WLR_BACKENDS=headless
+	output=HEADLESS-1
+elif [ -n "${WAYLAND_DISPLAY:-}" ]; then
+	# Our runtime directory is private; reach the host compositor by its socket path.
+	case $WAYLAND_DISPLAY in /*) ;; *) WAYLAND_DISPLAY=$host_runtime/$WAYLAND_DISPLAY ;; esac
+	export WLR_BACKENDS=wayland
+	output=WL-1
+elif [ -n "${DISPLAY:-}" ]; then
+	export WLR_BACKENDS=x11
+	output=X11-1
+else
+	echo 'bananui-emu: no desktop (WAYLAND_DISPLAY or DISPLAY); use --headless' >&2
+	exit 1
+fi
+printf '[core]\nxwayland=false\n\n[output:%s]\nmode=%s\nscale=%s\n' "$output" "$size" "$scale" > "$config"
+
+echo "bananui-emu: state in $home"
+echo "bananui-emu: events: DBUS_SYSTEM_BUS_ADDRESS=\$(cat $runtime/bus) bananui-emu-modem-ctl sms 090-0000-0001 テスト"
+export shell modem config runtime keypad host_runtime host_wayland one_window size scale
+dbus-run-session -- sh -eu -c '
+printf "%s\n" "$$" > "$runtime/session-pid"
+export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
+printf "%s\n" "$DBUS_SESSION_BUS_ADDRESS" > "$runtime/bus"
+"$modem" > "$runtime/modem.log" 2>&1 &
+pids=$!
+# The phone daemons, when installed: SMS store, call log, location.
+for d in bananui-smsd bananui-calllogd; do
+	if command -v "$d" > /dev/null 2>&1; then "$d" > "$runtime/$d.log" 2>&1 & pids="$pids $!"; fi
+done
+trap '"'"'kill $pids 2>/dev/null || :'"'"' EXIT INT TERM
+phoc -C "$config" -E "$shell" &
+phoc_pid=$!
+pids="$pids $phoc_pid"
+if [ -n "$keypad" ]; then
+    while [ ! -S "$runtime/wayland-0" ] && kill -0 "$phoc_pid" 2>/dev/null; do sleep 0.1; done
+    if [ -S "$runtime/wayland-0" ]; then
+        if [ -n "$one_window" ] && ! BANANUI_EMU_TARGET="$runtime/wayland-0" "$keypad" --probe; then
+            echo "bananui-emu: 画面の取得に対応していないため、２つのウィンドウで起動します" >&2
+            kill "$phoc_pid" 2>/dev/null || :
+            wait "$phoc_pid" 2>/dev/null || :
+            if [ -n "$host_wayland" ]; then
+                case $host_wayland in /*) WAYLAND_DISPLAY=$host_wayland ;; *) WAYLAND_DISPLAY=$host_runtime/$host_wayland ;; esac
+                export WAYLAND_DISPLAY WLR_BACKENDS=wayland
+                output=WL-1
+            elif [ -n "${DISPLAY:-}" ]; then
+                export WLR_BACKENDS=x11
+                output=X11-1
+            else
+                echo "bananui-emu: 切り替え先のデスクトップがありません" >&2; exit 1
+            fi
+            printf "[core]\nxwayland=false\n\n[output:%s]\nmode=%s\nscale=%s\n" "$output" "$size" "$scale" > "$config"
+            phoc -C "$config" -E "$shell" & phoc_pid=$!; pids="$pids $phoc_pid"
+            while [ ! -S "$runtime/wayland-0" ] && kill -0 "$phoc_pid" 2>/dev/null; do sleep 0.1; done
+            one_window=
+        fi
+        ( export XDG_RUNTIME_DIR="$host_runtime" WAYLAND_DISPLAY="$host_wayland" BANANUI_EMU_TARGET="$runtime/wayland-0"
+          unset WLR_BACKENDS WLR_RENDERER WLR_LIBINPUT_NO_DEVICES
+          if [ -n "$one_window" ]; then export BANANUI_EMU_ONE_WINDOW=1; else unset BANANUI_EMU_ONE_WINDOW; fi
+          "$keypad" ) &
+        pids="$pids $!"
+    fi
+fi
+wait "$phoc_pid"
+' &
+session_pid=$!
+wait "$session_pid"
