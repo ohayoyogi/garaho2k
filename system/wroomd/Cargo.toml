@@ -1,0 +1,2 @@
+[workspace]
+members = [ "qmi/", "qmi-macros/", "qrtr/", "wroomd/" ]

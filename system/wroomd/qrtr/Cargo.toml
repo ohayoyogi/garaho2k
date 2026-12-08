@@ -1,0 +1,14 @@
+[package]
+name = "qrtr"
+version = "0.1.0"
+edition = "2021"
+authors = ["Affe Null <affenull2345@gmail.com>"]
+license = "GPL-3.0-or-later"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[dependencies]
+futures = { version = "0.3.28", features = ["thread-pool"] }
+libc = "0.2.144"
+log = "0.4.17"
+tokio = { version = "1.28.1", features = ["net"] }

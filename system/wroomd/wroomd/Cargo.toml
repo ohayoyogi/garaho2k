@@ -1,0 +1,19 @@
+[package]
+name = "wroomd"
+version = "0.1.0"
+edition = "2021"
+authors = ["Affe Null <affenull2345@gmail.com>"]
+license = "GPL-3.0-or-later"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[dependencies]
+env_logger = "0.10.0"
+futures = "0.3.28"
+ipnet = "2.7.2"
+log = "0.4.17"
+qmi = { version = "0.1.0", path = "../qmi" }
+qrtr = { version = "0.1.0", path = "../qrtr" }
+tokio = { version = "1.28.1", features = ["macros", "rt", "net", "time"] }
+tokio-udev = "0.9.1"
+zbus = { version = "3.12.0", default-features = false, features = ["tokio"] }
