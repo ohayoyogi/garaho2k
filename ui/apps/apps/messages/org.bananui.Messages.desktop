@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=メッセージ
+Icon=mail-message-new
+Exec=bananui-messages
+Terminal=false

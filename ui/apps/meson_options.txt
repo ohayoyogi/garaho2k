@@ -1,0 +1,9 @@
+option('contacts', type: 'feature', value: 'auto', description: 'Build contacts application')
+option('messages', type: 'feature', value: 'auto', description: 'Build messages application')
+option('gps', type: 'feature', value: 'auto', description: 'Build gps application')
+option('camera', type: 'feature', value: 'auto', description: 'Build camera application')
+option('tv', type: 'feature', value: 'disabled', description: 'Build tv application')
+option('settings', type: 'feature', value: 'auto', description: 'Build settings application')
+
+option('video', type: 'feature', value: 'auto', description: 'Build video application')
+option('settings_sound_preview', type: 'feature', value: 'auto', description: 'Settings volume preview using GSound')

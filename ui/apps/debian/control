@@ -1,0 +1,23 @@
+Source: bananui-utilities
+Section: utils
+Priority: optional
+Maintainer: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13), meson, pkgconf, libbananui2-dev, libglib2.0-dev, libpango1.0-dev, libgdk-pixbuf-2.0-dev, libavformat-dev, libavcodec-dev, libavutil-dev, libswscale-dev, libswresample-dev, libasound2-dev
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+
+Package: bananui-apps
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends}
+Description: keypad phone applications for Bananui
+ Calculator, notes, files, Java ME launcher, video player, camera,
+ contacts, messages and location for Bananui, a user interface for
+ Linux feature phones.
+
+Package: bananui-daemons
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends}
+Description: background services for Bananui phone applications
+ SMS storage, call history and location services used by the Bananui
+ messages, contacts and location applications. The SMS and call
+ services talk to a modem daemon over D-Bus.
