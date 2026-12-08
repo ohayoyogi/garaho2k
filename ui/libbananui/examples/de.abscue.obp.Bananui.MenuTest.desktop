@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Bananui menu demo
+Exec=bananui-menutest
+Icon=checkbox-mixed-symbolic
+Terminal=false
+Type=Application

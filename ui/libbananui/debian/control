@@ -1,0 +1,59 @@
+Source: bananui
+Section: misc
+Build-Depends: meson, debhelper-compat (=13), libpango1.0-dev, librsvg2-dev, libwayland-dev, wayland-protocols, libxkbcommon-dev
+Priority: optional
+Maintainer: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+
+Package: libbananui2-0
+Section: libs
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends}, libbananui2-data
+Description: User interface toolkit for smart feature phones (library)
+ Bananui is a graphical user interface library for Linux feature phones.
+ It uses cairo as the rendering backend and displays windows using Wayland.
+ .
+ Bananui includes support for keypad navigation and has its own layout
+ engine.
+ .
+ This package provides shared library files for applications.
+
+Package: libbananui2-data
+Architecture: all
+Depends: ${misc:Depends}
+Recommends: fonts-open-sans
+Description: User interface toolkit for smart feature phones (library)
+ Bananui is a graphical user interface library for Linux feature phones.
+ It uses cairo as the rendering backend and displays windows using Wayland.
+ .
+ Bananui includes support for keypad navigation and has its own layout
+ engine.
+ .
+ This package contains data files (e.g., themes) required by the library.
+
+Package: libbananui2-dev
+Section: libdevel
+Architecture: any
+Depends: ${misc:Depends}, libbananui2-0 (= ${binary:Version}), libpango1.0-dev, libwayland-dev
+Description: User interface toolkit for smart feature phones (development files)
+ Bananui is a graphical user interface library for Linux feature phones.
+ It uses cairo as the rendering backend and displays windows using Wayland.
+ .
+ Bananui includes support for keypad navigation and has its own layout
+ engine.
+ .
+ This package contains header files for development.
+
+Package: libbananui2-examples
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends}
+Description: User interface toolkit for smart feature phones (examples)
+ Bananui is a graphical user interface library for Linux feature phones.
+ It uses cairo as the rendering backend and displays windows using Wayland.
+ .
+ Bananui includes support for keypad navigation and has its own layout
+ engine.
+ .
+ This package contains the example applications bananui-uitest and
+ bananui-menutest which demonstrate the functionality of bananui.

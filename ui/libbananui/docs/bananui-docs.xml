@@ -1,0 +1,95 @@
+<?xml version="1.0"?>
+<!DOCTYPE book PUBLIC "-//OASIS//DTD DocBook XML V4.3//EN"
+       "http://www.oasis-open.org/docbook/xml/4.3/docbookx.dtd"
+[
+<!ENTITY % local.common.attrib "xmlns:xi  CDATA  #FIXED 'http://www.w3.org/2003/XInclude'">
+]>
+<book id="bananui">
+  <bookinfo>
+    <title>Bananui Reference Manual</title>
+    <abstract role="description">
+      <para>
+        This document describes the API of the
+        <ulink url="https://git.abscue.de/obp/bananui/bananui">Bananui</ulink>
+        library.
+      </para>
+      <para>
+        All components of the API are included in <code>&lt;bananui/bananui.h&gt;</code>.
+      </para>
+    </abstract>
+  </bookinfo>
+  <chapter>
+    <title>Introduction</title>
+    <section>
+      <title>Application structure</title>
+      <para>
+        Bananui uses the GLib main loop.
+      </para>
+      <para>
+        When writing an application, you can either use the GLib main
+        loop functions directly or use a wrapper like GApplication.
+      </para>
+      <para>
+        A typical application uses a <link linkend="bWindow"><type>bWindow</type></link>
+        to render one or more <link linkend="bCard"><type>bCard</type></link>s.
+        These cards are either created directly by the application or using the
+        <link linkend="bananui-bMenu"><type>menu API</type></link>.
+      </para>
+      <para>
+        This example application just displays an empty window:
+      </para>
+      <programlisting language="C">
+#include &lt;bananui/bananui.h&gt;
+
+int main(void)
+{
+    GMainLoop *loop;
+    bWindow *wnd;
+
+    wnd = bCreateWindow("Demo", "com.example.BananuiDemo");
+    if (!wnd)
+        return 1;
+
+    bRequestFrame(wnd);
+
+    loop = g_main_loop_new(NULL, TRUE);
+    g_main_loop_run(loop);
+
+    return 0;
+}
+      </programlisting>
+      <para>
+        For a more complete example, see
+        <ulink url="https://git.abscue.de/obp/bananui/bananui/-/blob/main/examples/uitest.c">examples/uitest.c</ulink> or 
+        <ulink url="https://git.abscue.de/obp/bananui/bananui/-/blob/main/examples/menu.c">examples/menu.c</ulink> in the source code repository of this library.
+      </para>
+    </section>
+  </chapter>
+  <chapter>
+    <title>Window management</title>
+    <xi:include href="xml/window.xml"/>
+    <xi:include href="xml/display.xml"/>
+  </chapter>
+  <chapter>
+    <title>Widgets</title>
+    <xi:include href="xml/widget.xml"/>
+    <xi:include href="xml/button.xml"/>
+    <xi:include href="xml/input.xml"/>
+  </chapter>
+  <chapter>
+    <title>Views and cards</title>
+    <xi:include href="xml/card.xml"/>
+    <xi:include href="xml/menu.xml"/>
+    <xi:include href="xml/softkey.xml"/>
+  </chapter>
+  <chapter>
+    <title>Scripting</title>
+    <xi:include href="xml/script.xml"/>
+  </chapter>
+  <chapter>
+    <title>Additional API components</title>
+    <xi:include href="xml/input_method.xml"/>
+    <xi:include href="xml/utils.xml"/>
+    <xi:include href="xml/keys.xml"/>
+  </chapter>
+</book>

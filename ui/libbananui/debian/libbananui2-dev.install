@@ -1,0 +1,4 @@
+/usr/include/bananui/*
+/usr/include/libigi/*
+/usr/lib/*/libbananui2.so
+/usr/lib/*/pkgconfig/bananui2.pc

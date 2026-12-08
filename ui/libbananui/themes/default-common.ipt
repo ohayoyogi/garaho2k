@@ -1,0 +1,47 @@
+;< "themes/common.ipt"
+[style top]			{ [common style top] }
+[style menu]			{ [common style menu] }
+[style menu header sub]		{ [common style menu header sub] }
+[style menu header text]	{ [common style menu header text] }
+[build menu header]		{ [common build menu header] }
+[style button content]		{ [common style button content] }
+[style button text]		{ [common style button text] }
+[style button subtitle]		{ [common style button subtitle] }
+[style menubutton]		{ [common style menubutton] }
+[style menubutton :focus]	{ [common style menubutton :focus] }
+[style menubutton icon]		{ [common style menubutton icon] }
+[build menubutton]		{ [common build menubutton] }
+[style checkbox]		{ [common style checkbox] }
+[style checkbox :focus]		{ [common style checkbox :focus] }
+[build checkbox]		{ [common build checkbox] }
+[style radiobutton]		{ [common style radiobutton] }
+[style radiobutton :focus]	{ [common style radiobutton :focus] }
+[build radiobutton]		{ [common build radiobutton] }
+[style iconbutton]		{ [common style iconbutton] }
+[style iconbutton :focus]	{ [common style iconbutton :focus] }
+[build iconbutton]		{ [common build iconbutton] }
+[style pushbutton]		{ [common style pushbutton] }
+[style pushbutton :focus]	{ [common style pushbutton :focus] }
+[build pushbutton]		{ [common build pushbutton] }
+[style input]			{ [common style input] }
+[style input :focus]		{ [common style input :focus] }
+[style input outer]		{ [common style input outer] }
+[style input inner]		{ [common style input inner] }
+[style input text]		{ [common style input text] }
+[build input]			{ [common build input] }
+[style multiline-input]		{ [common style multiline-input] }
+[style multiline-input :focus]	{ [common style multiline-input :focus] }
+[style multiline-input outer]	{ [common style multiline-input outer] }
+[style multiline-input inner]	{ [common style multiline-input inner] }
+[style multiline-input text]	{ [common style multiline-input text] }
+[build multiline-input]		{ [common build multiline-input] }
+[style wrap-input]		{ [common style wrap-input] }
+[style wrap-input :focus]	{ [common style wrap-input :focus] }
+[style wrap-input text]		{ [common style wrap-input text] }
+[build wrap-input]		{ [common build wrap-input] }
+[style left softkey]		{ [common style left softkey] }
+[style center softkey]		{ [common style center softkey] }
+[style right softkey]		{ [common style right softkey] }
+[style softkey panel]		{ [common style softkey panel] }
+[build softkeys]		{ [common build softkeys] }
+[default font]			{ [set font_name ["Open Sans"]] }

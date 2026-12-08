@@ -1,0 +1,409 @@
+; sizes in pixels unless stated otherwise
+.[hfill]		{ [set min_width  [#\R -1]] }
+.[vfill]		{ [set min_height [#\R -1]] }
+.[hlimit]		{ [set max_width  [#\R -1]] }
+.[vlimit]		{ [set max_height [#\R -1]] }
+.[width []]		{ [set min_width  [#\R %0]] }
+.[height []]		{ [set min_height [#\R %0]] }
+.[max-width []]		{ [set max_width  [#\R %0]] }
+.[max-height []]	{ [set max_height [#\R %0]] }
+.[corner-radius []]	{ [set rounding_radius [#\R %0]] }
+.[font-weight []]	{ [set font_weight [#%0]] }
+.[font-size []]		{ [set font_size [#%0]] }
+.[clip]			{ [set clip [#1]] }
+.[noclip]		{ [set clip [#0]] }
+.[ellipsize]		{ [set wrap_mode ELLIPSIZE] }
+.[break words]		{ [set wrap_mode BREAK] }
+.[flow down]		{ [set flow_direction DOWN] }
+.[flow ltr]		{ [set flow_direction LTR] }
+.[flow up]		{ [set flow_direction UP] }
+.[flow rtl]		{ [set flow_direction RTL] }
+.[text at center]	{ [set content_alignment CENTER] }
+.[text at start]	{ [set content_alignment START] }
+.[text at end]		{ [set content_alignment END] }
+.[align at center]	{ [set alignment CENTER] }
+.[align at start]	{ [set alignment START] }
+.[align at end]		{ [set alignment END] }
+.[margin [] [] [] []]	{ [set mgn_t [#\R %0]]
+			  [set mgn_r [#\R %1]]
+			  [set mgn_b [#\R %2]]
+			  [set mgn_l [#\R %3]] }
+.[margin []]		{ [set mgn_t [#\R %0]]
+			  [set mgn_r [#\R %0]]
+			  [set mgn_b [#\R %0]]
+			  [set mgn_l [#\R %0]] }
+.[padding [] [] [] []]	{ [set pad_t [#\R %0]]
+			  [set pad_r [#\R %1]]
+			  [set pad_b [#\R %2]]
+			  [set pad_l [#\R %3]] }
+.[padding []]		{ [set pad_t [#\R %0]]
+			  [set pad_r [#\R %0]]
+			  [set pad_b [#\R %0]]
+			  [set pad_l [#\R %0]] }
+.[background-color [] [] [] []]	{ [set background_color	[#\8 %0]
+							[#\8 %1]
+							[#\8 %2]
+							[#\8 %3]] }
+.[warn-color [] [] [] []]	{ [set warn_color	[#\8 %0]
+							[#\8 %1]
+							[#\8 %2]
+							[#\8 %3]] }
+.[error-color [] [] [] []]	{ [set error_color	[#\8 %0]
+							[#\8 %1]
+							[#\8 %2]
+							[#\8 %3]] }
+.[success-color [] [] [] []]	{ [set success_color	[#\8 %0]
+							[#\8 %1]
+							[#\8 %2]
+							[#\8 %3]] }
+.[content-color [] [] [] []]	{ [set content_color	[#\8 %0]
+							[#\8 %1]
+							[#\8 %2]
+							[#\8 %3]] }
+
+; colors are defined in a separate colorscheme file
+
+[default colors]
+[menu colors]
+[focus colors]
+[pushbutton colors]
+[input colors]
+[input border colors]
+
+[default font]
+
+; these styles are expected to be the same everywhere
+
+[style fill]{
+	.[hfill]
+	.[vfill]
+}
+
+[style ltr]{
+	.[flow ltr]
+}
+
+[style limit-width]{
+	.[hlimit]
+}
+
+; these styles give the UI a reasonable default look that can be overridden by themes
+; include them manually in your theme using
+; [style _name_] { [common style _name_] }
+; for each style _name_
+
+[common style top]{
+	[default colors]
+	[default font]
+	.[padding [0] [0] [30] [0]]
+}
+
+[common style menu]{
+	[default colors]
+	[default font]
+	.[padding [30] [0] [30] [0]]
+}
+
+[common style menu header sub]{
+	.[flow ltr]
+	.[text at center]
+	.[hfill]
+	.[hlimit]
+	.[ellipsize]
+	.[height [30]]
+	.[font-size [17]]
+	.[font-weight [600]]
+	[default colors]
+	[default font]
+}
+
+[common style menu header text]{
+	.[align at center]
+	.[hfill]
+	.[hlimit]
+}
+
+[common build menu header]{
+	[box ["menu header sub"]]
+		[box ["menu header text"]]
+		[put [#\n 0] endbox]
+	[endbox]
+}
+
+[common style button]{
+	.[flow ltr]
+	.[hfill]
+	.[hlimit]
+	.[clip]
+	.[ellipsize]
+	[menu colors]
+}
+
+[common style button :focus]{
+	[common style button]
+	[focus colors]
+}
+
+[common style button content]{
+	.[align at center]
+	.[flow down]
+	.[hfill]
+	.[hlimit]
+	.[margin [0] [5] [0] [5]]
+}
+
+[common style button text]{
+	.[align at start]
+	.[hfill]
+	.[hlimit]
+}
+
+[common style button subtitle]{
+	.[align at start]
+	.[hfill]
+	.[font-size [14]]
+}
+
+[common build button]{
+	[box ["button content"]]
+		[box ["button text"]]
+		[put [#\n 1] endbox]
+		[box ["button subtitle"]]
+		[put [#\n 2] endbox]
+	[endbox]
+}
+
+[common style menubutton]{
+	[common style button]
+	.[padding [0] [5] [0] [0]]
+	.[height [50]]
+}
+
+[common style menubutton :focus]{
+	[common style button :focus]
+	.[padding [0] [5] [0] [0]]
+	.[height [50]]
+}
+
+[common style menubutton icon]{
+	.[align at center]
+}
+
+[common build menubutton]{
+	[common build button]
+	[box ["menubutton icon"]]
+	[put [#\n 0] endbox]
+}
+
+[common style checkbox]{
+	[common style menubutton]
+}
+
+[common style checkbox :focus]{
+	[common style menubutton :focus]
+}
+
+[common build checkbox]{
+	[common build menubutton]
+}
+
+[common style radiobutton]{
+	[common style menubutton]
+}
+
+[common style radiobutton :focus]{
+	[common style menubutton :focus]
+}
+
+[common build radiobutton]{
+	[common build menubutton]
+}
+
+[common style iconbutton]{
+	[common style button]
+	.[padding [0] [0] [0] [5]]
+	.[height [50]]
+}
+
+[common style iconbutton :focus]{
+	[common style button :focus]
+	.[padding [0] [0] [0] [5]]
+	.[height [50]]
+}
+
+[common build iconbutton]{
+	[box ["menubutton icon"]]
+	[put [#\n 0] endbox]
+	[common build button]
+}
+
+[common style pushbutton :ov]{
+	.[text at center]
+	.[height [38]]
+	.[corner-radius [19]]
+	.[margin [5]]
+	.[font-weight [600]]
+}
+
+[common style pushbutton]{
+	[common style button]
+	[common style pushbutton :ov]
+	[pushbutton colors]
+}
+
+[common style pushbutton :focus]{
+	[common style button :focus]
+	[common style pushbutton :ov]
+}
+
+[common build pushbutton]{
+	[common build button]
+}
+
+[common style input]{
+	.[text at start]
+	.[flow ltr]
+	.[padding [10]]
+	.[height [58]]
+	.[hfill]
+	.[hlimit]
+	[menu colors]
+}
+
+[common style multiline-input]{
+	[common style input]
+}
+
+[common style wrap-input]{
+	[common style input]
+}
+
+[common style input :focus]{
+	[common style input]
+	[focus colors]
+}
+
+[common style multiline-input :focus]{
+	[common style input :focus]
+}
+
+[common style wrap-input :focus]{
+	[common style input :focus]
+}
+
+[common style multiline-input outer]{
+	.[hfill]
+	.[hlimit]
+	.[vfill]
+	[input border colors]
+}
+
+[common style input outer]{
+	[common style multiline-input outer]
+	.[vlimit]
+}
+
+[common style multiline-input inner]{
+	.[hfill]
+	.[hlimit]
+	.[vfill]
+	.[clip]
+	.[margin [1]]
+	[input colors]
+}
+
+[common style input inner]{
+	[common style multiline-input inner]
+	.[vlimit]
+}
+
+[common style input text]{
+	.[align at center]
+	.[hfill]
+	.[hlimit]
+	.[vlimit]
+	.[margin [0] [3] [0] [3]]
+}
+
+[common style multiline-input text]{
+	.[align at start]
+	.[hfill]
+	.[hlimit]
+	.[margin [3]]
+	.[max-height [120]]
+}
+
+[common style wrap-input text]{
+	[common style multiline-input text]
+	.[break words]
+}
+
+[common build input]{
+	[box ["input outer"]]
+		[box ["input inner"]]
+			[box ["input text"]]
+			[put [#\n 0] endbox]
+		[endbox]
+	[endbox]
+}
+
+[common build multiline-input]{
+	[box ["multiline-input outer"]]
+		[box ["multiline-input inner"]]
+			[box ["multiline-input text"]]
+			[put [#\n 0] endbox]
+		[endbox]
+	[endbox]
+}
+
+[common build wrap-input]{
+	[box ["multiline-input outer"]]
+		[box ["multiline-input inner"]]
+			[box ["wrap-input text"]]
+			[put [#\n 0] endbox]
+		[endbox]
+	[endbox]
+}
+
+[common style softkey panel]{
+	.[height [30]]
+	.[flow ltr]
+	[pushbutton colors]
+}
+
+[common style left softkey]{
+	.[align at center]
+	.[text at start]
+	.[hfill]
+	.[hlimit]
+	.[ellipsize]
+	.[margin [0] [3] [0] [3]]
+	.[font-size [14]]
+	.[font-weight [500]]
+}
+
+[common style center softkey]{
+	.[align at center]
+	.[text at center]
+	.[ellipsize]
+	.[font-size [17]]
+	.[font-weight [700]]
+}
+
+[common style right softkey]{
+	[common style left softkey]
+	.[text at end]
+}
+
+[common build softkeys]{
+	[box ["fill"]]
+	[endbox]
+	[box ["softkey panel"]]
+		[box ["left softkey"]]
+		[put [#\n 0] endbox]
+		[box ["center softkey"]]
+		[put [#\n 1] endbox]
+		[box ["right softkey"]]
+		[put [#\n 2] endbox]
+	[endbox]
+}

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Bananui test app
+Exec=bananui-uitest
+Icon=checkbox-mixed-symbolic
+Terminal=false
+Type=Application
