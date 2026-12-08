@@ -1,0 +1,5 @@
+debian/bananui-system-session usr/libexec
+usr/bin/bananui-session
+usr/libexec/bananui-shell
+usr/share/*
+etc/bananui/*
