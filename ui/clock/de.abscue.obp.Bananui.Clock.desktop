@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=時計
+Exec=bananui-clock
+Icon=alarm-symbolic
+Terminal=false
+Type=Application
