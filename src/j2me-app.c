@@ -153,12 +153,16 @@ static void launcher_waited(GObject *src, GAsyncResult *res, gpointer data)
   g_object_unref(src);
 }
 
-static void launch(App *a, Op op, const char *id, guint ordinal, const char *jar)
+static void launch(App *a, Op op, const char *id, guint ordinal, const char *jar, const char *name)
 {
   if (a->op != NONE) { info(a, "処理中です"); return; }
   g_autoptr(GError) e = NULL;
-  GPtrArray *args = bu_j2me_build_argv(&a->config, op == LIST_OP ? "list" : op == INSTALL_OP ? "install" :
+  /* A run takes the suite's own [app:NAME] screen and scale from runtime.ini. */
+  BuJ2meConfig run_config;
+  bu_j2me_config_for_suite(&a->config, op == RUN_OP ? name : NULL, &run_config);
+  GPtrArray *args = bu_j2me_build_argv(&run_config, op == LIST_OP ? "list" : op == INSTALL_OP ? "install" :
                                         op == REMOVE_OP ? "remove" : "run", id, ordinal, jar, &e);
+  bu_j2me_config_clear(&run_config);
   if (!args) { info(a, e->message); return; }
   if (op == RUN_OP && a->config.launcher) {
     GSubprocess *vm = g_subprocess_newv((const char * const *)args->pdata, G_SUBPROCESS_FLAGS_NONE, &e);
@@ -186,12 +190,12 @@ static void launch(App *a, Op op, const char *id, guint ordinal, const char *jar
     g_subprocess_wait_async(a->child, NULL, waited, a);
   }
 }
-static void refresh(App *a) { launch(a, LIST_OP, NULL, 0, NULL); }
+static void refresh(App *a) { launch(a, LIST_OP, NULL, 0, NULL, NULL); }
 
 static int draw(void *event, void *data)
 {
   App *a = data; bWindow *w = a->window; cairo_t *cr = w->renderer; BuJ2meSuite *s = current(a);
-  const char *left = a->op != NONE ? "" : a->page == LIST ? "JAR登録" : a->page == DETAIL ? "起動" : a->page == INSTALL ? "登録" : a->page == REMOVE ? "削除" : "";
+  const char *left = a->op != NONE ? "" : a->page == LIST ? "登録" : a->page == DETAIL ? "起動" : a->page == INSTALL ? "登録" : a->page == REMOVE ? "削除" : "";
   const char *right = a->op != NONE ? "" : a->page == LIST || a->page == CONFIG ? "終了" : a->page == DETAIL ? "削除" : "戻る";
   gboolean system_bar = bSetSystemSoftkeys(w, left, right, "", "");
   bu_ui_background(w, "J2MEアプリ", a->op == NONE ? "アプリ一覧・起動・登録" : "処理中");
@@ -200,7 +204,7 @@ static int draw(void *event, void *data)
     bu_ui_text(cr, a->message ? a->message : "", 12, 104, w->width - 24, 12, FALSE, PANGO_ALIGN_CENTER, 6);
   } else if (a->page == INSTALL) {
     cairo_set_source_rgb(cr, 1, 1, 1);
-    bu_ui_text(cr, "このJARを登録しますか？", 12, 94, w->width - 24, 16, TRUE, PANGO_ALIGN_CENTER, 2);
+    bu_ui_text(cr, "このアプリを登録しますか？", 12, 94, w->width - 24, 16, TRUE, PANGO_ALIGN_CENTER, 2);
     g_autofree char *basename = g_path_get_basename(a->jar);
     bu_ui_text(cr, basename, 12, 142, w->width - 24, 10, FALSE, PANGO_ALIGN_CENTER, 2);
     bu_ui_text(cr, "登録するとアプリと保存データが追加されます", 12, 218, w->width - 24, 12, FALSE, PANGO_ALIGN_CENTER, 2);
@@ -226,7 +230,7 @@ static int draw(void *event, void *data)
     }
   } else if (!a->suites || !a->suites->len) {
     cairo_set_source_rgb(cr, .75, .86, .94);
-    bu_ui_text(cr, a->message ? a->message : "登録済みアプリはありません\n左キーからJARを登録", 12, 118, w->width - 24, 13, FALSE, PANGO_ALIGN_CENTER, 4);
+    bu_ui_text(cr, a->message ? a->message : "登録済みアプリはありません\n左キーからアプリを登録", 12, 118, w->width - 24, 13, FALSE, PANGO_ALIGN_CENTER, 4);
   } else {
     guint shown = MAX(1, (w->height - (system_bar ? 92 : 124)) / 56), start = (a->selected / shown) * shown;
     for (guint i = start; i < MIN(a->suites->len, start + shown); i++) {
@@ -242,16 +246,15 @@ static int draw(void *event, void *data)
   if (a->page == DETAIL) bu_ui_footer(w, "起動", "選択", "削除");
   else if (a->page == INSTALL) bu_ui_footer(w, "登録", "確認", "戻る");
   else if (a->page == REMOVE) bu_ui_footer(w, "削除", "確認", "戻る");
-  else bu_ui_footer(w, "JAR登録", "詳細", "終了");
+  else bu_ui_footer(w, "登録", "詳細", "終了");
   return 1;
 }
 
 static void open_jar(App *a)
 {
-  if (!a->jar) { info(a, "JARファイルを指定してください"); return; }
-  gsize n = strlen(a->jar);
-  if (n < 4 || g_ascii_strcasecmp(a->jar + n - 4, ".jar") != 0) {
-    a->page = ERROR; info(a, "JADは未対応です。ローカルJARを選択してください"); return;
+  if (!a->jar) { info(a, "JARかKJXファイルを指定してください"); return; }
+  if (!bu_j2me_installable(a->jar)) {
+    a->page = ERROR; info(a, "JADは未対応です。JARかKJXを選択してください"); return;
   }
   a->page = INSTALL; g_clear_pointer(&a->message, g_free); bRequestFrame(a->window);
 }
@@ -282,15 +285,15 @@ static int key(void *event, void *data)
     else if (k == XKB_KEY_Return && current(a)) { a->page = DETAIL; a->midlet = 0; }
     else if (k == XKB_KEY_F5 || k == BANANUI_KEY_Pound || k == XKB_KEY_numbersign) refresh(a);
   } else if (a->page == INSTALL) {
-    if (bu_ui_left(k) || k == XKB_KEY_Return) launch(a, INSTALL_OP, NULL, 0, a->jar);
+    if (bu_ui_left(k) || k == XKB_KEY_Return) launch(a, INSTALL_OP, NULL, 0, a->jar, NULL);
   } else if (a->page == DETAIL) {
     BuJ2meSuite *s = current(a);
     if (k == XKB_KEY_Up && a->midlet) a->midlet--;
     else if (k == XKB_KEY_Down && s && a->midlet + 1 < s->midlets->len) a->midlet++;
-    else if (bu_ui_left(k) || k == XKB_KEY_Return) { if (s && s->midlets->len) launch(a, RUN_OP, s->id, ((BuJ2meMidlet *)g_ptr_array_index(s->midlets, a->midlet))->ordinal, NULL); }
+    else if (bu_ui_left(k) || k == XKB_KEY_Return) { if (s && s->midlets->len) launch(a, RUN_OP, s->id, ((BuJ2meMidlet *)g_ptr_array_index(s->midlets, a->midlet))->ordinal, NULL, s->name); }
     else if (k == XKB_KEY_Delete || bu_ui_right(k)) a->page = REMOVE;
   } else if (a->page == REMOVE) {
-    if (bu_ui_left(k) || k == XKB_KEY_Return) { BuJ2meSuite *s = current(a); if (s) launch(a, REMOVE_OP, s->id, 0, NULL); } else a->page = DETAIL;
+    if (bu_ui_left(k) || k == XKB_KEY_Return) { BuJ2meSuite *s = current(a); if (s) launch(a, REMOVE_OP, s->id, 0, NULL, NULL); } else a->page = DETAIL;
   }
   bRequestFrame(a->window); return 0;
 }
@@ -315,9 +318,9 @@ static void activate(GApplication *app, App *a)
 static void opened(GApplication *app, GFile **files, gint n, const char *hint, gpointer data)
 {
   App *a = data;
-  if (n != 1) { info(a, "一度に登録できるJARは1件です"); return; }
+  if (n != 1) { info(a, "一度に登録できるのは1件です"); return; }
   if (!g_file_is_native(files[0])) { info(a, "ネットワーク上のファイルは登録できません"); return; }
-  if (a->op != NONE) { info(a, "処理中です。終わってからJARを開き直してください"); return; }
+  if (a->op != NONE) { info(a, "処理中です。終わってから開き直してください"); return; }
   g_free(a->jar); a->jar = g_file_get_path(files[0]);
   if (!a->window) activate(app, a);
   else if (a->op != RUN_OP && !a->window->focused) {
