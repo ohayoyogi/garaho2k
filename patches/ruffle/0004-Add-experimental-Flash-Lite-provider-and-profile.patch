@@ -1,0 +1,722 @@
+From 3c54479ffd6338014cb9d823703f2d216747038d Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 16:08:38 +0000
+Subject: [PATCH 04/16] Add experimental Flash Lite provider and profile
+
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ core/src/avm1/activation.rs                  | 131 +++++++++++++++++++
+ core/src/avm1/globals.rs                     |  12 ++
+ core/src/avm1/globals/extended_key.rs        |  23 ++++
+ core/src/avm1/globals/key.rs                 |  31 ++++-
+ core/src/avm1/globals/system_capabilities.rs |   9 ++
+ core/src/context.rs                          |  10 ++
+ core/src/external.rs                         | 108 +++++++++++++++
+ core/src/lib.rs                              |   4 +-
+ core/src/player.rs                           |  42 +++++-
+ core/src/system_properties.rs                |   5 +
+ docs/flashlite.md                            |  57 ++++++++
+ 11 files changed, 426 insertions(+), 6 deletions(-)
+ create mode 100644 core/src/avm1/globals/extended_key.rs
+ create mode 100644 docs/flashlite.md
+
+diff --git a/core/src/avm1/activation.rs b/core/src/avm1/activation.rs
+index 9efee66d..90237ad0 100644
+--- a/core/src/avm1/activation.rs
++++ b/core/src/avm1/activation.rs
+@@ -576,6 +576,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
+                 Action::Equals => self.action_equals(),
+                 Action::Equals2 => self.action_equals_2(),
+                 Action::Extends => self.action_extends(),
++                Action::FsCommand2 => self.action_fs_command2(),
+                 Action::GetMember => self.action_get_member(),
+                 Action::GetProperty => self.action_get_property(),
+                 Action::GetTime => self.action_get_time(),
+@@ -854,6 +855,36 @@ impl<'a, 'gc> Activation<'a, 'gc> {
+         self.continue_if_base_clip_exists()
+     }
+ 
++    fn action_fs_command2(&mut self) -> Result<FrameControl<'gc>, Error<'gc>> {
++        // The count includes the command name; the command is popped first.
++        let count = self.context.avm1.pop().coerce_to_u32(self)? as usize;
++        let args = self.pop_call_args(count);
++        let value = self.fs_command2(&args)?;
++        self.stack_push(value);
++        Ok(FrameControl::Continue)
++    }
++
++    pub(crate) fn fs_command2(&mut self, args: &[Value<'gc>]) -> Result<Value<'gc>, Error<'gc>> {
++        let Some((command, args)) = args.split_first() else {
++            return Ok((-1).into());
++        };
++        let command = command.coerce_to_string(self)?.to_string();
++        let mut converted = Vec::with_capacity(args.len());
++        for &arg in args {
++            converted.push(crate::external::Value::from_avm1(self, arg)?);
++        }
++        let result = self
++            .context
++            .external_interface
++            .call_fs_command2(&command, &converted);
++        if let (Some(value), Some(name)) = (result.variable_value, args.first()) {
++            let name = name.coerce_to_string(self)?;
++            let value = value.into_avm1(self);
++            self.set_variable(name, value)?;
++        }
++        Ok(result.value.into_avm1(self))
++    }
++
+     fn action_call_function(&mut self) -> Result<FrameControl<'gc>, Error<'gc>> {
+         let fn_name_value = self.context.avm1.pop();
+         let fn_name = fn_name_value.coerce_to_string(self)?;
+@@ -3170,3 +3201,103 @@ impl<'a, 'gc> Activation<'a, 'gc> {
+         Ok(FrameControl::Continue)
+     }
+ }
++
++#[cfg(test)]
++mod flash_lite_tests {
++    use super::*;
++    use crate::external::{FsCommand2Provider, FsCommand2Result, Value as HostValue};
++    use std::cell::RefCell;
++    use std::rc::Rc;
++
++    struct Provider(Rc<RefCell<Vec<HostValue>>>);
++    impl FsCommand2Provider for Provider {
++        fn on_fs_command2(&self, command: &str, args: &[HostValue]) -> FsCommand2Result {
++            assert_eq!(command, "GetDevice");
++            *self.0.borrow_mut() = args.to_vec();
++            FsCommand2Result {
++                value: HostValue::Number(0.0),
++                variable_value: Some(HostValue::String("example".into())),
++            }
++        }
++    }
++
++    #[test]
++    fn fscommand2_pops_count_then_command_and_arguments() {
++        let received = Rc::new(RefCell::new(Vec::new()));
++        let player = crate::PlayerBuilder::new()
++            .with_movie(crate::tag_utils::SwfMovieData::empty(7, None))
++            .with_fs_command2_provider(Box::new(Provider(received.clone())))
++            .build();
++        player
++            .lock()
++            .unwrap()
++            .mutate_with_update_context(|context| {
++                let root = context.stage.root_clip().unwrap();
++                let mut activation =
++                    Activation::from_nothing(context, ActivationIdentifier::root("test"), root);
++                let name = AvmString::new_utf8(activation.gc(), "device");
++                let command = AvmString::new_utf8(activation.gc(), "GetDevice");
++                activation.context.avm1.push(123.into());
++                activation.context.avm1.push(42.into());
++                activation.context.avm1.push(name.into());
++                activation.context.avm1.push(command.into());
++                activation.context.avm1.push(3.into());
++                activation.action_fs_command2().unwrap();
++                assert_eq!(activation.context.avm1.pop(), 0.into());
++                assert_eq!(activation.context.avm1.pop(), 123.into());
++                let result: Value = activation.get_variable(name).unwrap().into();
++                assert_eq!(
++                    result
++                        .coerce_to_string(&mut activation)
++                        .unwrap()
++                        .to_string(),
++                    "example"
++                );
++                // The SWF 7 global function must use the same provider and output rule.
++                let function = AvmString::new_utf8(activation.gc(), "fscommand2");
++                activation.context.avm1.push(42.into());
++                activation.context.avm1.push(name.into());
++                activation.context.avm1.push(command.into());
++                activation.context.avm1.push(3.into());
++                activation.context.avm1.push(function.into());
++                activation.action_call_function().unwrap();
++                assert_eq!(activation.context.avm1.pop(), 0.into());
++            });
++        assert_eq!(
++            *received.borrow(),
++            vec![HostValue::String("device".into()), HostValue::Number(42.0)]
++        );
++    }
++    #[test]
++    fn profile_sets_root_identity_and_numeric_capability() {
++        let mut profile = crate::FlashLiteProfile {
++            version: "5, 2, 12, 0".into(),
++            capabilities_version: "FL 7,0,0,0".into(),
++            os: "test-os".into(),
++            manufacturer: "test-maker".into(),
++            ..Default::default()
++        };
++        profile.capabilities.insert("_capSMS".into(), 1.0);
++        let player = crate::PlayerBuilder::new()
++            .with_flash_lite(profile)
++            .with_movie(crate::tag_utils::SwfMovieData::empty(7, None))
++            .build();
++        player
++            .lock()
++            .unwrap()
++            .mutate_with_update_context(|context| {
++                let root = context.stage.root_clip().unwrap();
++                let mut activation =
++                    Activation::from_nothing(context, ActivationIdentifier::root("test"), root);
++                let object = root.object1().unwrap();
++                let cap = AvmString::new_utf8(activation.gc(), "_capSMS");
++                let ver = AvmString::new_utf8(activation.gc(), "$version");
++                assert_eq!(object.get(cap, &mut activation).unwrap(), 1.into());
++                let value = object.get(ver, &mut activation).unwrap();
++                assert_eq!(
++                    value.coerce_to_string(&mut activation).unwrap().to_string(),
++                    "5, 2, 12, 0"
++                );
++            });
++    }
++}
+diff --git a/core/src/avm1/globals.rs b/core/src/avm1/globals.rs
+index 59b25a54..e05b05ab 100644
+--- a/core/src/avm1/globals.rs
++++ b/core/src/avm1/globals.rs
+@@ -35,6 +35,7 @@ pub(crate) mod convolution_filter;
+ pub(crate) mod date;
+ pub(crate) mod displacement_map_filter;
+ pub(crate) mod drop_shadow_filter;
++mod extended_key;
+ mod external_interface;
+ pub(crate) mod file_reference;
+ pub(crate) mod file_reference_list;
+@@ -473,6 +474,14 @@ pub fn unescape<'gc>(
+     Ok(AvmString::new_utf8(activation.gc(), String::from_utf8_lossy(&out_bytes)).into())
+ }
+ 
++fn fscommand2<'gc>(
++    activation: &mut Activation<'_, 'gc>,
++    _this: Object<'gc>,
++    args: &[Value<'gc>],
++) -> Result<Value<'gc>, Error<'gc>> {
++    activation.fs_command2(args)
++}
++
+ /// This structure represents all system builtins that are used regardless of
+ /// whatever the hell happens to `_global`. These are, of course, user-modifiable.
+ ///
+@@ -576,6 +585,7 @@ pub fn create_globals<'gc>(
+     let sound_codec = sound_codec::create(context);
+     let mouse = mouse::create(context);
+     let key = key::create(context);
++    let extended_key = extended_key::create(context);
+     let stage = stage::create(context);
+     let accessibility = accessibility::create(context);
+ 
+@@ -632,6 +642,7 @@ pub fn create_globals<'gc>(
+         "trace" => value(null; DONT_ENUM); // Actually in globals.as, reserve the spot here
+ 
+         use default;
++        "fscommand2" => method(fscommand2; DONT_ENUM);
+         "updateAfterEvent" => method(update_after_event; DONT_ENUM); // TODO: (9, 0)
+         "isNaN" => method(is_nan; DONT_ENUM); // TODO: (200, 18)
+         "isFinite" => method(is_finite; DONT_ENUM); // TODO: (200, 19)
+@@ -663,6 +674,7 @@ pub fn create_globals<'gc>(
+         "Selection" => value(selection; DONT_ENUM);
+         "Mouse" => value(mouse; DONT_ENUM);
+         "Key" => value(key; DONT_ENUM);
++        "ExtendedKey" => value(extended_key; DONT_ENUM | VERSION_7);
+         "Button" => value(button.constr; DONT_ENUM);
+         "TextField" => value(text_field.constr; DONT_ENUM);
+         "TextFormat" => value(text_format.constr; DONT_ENUM);
+diff --git a/core/src/avm1/globals/extended_key.rs b/core/src/avm1/globals/extended_key.rs
+new file mode 100644
+index 00000000..35076597
+--- /dev/null
++++ b/core/src/avm1/globals/extended_key.rs
+@@ -0,0 +1,23 @@
++use crate::avm1::Object;
++use crate::avm1::property_decl::{DeclContext, StaticDeclarations};
++
++const OBJECT_DECLS: StaticDeclarations = declare_static_properties! {
++    "SOFT1" => value("soft1"; DONT_ENUM | DONT_DELETE | READ_ONLY);
++    "SOFT2" => value("soft2"; DONT_ENUM | DONT_DELETE | READ_ONLY);
++    "SOFT3" => value("soft3"; DONT_ENUM | DONT_DELETE | READ_ONLY);
++    "SOFT4" => value("soft4"; DONT_ENUM | DONT_DELETE | READ_ONLY);
++    "SOFT5" => value("soft5"; DONT_ENUM | DONT_DELETE | READ_ONLY);
++    "SOFT6" => value("soft6"; DONT_ENUM | DONT_DELETE | READ_ONLY);
++    "SOFT7" => value("soft7"; DONT_ENUM | DONT_DELETE | READ_ONLY);
++    "SOFT8" => value("soft8"; DONT_ENUM | DONT_DELETE | READ_ONLY);
++    "SOFT9" => value("soft9"; DONT_ENUM | DONT_DELETE | READ_ONLY);
++    "SOFT10" => value("soft10"; DONT_ENUM | DONT_DELETE | READ_ONLY);
++    "SOFT11" => value("soft11"; DONT_ENUM | DONT_DELETE | READ_ONLY);
++    "SOFT12" => value("soft12"; DONT_ENUM | DONT_DELETE | READ_ONLY);
++};
++
++pub fn create<'gc>(context: &mut DeclContext<'_, 'gc>) -> Object<'gc> {
++    let key = Object::new(context.strings, Some(context.object_proto));
++    context.define_properties_on(key, OBJECT_DECLS(context));
++    key
++}
+diff --git a/core/src/avm1/globals/key.rs b/core/src/avm1/globals/key.rs
+index 7dffb75c..8803bbef 100644
+--- a/core/src/avm1/globals/key.rs
++++ b/core/src/avm1/globals/key.rs
+@@ -41,6 +41,19 @@ pub fn is_down<'gc>(
+     _this: Object<'gc>,
+     args: &[Value<'gc>],
+ ) -> Result<Value<'gc>, Error<'gc>> {
++    if activation.context.system.flash_lite.is_some()
++        && activation.context.external_interface.soft_keys_active()
++        && let Some(Value::String(key)) = args.first()
++    {
++        let code = match key.to_string().as_str() {
++            "soft1" => Some(KeyCode::PAGE_UP),
++            "soft2" => Some(KeyCode::PAGE_DOWN),
++            _ => None,
++        };
++        if let Some(code) = code {
++            return Ok(activation.context.input.is_key_down(code).into());
++        }
++    }
+     let key = KeyCode::from_code(
+         args.get(0)
+             .unwrap_or(&Value::Undefined)
+@@ -81,6 +94,20 @@ pub fn get_code<'gc>(
+     _this: Object<'gc>,
+     _args: &[Value<'gc>],
+ ) -> Result<Value<'gc>, Error<'gc>> {
+-    let code = activation.context.input.last_key_code().value();
+-    Ok(code.into())
++    let code = activation.context.input.last_key_code();
++    if activation.context.system.flash_lite.is_some()
++        && activation.context.external_interface.soft_keys_active()
++    {
++        let soft = if code == KeyCode::PAGE_UP {
++            Some("soft1")
++        } else if code == KeyCode::PAGE_DOWN {
++            Some("soft2")
++        } else {
++            None
++        };
++        if let Some(soft) = soft {
++            return Ok(crate::string::AvmString::new_utf8(activation.gc(), soft).into());
++        }
++    }
++    Ok(code.value().into())
+ }
+diff --git a/core/src/avm1/globals/system_capabilities.rs b/core/src/avm1/globals/system_capabilities.rs
+index 6c48fae3..4f5f4133 100644
+--- a/core/src/avm1/globals/system_capabilities.rs
++++ b/core/src/avm1/globals/system_capabilities.rs
+@@ -185,6 +185,9 @@ pub fn get_manufacturer<'gc>(
+     _this: Object<'gc>,
+     _args: &[Value<'gc>],
+ ) -> Result<Value<'gc>, Error<'gc>> {
++    if let Some(profile) = &activation.context.system.flash_lite {
++        return Ok(AvmString::new_utf8(activation.gc(), &profile.manufacturer).into());
++    }
+     Ok(AvmString::new_utf8(
+         activation.gc(),
+         activation
+@@ -201,6 +204,9 @@ pub fn get_os_name<'gc>(
+     _this: Object<'gc>,
+     _args: &[Value<'gc>],
+ ) -> Result<Value<'gc>, Error<'gc>> {
++    if let Some(profile) = &activation.context.system.flash_lite {
++        return Ok(AvmString::new_utf8(activation.gc(), &profile.os).into());
++    }
+     Ok(AvmString::new_utf8(activation.gc(), activation.context.system.os.to_string()).into())
+ }
+ 
+@@ -209,6 +215,9 @@ pub fn get_version<'gc>(
+     _this: Object<'gc>,
+     _args: &[Value<'gc>],
+ ) -> Result<Value<'gc>, Error<'gc>> {
++    if let Some(profile) = &activation.context.system.flash_lite {
++        return Ok(AvmString::new_utf8(activation.gc(), &profile.capabilities_version).into());
++    }
+     Ok(AvmString::new_utf8(
+         activation.gc(),
+         activation
+diff --git a/core/src/context.rs b/core/src/context.rs
+index 03155aa5..fd29417d 100644
+--- a/core/src/context.rs
++++ b/core/src/context.rs
+@@ -435,6 +435,16 @@ impl<'gc> UpdateContext<'gc> {
+                 );
+             }
+ 
++            if let Some(profile) = &self.system.flash_lite {
++                for (key, value) in &profile.capabilities {
++                    flashvars.define_value(
++                        self.gc(),
++                        AvmString::new_utf8(self.gc(), key),
++                        (*value).into(),
++                        Attribute::empty(),
++                    );
++                }
++            }
+             let version_string = self.system.get_version_string(self.player_version);
+             flashvars.define_value(
+                 self.gc(),
+diff --git a/core/src/external.rs b/core/src/external.rs
+index 071f1e73..ca900a7b 100644
+--- a/core/src/external.rs
++++ b/core/src/external.rs
+@@ -344,6 +344,56 @@ pub trait FsCommandProvider {
+     fn on_fs_command(&self, command: &str, args: &str) -> bool;
+ }
+ 
++/// Host implementation of Flash Lite fscommand2 operations.
++pub trait FsCommand2Provider {
++    fn on_fs_command2(&self, command: &str, args: &[Value]) -> FsCommand2Result;
++}
++
++/// Return value and optional output for commands that write a named variable.
++#[derive(Debug, Clone, PartialEq)]
++pub struct FsCommand2Result {
++    pub value: Value,
++    pub variable_value: Option<Value>,
++}
++
++/// Answer clock-related Flash Lite commands using the host's local time.
++/// Providers can fall back to their own implementation for unrecognized commands.
++pub fn fs_command2_local_time(command: &str) -> Option<FsCommand2Result> {
++    use chrono::{Datelike, Timelike};
++    let now = chrono::Local::now();
++    let value = match command {
++        "GetDateDay" => now.day() as f64,
++        "GetDateMonth" => now.month() as f64,
++        "GetDateYear" => now.year() as f64,
++        "GetDateWeekday" => now.weekday().num_days_from_sunday() as f64,
++        "GetTimeHours" => now.hour() as f64,
++        "GetTimeMinutes" => now.minute() as f64,
++        "GetTimeSeconds" => now.second() as f64,
++        "GetTimeZoneOffset" => {
++            return Some(FsCommand2Result {
++                value: Value::Number(0.0),
++                variable_value: Some(Value::Number((now.offset().local_minus_utc() / 60) as f64)),
++            });
++        }
++        _ => return None,
++    };
++    Some(FsCommand2Result {
++        value: Value::Number(value),
++        variable_value: None,
++    })
++}
++
++pub struct NullFsCommand2Provider;
++
++impl FsCommand2Provider for NullFsCommand2Provider {
++    fn on_fs_command2(&self, _command: &str, _args: &[Value]) -> FsCommand2Result {
++        FsCommand2Result {
++            value: Value::Number(-1.0),
++            variable_value: None,
++        }
++    }
++}
++
+ pub struct NullFsCommandProvider;
+ 
+ impl FsCommandProvider for NullFsCommandProvider {
+@@ -370,20 +420,43 @@ pub struct ExternalInterface<'gc> {
+     callbacks: BTreeMap<String, Callback<'gc>>,
+     #[collect(require_static)]
+     fs_commands: Box<dyn FsCommandProvider>,
++    #[collect(require_static)]
++    fs_commands2: Box<dyn FsCommand2Provider>,
++    soft_keys_active: bool,
+ }
+ 
+ impl<'gc> ExternalInterface<'gc> {
+     pub fn new(
+         provider: Option<Box<dyn ExternalInterfaceProvider>>,
+         fs_commands: Box<dyn FsCommandProvider>,
++        fs_commands2: Box<dyn FsCommand2Provider>,
+     ) -> Self {
+         Self {
+             provider: provider.map(Rc::from),
+             callbacks: Default::default(),
+             fs_commands,
++            fs_commands2,
++            soft_keys_active: false,
+         }
+     }
+ 
++    pub fn call_fs_command2(&mut self, command: &str, args: &[Value]) -> FsCommand2Result {
++        let result = self.fs_commands2.on_fs_command2(command, args);
++        if result.value == Value::Number(0.0) {
++            if command.eq_ignore_ascii_case("SetSoftKeys") {
++                self.soft_keys_active = true;
++            }
++            if command.eq_ignore_ascii_case("ResetSoftKeys") {
++                self.soft_keys_active = false;
++            }
++        }
++        result
++    }
++
++    pub fn soft_keys_active(&self) -> bool {
++        self.soft_keys_active
++    }
++
+     pub fn set_provider(&mut self, provider: Option<Box<dyn ExternalInterfaceProvider>>) {
+         self.provider = provider.map(Rc::from);
+     }
+@@ -424,3 +497,38 @@ impl<'gc> ExternalInterface<'gc> {
+         self.fs_commands.on_fs_command(command, args)
+     }
+ }
++
++#[cfg(test)]
++mod flash_lite_tests {
++    use super::*;
++
++    struct Supported;
++    impl FsCommand2Provider for Supported {
++        fn on_fs_command2(&self, _: &str, _: &[Value]) -> FsCommand2Result {
++            FsCommand2Result {
++                value: Value::Number(0.0),
++                variable_value: None,
++            }
++        }
++    }
++
++    #[test]
++    fn soft_key_state_changes_only_after_success() {
++        let mut null = ExternalInterface::new(
++            None,
++            Box::new(NullFsCommandProvider),
++            Box::new(NullFsCommand2Provider),
++        );
++        assert_eq!(
++            null.call_fs_command2("SetSoftKeys", &[]).value,
++            Value::Number(-1.0)
++        );
++        assert!(!null.soft_keys_active());
++        let mut supported =
++            ExternalInterface::new(None, Box::new(NullFsCommandProvider), Box::new(Supported));
++        supported.call_fs_command2("SetSoftKeys", &[]);
++        assert!(supported.soft_keys_active());
++        supported.call_fs_command2("ResetSoftKeys", &[]);
++        assert!(!supported.soft_keys_active());
++    }
++}
+diff --git a/core/src/lib.rs b/core/src/lib.rs
+index b4b1e03d..0c9ffbdf 100644
+--- a/core/src/lib.rs
++++ b/core/src/lib.rs
+@@ -62,7 +62,9 @@ pub use context_menu::ContextMenuItem;
+ pub use events::PlayerEvent;
+ pub use indexmap;
+ pub use loader::LoadBehavior;
+-pub use player::{Player, PlayerBuilder, PlayerMode, PlayerRuntime, StaticCallstack};
++pub use player::{
++    FlashLiteProfile, Player, PlayerBuilder, PlayerMode, PlayerRuntime, StaticCallstack,
++};
+ pub use ruffle_common::duration::FloatDuration;
+ pub use ruffle_render::backend::ViewportDimensions;
+ pub use swf;
+diff --git a/core/src/player.rs b/core/src/player.rs
+index 5df0ccd3..7325dcc7 100644
+--- a/core/src/player.rs
++++ b/core/src/player.rs
+@@ -38,7 +38,10 @@ use crate::display_object::{
+ use crate::events::GamepadButton;
+ use crate::events::PlayerNotification;
+ use crate::events::{ButtonKeyCode, ClipEvent, ClipEventResult, KeyCode, MouseButton, PlayerEvent};
+-use crate::external::{ExternalInterface, ExternalInterfaceProvider, NullFsCommandProvider};
++use crate::external::{
++    ExternalInterface, ExternalInterfaceProvider, FsCommand2Provider, NullFsCommand2Provider,
++    NullFsCommandProvider,
++};
+ use crate::external::{FsCommandProvider, Value as ExternalValue};
+ use crate::focus_tracker::NavigationDirection;
+ use crate::font::DefaultFont;
+@@ -2596,6 +2599,16 @@ impl Drop for Player {
+ }
+ 
+ /// Player factory, which can be used to configure the aspects of a Ruffle player.
++/// Frontend-supplied Flash Lite identity and legacy capability variables.
++#[derive(Clone, Debug, Default)]
++pub struct FlashLiteProfile {
++    pub version: String,
++    pub capabilities_version: String,
++    pub os: String,
++    pub manufacturer: String,
++    pub capabilities: std::collections::BTreeMap<String, f64>,
++}
++
+ pub struct PlayerBuilder {
+     movie: Option<SwfMovieData>,
+ 
+@@ -2638,6 +2651,8 @@ pub struct PlayerBuilder {
+     frame_rate: Option<f64>,
+     external_interface_provider: Option<Box<dyn ExternalInterfaceProvider>>,
+     fs_command_provider: Box<dyn FsCommandProvider>,
++    fs_command2_provider: Box<dyn FsCommand2Provider>,
++    flash_lite: Option<FlashLiteProfile>,
+     #[cfg(feature = "known_stubs")]
+     stub_report_output: Option<std::path::PathBuf>,
+     avm2_early_binding_enabled: bool,
+@@ -2697,6 +2712,8 @@ impl PlayerBuilder {
+             frame_rate: None,
+             external_interface_provider: None,
+             fs_command_provider: Box::new(NullFsCommandProvider),
++            fs_command2_provider: Box::new(NullFsCommand2Provider),
++            flash_lite: None,
+             #[cfg(feature = "known_stubs")]
+             stub_report_output: None,
+             avm2_early_binding_enabled: true,
+@@ -2912,7 +2929,19 @@ impl PlayerBuilder {
+         self
+     }
+ 
+-    /// Adds an FSCommand implementation for movies to communicate with
++    /// Configures Flash Lite identity and legacy capabilities.
++    pub fn with_flash_lite(mut self, profile: FlashLiteProfile) -> Self {
++        self.flash_lite = Some(profile);
++        self
++    }
++
++    /// Installs the host implementation of Flash Lite FSCommand2.
++    pub fn with_fs_command2_provider(mut self, provider: Box<dyn FsCommand2Provider>) -> Self {
++        self.fs_command2_provider = provider;
++        self
++    }
++
++    /// Adds an FSCommand implementation for movies to communicate with.
+     pub fn with_fs_commands(mut self, provider: Box<dyn FsCommandProvider>) -> Self {
+         self.fs_command_provider = provider;
+         self
+@@ -2954,6 +2983,7 @@ impl PlayerBuilder {
+         fullscreen: bool,
+         external_interface_provider: Option<Box<dyn ExternalInterfaceProvider>>,
+         fs_command_provider: Box<dyn FsCommandProvider>,
++        fs_command2_provider: Box<dyn FsCommand2Provider>,
+     ) -> GcRoot<'gc> {
+         let mut interner = AvmStringInterner::new(gc_context);
+         let (avm1, avm2) = {
+@@ -2980,6 +3010,7 @@ impl PlayerBuilder {
+             external_interface: ExternalInterface::new(
+                 external_interface_provider,
+                 fs_command_provider,
++                fs_command2_provider,
+             ),
+             library: Library::empty(),
+             load_manager: LoadManager::new(),
+@@ -3091,7 +3122,11 @@ impl PlayerBuilder {
+                 // TODO: AVM1 and AVM2 use separate RNGs (though algorithm is same), so this is technically incorrect.
+                 // See: https://github.com/ruffle-rs/ruffle/issues/20244
+                 rng: AvmRng::default(),
+-                system: SystemProperties::new(language),
++                system: {
++                    let mut system = SystemProperties::new(language);
++                    system.flash_lite = self.flash_lite.clone();
++                    system
++                },
+                 page_url: self.page_url.clone(),
+                 transform_stack: TransformStack::new(),
+                 instance_counter: 0,
+@@ -3123,6 +3158,7 @@ impl PlayerBuilder {
+                         self.fullscreen,
+                         self.external_interface_provider,
+                         self.fs_command_provider,
++                        self.fs_command2_provider,
+                     )
+                 }))),
+             })
+diff --git a/core/src/system_properties.rs b/core/src/system_properties.rs
+index 7aeee24d..e62ad3a2 100644
+--- a/core/src/system_properties.rs
++++ b/core/src/system_properties.rs
+@@ -240,6 +240,7 @@ bitflags! {
+ 
+ /// The properties modified by 'System'
+ pub struct SystemProperties {
++    pub flash_lite: Option<crate::player::FlashLiteProfile>,
+     /// If true then settings should be saved and read from the exact same domain of the player
+     /// If false then they should be saved to the super domain
+     pub exact_settings: bool,
+@@ -271,6 +272,7 @@ pub struct SystemProperties {
+ impl SystemProperties {
+     pub fn new(language: LanguageIdentifier) -> Self {
+         SystemProperties {
++            flash_lite: None,
+             //TODO: default to true on fp>=7, false <= 6
+             exact_settings: true,
+             //TODO: default to false on fp>=7, true <= 6
+@@ -292,6 +294,9 @@ impl SystemProperties {
+     }
+ 
+     pub fn get_version_string(&self, player_version: u8) -> String {
++        if let Some(profile) = &self.flash_lite {
++            return profile.version.clone();
++        }
+         format!(
+             "{} {},0,0,0",
+             self.manufacturer.get_platform_name(),
+diff --git a/docs/flashlite.md b/docs/flashlite.md
+new file mode 100644
+index 00000000..f25b46cf
+--- /dev/null
++++ b/docs/flashlite.md
+@@ -0,0 +1,57 @@
++# Flash Lite support (experimental)
++
++`PlayerBuilder::with_flash_lite` accepts a `FlashLiteProfile` with separately
++supplied `$version`, `System.capabilities.version`, OS and manufacturer strings,
++plus a map of root capability variable names to numbers. The frontend must pick
++values appropriate to the device. Adobe's Flash Lite 1.x reference gives
++`5, 2, 12, 0` as a 1.1 `$version` example; it is not a universal handset build
++number. In 1.1 supported capabilities normally have numeric value 1, and absent
++capabilities are undefined. The reference lists `_capCompoundSound`, `_capEmail`,
++`_capLoadData`, `_capMFi`, `_capMIDI`, `_capMMS`, `_capMP3`, `_capSMAF`,
++`_capSMS`, `_capStreamSound`, and `_cap4WayKeyAS`. The map also permits other
++names, but does not discover device capabilities.
++
++`PlayerBuilder::with_fs_command2_provider` installs an `external::FsCommand2Provider`.
++The provider receives the command and arguments as `external::Value` and returns
++`FsCommand2Result`: `value` is the ActionScript return value and `variable_value`,
++if present, is written to the variable named by the first argument. For example,
++`GetDevice` can return 0 and provide the model name in `variable_value`.
++`NullFsCommand2Provider` returns -1. `fs_command2_local_time` is an optional
++helper for date, time and time-zone commands. It is not enabled by default.
++The AVM1 opcode and global `fscommand2` share this provider.
++
++The opcode stack convention used here pops a count, then the command and its
++arguments in order; the count includes the command. This is based on an
++independent opcode reference, not verified on a Flash Lite handset. The corpus
++in the separate proof of concept uses a different order and should not be used as
++an opcode conformance oracle.
++
++## Input and remaining work
++
++Ruffle already maps PageUp and PageDown key presses to the corresponding SWF
++button conditions, and accepts ASCII characters through `TextInput`; frontend
++integration must send appropriate key and text events. Adobe specifies PageUp
++and PageDown for left and right soft keys after `SetSoftKeys` succeeds. This
++implementation tracks successful `SetSoftKeys` and `ResetSoftKeys` calls. When
++the profile is active, PageUp and PageDown then return `soft1` and `soft2` from
++`Key.getCode()`; `ExtendedKey.SOFT1` through `SOFT12` are strings. Other soft
++keys cannot currently be sent. Existing logical key mappings return 48–57 for
++digits and 56/51 for `*`/`#`, respectively; send corresponding `TextInput`
++events for printable keyPress handlers. Send `PlayerEvent::KeyDown` and `KeyUp`
++with the corresponding logical character for each digit, `*`, or `#`, and a
++`TextInput` event with that character for keyPress handlers. Send named arrow
++keys and Enter for the D-pad and select; when the provider has accepted
++`SetSoftKeys`, send named PageUp and PageDown for left and right soft keys.
++Existing
++Ruffle focus navigation is desktop-oriented; handset D-pad focus behavior still
++needs verification and implementation. No Flash Lite frame-rate limit is imposed.
++
++Device sounds are not implemented. Adobe documents device-native MIDI/MFi/SMAF
++as event sounds, but the SWF encoding and compound sound representation require
++verification against samples before adding a parser or playback hook. No audio
++synthesis is included.
++
++References: [Flash Lite 1.x ActionScript reference](https://manualzilla.com/doc/7421199/adobe%C2%AE-flash%C2%AE-lite%E2%84%A2-1.x-adobe%C2%AE-actionscript%C2%AE-language),
++[Flash Lite 2.x and 3.x ActionScript reference](https://manualzilla.com/doc/7447335/flash-lite-2.x-and-3.x-actionscript-language-reference),
++[Adobe Flash Professional sound documentation](https://help.adobe.com/archive/en/flash/cs6/flash_reference.pdf),
++[FSCommand2 opcode reference](https://www.m2osw.com/book/export/html/347).
+-- 
+2.43.0
+

@@ -1,0 +1,1028 @@
+From a4d6b7b6620af64b1c47dd7642006b808d93d602 Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 20:09:55 +0900
+Subject: [PATCH 11/16] render/tinyskia: Redraw only what changed
+
+Each frame's commands are flattened into items (what is drawn, with which
+transform, and its device bounds) and compared with the previous frame. The
+old and new bounds of changed items are merged under a per-rectangle cost and
+redrawn into a padded scratch pixmap, replaying only the commands that touch
+them; changes to masks or blend groups, the clear colour, size or quality
+redraw everything.
+
+Draws go to stage coordinates exactly as in a full redraw and are then moved
+by the integer origin, so both rasterise the same edges. Shape bounds come
+from the paths (SWF bounds can be wrong) plus the widest stroke, with miter
+reach; bitmap updates bump a generation in the keys.
+
+RUFFLE_TINYSKIA_CHECK=1 compares every frame with an unculled full redraw.
+On the phone's SWFs and the feature corpus no pixel outside the redrawn
+rectangles differed.
+
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ render/tinyskia/src/damage.rs | 336 ++++++++++++++++++++++++
+ render/tinyskia/src/lib.rs    | 477 +++++++++++++++++++++++++++++++---
+ 2 files changed, 783 insertions(+), 30 deletions(-)
+ create mode 100644 render/tinyskia/src/damage.rs
+
+diff --git a/render/tinyskia/src/damage.rs b/render/tinyskia/src/damage.rs
+new file mode 100644
+index 00000000..3cf67c4b
+--- /dev/null
++++ b/render/tinyskia/src/damage.rs
+@@ -0,0 +1,336 @@
++//! Damage tracking: which parts of the stage changed since the last frame.
++//!
++//! Every frame's command list is flattened into items, each with a key (what is drawn and
++//! how) and its device-space bounds. Comparing with the previous frame's items gives the
++//! rectangles that need redrawing: the old and new bounds of every item that changed.
++//! Masks and blend groups are structural items without bounds; when one of those changes
++//! the whole stage is redrawn.
++
++use ruffle_render::backend::ShapeHandle;
++use ruffle_render::bitmap::{BitmapHandle, PixelRegion};
++use ruffle_render::matrix::Matrix;
++use ruffle_render::transform::Transform;
++use std::sync::Arc;
++use swf::Color;
++
++/// An integer device rectangle, `x0..x1` by `y0..y1` (exclusive ends).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct IRect {
++    pub x0: i32,
++    pub y0: i32,
++    pub x1: i32,
++    pub y1: i32,
++}
++
++impl IRect {
++    pub const EMPTY: Self = Self {
++        x0: 0,
++        y0: 0,
++        x1: 0,
++        y1: 0,
++    };
++
++    pub fn new(x0: i32, y0: i32, x1: i32, y1: i32) -> Self {
++        Self { x0, y0, x1, y1 }
++    }
++
++    pub fn is_empty(&self) -> bool {
++        self.x1 <= self.x0 || self.y1 <= self.y0
++    }
++
++    pub fn width(&self) -> i32 {
++        (self.x1 - self.x0).max(0)
++    }
++
++    pub fn height(&self) -> i32 {
++        (self.y1 - self.y0).max(0)
++    }
++
++    pub fn area(&self) -> i64 {
++        i64::from(self.width()) * i64::from(self.height())
++    }
++
++    pub fn union(&self, o: &Self) -> Self {
++        if self.is_empty() {
++            return *o;
++        }
++        if o.is_empty() {
++            return *self;
++        }
++        Self::new(
++            self.x0.min(o.x0),
++            self.y0.min(o.y0),
++            self.x1.max(o.x1),
++            self.y1.max(o.y1),
++        )
++    }
++
++    pub fn intersect(&self, o: &Self) -> Self {
++        let r = Self::new(
++            self.x0.max(o.x0),
++            self.y0.max(o.y0),
++            self.x1.min(o.x1),
++            self.y1.min(o.y1),
++        );
++        if r.is_empty() { Self::EMPTY } else { r }
++    }
++
++    pub fn intersects(&self, o: &Self) -> bool {
++        !self.intersect(o).is_empty()
++    }
++
++    /// Conservative device bounds of a float rectangle after a transform, grown by `margin`.
++    pub fn from_transformed(ts: &tiny_skia::Transform, rect: tiny_skia::Rect, margin: f32) -> Self {
++        let mut pts = [
++            tiny_skia::Point::from_xy(rect.left(), rect.top()),
++            tiny_skia::Point::from_xy(rect.right(), rect.top()),
++            tiny_skia::Point::from_xy(rect.left(), rect.bottom()),
++            tiny_skia::Point::from_xy(rect.right(), rect.bottom()),
++        ];
++        ts.map_points(&mut pts);
++        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
++        for p in &pts {
++            if !p.x.is_finite() || !p.y.is_finite() {
++                return Self::new(i32::MIN / 4, i32::MIN / 4, i32::MAX / 4, i32::MAX / 4);
++            }
++            x0 = x0.min(p.x);
++            y0 = y0.min(p.y);
++            x1 = x1.max(p.x);
++            y1 = y1.max(p.y);
++        }
++        let clamp = |v: f32| v.clamp(i32::MIN as f32 / 4.0, i32::MAX as f32 / 4.0) as i32;
++        Self::new(
++            clamp((x0 - margin).floor()),
++            clamp((y0 - margin).floor()),
++            clamp((x1 + margin).ceil()),
++            clamp((y1 + margin).ceil()),
++        )
++    }
++}
++
++/// What a flattened command draws. Equal keys draw equal pixels.
++#[derive(Debug)]
++pub enum Key {
++    Shape(ShapeHandle, u64, Transform),
++    Bitmap(BitmapHandle, u64, Transform, bool, PixelRegion),
++    Rect(Color, Matrix),
++    Line(Color, Matrix),
++    LineRect(Color, Matrix),
++    Stage3d,
++    PushMask,
++    ActivateMask,
++    DeactivateMask,
++    PopMask,
++    /// A blend group; the value identifies the mode (None for shaders, never equal).
++    BlendBegin(Option<swf::BlendMode>),
++    BlendEnd,
++    AlphaMaskBegin,
++    AlphaMaskEnd,
++}
++
++impl PartialEq for Key {
++    fn eq(&self, other: &Self) -> bool {
++        use Key::*;
++        match (self, other) {
++            (Shape(a, ga, ta), Shape(b, gb, tb)) => Arc::ptr_eq(&a.0, &b.0) && ga == gb && ta == tb,
++            (Bitmap(a, ga, ta, sa, ra), Bitmap(b, gb, tb, sb, rb)) => {
++                Arc::ptr_eq(&a.0, &b.0) && ga == gb && ta == tb && sa == sb && ra == rb
++            }
++            (Rect(ca, ma), Rect(cb, mb))
++            | (Line(ca, ma), Line(cb, mb))
++            | (LineRect(ca, ma), LineRect(cb, mb)) => ca == cb && ma == mb,
++            (BlendBegin(Some(a)), BlendBegin(Some(b))) => a == b,
++            (BlendBegin(_), BlendBegin(_)) => false,
++            // render_stage3d draws nothing.
++            (Stage3d, Stage3d) => true,
++            (PushMask, PushMask)
++            | (ActivateMask, ActivateMask)
++            | (DeactivateMask, DeactivateMask)
++            | (PopMask, PopMask)
++            | (BlendEnd, BlendEnd)
++            | (AlphaMaskBegin, AlphaMaskBegin)
++            | (AlphaMaskEnd, AlphaMaskEnd) => true,
++            _ => false,
++        }
++    }
++}
++
++#[derive(Debug)]
++pub struct Item {
++    pub key: Key,
++    /// Device bounds; None for structural items (a change there redraws everything).
++    pub bounds: Option<IRect>,
++}
++
++/// The rectangles to redraw, or None for the whole stage.
++pub fn diff(old: &[Item], new: &[Item], screen: IRect) -> Option<Vec<IRect>> {
++    let mut rects = Vec::new();
++    let add = |item: &Item, rects: &mut Vec<IRect>| -> bool {
++        match item.bounds {
++            Some(b) => {
++                let b = b.intersect(&screen);
++                if !b.is_empty() {
++                    rects.push(b);
++                }
++                true
++            }
++            None => false,
++        }
++    };
++    if old.len() == new.len() {
++        // The usual case: the same display list with some objects moved or changed.
++        for (o, n) in old.iter().zip(new) {
++            if o.key != n.key || o.bounds != n.bounds {
++                if !add(o, &mut rects) || !add(n, &mut rects) {
++                    return None;
++                }
++            }
++        }
++    } else {
++        // Objects added or removed: everything between the common head and tail changed.
++        let head = old
++            .iter()
++            .zip(new)
++            .take_while(|(o, n)| o.key == n.key && o.bounds == n.bounds)
++            .count();
++        let tail = old[head..]
++            .iter()
++            .rev()
++            .zip(new[head..].iter().rev())
++            .take_while(|(o, n)| o.key == n.key && o.bounds == n.bounds)
++            .count();
++        for item in old[head..old.len() - tail]
++            .iter()
++            .chain(&new[head..new.len() - tail])
++        {
++            if !add(item, &mut rects) {
++                return None;
++            }
++        }
++    }
++    // Hundreds of changes (particles, a re-laid text field): not worth merging.
++    if rects.len() > 32 {
++        return None;
++    }
++    Some(merge(rects, screen))
++}
++
++/// Fixed cost of redrawing one rectangle, as a share of the stage area: each rectangle
++/// replays every command that touches it, and big shapes are flattened and set up again.
++pub fn rect_cost(screen: IRect) -> i64 {
++    static PERCENT: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
++    let percent = *PERCENT.get_or_init(|| {
++        std::env::var("RUFFLE_TINYSKIA_RECTCOST")
++            .ok()
++            .and_then(|v| v.parse().ok())
++            .unwrap_or(5)
++    });
++    screen.area() * percent / 100
++}
++
++/// Estimated cost of redrawing these rectangles, in pixels.
++pub fn cost(rects: &[IRect], screen: IRect) -> i64 {
++    rects.iter().map(|r| r.area() + rect_cost(screen)).sum()
++}
++
++/// Merges rectangles when one larger rectangle costs no more than the two apart.
++pub fn merge(mut rects: Vec<IRect>, screen: IRect) -> Vec<IRect> {
++    let k = rect_cost(screen);
++    loop {
++        let mut merged = false;
++        'outer: for i in 0..rects.len() {
++            for j in i + 1..rects.len() {
++                let u = rects[i].union(&rects[j]);
++                if u.area() <= rects[i].area() + rects[j].area() + k {
++                    rects[i] = u;
++                    rects.swap_remove(j);
++                    merged = true;
++                    break 'outer;
++                }
++            }
++        }
++        if !merged {
++            break;
++        }
++    }
++    rects
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn rect_item(color: Color, x: f32, bounds: IRect) -> Item {
++        Item {
++            key: Key::Rect(
++                color,
++                Matrix::translate(swf::Twips::from_pixels(x as f64), swf::Twips::ZERO),
++            ),
++            bounds: Some(bounds),
++        }
++    }
++
++    #[test]
++    fn moved_item_dirties_old_and_new_bounds() {
++        let screen = IRect::new(0, 0, 200, 200);
++        let a = IRect::new(0, 0, 10, 10);
++        let old = [
++            rect_item(Color::RED, 0.0, a),
++            rect_item(Color::BLACK, 0.0, IRect::new(100, 100, 110, 110)),
++        ];
++        let new = [
++            rect_item(Color::RED, 0.0, a),
++            rect_item(Color::BLACK, 50.0, IRect::new(150, 100, 160, 110)),
++        ];
++        assert_eq!(
++            diff(&old, &new, screen),
++            Some(vec![IRect::new(100, 100, 160, 110)])
++        );
++    }
++
++    #[test]
++    fn far_apart_changes_stay_separate_and_unchanged_is_empty() {
++        let screen = IRect::new(0, 0, 200, 200);
++        let old = [
++            rect_item(Color::RED, 0.0, IRect::new(0, 0, 10, 10)),
++            rect_item(Color::RED, 0.0, IRect::new(150, 150, 160, 160)),
++        ];
++        let new = [
++            rect_item(Color::BLACK, 0.0, IRect::new(0, 0, 10, 10)),
++            rect_item(Color::BLACK, 0.0, IRect::new(150, 150, 160, 160)),
++        ];
++        assert_eq!(diff(&old, &new, screen).map(|r| r.len()), Some(2));
++        assert_eq!(diff(&old, &old, screen), Some(vec![]));
++    }
++
++    #[test]
++    fn structural_change_redraws_everything() {
++        let screen = IRect::new(0, 0, 200, 200);
++        let old = [Item {
++            key: Key::PushMask,
++            bounds: None,
++        }];
++        let new = [rect_item(Color::RED, 0.0, IRect::new(0, 0, 10, 10))];
++        assert_eq!(diff(&old, &new, screen), None);
++    }
++
++    #[test]
++    fn insertion_dirties_the_middle_only() {
++        let screen = IRect::new(0, 0, 200, 200);
++        let a = rect_item(Color::RED, 0.0, IRect::new(0, 0, 10, 10));
++        let c = rect_item(Color::RED, 1.0, IRect::new(190, 190, 200, 200));
++        let old = [
++            rect_item(Color::RED, 0.0, IRect::new(0, 0, 10, 10)),
++            rect_item(Color::RED, 1.0, IRect::new(190, 190, 200, 200)),
++        ];
++        let new = [
++            a,
++            rect_item(Color::BLACK, 0.0, IRect::new(50, 50, 60, 60)),
++            c,
++        ];
++        assert_eq!(
++            diff(&old, &new, screen),
++            Some(vec![IRect::new(50, 50, 60, 60)])
++        );
++    }
++}
+diff --git a/render/tinyskia/src/lib.rs b/render/tinyskia/src/lib.rs
+index 1893cb78..dd88ae9c 100644
+--- a/render/tinyskia/src/lib.rs
++++ b/render/tinyskia/src/lib.rs
+@@ -16,7 +16,7 @@ use ruffle_render::bitmap::{
+     Bitmap, BitmapHandle, BitmapHandleImpl, BitmapSource, PixelRegion, PixelSnapping, RgbaBufRead,
+     SyncHandle,
+ };
+-use ruffle_render::commands::{CommandHandler, CommandList, RenderBlendMode};
++use ruffle_render::commands::{Command, CommandHandler, CommandList, RenderBlendMode};
+ use ruffle_render::error::Error;
+ use ruffle_render::matrix::Matrix;
+ use ruffle_render::quality::StageQuality;
+@@ -26,14 +26,25 @@ use ruffle_render::shape_utils::{
+ use ruffle_render::transform::Transform;
+ use std::any::Any;
+ use std::borrow::Cow;
+-use std::cell::RefCell;
++use std::cell::{Cell, RefCell};
+ use std::num::NonZeroU32;
+ use std::sync::Arc;
+ use swf::{BlendMode, Color, ColorTransform, Twips};
+ use tiny_skia as sk;
+ 
++mod damage;
++use damage::{IRect, Item, Key};
++
++/// The previous frame, kept to find what changed.
++struct LastFrame {
++    clear: Color,
++    items: Vec<Item>,
++}
++
+ pub struct TinySkiaRenderBackend {
+     pixmap: sk::Pixmap,
++    /// Stage size in pixels.
++    viewport: (u32, u32),
+     viewport_scale_factor: f64,
+     anti_alias: bool,
+     blend_modes: Vec<sk::BlendMode>,
+@@ -42,6 +53,23 @@ pub struct TinySkiaRenderBackend {
+     masks: Vec<sk::Mask>,
+     unit_rect: sk::Path,
+     warned_cache: bool,
++    /// Device position of the pixmap being drawn into (a damage rectangle's scratch pixmap
++    /// during partial redraws, else the stage at 0,0).
++    origin: (i32, i32),
++    /// The stage area being drawn, in stage pixels; commands outside it are skipped.
++    clip: IRect,
++    last: Option<LastFrame>,
++    /// Rectangles redrawn by the last frame (the whole stage for full redraws).
++    damage: Vec<IRect>,
++    /// RUFFLE_TINYSKIA_CHECK=1: compare every partial redraw with a full one.
++    check: bool,
++    /// RUFFLE_TINYSKIA_STATS=1: print the redrawn share every 100 frames.
++    stats: Option<(u32, f64, u32)>,
++    partial: bool,
++    /// Skip commands outside `clip` (off only for check mode's reference frame).
++    cull: bool,
++    /// Extra pixels drawn around each damage rectangle (RUFFLE_TINYSKIA_PAD).
++    pad: i32,
+ }
+ 
+ #[derive(Debug)]
+@@ -54,7 +82,13 @@ enum MaskState {
+ }
+ 
+ #[derive(Debug)]
+-struct ShapeData(Vec<ShapeCommand>);
++struct ShapeData {
++    commands: Vec<ShapeCommand>,
++    /// Shape bounds in shape pixels, strokes included.
++    bounds: Option<sk::Rect>,
++    /// Bitmaps used by fills; their updates change the shape's pixels.
++    bitmaps: Vec<BitmapHandle>,
++}
+ 
+ impl ShapeHandleImpl for ShapeData {}
+ 
+@@ -97,7 +131,24 @@ enum Style {
+ }
+ 
+ #[derive(Debug)]
+-struct BitmapData(RefCell<sk::Pixmap>);
++struct BitmapData {
++    pixmap: RefCell<sk::Pixmap>,
++    /// Bumped by every update, so damage tracking sees changed pixels.
++    generation: Cell<u64>,
++}
++
++impl BitmapData {
++    fn new(pixmap: sk::Pixmap) -> Self {
++        Self {
++            pixmap: RefCell::new(pixmap),
++            generation: Cell::new(0),
++        }
++    }
++}
++
++fn generation(handle: &BitmapHandle) -> u64 {
++    as_bitmap(handle).map_or(0, |b| b.generation.get())
++}
+ 
+ impl BitmapHandleImpl for BitmapData {}
+ 
+@@ -361,6 +412,7 @@ impl TinySkiaRenderBackend {
+         pb.push_rect(sk::Rect::from_xywh(0.0, 0.0, 1.0, 1.0).expect("unit rect"));
+         Self {
+             pixmap: new_pixmap(width, height),
++            viewport: (width.max(1), height.max(1)),
+             viewport_scale_factor: 1.0,
+             anti_alias: true,
+             blend_modes: vec![sk::BlendMode::SourceOver],
+@@ -368,6 +420,208 @@ impl TinySkiaRenderBackend {
+             masks: Vec::new(),
+             unit_rect: pb.finish().expect("unit rect path"),
+             warned_cache: false,
++            origin: (0, 0),
++            clip: IRect::new(0, 0, width.max(1) as i32, height.max(1) as i32),
++            last: None,
++            damage: Vec::new(),
++            check: std::env::var_os("RUFFLE_TINYSKIA_CHECK").is_some(),
++            stats: std::env::var_os("RUFFLE_TINYSKIA_STATS").map(|_| (0, 0.0, 0)),
++            cull: true,
++            pad: std::env::var("RUFFLE_TINYSKIA_PAD")
++                .ok()
++                .and_then(|v| v.parse().ok())
++                .unwrap_or(8),
++            partial: std::env::var("RUFFLE_TINYSKIA_PARTIAL").map_or(true, |v| v != "0"),
++        }
++    }
++
++    /// Rectangles the last frame redrew, in stage pixels. Pixels outside them are
++    /// unchanged since the frame before.
++    pub fn damage(&self) -> &[IRect] {
++        &self.damage
++    }
++
++    fn screen(&self) -> IRect {
++        IRect::new(0, 0, self.stage_size().0 as i32, self.stage_size().1 as i32)
++    }
++
++    fn stage_size(&self) -> (u32, u32) {
++        // During a partial redraw self.pixmap is the scratch pixmap; the stage size is in
++        // the viewport, which never changes mid-frame.
++        (self.viewport.0, self.viewport.1)
++    }
++
++    fn visible(&self, bounds: IRect) -> bool {
++        !self.cull || bounds.intersects(&self.clip)
++    }
++
++    fn shape_bounds(shape: &ShapeData, matrix: &Matrix) -> IRect {
++        let Some(bounds) = shape.bounds else {
++            return IRect::EMPTY;
++        };
++        // The bounds cover the path geometry only. Strokes are at least 1 px wide and may
++        // ignore scaling, so allow for the widest one in device pixels.
++        let mut line_scale = LineScales::new(matrix);
++        let mut margin = 2.0f32;
++        for c in &shape.commands {
++            if let ShapeCommand::Stroke {
++                width,
++                scale_mode,
++                join,
++                miter_limit,
++                ..
++            } = c
++            {
++                // A miter can reach miter_limit * width / 2 past its vertex.
++                let w = line_scale.transform_width(*width, *scale_mode);
++                let reach = if *join == sk::LineJoin::Miter {
++                    w * miter_limit.max(1.0)
++                } else {
++                    w
++                };
++                margin = margin.max(2.0 + reach);
++            }
++        }
++        IRect::from_transformed(&to_sk(matrix), bounds, margin)
++    }
++
++    fn bitmap_bounds(matrix: &Matrix, region: &PixelRegion) -> IRect {
++        match sk::Rect::from_xywh(0.0, 0.0, region.width() as f32, region.height() as f32) {
++            Some(r) => IRect::from_transformed(&to_sk(matrix), r, 2.0),
++            None => IRect::EMPTY,
++        }
++    }
++
++    fn unit_bounds(matrix: &Matrix) -> IRect {
++        IRect::from_transformed(
++            &to_sk(matrix),
++            sk::Rect::from_xywh(0.0, 0.0, 1.0, 1.0).expect("unit rect"),
++            2.0,
++        )
++    }
++
++    /// Flattens a command list into damage-tracking items.
++    fn flatten(&self, list: &CommandList, out: &mut Vec<Item>) {
++        for command in &list.commands {
++            let (key, bounds) = match command {
++                Command::RenderShape { shape, transform } => {
++                    let Some(data) = as_shape(shape) else {
++                        continue;
++                    };
++                    let generation = data.bitmaps.iter().map(generation).sum();
++                    (
++                        Key::Shape(shape.clone(), generation, transform.clone()),
++                        Some(Self::shape_bounds(data, &transform.matrix)),
++                    )
++                }
++                Command::RenderBitmap {
++                    bitmap,
++                    transform,
++                    smoothing,
++                    region,
++                    ..
++                } => (
++                    Key::Bitmap(
++                        bitmap.clone(),
++                        generation(bitmap),
++                        transform.clone(),
++                        *smoothing,
++                        *region,
++                    ),
++                    Some(Self::bitmap_bounds(&transform.matrix, region)),
++                ),
++                Command::DrawRect { color, matrix } => {
++                    (Key::Rect(*color, *matrix), Some(Self::unit_bounds(matrix)))
++                }
++                Command::DrawLine { color, matrix } => {
++                    (Key::Line(*color, *matrix), Some(Self::unit_bounds(matrix)))
++                }
++                Command::DrawLineRect { color, matrix } => (
++                    Key::LineRect(*color, *matrix),
++                    Some(Self::unit_bounds(matrix)),
++                ),
++                Command::RenderStage3D { .. } => (Key::Stage3d, None),
++                Command::PushMask => (Key::PushMask, None),
++                Command::ActivateMask => (Key::ActivateMask, None),
++                Command::DeactivateMask => (Key::DeactivateMask, None),
++                Command::PopMask => (Key::PopMask, None),
++                Command::Blend(commands, mode) => {
++                    let mode = match mode {
++                        RenderBlendMode::Builtin(m) => Some(*m),
++                        RenderBlendMode::Shader(_) => None,
++                    };
++                    out.push(Item {
++                        key: Key::BlendBegin(mode),
++                        bounds: None,
++                    });
++                    self.flatten(commands, out);
++                    out.push(Item {
++                        key: Key::BlendEnd,
++                        bounds: None,
++                    });
++                    continue;
++                }
++                Command::RenderAlphaMask {
++                    maskee_commands, ..
++                } => {
++                    // Only the maskee is drawn (alpha masks are unsupported).
++                    out.push(Item {
++                        key: Key::AlphaMaskBegin,
++                        bounds: None,
++                    });
++                    self.flatten(maskee_commands, out);
++                    out.push(Item {
++                        key: Key::AlphaMaskEnd,
++                        bounds: None,
++                    });
++                    continue;
++                }
++            };
++            out.push(Item { key, bounds });
++        }
++    }
++
++    fn reset_state(&mut self) {
++        self.mask = MaskState::DrawContent;
++        self.masks.clear();
++        self.blend_modes.truncate(1);
++    }
++
++    fn render_full(&mut self, clear: Color, commands: CommandList) {
++        self.origin = (0, 0);
++        self.clip = self.screen();
++        self.reset_state();
++        self.pixmap.fill(sk_color(clear));
++        commands.execute(self);
++    }
++
++    /// Redraws one stage rectangle into a scratch pixmap and copies it into the stage.
++    fn render_rect(&mut self, clear: Color, commands: CommandList, r: IRect) {
++        // Draw a little beyond the rectangle and keep only its inside: paths cut at the
++        // pixmap edge rasterise slightly differently from uncut ones.
++        let pad = self.pad;
++        let p =
++            IRect::new(r.x0 - pad, r.y0 - pad, r.x1 + pad, r.y1 + pad).intersect(&self.screen());
++        let mut scratch = new_pixmap(p.width() as u32, p.height() as u32);
++        std::mem::swap(&mut self.pixmap, &mut scratch);
++        self.origin = (p.x0, p.y0);
++        self.clip = p;
++        self.reset_state();
++        self.pixmap.fill(sk_color(clear));
++        commands.execute(self);
++        std::mem::swap(&mut self.pixmap, &mut scratch);
++        self.origin = (0, 0);
++        self.clip = self.screen();
++        let sw = self.pixmap.width() as usize;
++        let pw = p.width() as usize;
++        let rw = r.width() as usize * 4;
++        let (ox, oy) = ((r.x0 - p.x0) as usize, (r.y0 - p.y0) as usize);
++        let src = scratch.data();
++        let dst = self.pixmap.data_mut();
++        for y in 0..r.height() as usize {
++            let d = ((r.y0 as usize + y) * sw + r.x0 as usize) * 4;
++            let s = ((oy + y) * pw + ox) * 4;
++            dst[d..d + rw].copy_from_slice(&src[s..s + rw]);
+         }
+     }
+ 
+@@ -392,27 +646,53 @@ impl TinySkiaRenderBackend {
+         }
+     }
+ 
++    /// Moves stage coordinates into the pixmap being drawn (a damage rectangle's scratch).
++    fn offset(&self) -> sk::Transform {
++        sk::Transform::from_translate(-(self.origin.0 as f32), -(self.origin.1 as f32))
++    }
++
++    /// `path` in stage coordinates. Every draw first goes to stage coordinates exactly as
++    /// a full redraw would, then moves by the integer origin, which is exact in floats: a
++    /// partial redraw then rasterises the same edges as a full one.
++    fn to_stage(path: &sk::Path, ts: sk::Transform) -> Option<sk::Path> {
++        if ts.is_identity() {
++            Some(path.clone())
++        } else {
++            path.clone().transform(ts)
++        }
++    }
++
+     /// Adds a filled path to the mask being built.
+     fn add_to_mask(&mut self, path: &sk::Path, rule: sk::FillRule, transform: sk::Transform) {
+         let anti_alias = self.anti_alias;
++        let offset = self.offset();
++        let Some(path) = Self::to_stage(path, transform) else {
++            return;
++        };
+         if let MaskState::DrawMask(mask) = &mut self.mask {
+-            mask.fill_path(path, rule, anti_alias, transform);
++            mask.fill_path(&path, rule, anti_alias, offset);
+         }
+     }
+ 
+     fn fill(&mut self, path: &sk::Path, rule: sk::FillRule, paint: &sk::Paint, ts: sk::Transform) {
++        let Some(path) = Self::to_stage(path, ts) else {
++            return;
++        };
++        // fill_path positions the shader with its transform; do the same for ts here.
++        let mut paint = paint.clone();
++        paint.shader.transform(ts);
++        let offset = self.offset();
+         self.pixmap
+-            .fill_path(path, paint, rule, ts, self.masks.last());
++            .fill_path(&path, &paint, rule, offset, self.masks.last());
+     }
+ 
++    /// Strokes a path already in stage coordinates. With a pure translation tiny-skia
++    /// strokes in stage space and then moves the outline (hairlines keep their own
++    /// rasteriser), so this too moves exactly.
+     fn stroke(&mut self, path: &sk::Path, paint: &sk::Paint, stroke: &sk::Stroke) {
+-        self.pixmap.stroke_path(
+-            path,
+-            paint,
+-            stroke,
+-            sk::Transform::identity(),
+-            self.masks.last(),
+-        );
++        let offset = self.offset();
++        self.pixmap
++            .stroke_path(path, paint, stroke, offset, self.masks.last());
+     }
+ 
+     /// Fills or strokes `path` with a style. `shader_ts` maps shape pixels to the device for
+@@ -468,7 +748,7 @@ impl TinySkiaRenderBackend {
+                 let Some(bitmap) = as_bitmap(handle) else {
+                     return;
+                 };
+-                let source = bitmap.0.borrow();
++                let source = bitmap.pixmap.borrow();
+                 let opacity = cxform.a_multiply.to_f32().clamp(0.0, 1.0);
+                 let converted;
+                 let (pixmap, opacity) = if is_alpha_only(cxform) {
+@@ -504,6 +784,9 @@ impl TinySkiaRenderBackend {
+     fn draw_lines(&mut self, color: Color, mut matrix: Matrix, closed: bool) {
+         matrix.tx += Twips::HALF_PX;
+         matrix.ty += Twips::HALF_PX;
++        if !self.visible(Self::unit_bounds(&matrix)) {
++            return;
++        }
+         let ts = to_sk(&matrix);
+         match &self.mask {
+             MaskState::DrawContent => {
+@@ -537,15 +820,18 @@ impl TinySkiaRenderBackend {
+ impl RenderBackend for TinySkiaRenderBackend {
+     fn viewport_dimensions(&self) -> ViewportDimensions {
+         ViewportDimensions {
+-            width: self.pixmap.width(),
+-            height: self.pixmap.height(),
++            width: self.viewport.0,
++            height: self.viewport.1,
+             scale_factor: self.viewport_scale_factor,
+         }
+     }
+ 
+     fn set_viewport_dimensions(&mut self, dimensions: ViewportDimensions) {
+-        if dimensions.width != self.pixmap.width() || dimensions.height != self.pixmap.height() {
++        if (dimensions.width.max(1), dimensions.height.max(1)) != self.viewport {
+             self.pixmap = new_pixmap(dimensions.width, dimensions.height);
++            self.viewport = (self.pixmap.width(), self.pixmap.height());
++            self.clip = self.screen();
++            self.last = None;
+         }
+         self.viewport_scale_factor = dimensions.scale_factor;
+     }
+@@ -555,8 +841,44 @@ impl RenderBackend for TinySkiaRenderBackend {
+         shape: DistilledShape,
+         bitmap_source: &dyn BitmapSource,
+     ) -> ShapeHandle {
+-        let data = convert_shape(&shape, bitmap_source, self);
+-        ShapeHandle(Arc::new(ShapeData(data)))
++        let commands = convert_shape(&shape, bitmap_source, self);
++        // From the paths themselves (control points included, so conservative): the
++        // SWF's own bounds can be wrong, e.g. from font bounds tables.
++        let bounds = commands
++            .iter()
++            .map(|c| match c {
++                ShapeCommand::Fill { path, .. } | ShapeCommand::Stroke { path, .. } => {
++                    path.bounds()
++                }
++            })
++            .reduce(|a, b| {
++                sk::Rect::from_ltrb(
++                    a.left().min(b.left()),
++                    a.top().min(b.top()),
++                    a.right().max(b.right()),
++                    a.bottom().max(b.bottom()),
++                )
++                .unwrap_or(a)
++            });
++        let bitmaps = commands
++            .iter()
++            .filter_map(|c| match c {
++                ShapeCommand::Fill {
++                    style: Style::Bitmap { handle, .. },
++                    ..
++                }
++                | ShapeCommand::Stroke {
++                    style: Style::Bitmap { handle, .. },
++                    ..
++                } => Some(handle.clone()),
++                _ => None,
++            })
++            .collect();
++        ShapeHandle(Arc::new(ShapeData {
++            commands,
++            bounds,
++            bitmaps,
++        }))
+     }
+ 
+     fn render_offscreen(
+@@ -579,11 +901,92 @@ impl RenderBackend for TinySkiaRenderBackend {
+             log::warn!("Bitmap caching is unavailable on the tiny-skia backend");
+             self.warned_cache = true;
+         }
+-        self.pixmap.fill(sk_color(clear));
+-        self.mask = MaskState::DrawContent;
+-        self.masks.clear();
+-        self.blend_modes.truncate(1);
+-        commands.execute(self);
++        let screen = self.screen();
++        let mut items = Vec::new();
++        self.flatten(&commands, &mut items);
++        let rects = match &self.last {
++            Some(last) if self.partial && last.clear == clear => {
++                damage::diff(&last.items, &items, screen)
++            }
++            _ => None,
++        }
++        // Past ~70% of a full redraw's cost, redraw everything.
++        .filter(|rects| damage::cost(rects, screen) * 10 < screen.area() * 7);
++        let reference = self.check.then(|| commands.clone());
++        match rects {
++            Some(rects) => {
++                for r in &rects {
++                    self.render_rect(clear, commands.clone(), *r);
++                }
++                self.damage = rects;
++            }
++            None => {
++                self.render_full(clear, commands);
++                self.damage = vec![screen];
++            }
++        }
++        if let Some(reference) = reference {
++            // Compare with a full redraw that culls nothing. Outside the damage a
++            // difference means stale pixels; anywhere, it can mean bounds that are too
++            // small (culled while visible). Inside, small AA rounding is expected.
++            let ours = self.pixmap.clone();
++            self.cull = false;
++            self.render_full(clear, reference);
++            self.cull = true;
++            let w = self.pixmap.width() as i32;
++            let (mut inside, mut outside, mut max, mut first) = (0, 0, 0u8, None);
++            for (i, (a, b)) in ours
++                .data()
++                .chunks_exact(4)
++                .zip(self.pixmap.data().chunks_exact(4))
++                .enumerate()
++            {
++                let d = a
++                    .iter()
++                    .zip(b)
++                    .map(|(x, y)| x.abs_diff(*y))
++                    .max()
++                    .unwrap_or(0);
++                if d > 2 {
++                    let (x, y) = (i as i32 % w, i as i32 / w);
++                    let p = IRect::new(x, y, x + 1, y + 1);
++                    if self.damage.iter().any(|r| r.intersects(&p)) {
++                        inside += 1;
++                    } else {
++                        outside += 1;
++                        first.get_or_insert((x, y));
++                    }
++                    max = max.max(d);
++                }
++            }
++            if inside + outside > 0 {
++                if let Some(dir) = std::env::var_os("RUFFLE_TINYSKIA_CHECK_DUMP") {
++                    let dir = std::path::Path::new(&dir);
++                    let _ = std::fs::write(dir.join("ours.rgba"), ours.data());
++                    let _ = std::fs::write(dir.join("reference.rgba"), self.pixmap.data());
++                }
++                eprintln!(
++                    "tiny-skia: redraw differs: {inside} inside, {outside} outside (first {first:?}), max {max}, {:?}",
++                    self.damage
++                );
++            }
++        }
++        if let Some((frames, share, full)) = &mut self.stats {
++            let area: i64 = self.damage.iter().map(IRect::area).sum();
++            *frames += 1;
++            *share += area as f64 / screen.area() as f64;
++            *full += u32::from(self.damage == [screen]);
++            if *frames == 100 {
++                eprintln!(
++                    "tiny-skia: redrew {:.1}% of the stage on average, {} full frames",
++                    *share, *full
++                );
++                *frames = 0;
++                *share = 0.0;
++                *full = 0;
++            }
++        }
++        self.last = Some(LastFrame { clear, items });
+     }
+ 
+     fn create_empty_texture(
+@@ -592,12 +995,12 @@ impl RenderBackend for TinySkiaRenderBackend {
+         height: NonZeroU32,
+     ) -> Result<BitmapHandle, Error> {
+         let pixmap = new_pixmap(width.get(), height.get());
+-        Ok(BitmapHandle(Arc::new(BitmapData(RefCell::new(pixmap)))))
++        Ok(BitmapHandle(Arc::new(BitmapData::new(pixmap))))
+     }
+ 
+     fn register_bitmap(&mut self, bitmap: Bitmap<'_>) -> Result<BitmapHandle, Error> {
+         let pixmap = pixmap_from_bitmap(bitmap);
+-        Ok(BitmapHandle(Arc::new(BitmapData(RefCell::new(pixmap)))))
++        Ok(BitmapHandle(Arc::new(BitmapData::new(pixmap))))
+     }
+ 
+     fn update_texture(
+@@ -607,7 +1010,8 @@ impl RenderBackend for TinySkiaRenderBackend {
+         _region: PixelRegion,
+     ) -> Result<(), Error> {
+         if let Some(data) = as_bitmap(handle) {
+-            *data.0.borrow_mut() = pixmap_from_bitmap(bitmap);
++            *data.pixmap.borrow_mut() = pixmap_from_bitmap(bitmap);
++            data.generation.set(data.generation.get() + 1);
+         }
+         Ok(())
+     }
+@@ -629,7 +1033,11 @@ impl RenderBackend for TinySkiaRenderBackend {
+ 
+     fn set_quality(&mut self, quality: StageQuality) {
+         // Flash draws without anti-aliasing at low quality.
+-        self.anti_alias = quality != StageQuality::Low;
++        let anti_alias = quality != StageQuality::Low;
++        if anti_alias != self.anti_alias {
++            self.anti_alias = anti_alias;
++            self.last = None;
++        }
+     }
+ 
+     fn compile_pixelbender_shader(
+@@ -666,6 +1074,9 @@ impl CommandHandler for TinySkiaRenderBackend {
+         _pixel_snapping: PixelSnapping,
+         region: PixelRegion,
+     ) {
++        if !self.visible(Self::bitmap_bounds(&transform.matrix, &region)) {
++            return;
++        }
+         if !matches!(self.mask, MaskState::DrawContent) {
+             if matches!(self.mask, MaskState::DrawMask(_)) {
+                 let ts = to_sk(&transform.matrix)
+@@ -704,11 +1115,14 @@ impl CommandHandler for TinySkiaRenderBackend {
+         let Some(shape) = as_shape(&shape) else {
+             return;
+         };
++        if !self.visible(Self::shape_bounds(shape, &transform.matrix)) {
++            return;
++        }
+         let ts = to_sk(&transform.matrix);
+         match &self.mask {
+             MaskState::DrawContent => {
+                 let mut line_scale = LineScales::new(&transform.matrix);
+-                for command in &shape.0 {
++                for command in &shape.commands {
+                     match command {
+                         ShapeCommand::Fill { path, rule, style } => self.draw_styled(
+                             path,
+@@ -755,7 +1169,7 @@ impl CommandHandler for TinySkiaRenderBackend {
+             }
+             // Masks use the fills only, like Flash.
+             MaskState::DrawMask(_) => {
+-                for command in &shape.0 {
++                for command in &shape.commands {
+                     if let ShapeCommand::Fill { path, rule, .. } = command {
+                         self.add_to_mask(path, *rule, ts);
+                     }
+@@ -770,6 +1184,9 @@ impl CommandHandler for TinySkiaRenderBackend {
+     }
+ 
+     fn draw_rect(&mut self, color: Color, matrix: Matrix) {
++        if !self.visible(Self::unit_bounds(&matrix)) {
++            return;
++        }
+         let ts = to_sk(&matrix);
+         match &self.mask {
+             MaskState::DrawContent => {
+-- 
+2.43.0
+

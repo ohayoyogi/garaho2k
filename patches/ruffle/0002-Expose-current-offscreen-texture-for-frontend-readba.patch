@@ -1,0 +1,50 @@
+From 605f3dc7b3d57f4e9424d52833d0a685943f5524 Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 16:25:39 +0000
+Subject: [PATCH 02/16] Expose current offscreen texture for frontend readback
+
+Keep optional target readback disabled when the viewport is resized.
+
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ render/wgpu/src/backend.rs | 5 +++++
+ render/wgpu/src/target.rs  | 4 ++++
+ 2 files changed, 9 insertions(+)
+
+diff --git a/render/wgpu/src/backend.rs b/render/wgpu/src/backend.rs
+index 3846b637..5eb275fa 100644
+--- a/render/wgpu/src/backend.rs
++++ b/render/wgpu/src/backend.rs
+@@ -199,6 +199,11 @@ impl WgpuRenderBackend<crate::target::TextureTarget> {
+         Self::new(Arc::new(descriptors), target)
+     }
+ 
++    /// Current offscreen texture, including after viewport resize.
++    pub fn texture_target(&self) -> &TextureTarget {
++        &self.target
++    }
++
+     pub fn capture_frame(&self) -> Option<image::RgbaImage> {
+         use crate::utils::buffer_to_image;
+         if let Some(buffer) = &self.target.buffer {
+diff --git a/render/wgpu/src/target.rs b/render/wgpu/src/target.rs
+index cabd54f3..081dd922 100644
+--- a/render/wgpu/src/target.rs
++++ b/render/wgpu/src/target.rs
+@@ -275,8 +275,12 @@ impl RenderTarget for TextureTarget {
+     type Frame = TextureTargetFrame;
+ 
+     fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
++        let copy_to_buffer = self.buffer.is_some();
+         *self =
+             TextureTarget::new(device, (width, height)).expect("Unable to resize texture target");
++        if !copy_to_buffer {
++            self.buffer = None;
++        }
+     }
+ 
+     fn format(&self) -> wgpu::TextureFormat {
+-- 
+2.43.0
+

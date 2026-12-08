@@ -1,0 +1,52 @@
+# Garaho2k external repository & upstream base commit lockfile
+# Format: KEY=VALUE (shell-sourceable)
+
+# --- Standalone External Repositories ---
+
+# Mainline Linux kernel (MSM8909 / Kyocera KYF31 & KYF39)
+LINUX_REPO="https://github.com/ohayoyogi/linux.git"
+LINUX_KYF31_BRANCH="kyf31"
+LINUX_KYF31_COMMIT="42ab3470e27c562c15c393df67895c94c0e094bb"
+LINUX_KYF39_BRANCH="kyf39"
+LINUX_KYF39_COMMIT="06354a6515f472d034d2c564c5298b9ef2475033"
+
+# Second-stage bootloader (lk2nd with ext4 /cache boot & AVB1 signing helpers)
+LK2ND_REPO="https://github.com/ohayoyogi/lk2nd.git"
+LK2ND_KYF31_BRANCH="kyf31-ext4"
+LK2ND_KYF31_COMMIT="d8daa9a58537a594eabb04cb333d349888970ef0"
+LK2ND_KYF39_BRANCH="kyf39"
+LK2ND_KYF39_COMMIT="37f279ff81633109673f9f408186c87add5c307f"
+
+# J2ME / MIDP / KDDI KJX runtime (built with VKVM_SYNTH=mss)
+MICROMIDP_REPO="https://github.com/ohayoyogi/micromidp.git"
+MICROMIDP_BRANCH="feat/systembar-full-canvas"
+MICROMIDP_COMMIT="5e64e50b5b345b10ce4bfd9fbbd65beaff13ee85"
+
+# Lightweight microcontroller-oriented SMAF software synthesizer used by microMIDP
+MICRO_SMAF_SYNTH_REPO="https://github.com/ohayoyogi/micro-smaf-synth.git"
+MICRO_SMAF_SYNTH_COMMIT="e4ff549"
+
+# Kyocera EDL flashing tool (unmodified upstream)
+KEDL_REPO="https://github.com/sonic011gamer/kedl.git"
+KEDL_BRANCH="master"
+
+# --- Patched Upstream Base Revisions (see patches/*/) ---
+
+# Ruffle Flash Player base for ui/flashlite (patches/ruffle/*.patch -> tree 6d4f7a4b40f757c704e967b9ffab0dad91be8522)
+RUFFLE_UPSTREAM_REPO="https://github.com/ruffle-rs/ruffle.git"
+RUFFLE_BASE_COMMIT="ba256098319cc30ca524d0af6188022c3301b8b1"
+
+# Mesa 3D base for Qualcomm Adreno 304 (patches/mesa/*.patch)
+MESA_UPSTREAM_REPO="https://gitlab.freedesktop.org/mesa/mesa.git"
+MESA_BASE_TAG="mesa-25.0.7"
+MESA_BASE_COMMIT="742a20f48c59e8649533c84c4d49dd95b403f5da"
+
+# libcamera base for MSM8909 CAMSS + OV8858 / SP2508 (patches/libcamera/*.patch)
+LIBCAMERA_UPSTREAM_REPO="https://git.libcamera.org/libcamera/libcamera.git"
+LIBCAMERA_BASE_TAG="v0.8.0"
+LIBCAMERA_BASE_COMMIT="df8e348d64b4932a0676256ed24f0da3ee9438bc"
+
+# Debian trixie feedbackd source package version (patches/feedbackd/)
+FEEDBACKD_DEBIAN_SUITE="trixie"
+FEEDBACKD_DEBIAN_VERSION="0.8.2-1"
+FEEDBACKD_LOCAL_VERSION="0.8.2-1+kyf31"

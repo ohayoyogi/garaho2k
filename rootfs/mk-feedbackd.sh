@@ -20,14 +20,14 @@ OUT=$(CDPATH= cd -- "$OUT" && pwd)
 mmdebstrap --mode=root --architectures=armhf --variant=buildd \
 	--include=devscripts,ca-certificates \
 	--aptopt="$APTOPT" \
-	--customize-hook="copy-in $M/feedback /root" \
+	--customize-hook="copy-in $M/patches/feedbackd /root" \
 	--customize-hook='chroot "$1" sh -eu -c "
 		apt-get update -qq
 		apt-get build-dep -y -qq -P nodoc feedbackd=0.8.2-1
-		mkdir -p /root/feedback/work && cd /root/feedback/work
+		mkdir -p /root/feedbackd/work && cd /root/feedbackd/work
 		apt-get source --download-only feedbackd=0.8.2-1
-		sh /root/feedback/build.sh
-		ls -l /root/feedback/out"' \
-	--customize-hook="sync-out /root/feedback/out $OUT" \
+		sh /root/feedbackd/build.sh
+		ls -l /root/feedbackd/out"' \
+	--customize-hook="sync-out /root/feedbackd/out $OUT" \
 	trixie /dev/null "deb $MIRROR_URL trixie main" "deb-src $MIRROR_URL trixie main"
 ls -l "$OUT"

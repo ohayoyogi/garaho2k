@@ -1,0 +1,36 @@
+From dba39840240e94a82927b3788a92a8468f355393 Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 16:03:59 +0900
+Subject: [PATCH] wgpu: No multisampling on freedreno a3xx
+
+Mesa's a3xx driver rejects sample counts above 1, but wgpu-hal's GL backend
+reports MULTISAMPLE_X2|X4 when GL_MAX_SAMPLES is below 8. Ruffle trusted it and
+every frame read back empty at medium/high quality on an Adreno 304.
+
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ render/wgpu/src/utils.rs | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/render/wgpu/src/utils.rs b/render/wgpu/src/utils.rs
+index 52b14a46..55c0a3a0 100644
+--- a/render/wgpu/src/utils.rs
++++ b/render/wgpu/src/utils.rs
+@@ -184,6 +184,13 @@ pub fn supported_sample_count(
+     mut sample_count: u32,
+     format: wgpu::TextureFormat,
+ ) -> u32 {
++    // Freedreno a3xx (Adreno 3xx: "FD3xx") has no multisampling in Mesa, but wgpu's GL
++    // backend reports 2x/4x whenever GL_MAX_SAMPLES is below 8, even 0. The resolve
++    // then leaves the target empty (seen on an Adreno 304): draw single-sampled.
++    let info = adapter.get_info();
++    if info.backend == wgpu::Backend::Gl && info.name.starts_with("FD3") {
++        return 1;
++    }
+     let features = adapter.get_texture_format_features(format).flags;
+ 
+     // Keep halving the sample count until we get one that's supported - or 1 (no multisampling)
+-- 
+2.43.0
+

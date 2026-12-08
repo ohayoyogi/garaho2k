@@ -1,0 +1,115 @@
+From afc331093b40ad1d8c886ab5858c2b27c487dbe9 Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 01:57:06 +0000
+Subject: [PATCH 6/8] freedreno/a3xx: match A304 shader placement
+
+Command streams of the Qualcomm A304 driver (Android, KGSL), captured
+with VS/FS lengths between 2 and 193 units, place shaders like this:
+- a 64-unit BUFFER area: a BUFFER-mode FS sits at 64 minus its length,
+  the VS at 0;
+- 192 units in total: with one stage in CACHE mode, its LENGTH covers
+  192 minus the other stage; with both in CACHE, each gets 160 and the
+  FS starts at 32;
+- the FS stays in BUFFER and the VS goes to CACHE first;
+- SP LENGTH and HLSQ INSTRLENGTH hold the allocation minus one.
+
+Use the same placement on A304; other a3xx GPUs keep the existing one.
+FD_A304_PLACE=0 restores the previous A304 path for comparison.  Cases
+the captures did not cover (e.g. lengths right at the 64-unit boundary)
+follow the same rules but are not checked against that driver.
+
+On the device, together with the previous A304 changes, full dEQP runs
+went from 77 to 23 failures (GLES2) and from 1824 to 1369 failures
+(GLES3), and the 18 GPU hangs in the GLES3 run went away.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+---
+ .../drivers/freedreno/a3xx/fd3_program.c      | 58 ++++++++-----------
+ 1 file changed, 25 insertions(+), 33 deletions(-)
+
+diff --git a/src/gallium/drivers/freedreno/a3xx/fd3_program.c b/src/gallium/drivers/freedreno/a3xx/fd3_program.c
+index 59fcf077..99f87902 100644
+--- a/src/gallium/drivers/freedreno/a3xx/fd3_program.c
++++ b/src/gallium/drivers/freedreno/a3xx/fd3_program.c
+@@ -100,52 +100,44 @@ fd3_program_emit(struct fd_ringbuffer *ring, struct fd3_emit *emit, int nr,
+    fpbuffersz = fp->instrlen;
+    vpbuffersz = vp->instrlen;
+ 
+-   /*
+-    * Decide whether to use BUFFER or CACHE mode for VS and FS.  It
+-    * appears like 256 is the hard limit, but when the combined size
+-    * exceeds 128 then blob will try to keep FS in BUFFER mode and
+-    * switch to CACHE for VS until VS is too large.  The blob seems
+-    * to switch FS out of BUFFER mode at slightly under 128.  But
+-    * a bit fuzzy on the decision tree, so use slightly conservative
+-    * limits.
+-    *
+-    * TODO check if these thresholds for BUFFER vs CACHE mode are the
+-    *      same for all a3xx or whether we need to consider the gpuid
++   /* A304 blob captures use 64 BUFFER units, 192 total units, and 160
++    * per stage when both use CACHE.  FS stays in BUFFER if possible;
++    * SP LENGTH and HLSQ INSTRLENGTH encode the allocation minus one.
++    * Other a3xx limits remain conservative, as their exact limits vary.
+     */
+-
+-   /* A304 may have a smaller instruction buffer.  Keep this workaround
+-    * switchable until it has been verified on hardware; CACHE uses the
+-    * existing a3xx allocation and invalidation path.
+-    */
+-   bool a304_cache = fd_dev_gpu_id(vp->compiler->dev_id) == 304 &&
+-      debug_get_bool_option("FD_A304_IDIV_CACHE", true);
+-
+-   if (a304_cache && fpbuffersz > 64 && vpbuffersz < 112) {
+-      fpbuffer = CACHE;
+-      fpbuffersz = 256 - vpbuffersz;
+-   } else if (a304_cache && vpbuffersz > 64 && fpbuffersz < 112) {
+-      vpbuffer = CACHE;
+-      vpbuffersz = 256 - fpbuffersz;
+-   } else if ((fpbuffersz + vpbuffersz) > 128) {
+-      if (fpbuffersz < 112) {
++   bool a304_place = fd_dev_gpu_id(vp->compiler->dev_id) == 304 &&
++      debug_get_bool_option("FD_A304_PLACE", true);
++   unsigned buffer_size = a304_place ? 64 : 128;
++   unsigned total_size = a304_place ? 192 : 256;
++   unsigned cache_size = a304_place ? 160 : 192;
++   unsigned buffer_limit = a304_place ? 65 : 112;
++
++   if ((fpbuffersz + vpbuffersz) > buffer_size) {
++      if (fpbuffersz < buffer_limit) {
+          /* FP:BUFFER   VP:CACHE  */
+          vpbuffer = CACHE;
+-         vpbuffersz = 256 - fpbuffersz;
+-      } else if (vpbuffersz < 112) {
++         vpbuffersz = total_size - fpbuffersz;
++      } else if (vpbuffersz < buffer_limit) {
+          /* FP:CACHE    VP:BUFFER */
+          fpbuffer = CACHE;
+-         fpbuffersz = 256 - vpbuffersz;
++         fpbuffersz = total_size - vpbuffersz;
+       } else {
+          /* FP:CACHE    VP:CACHE  */
+          vpbuffer = fpbuffer = CACHE;
+-         vpbuffersz = fpbuffersz = 192;
++         vpbuffersz = fpbuffersz = cache_size;
+       }
+    }
+ 
+    if (fpbuffer == BUFFER) {
+-      fsoff = 128 - fpbuffersz;
++      fsoff = buffer_size - fpbuffersz;
+    } else {
+-      fsoff = 256 - fpbuffersz;
++      fsoff = total_size - fpbuffersz;
++   }
++
++   if (a304_place) {
++      assert(vpbuffersz && fpbuffersz);
++      vpbuffersz--;
++      fpbuffersz--;
+    }
+ 
+    /* seems like vs->constlen + fs->constlen > 256, then CONSTMODE=1 */
+-- 
+2.43.0
+

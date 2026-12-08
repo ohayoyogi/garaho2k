@@ -1,0 +1,62 @@
+From 8459032ad6244d381513e06c3dd0778371a1970e Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 18:21:32 +0900
+Subject: [PATCH 8/8] freedreno/a3xx: wait for idle before indirect constant
+ loads on A304
+
+The A304 SoC resets (not a recoverable GPU hang) when a GMEM batch with
+hw binning loads constants from a buffer (CP_LOAD_STATE SS_INDIRECT,
+e.g. UBO contents pushed to the const file) in the tile pass, mixed
+with direct constant loads.  Bisecting captured frames showed that no
+draw is needed for it: the state loads after the binning pass are
+enough.
+
+Re-emitting the viewport behind a WFI for every draw avoided the first
+case found but not a later one.  A WFI right before each indirect
+constant load avoids both; a WFI right after it does not.  Replace the
+per-draw viewport re-emit with that.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+---
+ src/gallium/drivers/freedreno/a3xx/fd3_emit.c | 17 +++++++++++------
+ 1 file changed, 11 insertions(+), 6 deletions(-)
+
+diff --git a/src/gallium/drivers/freedreno/a3xx/fd3_emit.c b/src/gallium/drivers/freedreno/a3xx/fd3_emit.c
+index 98c4eb3d..c7e0ea0c 100644
+--- a/src/gallium/drivers/freedreno/a3xx/fd3_emit.c
++++ b/src/gallium/drivers/freedreno/a3xx/fd3_emit.c
+@@ -72,6 +72,16 @@ fd3_emit_const_bo(struct fd_ringbuffer *ring,
+ 
+    emit_const_asserts(ring, v, regid, sizedwords);
+ 
++   /* A304: an indirect constant load while the GPU is still busy (e.g. a
++    * tile pass right after the hw binning pass, mixed with direct constant
++    * loads) can wedge the GPU so badly that the whole SoC resets.  Waiting
++    * for idle before the load avoids it; a WFI after the load does not.
++    */
++   if (fd_dev_gpu_id(v->compiler->dev_id) == 304) {
++      OUT_PKT3(ring, CP_WAIT_FOR_IDLE, 1);
++      OUT_RING(ring, 0x00000000);
++   }
++
+    OUT_PKT3(ring, CP_LOAD_STATE, 2);
+    OUT_RING(ring, CP_LOAD_STATE_0_DST_OFF(dst_off) |
+                      CP_LOAD_STATE_0_STATE_SRC(SS_INDIRECT) |
+@@ -680,12 +690,7 @@ fd3_emit_state(struct fd_context *ctx, struct fd_ringbuffer *ring,
+       ctx->batch->max_scissor.maxy = MAX2(ctx->batch->max_scissor.maxy, maxy);
+    }
+ 
+-   /* A304: several draws in one GMEM batch randomly lock up the GPU (and
+-    * the whole SoC with it) unless every draw writes the viewport behind a
+-    * WFI.  A WFI alone (before the state or at this place) or the viewport
+-    * writes alone are not enough; so re-emit the viewport for every draw.
+-    */
+-   if ((dirty & FD_DIRTY_VIEWPORT) || ctx->screen->gpu_id == 304) {
++   if (dirty & FD_DIRTY_VIEWPORT) {
+       struct pipe_viewport_state *vp = &ctx->viewport[0];
+ 
+       fd_wfi(ctx->batch, ring);
+-- 
+2.43.0
+

@@ -1,12 +1,99 @@
-# KYF31 mainline: 端末側スクリプトと道具
+# Garaho2k
 
-京セラ KYF31（MSM8909）で mainline Linux と bananui を動かすための、initramfs のスクリプトと端末用の小さな道具です。カーネルは別のリポジトリ（`linux` の `kyf31-public` ブランチ）にあります。
+**Garaho2k** は、折りたたみ式 Android フィーチャーフォン（「ガラホ」: 京セラ KYF31 / KYF39 などの実機）の上でメインライン Linux と Debian 13 (`trixie` `armhf`) を動かし、**2000 年代日本のガラパゴスケータイ文化・操作感を物理キーと実機ハードウェアで体験するレトロ再現環境**です。
 
-- `initramfs/`: init と常駐スクリプト（WiFi、ssh、UI、アプリとハードウェアの橋渡し、システム rootfs の選択）
-- `mk-initramfs.sh`, `mk-boot.sh`: initramfs と起動イメージを作る
-- `kyf31-modem.sh`, `kyf31-audio.sh`: モデム（QDSP6 の音声を含む）の起動と音声の経路・音量
-- `kyf31-pixshot.sh`, `tools/kyf31-pixcam.c`: VFE32 の PIX 経路で 3A をかけて撮影する（色の調整表は別ファイルで、ここには含めない）
-- `feedback/`: feedbackd（振動・LED・通知音）の KYF31 用パッチとテーマ、udev 規則、音を混ぜる ALSA 設定（`sound/asound.conf`）。`feedback/DESIGN.md` を参照
-- `standalone/out/`: 端末へ入れるスクリプト（/cache の起動設定、UI 一式、充電の監視試験）
+日常使いのスマートフォンの代替ではなく、当時の物理インターフェースとソフトウェア文化を手元で味わうことに主眼を置いています。
 
-端末のアドレスは環境変数 `PHONE_WIFI_ADDR`、またはこのリポジトリに含めない `standalone/out/phone-addr` から読みます。
+- **物理キー操作 & かなマルチタップ入力**: 十字キー + 決定 + 4 ソフトキー（F1〜F4）+ クリア/終話キー、トグル/逆送り（`#`）対応のかな入力
+- **Flash Lite 待ち受け & コンテンツ**: Ruffle ベースの `ui/flashlite`（`FSCommand2`・端末フォント・電話機キー・Shift_JIS・`tiny-skia` 差分描画）と自作待ち受け SWF 群（`ui/flashlite-standby`）
+- **J2ME / EZアプリ (KJX) & SMAF 音源**: `micromidp` + `micro-smaf-synth`（マイコン動作を想定した軽量 SMAF ソフトウェアシンセサイザ）と `ui/apps` のデータフォルダ統合
+- **ガラケー固有ハードウェアの連動**: 折りたたみ開閉連動スリープ、背面 0.9 インチ有機 EL サブディスプレイ（`system/subdisplay`）、RGB 着信 LED・バイブレータ（`patches/feedbackd`）、ワンセグ・カメラ・VoLTE 通話音声
+
+---
+
+## ディレクトリ構成
+
+これまで約 21 個に分散していたユーザランド・起動スクリプト・パッチ・設定パッケージを、履歴とコンポーネント単位のライセンスを保持したまま単一リポジトリに集約しています。
+
+```text
+garaho2k/
+├── Makefile                   # トップレベルの一括ビルド・検証エントリポイント
+├── versions.lock              # 外部独立リポジトリ (linux, lk2nd, micromidp 等) と upstream 基底コミット固定表
+├── boot/                      # initramfs, ブートイメージ作成, モデム/音声/カメラ/ワンセグ等の端末補助ツール
+├── rootfs/                    # mmdebstrap による Debian trixie armhf rootfs 再現レシピ・設定パッケージ生成
+├── devices/                   # SoC・端末別の宣言的設定とカーネル設定
+│   ├── msm8909/               # 実機稼働 #99 カーネルの .config (kernel.config)
+│   ├── kyocera-kyf31/         # KYF31 向け bananui 設定・udev・feedbackd テーマ
+│   └── kyocera-kyf39/         # KYF39 向けハードウェア差分・DTS/lk2nd 参照定義
+├── system/                    # ハードウェア・通信デーモン群
+│   ├── wroomd/                # QMI/QMUX モデム・SMS・モバイルデータ管理デーモン (Rust)
+│   ├── callaudio/             # VoLTE 通話音声ルーティングデーモン (C)
+│   └── subdisplay/            # 背面有機 EL サブディスプレイ・開閉スリープ管理デーモン (C)
+├── ui/                        # Bananui ベース UI スタック & アプリケーション群
+│   ├── libbananui/            # UI ツールキット・デバイスプロファイル・日本語マルチタップ入力
+│   ├── shell/                 # Wayland シェル (phoc 連携)・ホーム画面・クイック設定・画面録画
+│   ├── apps/                  # 統合アプリスイート (設定, カメラ, 動画, J2ME/KJX, メモ帳, ファイル, 連絡先, SMS, TV, GPS)
+│   ├── clock/                 # 時計・目覚ましアラーム (feedbackd 連携)
+│   ├── browser/               # テンキー・ソフトキー操作向け WebKitGTK 6.0 ブラウザ
+│   ├── flashlite/             # Flash Lite プレーヤー (Rust / Ruffle 組み込み)
+│   └── flashlite-standby/     # 自作待ち受け Flash SWF ジェネレータ (yozora, sora, hoshino, haguruma)
+├── patches/                   # 大規模 upstream フォークを置き換えるクリーンな git format-patch 列
+│   ├── feedbackd/             # Debian feedbackd 0.8.2-1 向け LED 優先度・充電共存・振動パッチ
+│   ├── libcamera/             # libcamera v0.8.0 向け長時間露光・CAMSS VFE PIX 3A パッチ (2 枚)
+│   ├── mesa/                  # Mesa 25.0.7 向け Adreno 304 識別・viewport 再発行パッチ (コア 2 枚 + 実験 6 枚)
+│   └── ruffle/                # Ruffle 向け Flash Lite プロファイル・tiny-skia 描画パッチ (16 枚)
+├── tools/                     # ホスト側 chroot ラッパ・AVB1 署名・KEDL 書き込み・画面キャプチャ道具
+├── emulator/                  # PC デスクトップ上でガラケー UI と物理キー配列を試せるエミュレータ
+└── docs/                      # アーキテクチャ解説・再現手順・モノレポ対応表・設計レビュー
+```
+
+旧リポジトリとの 1 対 1 対応表は [`docs/MONOREPO-LAYOUT.md`](docs/MONOREPO-LAYOUT.md) を参照してください。
+
+---
+
+## クイックスタート
+
+ビルド環境は `tools/scripts/` の mount namespace 分離 chroot（`mm_chroot.sh`, `trixie_chroot.sh`, `rust_cross.sh`, `amd64_chroot.sh`）を使用します。
+
+```sh
+# 利用可能なターゲット一覧
+make help
+
+# ホスト側でのスクリプト構文チェックと kyf31-config.deb 生成テスト
+make check
+
+# UI・システムデーモン一式のビルドと単体テスト (trixie armhf chroot)
+make ui-test
+
+# Debian パッケージ (.deb) 一式のビルド (out/debs/)
+make debs
+
+# Ruffle ソースツリー展開・パッチ適用 -> Flash Lite プレーヤーのクロスビルド
+make prepare-ruffle
+make flashlite
+
+# PC デスクトップ向けエミュレータのビルド (amd64 chroot)
+make emulator
+
+# Debian trixie armhf rootfs アーカイブの再生成
+make rootfs
+```
+
+---
+
+## 外部独立リポジトリ（`versions.lock`）
+
+カーネルやブートローダ、単独プロジェクトとして独立性の高いランタイムは本モノレポには混ぜず、`versions.lock` で正確なリポジトリ URL とコミット SHA を固定しています。
+
+- **`linux`**: メインライン Linux カーネル (`kyf31` / `kyf39`)
+- **`lk2nd`**: セカンドステージブートローダ (`/cache` ext4 `extlinux` 起動対応)
+- **`micromidp`** & **`micro-smaf-synth`**: J2ME / MIDP / KJX ランタイムおよびマイコン向け軽量 SMAF ソフトウェアシンセサイザ
+
+---
+
+## ライセンス
+
+本モノレポはコンポーネント単位のライセンス（マルチライセンス構成）を採用しています。各サブディレクトリ直下の `LICENSE` / `COPYING` / `debian/copyright` がそれぞれのコンポーネントに適用されます。
+
+- **Bananui 派生コンポーネント** (`ui/libbananui`, `ui/shell`, `ui/apps`, `ui/clock`, `system/wroomd` 等): `GPL-3.0-or-later`
+- **新規作成コンポーネント・パッチ** (`ui/flashlite`, `patches/ruffle` 等、個別記載のあるもの): 各ディレクトリのライセンス表記に従う（`MIT` / `Apache-2.0` / `GPL-3.0-or-later` 等）

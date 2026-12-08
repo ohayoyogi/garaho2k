@@ -1,0 +1,214 @@
+From 6bd9cdc722f9cb0d755ce8cd2cace7784ba0e381 Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 16:28:29 +0000
+Subject: [PATCH 05/16] Scope Flash Lite AVM1 globals to the profile
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+---
+ core/src/avm1/activation.rs | 33 ++++++++++++++++++++++++++++++++-
+ core/src/avm1/globals.rs    | 10 ++++++++--
+ core/src/avm1/runtime.rs    | 10 +++++-----
+ core/src/avm1/value.rs      |  2 +-
+ core/src/player.rs          |  4 +++-
+ docs/flashlite.md           |  7 ++-----
+ 6 files changed, 51 insertions(+), 15 deletions(-)
+
+diff --git a/core/src/avm1/activation.rs b/core/src/avm1/activation.rs
+index 90237ad0..8240603a 100644
+--- a/core/src/avm1/activation.rs
++++ b/core/src/avm1/activation.rs
+@@ -576,7 +576,13 @@ impl<'a, 'gc> Activation<'a, 'gc> {
+                 Action::Equals => self.action_equals(),
+                 Action::Equals2 => self.action_equals_2(),
+                 Action::Extends => self.action_extends(),
+-                Action::FsCommand2 => self.action_fs_command2(),
++                Action::FsCommand2 => {
++                    if self.context.system.flash_lite.is_some() {
++                        self.action_fs_command2()
++                    } else {
++                        Ok(FrameControl::Continue)
++                    }
++                }
+                 Action::GetMember => self.action_get_member(),
+                 Action::GetProperty => self.action_get_property(),
+                 Action::GetTime => self.action_get_time(),
+@@ -3225,6 +3231,7 @@ mod flash_lite_tests {
+     fn fscommand2_pops_count_then_command_and_arguments() {
+         let received = Rc::new(RefCell::new(Vec::new()));
+         let player = crate::PlayerBuilder::new()
++            .with_flash_lite(crate::FlashLiteProfile::default())
+             .with_movie(crate::tag_utils::SwfMovieData::empty(7, None))
+             .with_fs_command2_provider(Box::new(Provider(received.clone())))
+             .build();
+@@ -3269,6 +3276,30 @@ mod flash_lite_tests {
+         );
+     }
+     #[test]
++    fn flash_lite_globals_are_profile_scoped() {
++        for enabled in [false, true] {
++            let mut builder = crate::PlayerBuilder::new()
++                .with_movie(crate::tag_utils::SwfMovieData::empty(7, None));
++            if enabled {
++                builder = builder.with_flash_lite(crate::FlashLiteProfile::default());
++            }
++            let player = builder.build();
++            player
++                .lock()
++                .unwrap()
++                .mutate_with_update_context(|context| {
++                    let root = context.stage.root_clip().unwrap();
++                    let mut activation =
++                        Activation::from_nothing(context, ActivationIdentifier::root("test"), root);
++                    for name in ["fscommand2", "ExtendedKey"] {
++                        let name = AvmString::new_utf8(activation.gc(), name);
++                        let value: Value = activation.get_variable(name).unwrap().into();
++                        assert_eq!(matches!(value, Value::Object(_)), enabled);
++                    }
++                });
++        }
++    }
++    #[test]
+     fn profile_sets_root_identity_and_numeric_capability() {
+         let mut profile = crate::FlashLiteProfile {
+             version: "5, 2, 12, 0".into(),
+diff --git a/core/src/avm1/globals.rs b/core/src/avm1/globals.rs
+index e05b05ab..ecb52f63 100644
+--- a/core/src/avm1/globals.rs
++++ b/core/src/avm1/globals.rs
+@@ -517,6 +517,7 @@ pub fn load_playerglobal<'gc>(context: &mut UpdateContext<'gc>) {
+ /// Initialize default global scope and builtins for an AVM1 instance.
+ pub fn create_globals<'gc>(
+     context: &mut StringContext<'gc>,
++    flash_lite: bool,
+ ) -> (SystemPrototypes<'gc>, Object<'gc>) {
+     let (ref mut context, object, function) =
+         DeclContext::new(context, object::create_class, function::create_class);
+@@ -642,7 +643,6 @@ pub fn create_globals<'gc>(
+         "trace" => value(null; DONT_ENUM); // Actually in globals.as, reserve the spot here
+ 
+         use default;
+-        "fscommand2" => method(fscommand2; DONT_ENUM);
+         "updateAfterEvent" => method(update_after_event; DONT_ENUM); // TODO: (9, 0)
+         "isNaN" => method(is_nan; DONT_ENUM); // TODO: (200, 18)
+         "isFinite" => method(is_finite; DONT_ENUM); // TODO: (200, 19)
+@@ -674,7 +674,6 @@ pub fn create_globals<'gc>(
+         "Selection" => value(selection; DONT_ENUM);
+         "Mouse" => value(mouse; DONT_ENUM);
+         "Key" => value(key; DONT_ENUM);
+-        "ExtendedKey" => value(extended_key; DONT_ENUM | VERSION_7);
+         "Button" => value(button.constr; DONT_ENUM);
+         "TextField" => value(text_field.constr; DONT_ENUM);
+         "TextFormat" => value(text_format.constr; DONT_ENUM);
+@@ -692,6 +691,13 @@ pub fn create_globals<'gc>(
+         "TextSnapshot" => value(text_snapshot.constr; DONT_ENUM);
+     };
+     context.define_properties_on(globals, decls);
++    if flash_lite {
++        let decls = declare_properties! {
++            "fscommand2" => method(fscommand2; DONT_ENUM | VERSION_7);
++            "ExtendedKey" => value(extended_key; DONT_ENUM | VERSION_7);
++        };
++        context.define_properties_on(globals, decls);
++    }
+ 
+     // flash
+     let decls = declare_properties! {
+diff --git a/core/src/avm1/runtime.rs b/core/src/avm1/runtime.rs
+index 72a4f554..f2f08594 100644
+--- a/core/src/avm1/runtime.rs
++++ b/core/src/avm1/runtime.rs
+@@ -38,8 +38,8 @@ struct GlobalEnv<'gc> {
+ }
+ 
+ impl<'gc> GlobalEnv<'gc> {
+-    fn create(context: &mut StringContext<'gc>) -> Self {
+-        let (prototypes, globals) = create_globals(context);
++    fn create(context: &mut StringContext<'gc>, flash_lite: bool) -> Self {
++        let (prototypes, globals) = create_globals(context, flash_lite);
+         Self {
+             global_scope: Gc::new(context.gc(), Scope::from_global_object(globals)),
+             prototypes,
+@@ -111,14 +111,14 @@ pub struct Avm1<'gc> {
+ }
+ 
+ impl<'gc> Avm1<'gc> {
+-    pub fn new(context: &mut StringContext<'gc>, player_version: u8) -> Self {
++    pub fn new(context: &mut StringContext<'gc>, player_version: u8, flash_lite: bool) -> Self {
+         let gc_context = context.gc();
+ 
+         Self {
+             player_version,
+             constant_pool: Gc::new(gc_context, vec![]),
+-            env_case_insensitive: GlobalEnv::create(context),
+-            env_case_sensitive: GlobalEnv::create(context),
++            env_case_insensitive: GlobalEnv::create(context, flash_lite),
++            env_case_sensitive: GlobalEnv::create(context, flash_lite),
+             display_properties: stage_object::DisplayPropertyMap::new(context),
+             stack: vec![],
+             registers: [Value::Undefined; 4],
+diff --git a/core/src/avm1/value.rs b/core/src/avm1/value.rs
+index 33250025..984283a1 100644
+--- a/core/src/avm1/value.rs
++++ b/core/src/avm1/value.rs
+@@ -1004,7 +1004,7 @@ mod test {
+             );
+             assert_eq!(null.to_primitive_num(activation).unwrap(), null);
+ 
+-            let (protos, global) = create_globals(activation.strings());
++            let (protos, global) = create_globals(activation.strings(), false);
+             let vglobal = Value::Object(global);
+ 
+             assert_eq!(vglobal.to_primitive_num(activation).unwrap(), undefined);
+diff --git a/core/src/player.rs b/core/src/player.rs
+index 7325dcc7..5861b1ef 100644
+--- a/core/src/player.rs
++++ b/core/src/player.rs
+@@ -2981,6 +2981,7 @@ impl PlayerBuilder {
+         player_version: u8,
+         player_runtime: PlayerRuntime,
+         fullscreen: bool,
++        flash_lite: bool,
+         external_interface_provider: Option<Box<dyn ExternalInterfaceProvider>>,
+         fs_command_provider: Box<dyn FsCommandProvider>,
+         fs_command2_provider: Box<dyn FsCommand2Provider>,
+@@ -2992,7 +2993,7 @@ impl PlayerBuilder {
+             let interner: &'gc mut _ = unsafe { &mut *(&mut interner as *mut _) };
+             let mut init = StringContext::from_parts(gc_context, interner);
+             (
+-                Avm1::new(&mut init, player_version),
++                Avm1::new(&mut init, player_version, flash_lite),
+                 Avm2::new(&mut init, player_version, player_runtime),
+             )
+         };
+@@ -3156,6 +3157,7 @@ impl PlayerBuilder {
+                         player_version,
+                         self.player_runtime,
+                         self.fullscreen,
++                        self.flash_lite.is_some(),
+                         self.external_interface_provider,
+                         self.fs_command_provider,
+                         self.fs_command2_provider,
+diff --git a/docs/flashlite.md b/docs/flashlite.md
+index f25b46cf..99352d86 100644
+--- a/docs/flashlite.md
++++ b/docs/flashlite.md
+@@ -18,13 +18,10 @@ if present, is written to the variable named by the first argument. For example,
+ `GetDevice` can return 0 and provide the model name in `variable_value`.
+ `NullFsCommand2Provider` returns -1. `fs_command2_local_time` is an optional
+ helper for date, time and time-zone commands. It is not enabled by default.
+-The AVM1 opcode and global `fscommand2` share this provider.
++The AVM1 opcode and SWF 7+ global `fscommand2` share this provider. The global and `ExtendedKey` are installed only with a Flash Lite profile.
+ 
+ The opcode stack convention used here pops a count, then the command and its
+-arguments in order; the count includes the command. This is based on an
+-independent opcode reference, not verified on a Flash Lite handset. The corpus
+-in the separate proof of concept uses a different order and should not be used as
+-an opcode conformance oracle.
++arguments in order; the count includes the command. This agrees with [Gnash’s ActionFscommand2 implementation](https://github.com/strk/gnash/blob/master/libcore/vm/ASHandlers.cpp) and the [m2osw opcode reference](https://www.m2osw.com/book/export/html/347). The corpus generator follows this convention.
+ 
+ ## Input and remaining work
+ 
+-- 
+2.43.0
+

@@ -1,0 +1,45 @@
+From faa552347369fe1c333d88c0c36c45d636f31d7c Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 00:47:51 +0900
+Subject: [PATCH 2/2] freedreno/a3xx: re-emit viewport for every draw on A304
+
+On Adreno 304, a GMEM batch with several draws randomly locks up the
+GPU (Ruffle's Flash renderer hits it within a few frames), and the
+lockup resets the whole SoC.  Flushing after every draw avoids it but
+costs a full tile restore/resolve per draw.
+
+Bisecting with extra packets between draws showed that a WFI before
+the state, a WFI after each draw, UCHE invalidate, CACHE_FLUSH or
+HLSQ_FLUSH events do not help, and neither do the viewport register
+writes without a WFI or a WFI alone at the viewport's place.  Marking
+the viewport dirty for every draw, so that each draw emits WFI plus
+GRAS_CL_VPORT_*, removes the lockup.  The root cause in the hardware
+is unknown; limit the workaround to A304.
+
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ src/gallium/drivers/freedreno/a3xx/fd3_emit.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/drivers/freedreno/a3xx/fd3_emit.c b/src/gallium/drivers/freedreno/a3xx/fd3_emit.c
+index b56c07e2..98c4eb3d 100644
+--- a/src/gallium/drivers/freedreno/a3xx/fd3_emit.c
++++ b/src/gallium/drivers/freedreno/a3xx/fd3_emit.c
+@@ -680,7 +680,12 @@ fd3_emit_state(struct fd_context *ctx, struct fd_ringbuffer *ring,
+       ctx->batch->max_scissor.maxy = MAX2(ctx->batch->max_scissor.maxy, maxy);
+    }
+ 
+-   if (dirty & FD_DIRTY_VIEWPORT) {
++   /* A304: several draws in one GMEM batch randomly lock up the GPU (and
++    * the whole SoC with it) unless every draw writes the viewport behind a
++    * WFI.  A WFI alone (before the state or at this place) or the viewport
++    * writes alone are not enough; so re-emit the viewport for every draw.
++    */
++   if ((dirty & FD_DIRTY_VIEWPORT) || ctx->screen->gpu_id == 304) {
+       struct pipe_viewport_state *vp = &ctx->viewport[0];
+ 
+       fd_wfi(ctx->batch, ring);
+-- 
+2.43.0
+

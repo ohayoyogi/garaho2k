@@ -1,0 +1,469 @@
+From ec08a46e9ee92a87aacdbf78b9eacf46fc2cdbb5 Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Sun, 8 Nov 2026 02:01:41 +0900
+Subject: [PATCH 2/2] pipeline: simple: Add a hardware ISP mode with simple 3A
+
+LIBCAMERA_SIMPLE_HW_ISP names a media entity that processes the sensor's
+raw frames in hardware (such as qcom-camss VFE32's msm_vfe0_pix, which
+writes NV12). The pipeline search then only takes a path through it, the
+software ISP is not used, and the frames' format is not mistaken for a
+Bayer order change when the ISP changes the media bus code.
+
+Since there is no IPA in that mode, the pipeline handler runs a small 3A on
+the processed frames: exposure and analogue gain from the centre-weighted
+mean luma (lengthening frames up to LIBCAMERA_SIMPLE_HW_ISP_MAX_EXPOSURE_MS),
+white balance from the grey world of near-neutral pixels through the ISP
+subdev's red/blue balance controls, and optionally
+(LIBCAMERA_SIMPLE_HW_ISP_TUNING) a colour temperature estimate and an
+interpolated colour matrix for the qcom_camss pix_ccm parameter. The
+request metadata reports the exposure, gain, colour gains and temperature.
+
+On the KYF31 (OV8858, 1632x1224 at 30 fps) 90 frames take 0.36 s of CPU
+time, against 15.3 s with the software ISP.
+
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ src/libcamera/pipeline/simple/simple.cpp | 335 ++++++++++++++++++++++-
+ 1 file changed, 334 insertions(+), 1 deletion(-)
+
+diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
+index 2311717..83e4ca5 100644
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -7,6 +7,9 @@
+  */
+ 
+ #include <algorithm>
++#include <array>
++#include <cmath>
++#include <fstream>
+ #include <iterator>
+ #include <list>
+ #include <map>
+@@ -24,6 +27,7 @@
+ #include <linux/media-bus-format.h>
+ 
+ #include <libcamera/base/log.h>
++#include <libcamera/base/utils.h>
+ 
+ #include <libcamera/camera.h>
+ #include <libcamera/color_space.h>
+@@ -42,6 +46,7 @@
+ #include "libcamera/internal/device_enumerator.h"
+ #include "libcamera/internal/formats.h"
+ #include "libcamera/internal/global_configuration.h"
++#include "libcamera/internal/mapped_framebuffer.h"
+ #include "libcamera/internal/media_device.h"
+ #include "libcamera/internal/pipeline_handler.h"
+ #include "libcamera/internal/request.h"
+@@ -375,6 +380,33 @@ private:
+ 	void ispStatsReady(uint32_t frame, uint32_t bufferId);
+ 	void metadataReady(uint32_t frame, const ControlList &metadata);
+ 	void setSensorControls(const ControlList &sensorControls);
++
++public:
++	/*
++	 * Hardware ISP mode: the pipeline goes through an ISP entity that outputs
++	 * processed NV12, and simple 3A runs on those frames.
++	 */
++	struct HwIsp {
++		V4L2Subdevice *isp = nullptr;
++		std::map<FrameBuffer *, std::unique_ptr<MappedFrameBuffer>> maps;
++		double lineUs = 0;
++		int height = 0;
++		int vblankMin = 0, vblankMax = 0, gainMin = 128, gainMax = 128;
++		int exposure = 0, gain = 128, vblank = 0;
++		int red = 128, blue = 128;
++		double maxUs = 200000, target = 105, ct = 0;
++		unsigned int wait = 0;
++		std::vector<double> awbCt, awbR, awbB, ccmCt;
++		std::vector<std::array<double, 9>> ccm;
++	} hw_;
++
++	void hwIspInit(MediaEntity *isp);
++	void hwIspStart();
++	void hwIspProcess(FrameBuffer *buffer, Request *request);
++
++private:
++	void hwIspSetExposure(double us, int gain);
++	void hwIspSetCcm();
+ };
+ 
+ class SimpleCameraConfiguration : public CameraConfiguration
+@@ -430,6 +462,7 @@ public:
+ 	V4L2Subdevice *subdev(const MediaEntity *entity);
+ 	std::shared_ptr<MediaDevice> converter() { return converter_; }
+ 	bool swIspEnabled() const { return swIspEnabled_; }
++	const std::string &hwIspEntity() const { return hwIspEntity_; }
+ 
+ protected:
+ 	int queueRequestDevice(Camera *camera, Request *request) override;
+@@ -463,6 +496,7 @@ private:
+ 
+ 	std::shared_ptr<MediaDevice> converter_;
+ 	bool swIspEnabled_ = false;
++	std::string hwIspEntity_;
+ };
+ 
+ /* -----------------------------------------------------------------------------
+@@ -501,6 +535,16 @@ SimpleCameraData::SimpleCameraData(SimplePipelineHandler *pipe,
+ 
+ 		/* Found the capture device. */
+ 		if (entity->function() == MEDIA_ENT_F_IO_V4L) {
++			/* In hardware ISP mode, only take a path through the ISP. */
++			const std::string &hwIsp = pipe->hwIspEntity();
++			bool throughIsp = hwIsp.empty();
++
++			for (auto it = parents.find(entity); !throughIsp && it != parents.end();
++			     it = parents.find(it->second.entity))
++				throughIsp = it->second.entity->name() == hwIsp;
++			if (!throughIsp)
++				continue;
++
+ 			LOG(SimplePipeline, Debug)
+ 				<< "Found capture device " << entity->name();
+ 			video = entity;
+@@ -668,6 +712,10 @@ int SimpleCameraData::init()
+ 
+ 	properties_ = sensor_->properties();
+ 
++	for (const Entity &entity : entities_)
++		if (entity.entity->name() == pipe->hwIspEntity())
++			hwIspInit(entity.entity);
++
+ 	/* Find the first subdev that can generate a frame start signal, if any. */
+ 	frameStartEmitter_ = nullptr;
+ 	for (const Entity &entity : entities_) {
+@@ -975,6 +1023,8 @@ void SimpleCameraData::imageBufferReady(FrameBuffer *buffer)
+ 	}
+ 
+ 	/* Otherwise simply complete the request. */
++	if (hw_.isp && request)
++		hwIspProcess(buffer, request);
+ 	pipe->completeBuffer(request, buffer);
+ 	tryCompleteRequest(request);
+ }
+@@ -1079,6 +1129,274 @@ void SimpleCameraData::setSensorControls(const ControlList &sensorControls)
+ 	}
+ }
+ 
++/* -----------------------------------------------------------------------------
++ * Hardware ISP 3A
++ *
++ * For an ISP that writes processed YUV (VFE32's pixel path): the exposure follows
++ * the centre-weighted mean luma, the white balance (the ISP subdev's red/blue
++ * balance controls) the grey world of near-neutral pixels in linear light, and an
++ * optional tuning table (LIBCAMERA_SIMPLE_HW_ISP_TUNING: lines "awb ct r b" and
++ * "ccm ct m00..m22") gives the colour temperature and a colour matrix, written to
++ * the qcom_camss pix_ccm parameter. LIBCAMERA_SIMPLE_HW_ISP_MAX_EXPOSURE_MS caps
++ * the exposure time (default 200).
++ */
++
++void SimpleCameraData::hwIspInit(MediaEntity *isp)
++{
++	hw_.isp = pipe()->subdev(isp);
++	if (!hw_.isp)
++		return;
++
++	const char *max = utils::secure_getenv("LIBCAMERA_SIMPLE_HW_ISP_MAX_EXPOSURE_MS");
++	if (max)
++		hw_.maxUs = atof(max) * 1000;
++
++	const char *tuning = utils::secure_getenv("LIBCAMERA_SIMPLE_HW_ISP_TUNING");
++	if (tuning) {
++		std::ifstream f(tuning);
++		std::string kind;
++
++		while (f >> kind) {
++			if (kind == "awb") {
++				double ct, r, b;
++				f >> ct >> r >> b;
++				hw_.awbCt.push_back(ct);
++				hw_.awbR.push_back(r);
++				hw_.awbB.push_back(b);
++			} else if (kind == "ccm") {
++				double ct;
++				std::array<double, 9> m;
++				f >> ct;
++				for (double &v : m)
++					f >> v;
++				hw_.ccmCt.push_back(ct);
++				hw_.ccm.push_back(m);
++			} else {
++				std::string rest;
++				std::getline(f, rest);
++			}
++		}
++	}
++
++	LOG(SimplePipeline, Info)
++		<< "Hardware ISP " << isp->name() << ", "
++		<< hw_.awbCt.size() << " AWB points, " << hw_.ccm.size() << " matrices";
++}
++
++void SimpleCameraData::hwIspStart()
++{
++	IPACameraSensorInfo info;
++
++	hw_.maps.clear();
++	hw_.wait = 3;
++	if (sensor_->sensorInfo(&info) < 0 || !info.pixelRate)
++		return;
++
++	hw_.lineUs = info.minLineLength * 1e6 / info.pixelRate;
++	hw_.height = info.outputSize.height;
++
++	const ControlInfoMap &ci = sensor_->controls();
++	hw_.vblankMin = ci.at(V4L2_CID_VBLANK).min().get<int32_t>();
++	hw_.vblankMax = ci.at(V4L2_CID_VBLANK).max().get<int32_t>();
++	hw_.gainMin = ci.at(V4L2_CID_ANALOGUE_GAIN).min().get<int32_t>();
++	hw_.gainMax = ci.at(V4L2_CID_ANALOGUE_GAIN).max().get<int32_t>();
++
++	static const std::array<uint32_t, 3> sensorIds = {
++		V4L2_CID_EXPOSURE, V4L2_CID_ANALOGUE_GAIN, V4L2_CID_VBLANK
++	};
++	ControlList cur = sensor_->getControls(sensorIds);
++	hw_.exposure = cur.get(V4L2_CID_EXPOSURE).get<int32_t>();
++	hw_.gain = cur.get(V4L2_CID_ANALOGUE_GAIN).get<int32_t>();
++	hw_.vblank = cur.get(V4L2_CID_VBLANK).get<int32_t>();
++
++	static const std::array<uint32_t, 2> wbIds = { V4L2_CID_RED_BALANCE, V4L2_CID_BLUE_BALANCE };
++	ControlList wb = hw_.isp->getControls(wbIds);
++	if (!wb.empty()) {
++		hw_.red = wb.get(V4L2_CID_RED_BALANCE).get<int32_t>();
++		hw_.blue = wb.get(V4L2_CID_BLUE_BALANCE).get<int32_t>();
++	}
++}
++
++void SimpleCameraData::hwIspSetExposure(double us, int gain)
++{
++	int lines = std::max(4, static_cast<int>(us / hw_.lineUs + 0.5));
++	int vblank = hw_.vblankMin;
++	constexpr int margin = 8;
++
++	if (lines + margin > hw_.height + hw_.vblankMin)
++		vblank = lines + margin - hw_.height;
++	if (vblank > hw_.vblankMax) {
++		vblank = hw_.vblankMax;
++		lines = hw_.height + vblank - margin;
++	}
++	gain = std::clamp(gain, hw_.gainMin, hw_.gainMax);
++
++	ControlList ctrls(sensor_->controls());
++	ctrls.set(V4L2_CID_VBLANK, static_cast<int32_t>(vblank));
++	ctrls.set(V4L2_CID_EXPOSURE, static_cast<int32_t>(lines));
++	ctrls.set(V4L2_CID_ANALOGUE_GAIN, static_cast<int32_t>(gain));
++	setSensorControls(ctrls);
++
++	hw_.exposure = lines;
++	hw_.gain = gain;
++	hw_.vblank = vblank;
++}
++
++void SimpleCameraData::hwIspSetCcm()
++{
++	if (hw_.awbCt.size() < 2 || hw_.ccm.empty())
++		return;
++
++	/* Colour temperature: nearest point on the reference gains curve. */
++	double r = hw_.red / 128.0, b = hw_.blue / 128.0, best = 1e9;
++	for (size_t i = 0; i + 1 < hw_.awbCt.size(); i++) {
++		for (int k = 0; k <= 20; k++) {
++			double t = k / 20.0;
++			double cr = hw_.awbR[i] + t * (hw_.awbR[i + 1] - hw_.awbR[i]);
++			double cb = hw_.awbB[i] + t * (hw_.awbB[i + 1] - hw_.awbB[i]);
++			double d = (cr - r) * (cr - r) + (cb - b) * (cb - b);
++			if (d < best) {
++				best = d;
++				hw_.ct = hw_.awbCt[i] + t * (hw_.awbCt[i + 1] - hw_.awbCt[i]);
++			}
++		}
++	}
++
++	std::array<double, 9> m = hw_.ccm.front();
++	if (hw_.ct >= hw_.ccmCt.back()) {
++		m = hw_.ccm.back();
++	} else if (hw_.ct > hw_.ccmCt.front()) {
++		size_t i = 0;
++		while (hw_.ct > hw_.ccmCt[i + 1])
++			i++;
++		double t = (hw_.ct - hw_.ccmCt[i]) / (hw_.ccmCt[i + 1] - hw_.ccmCt[i]);
++		for (int j = 0; j < 9; j++)
++			m[j] = hw_.ccm[i][j] + t * (hw_.ccm[i + 1][j] - hw_.ccm[i][j]);
++	}
++
++	/* Ease the matrix towards identity at high gain, where it amplifies noise. */
++	double k = 1;
++	if (hw_.gain > 512 && hw_.gainMax > 512)
++		k = 1 - 0.5 * (hw_.gain - 512) / (hw_.gainMax - 512.0);
++
++	std::ofstream f("/sys/module/qcom_camss/parameters/pix_ccm");
++	for (int j = 0; j < 9; j++) {
++		double id = j % 4 == 0 ? 1 : 0;
++		f << (j ? "," : "") << std::lround((id + k * (m[j] - id)) * 128);
++	}
++}
++
++void SimpleCameraData::hwIspProcess(FrameBuffer *buffer, Request *request)
++{
++	ControlList &md = request->_d()->metadata();
++	md.set(controls::ExposureTime, static_cast<int32_t>(hw_.exposure * hw_.lineUs));
++	md.set(controls::AnalogueGain, static_cast<float>(hw_.gain / 128.0));
++	md.set(controls::ColourGains, { static_cast<float>(hw_.red / 128.0),
++					static_cast<float>(hw_.blue / 128.0) });
++	if (hw_.ct)
++		md.set(controls::ColourTemperature, static_cast<int32_t>(hw_.ct));
++
++	/* The sensor and the ISP take a couple of frames to show a change. */
++	if (hw_.wait) {
++		hw_.wait--;
++		return;
++	}
++	if (!hw_.lineUs)
++		return;
++
++	auto it = hw_.maps.find(buffer);
++	if (it == hw_.maps.end())
++		it = hw_.maps.emplace(buffer, std::make_unique<MappedFrameBuffer>(
++						      buffer, MappedFrameBuffer::MapFlag::Read)).first;
++	if (!it->second->isValid() || it->second->planes().empty())
++		return;
++
++	const StreamConfiguration &cfg = streams_[0].configuration();
++	const unsigned int width = cfg.size.width, height = cfg.size.height;
++	const unsigned int stride = cfg.stride;
++	const uint8_t *img = it->second->planes()[0].data();
++	const uint8_t *uv = it->second->planes().size() > 1
++				    ? it->second->planes()[1].data()
++				    : img + static_cast<size_t>(stride) * height;
++
++	auto lin = [](double v) {
++		v /= 255;
++		return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
++	};
++
++	double ysum = 0, wsum = 0, sr = 0, sg = 0, sb = 0;
++	unsigned int n = 0, clip = 0, grey = 0;
++	for (unsigned int y = 0; y < height; y += 16) {
++		for (unsigned int x = 0; x < width; x += 16) {
++			int Y = img[static_cast<size_t>(y) * stride + x];
++			const uint8_t *c = uv + static_cast<size_t>(y / 2) * stride + (x & ~1u);
++			double U = c[0] - 128.0, V = c[1] - 128.0;
++			double w = (x > width / 3 && x < 2 * width / 3 &&
++				    y > height / 3 && y < 2 * height / 3) ? 3 : 1;
++
++			ysum += w * Y;
++			wsum += w;
++			n++;
++			if (Y >= 250)
++				clip++;
++			if (Y < 30 || Y > 235 || std::abs(U) + std::abs(V) > 0.25 * Y + 8)
++				continue;
++			sr += lin(Y + 1.402 * V);
++			sg += lin(Y - 0.344 * U - 0.714 * V);
++			sb += lin(Y + 1.772 * U);
++			grey++;
++		}
++	}
++
++	double meanY = ysum / wsum;
++	bool changed = false;
++
++	/* Exposure: luma ratio r needs about r^2.2 more light. */
++	if (std::abs(meanY - hw_.target) > hw_.target * 0.08) {
++		double ratio = hw_.target / std::max(meanY, 1.0);
++		if (static_cast<double>(clip) / n > 0.02 && ratio > 0.8)
++			ratio = 0.8;
++		ratio = std::clamp(std::pow(ratio, 2.2), 0.125, 8.0);
++
++		double total = hw_.exposure * hw_.lineUs * hw_.gain / 128.0 * ratio;
++		double t = total, g = 128;
++		if (t > hw_.maxUs) {
++			g = 128 * t / hw_.maxUs;
++			t = hw_.maxUs;
++		}
++		bool atLimit = ratio > 1 && hw_.gain >= hw_.gainMax &&
++			       hw_.exposure * hw_.lineUs >= hw_.maxUs * 0.95;
++		if (!atLimit) {
++			hwIspSetExposure(t, static_cast<int>(g + 0.5));
++			changed = true;
++		}
++	}
++
++	/* White balance: make the neutral pixels grey. */
++	if (grey > 30 && sr > 0 && sb > 0) {
++		double rr = sg / sr, bb = sg / sb;
++		if (std::abs(rr - 1) > 0.02 || std::abs(bb - 1) > 0.02) {
++			hw_.red = std::clamp(static_cast<int>(hw_.red * std::pow(rr, 0.7) + 0.5), 32, 511);
++			hw_.blue = std::clamp(static_cast<int>(hw_.blue * std::pow(bb, 0.7) + 0.5), 32, 511);
++			hwIspSetCcm();
++
++			ControlList wb(hw_.isp->controls());
++			wb.set(V4L2_CID_RED_BALANCE, static_cast<int32_t>(hw_.red));
++			wb.set(V4L2_CID_BLUE_BALANCE, static_cast<int32_t>(hw_.blue));
++			hw_.isp->setControls(&wb);
++			changed = true;
++		}
++	}
++
++	LOG(SimplePipeline, Debug)
++		<< "HW ISP: Y " << meanY << " grey " << grey << " exp "
++		<< hw_.exposure * hw_.lineUs << "us gain " << hw_.gain
++		<< " r " << hw_.red << " b " << hw_.blue;
++
++	if (changed)
++		hw_.wait = 2;
++}
++
+ /* Retrieve all source pads connected to a sink pad through active routes. */
+ std::vector<const MediaPad *> SimpleCameraData::routedSourcePads(MediaPad *sink)
+ {
+@@ -1588,7 +1906,9 @@ int SimplePipelineHandler::configure(Camera *camera, CameraConfiguration *c)
+ 
+ 	/* Configure the video node, taking into account any Bayer pattern change. */
+ 	V4L2PixelFormat videoFormat;
+-	if (format.code == pipeConfig->code) {
++	if (format.code == pipeConfig->code ||
++	    !BayerFormat::fromPixelFormat(pipeConfig->captureFormat).isValid()) {
++		/* Same code, or an ISP in the pipeline turns Bayer into something else. */
+ 		videoFormat = video->toV4L2PixelFormat(pipeConfig->captureFormat);
+ 	} else {
+ 		/*
+@@ -1728,6 +2048,8 @@ int SimplePipelineHandler::start(Camera *camera, [[maybe_unused]] const ControlL
+ 	video->bufferReady.connect(data, &SimpleCameraData::imageBufferReady);
+ 
+ 	data->delayedCtrls_->reset();
++	if (data->hw_.isp)
++		data->hwIspStart();
+ 	if (frameStartEmitter) {
+ 		ret = frameStartEmitter->setFrameStartEnabled(true);
+ 		if (ret) {
+@@ -1793,6 +2115,7 @@ void SimplePipelineHandler::stopDevice(Camera *camera)
+ 	data->frameInfo_.clear();
+ 	data->clearIncompleteRequests();
+ 	data->conversionBuffers_.clear();
++	data->hw_.maps.clear();
+ 
+ 	releasePipeline(data);
+ }
+@@ -1963,6 +2286,16 @@ bool SimplePipelineHandler::matchDevice(std::shared_ptr<MediaDevice> media,
+ 		}
+ 	}
+ 
++	/*
++	 * LIBCAMERA_SIMPLE_HW_ISP names an entity that processes the raw frames
++	 * in hardware: route through it, without the software ISP.
++	 */
++	const char *hwIsp = utils::secure_getenv("LIBCAMERA_SIMPLE_HW_ISP");
++	if (hwIsp && *hwIsp) {
++		hwIspEntity_ = hwIsp;
++		swIspEnabled = false;
++	}
++
+ 	const bool useSwIsp =
+ 		(swIspEnabled && *swIspEnabled) || /* forced by configuration */
+ 		(info.swIspAllowed && /* allowed by static configuration */
+-- 
+2.43.0
+

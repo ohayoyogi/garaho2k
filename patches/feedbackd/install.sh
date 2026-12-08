@@ -20,12 +20,15 @@ for package do
   done
 done
 # Install the override before dpkg so the vendor rule cannot claim the LEDs.
-for item in 'udev/90-feedbackd.rules:etc/udev/rules.d/90-feedbackd.rules' 'themes/kyf31.json:usr/share/feedbackd/themes/kyocera,kyf31.json' \
-    'sound/asound.conf:etc/asound.conf' 'sound/org.sigxcpu.Feedback.service:usr/local/share/dbus-1/services/org.sigxcpu.Feedback.service'; do
+dev="$root/../../devices/kyocera-kyf31"
+for item in "$dev/udev/90-feedbackd.rules:etc/udev/rules.d/90-feedbackd.rules" \
+    "$dev/feedbackd/kyocera,kyf31.json:usr/share/feedbackd/themes/kyocera,kyf31.json" \
+    "$root/sound/asound.conf:etc/asound.conf" \
+    "$root/sound/org.sigxcpu.Feedback.service:usr/local/share/dbus-1/services/org.sigxcpu.Feedback.service"; do
   source=${item%%:*}
   path=${item#*:}
   if [ -e "$dest/$path" ] || [ -L "$dest/$path" ]; then save "$path"; fi
-  install -Dm644 "$root/$source" "$dest/$path"
+  install -Dm644 "$source" "$dest/$path"
 done
 if [ "$dest" = / ]; then
   dpkg -i "$@"

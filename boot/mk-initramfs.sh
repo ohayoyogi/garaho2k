@@ -21,9 +21,9 @@ install -m 644 "$M/build/drivers/media/v4l2-core/v4l2-mem2mem.ko" \
 if [ -f "$M/build/usb_f_fs/usb_f_fs.ko" ]; then
 	install -m 644 "$M/build/usb_f_fs/usb_f_fs.ko" "$RF/lib/modules/"
 fi
-install -m 644 "$M/tools/kyf31-wds.py" "$RF/bin/kyf31-wds.py"
+install -m 644 "$M/device-tools/kyf31-wds.py" "$RF/bin/kyf31-wds.py"
 install -m 755 "$M/kyf31-pixshot.sh" "$RF/bin/kyf31-pixshot"
-install -m 755 "$M/tools/kyf31-pixcam" "$RF/bin/kyf31-pixcam"
+install -m 755 "$M/device-tools/kyf31-pixcam" "$RF/bin/kyf31-pixcam"
 # mm_chroot.sh exposes mainline/, but not tools/: reuse the staged launcher there.
 if [ -f "$M/../tools/scripts/kyf31_ml_launcher.sh" ]; then
 	install -m 755 "$M/../tools/scripts/kyf31_ml_launcher.sh" "$RF/bin/kyf31-launcher"

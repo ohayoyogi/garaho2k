@@ -1,0 +1,143 @@
+From f303222daa0374c918c54c14ded36c27907ea337 Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 19:09:43 +0000
+Subject: [PATCH 08/16] Add a Flash Lite corpus observation example
+
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ exporter/examples/flcorpus.rs | 122 ++++++++++++++++++++++++++++++++++
+ 1 file changed, 122 insertions(+)
+ create mode 100644 exporter/examples/flcorpus.rs
+
+diff --git a/exporter/examples/flcorpus.rs b/exporter/examples/flcorpus.rs
+new file mode 100644
+index 00000000..989f043b
+--- /dev/null
++++ b/exporter/examples/flcorpus.rs
+@@ -0,0 +1,122 @@
++//! Run the Flash Lite corpus headlessly: flcorpus FILE.swf [frames]
++use anyhow::{Result, anyhow};
++use ruffle_core::backend::log::LogBackend;
++use ruffle_core::external::{DeviceSoundFormat, FsCommand2Provider, FsCommand2Result, Value};
++use ruffle_core::limits::ExecutionLimit;
++use ruffle_core::tag_utils::SwfMovieData;
++use ruffle_core::{FlashLiteProfile, PlayerBuilder};
++
++struct Trace;
++impl LogBackend for Trace {
++    fn avm_trace(&self, message: &str) {
++        println!("trace {message}");
++    }
++    fn avm_warning(&self, message: &str) {
++        eprintln!("warning {message}");
++    }
++}
++
++// Insert an observer after the original first-frame actions, leaving the
++// original movie's actions unchanged. This example accepts uncompressed SWFs.
++fn observe(mut bytes: Vec<u8>) -> Result<Vec<u8>> {
++    anyhow::ensure!(&bytes[..3] == b"FWS", "expected an uncompressed SWF");
++    let bits = (bytes[8] >> 3) as usize;
++    let mut pos = 8 + (5 + 4 * bits).div_ceil(8) + 4;
++    while pos + 2 <= bytes.len() {
++        let start = pos;
++        let tag = u16::from_le_bytes([bytes[pos], bytes[pos + 1]]);
++        pos += 2;
++        let mut len = (tag & 63) as usize;
++        if len == 63 {
++            len = u32::from_le_bytes(bytes[pos..pos + 4].try_into()?) as usize;
++            pos += 4;
++        }
++        if tag >> 6 == 1 {
++            let mut actions = Vec::new();
++            for name in [
++                "$version",
++                "_capSMS",
++                "_capMMS",
++                "_capStreamSound",
++                "_capMIDI",
++                "_capSMAF",
++                "_capMFi",
++                "_capMP3",
++                "_capEmail",
++                "_capLoadData",
++                "caps",
++            ] {
++                for (value, resolve) in [(name, false), (name, true)] {
++                    actions.push(0x96); // Push string
++                    actions.extend_from_slice(&((value.len() + 2) as u16).to_le_bytes());
++                    actions.push(0);
++                    actions.extend_from_slice(value.as_bytes());
++                    actions.push(0);
++                    if resolve {
++                        actions.push(0x1c);
++                    } // GetVariable
++                    actions.push(0x26); // Trace
++                }
++            }
++            actions.push(0);
++            let mut observer = Vec::new();
++            observer.extend_from_slice(&((12u16 << 6) | 63).to_le_bytes());
++            observer.extend_from_slice(&(actions.len() as u32).to_le_bytes());
++            observer.extend_from_slice(&actions);
++            bytes.splice(start..start, observer);
++            let length = bytes.len() as u32;
++            bytes[4..8].copy_from_slice(&length.to_le_bytes());
++            return Ok(bytes);
++        }
++        pos += len;
++    }
++    anyhow::bail!("no first frame")
++}
++
++struct Logger;
++impl FsCommand2Provider for Logger {
++    fn on_fs_command2(&self, command: &str, args: &[Value]) -> FsCommand2Result {
++        println!("fscommand2 {command} {args:?}");
++        FsCommand2Result {
++            value: Value::Number(0.0),
++            variable_value: None,
++        }
++    }
++    fn play_device_sound(&self, id: u32, format: DeviceSoundFormat, data: &[u8], loops: u16) {
++        println!("play {id} {format:?} {} bytes loops={loops}", data.len());
++    }
++    fn stop_device_sound(&self, id: u32) {
++        println!("stop {id}");
++    }
++    fn stop_all_device_sounds(&self) {
++        println!("stop_all");
++    }
++}
++fn main() -> Result<()> {
++    let path = std::env::args()
++        .nth(1)
++        .ok_or_else(|| anyhow!("missing SWF path"))?;
++    let frames: usize = std::env::args()
++        .nth(2)
++        .unwrap_or_else(|| "2".into())
++        .parse()?;
++    let bytes = observe(std::fs::read(&path)?)?;
++    let movie = SwfMovieData::from_data(&bytes, "file:///corpus.swf".into(), None, None)
++        .map_err(|e| anyhow!(e.to_string()))?;
++    let mut profile = FlashLiteProfile::default();
++    profile.version = "5, 2, 12, 0".into();
++    profile.capabilities_version = "FL 7,0,0,0".into();
++    profile.capabilities.insert("_capSMS".into(), 1.0);
++    let player = PlayerBuilder::new()
++        .with_movie(movie)
++        .with_log(Trace)
++        .with_flash_lite(profile)
++        .with_fs_command2_provider(Box::new(Logger))
++        .build();
++    let mut player = player.lock().unwrap();
++    player.preload(&mut ExecutionLimit::none());
++    for _ in 0..frames {
++        player.run_frame();
++    }
++    Ok(())
++}
+-- 
+2.43.0
+

@@ -1,0 +1,340 @@
+From e8cf5e8e54fa794e4e8057ab7e7b59811e232d62 Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 08:01:31 +0000
+Subject: [PATCH 15/16] Support handset symbol key codes
+
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ core/src/events.rs |   4 ++
+ core/src/input.rs  |  12 +++-
+ core/src/player.rs | 137 +++++++++++++++++++++++++++++++++++++++------
+ 3 files changed, 135 insertions(+), 18 deletions(-)
+
+diff --git a/core/src/events.rs b/core/src/events.rs
+index d9d7a0a2..d7cb413a 100644
+--- a/core/src/events.rs
++++ b/core/src/events.rs
+@@ -546,6 +546,10 @@ pub struct KeyCode(u32);
+ 
+ impl KeyCode {
+     pub const UNKNOWN: KeyCode = KeyCode(0);
++    /// Handset star key.
++    pub const PHONE_STAR: KeyCode = KeyCode(42);
++    /// Handset pound key (shares its numeric value with the desktop End key).
++    pub const PHONE_POUND: KeyCode = KeyCode(35);
+     pub const MOUSE_LEFT: KeyCode = KeyCode(1);
+     pub const MOUSE_RIGHT: KeyCode = KeyCode(2);
+     pub const MOUSE_MIDDLE: KeyCode = KeyCode(4);
+diff --git a/core/src/input.rs b/core/src/input.rs
+index 922d13ea..90777119 100644
+--- a/core/src/input.rs
++++ b/core/src/input.rs
+@@ -134,6 +134,14 @@ impl InputManager {
+     }
+ 
+     pub fn process_event(&mut self, event: PlayerEvent) -> Option<InputEvent> {
++        self.process_event_with_key_code(event, None)
++    }
++
++    pub(crate) fn process_event_with_key_code(
++        &mut self,
++        event: PlayerEvent,
++        override_code: Option<KeyCode>,
++    ) -> Option<InputEvent> {
+         let event = match event {
+             // Optionally transform gamepad button events into key events.
+             PlayerEvent::GamepadButtonDown { button } => {
+@@ -169,7 +177,7 @@ impl InputManager {
+                 self.keys_down_phys_loc
+                     .insert((key.physical_key, key.key_location));
+ 
+-                let key_code = self.map_to_key_code(key)?;
++                let key_code = override_code.or_else(|| self.map_to_key_code(key))?;
+                 let key_char = self.map_to_key_char(key);
+                 let key_location = self.map_to_key_location(key);
+ 
+@@ -195,7 +203,7 @@ impl InputManager {
+                     return None;
+                 }
+ 
+-                let key_code = self.map_to_key_code(key)?;
++                let key_code = override_code.or_else(|| self.map_to_key_code(key))?;
+                 let key_char = self.map_to_key_char(key);
+                 let key_location = self.map_to_key_location(key);
+ 
+diff --git a/core/src/player.rs b/core/src/player.rs
+index 20cd26ae..d75bee10 100644
+--- a/core/src/player.rs
++++ b/core/src/player.rs
+@@ -376,6 +376,7 @@ pub struct Player {
+     time_offset: u32,
+ 
+     input: InputManager,
++    phone_legacy_symbol_key_codes: bool,
+ 
+     mouse_in_stage: bool,
+     mouse_position: Point<Twips>,
+@@ -1087,7 +1088,7 @@ impl Player {
+             | PlayerEvent::GamepadButtonUp { .. }
+             | PlayerEvent::Ime { .. }
+             | PlayerEvent::TextInput { .. }
+-            | PlayerEvent::TextControl { .. } => self.handle_input_event(event),
++            | PlayerEvent::TextControl { .. } => self.handle_input_event(event, None),
+         }
+     }
+ 
+@@ -1122,8 +1123,8 @@ impl Player {
+                 ][n as usize],
+                 L::Character((b'0' + n) as char),
+             ),
+-            P::Star => (K::Digit8, L::Character('*')),
+-            P::Pound => (K::Digit3, L::Character('#')),
++            P::Star => (K::NumpadMultiply, L::Character('*')),
++            P::Pound => (K::NumpadDivide, L::Character('#')),
+             P::Up => (K::ArrowUp, L::Named(N::ArrowUp)),
+             P::Down => (K::ArrowDown, L::Named(N::ArrowDown)),
+             P::Left => (K::ArrowLeft, L::Named(N::ArrowLeft)),
+@@ -1169,11 +1170,23 @@ impl Player {
+             logical_key,
+             key_location: KeyLocation::Standard,
+         };
+-        let mut handled = self.handle_event(if pressed {
+-            PlayerEvent::KeyDown { key: descriptor }
++        let override_code = if self.phone_legacy_symbol_key_codes {
++            None
+         } else {
+-            PlayerEvent::KeyUp { key: descriptor }
+-        });
++            match key {
++                P::Star => Some(crate::events::KeyCode::PHONE_STAR),
++                P::Pound => Some(crate::events::KeyCode::PHONE_POUND),
++                _ => None,
++            }
++        };
++        let mut handled = self.handle_input_event(
++            if pressed {
++                PlayerEvent::KeyDown { key: descriptor }
++            } else {
++                PlayerEvent::KeyUp { key: descriptor }
++            },
++            override_code,
++        );
+         if pressed && let L::Character(codepoint) = logical_key {
+             handled |= self.handle_event(PlayerEvent::TextInput { codepoint });
+         }
+@@ -1209,10 +1222,19 @@ impl Player {
+     /// 6. The AVM1 action queue is drained.
+     /// 7. Mouse state is updated. This triggers button rollovers, which are a
+     ///    second wave of event processing.
+-    fn handle_input_event(&mut self, event: PlayerEvent) -> bool {
++    fn handle_input_event(
++        &mut self,
++        event: PlayerEvent,
++        override_code: Option<crate::events::KeyCode>,
++    ) -> bool {
+         let mut player_event_handled = false;
+         let prev_mouse_buttons = self.input.get_mouse_down_buttons();
+-        let Some(event) = self.input.process_event(event) else {
++        let processed = if override_code.is_some() {
++            self.input.process_event_with_key_code(event, override_code)
++        } else {
++            self.input.process_event(event)
++        };
++        let Some(event) = processed else {
+             return false;
+         };
+ 
+@@ -1222,8 +1244,13 @@ impl Player {
+             .symmetric_difference(prev_mouse_buttons);
+ 
+         self.mutate_with_update_context(|context| {
+-            let button_event = ButtonKeyCode::from_input_event(&event)
+-                .map(|key_code| ClipEvent::KeyPress { key_code });
++            // Handset symbols produce their button event from TextInput, not KeyDown.
++            let button_event = if override_code.is_some() {
++                None
++            } else {
++                ButtonKeyCode::from_input_event(&event)
++            }
++            .map(|key_code| ClipEvent::KeyPress { key_code });
+ 
+             if let InputEvent::KeyDown {
+                 key_code,
+@@ -2790,6 +2817,7 @@ pub struct PlayerBuilder {
+     fs_command_provider: Box<dyn FsCommandProvider>,
+     fs_command2_provider: Box<dyn FsCommand2Provider>,
+     flash_lite: Option<FlashLiteProfile>,
++    phone_legacy_symbol_key_codes: bool,
+     #[cfg(feature = "known_stubs")]
+     stub_report_output: Option<std::path::PathBuf>,
+     avm2_early_binding_enabled: bool,
+@@ -2851,6 +2879,7 @@ impl PlayerBuilder {
+             fs_command_provider: Box::new(NullFsCommandProvider),
+             fs_command2_provider: Box::new(NullFsCommand2Provider),
+             flash_lite: None,
++            phone_legacy_symbol_key_codes: false,
+             #[cfg(feature = "known_stubs")]
+             stub_report_output: None,
+             avm2_early_binding_enabled: true,
+@@ -3066,6 +3095,12 @@ impl PlayerBuilder {
+         self
+     }
+ 
++    /// Use the legacy 56/51 handset star and pound key codes instead of 42/35.
++    pub fn with_legacy_phone_symbol_key_codes(mut self, enabled: bool) -> Self {
++        self.phone_legacy_symbol_key_codes = enabled;
++        self
++    }
++
+     /// Configures Flash Lite identity and legacy capabilities.
+     pub fn with_flash_lite(mut self, profile: FlashLiteProfile) -> Self {
+         self.flash_lite = Some(profile);
+@@ -3252,6 +3287,7 @@ impl PlayerBuilder {
+ 
+                 // Input
+                 input: InputManager::new(self.gamepad_button_mapping),
++                phone_legacy_symbol_key_codes: self.phone_legacy_symbol_key_codes,
+                 mouse_in_stage: true,
+                 mouse_position: Point::ZERO,
+                 mouse_cursor: MouseCursor::Arrow,
+@@ -3527,8 +3563,8 @@ mod phone_key_tests {
+         for (key, code, ascii) in [
+             (PhoneKey::Digit(0), 48, 48),
+             (PhoneKey::Digit(9), 57, 57),
+-            (PhoneKey::Star, 56, 42),
+-            (PhoneKey::Pound, 51, 35),
++            (PhoneKey::Star, 42, 42),
++            (PhoneKey::Pound, 35, 35),
+             (PhoneKey::Up, 38, 0),
+             (PhoneKey::Down, 40, 0),
+             (PhoneKey::Left, 37, 0),
+@@ -3557,10 +3593,33 @@ mod phone_key_tests {
+                     ascii.into(),
+                     "{key:?}"
+                 );
++                assert_eq!(
++                    key::is_down(&mut activation, object, &[code.into()]).unwrap(),
++                    true.into(),
++                    "{key:?}"
++                );
+             });
+             player.handle_phone_key(key, false);
++            player.mutate_with_update_context(|context| {
++                let root = context.stage.root_clip().unwrap();
++                let mut activation = Activation::from_nothing(
++                    context,
++                    ActivationIdentifier::root("phone release test"),
++                    root,
++                );
++                let object = root.object1().unwrap();
++                assert_eq!(key::get_code(&mut activation, object, &[]).unwrap(), code.into());
++                assert_eq!(key::get_ascii(&mut activation, object, &[]).unwrap(), ascii.into());
++                assert_eq!(key::is_down(&mut activation, object, &[code.into()]).unwrap(), false.into());
++            });
+         }
+         assert!(!player.handle_phone_key(PhoneKey::SoftLeft, true));
++        player.mutate_with_update_context(|c| {
++            let root = c.stage.root_clip().unwrap();
++            let mut a = Activation::from_nothing(c, ActivationIdentifier::root("end test"), root);
++            let name = AvmString::new_utf8(a.gc(), "end_fired");
++            assert_eq!(root.object1().unwrap().get(name, &mut a).unwrap(), Value::Undefined);
++        });
+         player.mutate_with_update_context(|c| {
+             c.external_interface.call_fs_command2("SetSoftKeys", &[]);
+         });
+@@ -3602,6 +3661,37 @@ mod phone_key_tests {
+         );
+     }
+ 
++    #[test]
++    fn legacy_phone_symbols_keep_codes_and_button_actions() {
++        let player = PlayerBuilder::new()
++            .with_movie(two_button_movie(7))
++            .with_flash_lite(FlashLiteProfile::default())
++            .with_legacy_phone_symbol_key_codes(true)
++            .build();
++        let mut player = player.lock().unwrap();
++        player.preload(&mut crate::limits::ExecutionLimit::none());
++        player.run_frame();
++        for (key, code, ascii, expected) in [
++            (PhoneKey::Star, 56, 42, "star"),
++            (PhoneKey::Pound, 51, 35, "pound"),
++        ] {
++            assert!(player.handle_phone_key(key, true));
++            player.mutate_with_update_context(|context| {
++                let root = context.stage.root_clip().unwrap();
++                let mut activation = Activation::from_nothing(
++                    context, ActivationIdentifier::root("legacy phone test"), root,
++                );
++                let object = root.object1().unwrap();
++                assert_eq!(key::get_code(&mut activation, object, &[]).unwrap(), code.into());
++                assert_eq!(key::get_ascii(&mut activation, object, &[]).unwrap(), ascii.into());
++                let name = AvmString::new_utf8(activation.gc(), "result");
++                let value = object.get(name, &mut activation).unwrap();
++                assert_eq!(value.coerce_to_string(&mut activation).unwrap().to_string(), expected);
++            });
++            player.handle_phone_key(key, false);
++        }
++    }
++
+     // Assemble a SWF with two visible buttons and both release and keyPress actions.
+     fn two_button_movie(version: u8) -> crate::tag_utils::SwfMovieData {
+         use swf::*;
+@@ -3613,21 +3703,28 @@ mod phone_key_tests {
+             &[137, 6, 6, 1, 0, 10, 0, 18, 200, 100, 0],
+             &[137, 6, 6, 2, 0, 11, 0, 24, 175, 1, 144],
+         ];
+-        fn assignment(value: &str) -> Vec<u8> {
++        fn assignment_named(name: &str, value: &str) -> Vec<u8> {
+             let mut data = vec![0x96];
+-            let len = ("result".len() + value.len() + 4) as u16;
++            let len = (name.len() + value.len() + 4) as u16;
+             data.extend_from_slice(&len.to_le_bytes());
+             data.push(0);
+-            data.extend_from_slice(b"result\0");
++            data.extend_from_slice(name.as_bytes());
++            data.push(0);
+             data.push(0);
+             data.extend_from_slice(value.as_bytes());
+             data.push(0);
+             data.extend_from_slice(&[0x1d, 0]);
+             data
+         }
++        fn assignment(value: &str) -> Vec<u8> {
++            assignment_named("result", value)
++        }
++        let end_action = assignment_named("end_fired", "yes");
+         let release1 = assignment("first");
+         let release2 = assignment("second");
+         let key_action = assignment("five");
++        let star_action = assignment("star");
++        let pound_action = assignment("pound");
+         let soft1_action = assignment("soft1");
+         let soft2_action = assignment("soft2");
+         let mut tags = shape.to_vec();
+@@ -3637,6 +3734,9 @@ mod phone_key_tests {
+                 action_data: release,
+             }];
+             if i == 0 {
++                actions.push(ButtonAction { conditions: ButtonActionCondition::from_key_code(4), action_data: &end_action });
++                actions.push(ButtonAction { conditions: ButtonActionCondition::from_key_code(b'*'), action_data: &star_action });
++                actions.push(ButtonAction { conditions: ButtonActionCondition::from_key_code(b'#'), action_data: &pound_action });
+                 actions.push(ButtonAction {
+                     conditions: ButtonActionCondition::from_key_code(b'5'),
+                     action_data: &key_action,
+@@ -3721,6 +3821,11 @@ mod phone_key_tests {
+             })
+         };
+         assert_eq!(result(&mut player), "five");
++        for (key, expected) in [(PhoneKey::Star, "star"), (PhoneKey::Pound, "pound")] {
++            assert!(player.handle_phone_key(key, true));
++            assert_eq!(result(&mut player), expected);
++            player.handle_phone_key(key, false);
++        }
+         player.mutate_with_update_context(|c| {
+             c.external_interface.call_fs_command2("SetSoftKeys", &[]);
+         });
+-- 
+2.43.0
+

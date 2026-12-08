@@ -1,0 +1,28 @@
+From 86d1f9b86e59842dc6604783a5b6dec9364b61fd Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Sun, 15 Nov 2026 13:40:01 +0000
+Subject: [PATCH 1/2] freedreno: add Adreno 304 device identification
+
+Use the shared a3xx device information for GPU 304 and chip 0x03000400. GMEM capacity remains queried from the kernel.
+
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ src/freedreno/common/freedreno_devices.py | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index db779ff4..2047f0d7 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -208,6 +208,7 @@ add_gpus([
+     ))
+ 
+ add_gpus([
++        GPUId(304, chip_id=0x03000400),
+         GPUId(305),
+         GPUId(307),
+         GPUId(320),
+-- 
+2.43.0
+

@@ -1,0 +1,133 @@
+From 4c9b71021f870f255469df33491220bcd89d7af4 Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 21:06:43 +0900
+Subject: [PATCH 16/16] Keep Adobe's 56/51 for handset star and pound by
+ default
+
+Adobe's Flash Lite 2.x/3.x guide lists Key.getCode() 56 for '*' and 51
+for '#', which is what the player reported before. Keep that as the
+default and make the ASCII values 42/35 the opt-in
+(with_ascii_phone_symbol_key_codes); 35 also reads as Key.END.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+---
+ core/src/player.rs | 35 ++++++++++++++++++-----------------
+ 1 file changed, 18 insertions(+), 17 deletions(-)
+
+diff --git a/core/src/player.rs b/core/src/player.rs
+index d75bee10..b9aa68bf 100644
+--- a/core/src/player.rs
++++ b/core/src/player.rs
+@@ -376,7 +376,7 @@ pub struct Player {
+     time_offset: u32,
+ 
+     input: InputManager,
+-    phone_legacy_symbol_key_codes: bool,
++    phone_ascii_symbol_key_codes: bool,
+ 
+     mouse_in_stage: bool,
+     mouse_position: Point<Twips>,
+@@ -1170,14 +1170,14 @@ impl Player {
+             logical_key,
+             key_location: KeyLocation::Standard,
+         };
+-        let override_code = if self.phone_legacy_symbol_key_codes {
+-            None
+-        } else {
++        let override_code = if self.phone_ascii_symbol_key_codes {
+             match key {
+                 P::Star => Some(crate::events::KeyCode::PHONE_STAR),
+                 P::Pound => Some(crate::events::KeyCode::PHONE_POUND),
+                 _ => None,
+             }
++        } else {
++            None
+         };
+         let mut handled = self.handle_input_event(
+             if pressed {
+@@ -2817,7 +2817,7 @@ pub struct PlayerBuilder {
+     fs_command_provider: Box<dyn FsCommandProvider>,
+     fs_command2_provider: Box<dyn FsCommand2Provider>,
+     flash_lite: Option<FlashLiteProfile>,
+-    phone_legacy_symbol_key_codes: bool,
++    phone_ascii_symbol_key_codes: bool,
+     #[cfg(feature = "known_stubs")]
+     stub_report_output: Option<std::path::PathBuf>,
+     avm2_early_binding_enabled: bool,
+@@ -2879,7 +2879,7 @@ impl PlayerBuilder {
+             fs_command_provider: Box::new(NullFsCommandProvider),
+             fs_command2_provider: Box::new(NullFsCommand2Provider),
+             flash_lite: None,
+-            phone_legacy_symbol_key_codes: false,
++            phone_ascii_symbol_key_codes: false,
+             #[cfg(feature = "known_stubs")]
+             stub_report_output: None,
+             avm2_early_binding_enabled: true,
+@@ -3095,9 +3095,10 @@ impl PlayerBuilder {
+         self
+     }
+ 
+-    /// Use the legacy 56/51 handset star and pound key codes instead of 42/35.
+-    pub fn with_legacy_phone_symbol_key_codes(mut self, enabled: bool) -> Self {
+-        self.phone_legacy_symbol_key_codes = enabled;
++    /// Report the handset star and pound keys to Key.getCode() as their ASCII values 42/35
++    /// instead of 56/51 (Adobe's Flash Lite 2.x/3.x key table). 35 is also Key.END.
++    pub fn with_ascii_phone_symbol_key_codes(mut self, enabled: bool) -> Self {
++        self.phone_ascii_symbol_key_codes = enabled;
+         self
+     }
+ 
+@@ -3287,7 +3288,7 @@ impl PlayerBuilder {
+ 
+                 // Input
+                 input: InputManager::new(self.gamepad_button_mapping),
+-                phone_legacy_symbol_key_codes: self.phone_legacy_symbol_key_codes,
++                phone_ascii_symbol_key_codes: self.phone_ascii_symbol_key_codes,
+                 mouse_in_stage: true,
+                 mouse_position: Point::ZERO,
+                 mouse_cursor: MouseCursor::Arrow,
+@@ -3563,8 +3564,8 @@ mod phone_key_tests {
+         for (key, code, ascii) in [
+             (PhoneKey::Digit(0), 48, 48),
+             (PhoneKey::Digit(9), 57, 57),
+-            (PhoneKey::Star, 42, 42),
+-            (PhoneKey::Pound, 35, 35),
++            (PhoneKey::Star, 56, 42),
++            (PhoneKey::Pound, 51, 35),
+             (PhoneKey::Up, 38, 0),
+             (PhoneKey::Down, 40, 0),
+             (PhoneKey::Left, 37, 0),
+@@ -3662,24 +3663,24 @@ mod phone_key_tests {
+     }
+ 
+     #[test]
+-    fn legacy_phone_symbols_keep_codes_and_button_actions() {
++    fn ascii_phone_symbols_keep_ascii_and_button_actions() {
+         let player = PlayerBuilder::new()
+             .with_movie(two_button_movie(7))
+             .with_flash_lite(FlashLiteProfile::default())
+-            .with_legacy_phone_symbol_key_codes(true)
++            .with_ascii_phone_symbol_key_codes(true)
+             .build();
+         let mut player = player.lock().unwrap();
+         player.preload(&mut crate::limits::ExecutionLimit::none());
+         player.run_frame();
+         for (key, code, ascii, expected) in [
+-            (PhoneKey::Star, 56, 42, "star"),
+-            (PhoneKey::Pound, 51, 35, "pound"),
++            (PhoneKey::Star, 42, 42, "star"),
++            (PhoneKey::Pound, 35, 35, "pound"),
+         ] {
+             assert!(player.handle_phone_key(key, true));
+             player.mutate_with_update_context(|context| {
+                 let root = context.stage.root_clip().unwrap();
+                 let mut activation = Activation::from_nothing(
+-                    context, ActivationIdentifier::root("legacy phone test"), root,
++                    context, ActivationIdentifier::root("ascii phone test"), root,
+                 );
+                 let object = root.object1().unwrap();
+                 assert_eq!(key::get_code(&mut activation, object, &[]).unwrap(), code.into());
+-- 
+2.43.0
+

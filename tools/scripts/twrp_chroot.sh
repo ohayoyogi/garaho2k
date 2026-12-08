@@ -5,7 +5,9 @@
 #
 # Usage: twrp_chroot.sh 'cd /src && source build/envsetup.sh && lunch omni_KYF31-eng && make -j4 recoveryimage'
 set -eu
-W=$(cd "$(dirname "$0")/../../twrp" && pwd)
+G2K=$(cd "$(dirname "$0")/../.." && pwd)
+K=${G2K_WORKSPACE:-$(cd "$G2K/.." && pwd)}
+W=$K/twrp
 C=$W/chroot
 
 exec sudo unshare -m --propagation private bash -c '

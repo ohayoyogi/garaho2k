@@ -1,0 +1,28 @@
+From 4bff6bed4d21b32cfdcdea3b5f89117bb3a509bd Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 20:44:54 +0900
+Subject: [PATCH 12/16] tinyskia: export IRect so callers can read the damage
+
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ render/tinyskia/src/lib.rs | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/render/tinyskia/src/lib.rs b/render/tinyskia/src/lib.rs
+index dd88ae9c..4411068f 100644
+--- a/render/tinyskia/src/lib.rs
++++ b/render/tinyskia/src/lib.rs
+@@ -33,7 +33,8 @@ use swf::{BlendMode, Color, ColorTransform, Twips};
+ use tiny_skia as sk;
+ 
+ mod damage;
+-use damage::{IRect, Item, Key};
++pub use damage::IRect;
++use damage::{Item, Key};
+ 
+ /// The previous frame, kept to find what changed.
+ struct LastFrame {
+-- 
+2.43.0
+

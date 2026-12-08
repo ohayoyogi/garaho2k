@@ -1,0 +1,36 @@
+From c94bc2a2c4adb7079ddb758b4eb909c4b61263e3 Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 14:24:11 +0900
+Subject: [PATCH 7/8] freedreno/a3xx: keep a full-size A304 FS out of BUFFER
+ mode
+
+A 64-unit fragment shader in BUFFER mode with the vertex shader in
+CACHE mode renders wrong on A304. Move such a fragment shader to
+CACHE mode instead.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+---
+ src/gallium/drivers/freedreno/a3xx/fd3_program.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/drivers/freedreno/a3xx/fd3_program.c b/src/gallium/drivers/freedreno/a3xx/fd3_program.c
+index 99f87902..18b9e312 100644
+--- a/src/gallium/drivers/freedreno/a3xx/fd3_program.c
++++ b/src/gallium/drivers/freedreno/a3xx/fd3_program.c
+@@ -110,7 +110,11 @@ fd3_program_emit(struct fd_ringbuffer *ring, struct fd3_emit *emit, int nr,
+    unsigned buffer_size = a304_place ? 64 : 128;
+    unsigned total_size = a304_place ? 192 : 256;
+    unsigned cache_size = a304_place ? 160 : 192;
+-   unsigned buffer_limit = a304_place ? 65 : 112;
++   /* A 64-unit FS filling the whole BUFFER area renders wrong on A304
++    * when the VS is in CACHE (dEQP-GLES3 ubo *_instance_array_fragment);
++    * the largest FS seen in BUFFER in blob captures is 51 units.
++    */
++   unsigned buffer_limit = a304_place ? 64 : 112;
+ 
+    if ((fpbuffersz + vpbuffersz) > buffer_size) {
+       if (fpbuffersz < buffer_limit) {
+-- 
+2.43.0
+

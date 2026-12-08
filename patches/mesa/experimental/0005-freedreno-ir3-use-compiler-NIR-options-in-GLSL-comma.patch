@@ -1,0 +1,29 @@
+From c734d60001a7d1e96f8b9d6db064b3bdcdb9f160 Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 23:20:54 +0000
+Subject: [PATCH 5/8] freedreno/ir3: use compiler NIR options in GLSL command
+ line
+
+The standalone frontend uses different NIR options, leaving integer multiply-high unlowered after division lowering. Use the target compiler options for subsequent passes.
+
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ src/gallium/drivers/freedreno/ir3/ir3_cmdline.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/gallium/drivers/freedreno/ir3/ir3_cmdline.c b/src/gallium/drivers/freedreno/ir3/ir3_cmdline.c
+index 69a94b38..2f38eda7 100644
+--- a/src/gallium/drivers/freedreno/ir3/ir3_cmdline.c
++++ b/src/gallium/drivers/freedreno/ir3/ir3_cmdline.c
+@@ -104,6 +104,7 @@ load_glsl(unsigned num_files, char *const *files, gl_shader_stage stage)
+       errx(1, "couldn't parse `%s'", files[0]);
+ 
+    nir_shader *nir = prog->_LinkedShaders[stage]->Program->nir;
++   nir->options = nir_options;
+ 
+    /* required NIR passes: */
+    if (nir_options->lower_all_io_to_temps ||
+-- 
+2.43.0
+

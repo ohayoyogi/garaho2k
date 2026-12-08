@@ -1,0 +1,757 @@
+From 081fcb3e9b8f8f4fc25dae138034291963ea0538 Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 19:09:30 +0000
+Subject: [PATCH 07/16] Add Flash Lite phone keys and directional focus
+
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ core/src/avm1/activation.rs  |  56 +++++
+ core/src/avm1/globals.rs     |   2 +-
+ core/src/avm1/globals/key.rs |  10 +-
+ core/src/events.rs           |  19 ++
+ core/src/focus_tracker.rs    |  16 +-
+ core/src/lib.rs              |   2 +-
+ core/src/player.rs           | 421 ++++++++++++++++++++++++++++++++++-
+ docs/flashlite.md            |  54 +++--
+ 8 files changed, 555 insertions(+), 25 deletions(-)
+
+diff --git a/core/src/avm1/activation.rs b/core/src/avm1/activation.rs
+index 8240603a..058dea2b 100644
+--- a/core/src/avm1/activation.rs
++++ b/core/src/avm1/activation.rs
+@@ -879,6 +879,18 @@ impl<'a, 'gc> Activation<'a, 'gc> {
+         for &arg in args {
+             converted.push(crate::external::Value::from_avm1(self, arg)?);
+         }
++        if self.context.system.flash_lite.is_some()
++            && command.eq_ignore_ascii_case("SetFocusRectColor")
++            && args.len() >= 3
++        {
++            let r = args[0].coerce_to_f64(self)? as u8;
++            let g = args[1].coerce_to_f64(self)? as u8;
++            let b = args[2].coerce_to_f64(self)? as u8;
++            self.context
++                .focus_tracker
++                .set_color(swf::Color { r, g, b, a: 255 });
++            return Ok(1.into());
++        }
+         let result = self
+             .context
+             .external_interface
+@@ -3331,4 +3343,48 @@ mod flash_lite_tests {
+                 );
+             });
+     }
++    #[test]
++    fn focus_rect_color_is_profile_scoped_and_reports_success() {
++        for enabled in [false, true] {
++            let mut builder = crate::PlayerBuilder::new()
++                .with_movie(crate::tag_utils::SwfMovieData::empty(7, None));
++            if enabled {
++                builder = builder.with_flash_lite(crate::FlashLiteProfile::default());
++            }
++            let player = builder.build();
++            player
++                .lock()
++                .unwrap()
++                .mutate_with_update_context(|context| {
++                    let root = context.stage.root_clip().unwrap();
++                    let mut a = Activation::from_nothing(
++                        context,
++                        ActivationIdentifier::root("focus color"),
++                        root,
++                    );
++                    let command = AvmString::new_utf8(a.gc(), "SetFocusRectColor");
++                    a.context.avm1.push(30.into());
++                    a.context.avm1.push(20.into());
++                    a.context.avm1.push(10.into());
++                    a.context.avm1.push(command.into());
++                    a.context.avm1.push(4.into());
++                    a.action_fs_command2().unwrap();
++                    let status = a.context.avm1.pop();
++                    if enabled {
++                        assert_eq!(status, 1.into());
++                        assert_eq!(
++                            a.context.focus_tracker.color(),
++                            swf::Color {
++                                r: 10,
++                                g: 20,
++                                b: 30,
++                                a: 255
++                            }
++                        );
++                    } else {
++                        assert_eq!(a.context.focus_tracker.color(), swf::Color::YELLOW);
++                    }
++                });
++        }
++    }
+ }
+diff --git a/core/src/avm1/globals.rs b/core/src/avm1/globals.rs
+index ecb52f63..23927da2 100644
+--- a/core/src/avm1/globals.rs
++++ b/core/src/avm1/globals.rs
+@@ -42,7 +42,7 @@ pub(crate) mod file_reference_list;
+ mod function;
+ pub(crate) mod glow_filter;
+ pub(crate) mod gradient_filter;
+-mod key;
++pub(crate) mod key;
+ mod load_vars;
+ pub(crate) mod local_connection;
+ mod math;
+diff --git a/core/src/avm1/globals/key.rs b/core/src/avm1/globals/key.rs
+index 8803bbef..d162b541 100644
+--- a/core/src/avm1/globals/key.rs
++++ b/core/src/avm1/globals/key.rs
+@@ -48,7 +48,11 @@ pub fn is_down<'gc>(
+         let code = match key.to_string().as_str() {
+             "soft1" => Some(KeyCode::PAGE_UP),
+             "soft2" => Some(KeyCode::PAGE_DOWN),
+-            _ => None,
++            name => name
++                .strip_prefix("soft")
++                .and_then(|n| n.parse::<u32>().ok())
++                .filter(|n| (3..=12).contains(n))
++                .map(|n| KeyCode::from_code(111 + n)),
+         };
+         if let Some(code) = code {
+             return Ok(activation.context.input.is_key_down(code).into());
+@@ -108,6 +112,10 @@ pub fn get_code<'gc>(
+         if let Some(soft) = soft {
+             return Ok(crate::string::AvmString::new_utf8(activation.gc(), soft).into());
+         }
++        if (114..=123).contains(&code.value()) {
++            let soft = format!("soft{}", code.value() - 111);
++            return Ok(crate::string::AvmString::new_utf8(activation.gc(), &soft).into());
++        }
+     }
+     Ok(code.value().into())
+ }
+diff --git a/core/src/events.rs b/core/src/events.rs
+index a1f52a70..d9d7a0a2 100644
+--- a/core/src/events.rs
++++ b/core/src/events.rs
+@@ -50,6 +50,25 @@ pub enum PlayerEvent {
+     FocusLost,
+ }
+ 
++/// A handset key. Invalid digit and soft-key numbers are ignored.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum PhoneKey {
++    Digit(u8),
++    Star,
++    Pound,
++    Up,
++    Down,
++    Left,
++    Right,
++    Select,
++    SoftLeft,
++    SoftRight,
++    Soft(u8),
++    Clear,
++    Send,
++    End,
++}
++
+ /// The distance scrolled by the mouse wheel.
+ #[derive(Debug, Clone, Copy)]
+ pub enum MouseWheelDelta {
+diff --git a/core/src/focus_tracker.rs b/core/src/focus_tracker.rs
+index 02b5888b..0d1fc3e2 100644
+--- a/core/src/focus_tracker.rs
++++ b/core/src/focus_tracker.rs
+@@ -22,6 +22,7 @@ use swf::{Color, Rectangle, Twips};
+ pub struct FocusTrackerData<'gc> {
+     focus: Lock<Option<InteractiveObject<'gc>>>,
+     highlight: Cell<Highlight>,
++    color: Cell<Color>,
+ }
+ 
+ #[derive(Copy, Clone)]
+@@ -56,7 +57,14 @@ pub struct FocusTracker<'gc>(Gc<'gc, FocusTrackerData<'gc>>);
+ 
+ impl<'gc> FocusTracker<'gc> {
+     const HIGHLIGHT_THICKNESS: Twips = Twips::from_pixels_i32(3);
+-    const HIGHLIGHT_COLOR: Color = Color::YELLOW;
++    #[cfg(test)]
++    pub(crate) fn color(&self) -> Color {
++        self.0.color.get()
++    }
++
++    pub fn set_color(&self, color: Color) {
++        self.0.color.set(color);
++    }
+ 
+     pub fn new(mc: &Mutation<'gc>) -> Self {
+         Self(Gc::new(
+@@ -64,6 +72,7 @@ impl<'gc> FocusTracker<'gc> {
+             FocusTrackerData {
+                 focus: Lock::new(None),
+                 highlight: Cell::new(Highlight::Inactive),
++                color: Cell::new(Color::YELLOW),
+             },
+         ))
+     }
+@@ -351,6 +360,9 @@ impl<'gc> FocusTracker<'gc> {
+         let ordering = NavigationOrdering::new(focus, direction);
+         if let Some(next) = tab_order.first(ordering) {
+             self.set_by_key(Some(next), direction.key(), context);
++            if context.system.flash_lite.is_some() {
++                self.update_highlight(context);
++            }
+         }
+     }
+ 
+@@ -402,7 +414,7 @@ impl<'gc> FocusTracker<'gc> {
+         };
+ 
+         let bounds = focus.highlight_bounds();
+-        context.draw_rect_outline(Self::HIGHLIGHT_COLOR, bounds, Self::HIGHLIGHT_THICKNESS);
++        context.draw_rect_outline(self.0.color.get(), bounds, Self::HIGHLIGHT_THICKNESS);
+     }
+ }
+ 
+diff --git a/core/src/lib.rs b/core/src/lib.rs
+index 0c9ffbdf..44ae22ad 100644
+--- a/core/src/lib.rs
++++ b/core/src/lib.rs
+@@ -59,7 +59,7 @@ pub mod i18n;
+ pub mod stub;
+ 
+ pub use context_menu::ContextMenuItem;
+-pub use events::PlayerEvent;
++pub use events::{PhoneKey, PlayerEvent};
+ pub use indexmap;
+ pub use loader::LoadBehavior;
+ pub use player::{
+diff --git a/core/src/player.rs b/core/src/player.rs
+index 7a8da254..0309e53d 100644
+--- a/core/src/player.rs
++++ b/core/src/player.rs
+@@ -1076,6 +1076,95 @@ impl Player {
+         }
+     }
+ 
++    /// Deliver one handset key transition. Returns whether content handled it.
++    pub fn handle_phone_key(&mut self, key: crate::events::PhoneKey, pressed: bool) -> bool {
++        use crate::events::{
++            KeyDescriptor, KeyLocation, LogicalKey as L, NamedKey as N, PhoneKey as P,
++            PhysicalKey as K,
++        };
++        if !self.mutate_with_update_context(|c| c.system.flash_lite.is_some()) {
++            return false;
++        }
++        if pressed
++            && matches!(key, P::SoftLeft | P::SoftRight | P::Soft(3..=12))
++            && !self.mutate_with_update_context(|c| c.external_interface.soft_keys_active())
++        {
++            return false;
++        }
++        let (physical_key, logical_key) = match key {
++            P::Digit(n @ 0..=9) => (
++                [
++                    K::Digit0,
++                    K::Digit1,
++                    K::Digit2,
++                    K::Digit3,
++                    K::Digit4,
++                    K::Digit5,
++                    K::Digit6,
++                    K::Digit7,
++                    K::Digit8,
++                    K::Digit9,
++                ][n as usize],
++                L::Character((b'0' + n) as char),
++            ),
++            P::Star => (K::Digit8, L::Character('*')),
++            P::Pound => (K::Digit3, L::Character('#')),
++            P::Up => (K::ArrowUp, L::Named(N::ArrowUp)),
++            P::Down => (K::ArrowDown, L::Named(N::ArrowDown)),
++            P::Left => (K::ArrowLeft, L::Named(N::ArrowLeft)),
++            P::Right => (K::ArrowRight, L::Named(N::ArrowRight)),
++            P::Select => (K::Enter, L::Named(N::Enter)),
++            P::SoftLeft => (K::PageUp, L::Named(N::PageUp)),
++            P::SoftRight => (K::PageDown, L::Named(N::PageDown)),
++            P::Soft(n @ 3..=12) => (
++                [
++                    K::F3,
++                    K::F4,
++                    K::F5,
++                    K::F6,
++                    K::F7,
++                    K::F8,
++                    K::F9,
++                    K::F10,
++                    K::F11,
++                    K::F12,
++                ][(n - 3) as usize],
++                L::Named(
++                    [
++                        N::F3,
++                        N::F4,
++                        N::F5,
++                        N::F6,
++                        N::F7,
++                        N::F8,
++                        N::F9,
++                        N::F10,
++                        N::F11,
++                        N::F12,
++                    ][(n - 3) as usize],
++                ),
++            ),
++            P::Clear => (K::Backspace, L::Named(N::Backspace)),
++            P::Send => (K::F13, L::Named(N::F13)),
++            P::End => (K::Escape, L::Named(N::Escape)),
++            _ => return false,
++        };
++        let descriptor = KeyDescriptor {
++            physical_key,
++            logical_key,
++            key_location: KeyLocation::Standard,
++        };
++        let mut handled = self.handle_event(if pressed {
++            PlayerEvent::KeyDown { key: descriptor }
++        } else {
++            PlayerEvent::KeyUp { key: descriptor }
++        });
++        if pressed && let L::Character(codepoint) = logical_key {
++            handled |= self.handle_event(PlayerEvent::TextInput { codepoint });
++        }
++        handled
++    }
++
+     fn handle_focus_event(&mut self, event: PlayerEvent) -> bool {
+         if let PlayerEvent::FocusLost = event {
+             self.mutate_with_update_context(|context| {
+@@ -1307,10 +1396,22 @@ impl Player {
+                 tracker.cycle(context, reversed);
+             }
+ 
++            // Handsets can start navigation without a preceding Tab key.
++            if !key_press_handled
++                && context.system.flash_lite.is_some()
++                && let InputEvent::KeyDown { key_code, .. } = &event
++                && NavigationDirection::from_key_code(*key_code).is_some()
++                && context.focus_tracker.get().is_none()
++            {
++                let tracker = context.focus_tracker;
++                tracker.cycle(context, false);
++                player_event_handled = true;
++            } else
+             // KeyPress events also take precedence over keyboard navigation.
+             // Note that keyboard navigation works only when the highlight is visible.
+             if !key_press_handled
+-                && context.focus_tracker.highlight().is_visible()
++                && (context.focus_tracker.highlight().is_visible()
++                    || context.system.flash_lite.is_some())
+                 && let Some(focus) = context.focus_tracker.get()
+             {
+                 if matches!(
+@@ -1324,6 +1425,9 @@ impl Player {
+                     // We do not have to wait for KeyUp.
+                     focus.handle_clip_event(context, ClipEvent::Press { index: 0 });
+                     focus.handle_clip_event(context, ClipEvent::Release { index: 0 });
++                    if context.system.flash_lite.is_some() {
++                        player_event_handled = true;
++                    }
+                 }
+ 
+                 if let InputEvent::KeyDown { key_code, .. } = &event
+@@ -1331,6 +1435,9 @@ impl Player {
+                 {
+                     let tracker = context.focus_tracker;
+                     tracker.navigate(context, direction);
++                    if context.system.flash_lite.is_some() {
++                        player_event_handled = true;
++                    }
+                 }
+             }
+ 
+@@ -3365,3 +3472,315 @@ pub enum PlayerMode {
+     /// Represents the debug version of Flash Player, i.e. flashplayerdebugger.
+     Debug,
+ }
++
++#[cfg(test)]
++mod phone_key_tests {
++    use super::*;
++    use crate::avm1::Value;
++    use crate::avm1::globals::key;
++    use crate::avm1::{Activation, ActivationIdentifier};
++    use crate::events::PhoneKey;
++    use crate::external::{FsCommand2Provider, FsCommand2Result, Value as HostValue};
++    use crate::string::AvmString;
++
++    struct Provider;
++    impl FsCommand2Provider for Provider {
++        fn on_fs_command2(&self, _: &str, _: &[HostValue]) -> FsCommand2Result {
++            FsCommand2Result {
++                value: HostValue::Number(0.0),
++                variable_value: None,
++            }
++        }
++    }
++
++    fn player(enabled: bool) -> std::sync::Arc<std::sync::Mutex<Player>> {
++        let mut builder = PlayerBuilder::new()
++            .with_movie(crate::tag_utils::SwfMovieData::empty(7, None))
++            .with_fs_command2_provider(Box::new(Provider));
++        if enabled {
++            builder = builder.with_flash_lite(FlashLiteProfile::default());
++        }
++        builder.build()
++    }
++
++    #[test]
++    fn phone_keys_update_avm1_key_state_and_soft_keys() {
++        let player = player(true);
++        let mut player = player.lock().unwrap();
++        for (key, code, ascii) in [
++            (PhoneKey::Digit(0), 48, 48),
++            (PhoneKey::Digit(9), 57, 57),
++            (PhoneKey::Star, 56, 42),
++            (PhoneKey::Pound, 51, 35),
++            (PhoneKey::Up, 38, 0),
++            (PhoneKey::Down, 40, 0),
++            (PhoneKey::Left, 37, 0),
++            (PhoneKey::Right, 39, 0),
++            (PhoneKey::Select, 13, 13),
++            (PhoneKey::Clear, 8, 8),
++            (PhoneKey::Send, 124, 0),
++            (PhoneKey::End, 27, 27),
++        ] {
++            player.handle_phone_key(key, true);
++            player.mutate_with_update_context(|context| {
++                let root = context.stage.root_clip().unwrap();
++                let mut activation = Activation::from_nothing(
++                    context,
++                    ActivationIdentifier::root("phone test"),
++                    root,
++                );
++                let object = root.object1().unwrap();
++                assert_eq!(
++                    key::get_code(&mut activation, object, &[]).unwrap(),
++                    code.into(),
++                    "{key:?}"
++                );
++                assert_eq!(
++                    key::get_ascii(&mut activation, object, &[]).unwrap(),
++                    ascii.into(),
++                    "{key:?}"
++                );
++            });
++            player.handle_phone_key(key, false);
++        }
++        assert!(!player.handle_phone_key(PhoneKey::SoftLeft, true));
++        player.mutate_with_update_context(|c| {
++            c.external_interface.call_fs_command2("SetSoftKeys", &[]);
++        });
++        for (key, expected) in [(PhoneKey::SoftLeft, 1), (PhoneKey::SoftRight, 2)]
++            .into_iter()
++            .chain((3..=12).map(|n| (PhoneKey::Soft(n), n)))
++        {
++            player.handle_phone_key(key, true);
++            player.mutate_with_update_context(|context| {
++                let root = context.stage.root_clip().unwrap();
++                let mut activation = Activation::from_nothing(
++                    context,
++                    ActivationIdentifier::root("soft test"),
++                    root,
++                );
++                let object = root.object1().unwrap();
++                let name = format!("soft{expected}");
++                let value = key::get_code(&mut activation, object, &[]).unwrap();
++                assert_eq!(
++                    value.coerce_to_string(&mut activation).unwrap().to_string(),
++                    name
++                );
++                let arg = Value::String(AvmString::new_utf8(activation.gc(), &name));
++                assert_eq!(
++                    key::is_down(&mut activation, object, &[arg]).unwrap(),
++                    true.into()
++                );
++            });
++            player.handle_phone_key(key, false);
++        }
++        assert!(!player.handle_phone_key(PhoneKey::Digit(10), true));
++        assert!(!player.handle_phone_key(PhoneKey::Soft(13), true));
++        let desktop = self::player(false);
++        assert!(
++            !desktop
++                .lock()
++                .unwrap()
++                .handle_phone_key(PhoneKey::Digit(1), true)
++        );
++    }
++
++    // Assemble a SWF with two visible buttons and both release and keyPress actions.
++    fn two_button_movie(version: u8) -> crate::tag_utils::SwfMovieData {
++        use swf::*;
++        let shape = [
++            38, 8, 1, 0, 87, 216, 110, 125, 136, 192, 1, 0, 180, 200, 240, 255, 1, 20, 0, 80, 80,
++            80, 255, 17, 44, 39, 189, 144, 0, 222, 0, 100, 111, 156, 0, 55, 128, 39, 0, 0,
++        ];
++        let placements: [&[u8]; 2] = [
++            &[137, 6, 6, 1, 0, 10, 0, 18, 200, 100, 0],
++            &[137, 6, 6, 2, 0, 11, 0, 24, 175, 1, 144],
++        ];
++        fn assignment(value: &str) -> Vec<u8> {
++            let mut data = vec![0x96];
++            let len = ("result".len() + value.len() + 4) as u16;
++            data.extend_from_slice(&len.to_le_bytes());
++            data.push(0);
++            data.extend_from_slice(b"result\0");
++            data.push(0);
++            data.extend_from_slice(value.as_bytes());
++            data.push(0);
++            data.extend_from_slice(&[0x1d, 0]);
++            data
++        }
++        let release1 = assignment("first");
++        let release2 = assignment("second");
++        let key_action = assignment("five");
++        let soft1_action = assignment("soft1");
++        let soft2_action = assignment("soft2");
++        let mut tags = shape.to_vec();
++        for (i, release) in [&release1, &release2].into_iter().enumerate() {
++            let mut actions = vec![ButtonAction {
++                conditions: ButtonActionCondition::OVER_DOWN_TO_OVER_UP,
++                action_data: release,
++            }];
++            if i == 0 {
++                actions.push(ButtonAction {
++                    conditions: ButtonActionCondition::from_key_code(b'5'),
++                    action_data: &key_action,
++                });
++                actions.push(ButtonAction {
++                    conditions: ButtonActionCondition::from_key_code(16),
++                    action_data: &soft1_action,
++                });
++                actions.push(ButtonAction {
++                    conditions: ButtonActionCondition::from_key_code(17),
++                    action_data: &soft2_action,
++                });
++            }
++            let button = Button {
++                id: 10 + i as u16,
++                is_track_as_menu: false,
++                records: vec![ButtonRecord {
++                    states: ButtonState::UP
++                        | ButtonState::OVER
++                        | ButtonState::DOWN
++                        | ButtonState::HIT_TEST,
++                    id: 1,
++                    depth: 1,
++                    matrix: Matrix::default(),
++                    color_transform: ColorTransform::default(),
++                    filters: vec![],
++                    blend_mode: BlendMode::Normal,
++                }],
++                actions,
++            };
++            swf::write::write_tag(&Tag::DefineButton2(Box::new(button)), version, &mut tags)
++                .unwrap();
++            tags.extend_from_slice(placements[i]);
++        }
++        // AS2: register an onKeyDown listener that stores Key.getCode().
++        let listener = &[
++            150, 7, 0, 0, 95, 114, 111, 111, 116, 0, 28, 150, 11, 0, 0, 111, 110, 75, 101, 121, 68,
++            111, 119, 110, 0, 142, 8, 0, 0, 0, 0, 0, 0, 0, 45, 0, 150, 26, 0, 0, 95, 114, 111,
++            111, 116, 46, 108, 105, 115, 116, 101, 110, 101, 114, 0, 7, 0, 0, 0, 0, 0, 75, 101,
++            121, 0, 28, 150, 9, 0, 0, 103, 101, 116, 67, 111, 100, 101, 0, 82, 29, 0, 79, 150, 7,
++            0, 0, 95, 114, 111, 111, 116, 0, 28, 150, 10, 0, 7, 1, 0, 0, 0, 0, 75, 101, 121, 0, 28,
++            150, 13, 0, 0, 97, 100, 100, 76, 105, 115, 116, 101, 110, 101, 114, 0, 82, 23, 0,
++        ];
++        if version >= 7 {
++            swf::write::write_tag(&Tag::DoAction(listener), version, &mut tags).unwrap();
++        }
++        swf::write::write_tag(&Tag::ShowFrame, 7, &mut tags).unwrap();
++        swf::write::write_tag(&Tag::End, 7, &mut tags).unwrap();
++        let mut header = Header::default_with_swf_version(version);
++        header.num_frames = 1;
++        header.stage_size = Rectangle {
++            x_min: Twips::ZERO,
++            y_min: Twips::ZERO,
++            x_max: Twips::from_pixels_i32(240),
++            y_max: Twips::from_pixels_i32(320),
++        };
++        let mut bytes = Vec::new();
++        swf::write::write_swf_raw_tags(&header, &tags, &mut bytes).unwrap();
++        crate::tag_utils::SwfMovieData::from_data(&bytes, "file:///test.swf".into(), None, None)
++            .unwrap()
++    }
++
++    #[test]
++    fn button_conditions_and_dpad_focus() {
++        let player = PlayerBuilder::new()
++            .with_movie(two_button_movie(4))
++            .with_flash_lite(FlashLiteProfile::default())
++            .with_fs_command2_provider(Box::new(Provider))
++            .build();
++        let mut player = player.lock().unwrap();
++        player.preload(&mut crate::limits::ExecutionLimit::none());
++        player.run_frame();
++        assert!(player.handle_phone_key(PhoneKey::Digit(5), true));
++        let result = |player: &mut Player| {
++            player.mutate_with_update_context(|context| {
++                let root = context.stage.root_clip().unwrap();
++                let mut a =
++                    Activation::from_nothing(context, ActivationIdentifier::root("result"), root);
++                let name = AvmString::new_utf8(a.gc(), "result");
++                let value = root.object1().unwrap().get(name, &mut a).unwrap();
++                value.coerce_to_string(&mut a).unwrap().to_string()
++            })
++        };
++        assert_eq!(result(&mut player), "five");
++        player.mutate_with_update_context(|c| {
++            c.external_interface.call_fs_command2("SetSoftKeys", &[]);
++        });
++        for (key, expected) in [
++            (PhoneKey::SoftLeft, "soft1"),
++            (PhoneKey::SoftRight, "soft2"),
++        ] {
++            player.handle_phone_key(key, true);
++            assert_eq!(result(&mut player), expected);
++            player.handle_phone_key(key, false);
++        }
++        player.handle_phone_key(PhoneKey::Right, true);
++        let x1 = player.mutate_with_update_context(|c| {
++            c.focus_tracker.get().unwrap().highlight_bounds().x_min
++        });
++        player.handle_phone_key(PhoneKey::Right, false);
++        player.handle_phone_key(PhoneKey::Right, true);
++        let x2 = player.mutate_with_update_context(|c| {
++            c.focus_tracker.get().unwrap().highlight_bounds().x_min
++        });
++        assert!(x2 > x1);
++        assert!(player.mutate_with_update_context(|c| c.focus_tracker.highlight().is_visible()));
++        player.handle_phone_key(PhoneKey::Select, true);
++        assert_eq!(result(&mut player), "second");
++        player.mutate_with_update_context(|c| {
++            c.stage.set_stage_focus_rect(false);
++            let tracker = c.focus_tracker;
++            tracker.update_highlight(c);
++            assert!(!tracker.highlight().is_visible());
++        });
++        player.handle_phone_key(PhoneKey::Left, true);
++        assert_eq!(
++            player.mutate_with_update_context(|c| c
++                .focus_tracker
++                .get()
++                .unwrap()
++                .highlight_bounds()
++                .x_min),
++            x1
++        );
++        let desktop = PlayerBuilder::new().with_movie(two_button_movie(4)).build();
++        let mut desktop = desktop.lock().unwrap();
++        desktop.preload(&mut crate::limits::ExecutionLimit::none());
++        desktop.run_frame();
++        desktop.handle_phone_key(PhoneKey::Right, true);
++        assert!(desktop.mutate_with_update_context(|c| c.focus_tracker.get().is_none()));
++    }
++
++    #[test]
++    fn as2_key_listener_receives_extended_soft_keys() {
++        let player = PlayerBuilder::new()
++            .with_movie(two_button_movie(7))
++            .with_flash_lite(FlashLiteProfile::default())
++            .with_fs_command2_provider(Box::new(Provider))
++            .build();
++        let mut player = player.lock().unwrap();
++        player.preload(&mut crate::limits::ExecutionLimit::none());
++        player.run_frame();
++        player.mutate_with_update_context(|c| {
++            c.external_interface.call_fs_command2("SetSoftKeys", &[]);
++        });
++        for (key, expected) in [
++            (PhoneKey::SoftLeft, "soft1"),
++            (PhoneKey::SoftRight, "soft2"),
++            (PhoneKey::Soft(3), "soft3"),
++        ] {
++            player.handle_phone_key(key, true);
++            let listener = player.mutate_with_update_context(|context| {
++                let root = context.stage.root_clip().unwrap();
++                let mut a =
++                    Activation::from_nothing(context, ActivationIdentifier::root("listener"), root);
++                let name = AvmString::new_utf8(a.gc(), "listener");
++                let value = root.object1().unwrap().get(name, &mut a).unwrap();
++                value.coerce_to_string(&mut a).unwrap().to_string()
++            });
++            assert_eq!(listener, expected);
++            player.handle_phone_key(key, false);
++        }
++    }
++}
+diff --git a/docs/flashlite.md b/docs/flashlite.md
+index 579e6688..32093926 100644
+--- a/docs/flashlite.md
++++ b/docs/flashlite.md
+@@ -23,25 +23,41 @@ The AVM1 opcode and SWF 7+ global `fscommand2` share this provider. The global a
+ The opcode stack convention used here pops a count, then the command and its
+ arguments in order; the count includes the command. This agrees with [Gnash’s ActionFscommand2 implementation](https://github.com/strk/gnash/blob/master/libcore/vm/ASHandlers.cpp) and the [m2osw opcode reference](https://www.m2osw.com/book/export/html/347). The corpus generator follows this convention.
+ 
+-## Input and remaining work
+-
+-Ruffle already maps PageUp and PageDown key presses to the corresponding SWF
+-button conditions, and accepts ASCII characters through `TextInput`; frontend
+-integration must send appropriate key and text events. Adobe specifies PageUp
+-and PageDown for left and right soft keys after `SetSoftKeys` succeeds. This
+-implementation tracks successful `SetSoftKeys` and `ResetSoftKeys` calls. When
+-the profile is active, PageUp and PageDown then return `soft1` and `soft2` from
+-`Key.getCode()`; `ExtendedKey.SOFT1` through `SOFT12` are strings. Other soft
+-keys cannot currently be sent. Existing logical key mappings return 48–57 for
+-digits and 56/51 for `*`/`#`, respectively; send corresponding `TextInput`
+-events for printable keyPress handlers. Send `PlayerEvent::KeyDown` and `KeyUp`
+-with the corresponding logical character for each digit, `*`, or `#`, and a
+-`TextInput` event with that character for keyPress handlers. Send named arrow
+-keys and Enter for the D-pad and select; when the provider has accepted
+-`SetSoftKeys`, send named PageUp and PageDown for left and right soft keys.
+-Existing
+-Ruffle focus navigation is desktop-oriented; handset D-pad focus behavior still
+-needs verification and implementation. No Flash Lite frame-rate limit is imposed.
++## Phone input and focus
++
++```rust
++pub enum PhoneKey {
++    Digit(u8), Star, Pound, Up, Down, Left, Right, Select,
++    SoftLeft, SoftRight, Soft(u8), Clear, Send, End,
++}
++impl Player {
++    pub fn handle_phone_key(&mut self, key: PhoneKey, pressed: bool) -> bool;
++}
++```
++
++The entry point is enabled only with a profile. `Digit` accepts 0–9 and `Soft`
++accepts 3–12; invalid values are ignored. Printable keys send a key transition
++and, on press, a text event. Soft keys are delivered after a successful
++`SetSoftKeys`; release events remain deliverable after reset so keys do not stick.
++
++| Phone key | AVM1 `Key.getCode()` | `getAscii()` / button keyPress | Basis |
++| --- | --- | --- | --- |
++| Digit 0–9 | 48–57 | 48–57 | [Key reference](https://open-flash.github.io/mirrors/as2-language-reference/Key.html), [SWF button key codes](https://open-flash.github.io/mirrors/swf-spec-19.pdf) |
++| Star, Pound | 56, 51 | 42, 35 | Ruffle standard keyboard mapping and SWF button key codes; handset codes need verification |
++| Left, Up, Right, Down | 37, 38, 39, 40 | Left, Up, Right, Down | Key reference and SWF button key codes |
++| Select | 13 | 13 / Enter | Key reference and SWF button key codes |
++| SoftLeft, SoftRight | `soft1`, `soft2` | PageUp, PageDown | [Flash Lite 1.x reference](https://manualzilla.com/doc/7421199/adobe%C2%AE-flash%C2%AE-lite%E2%84%A2-1.x-adobe%C2%AE-actionscript%C2%AE-language), [SetSoftKeys](https://www.manualslib.com/manual/389830/Macromedia-Flash-8-Flash-Lite-2-X-Actionscript-Language.html?page=242) |
++| Soft(3–12) | `soft3`–`soft12` | none | [ExtendedKey reference](https://manualzilla.com/doc/7447335/flash-lite-2.x-and-3.x-actionscript-language-reference); locations are device dependent |
++| Clear, Send, End | 8, 124, 27 | 8 / Backspace, 0 / none, 27 / Escape | Backspace, F13, Escape are implementation fallbacks, not verified handset codes |
++
++F3–F12 are reserved for SOFT3–12 while SetSoftKeys is active. The fallback
++mappings and physical handset behaviour need device verification.
++
++When an arrow key is not captured by a button keyPress condition, the profile
++uses the existing spatial focus tracker; the first arrow selects the first
++focusable object. Enter activates the focused object. The existing `_focusrect`
++controls visibility. The default rectangle is yellow; `fscommand2("SetFocusRectColor", r, g, b)` changes it and returns 1 on success. See [Adobe's focus documentation](https://www.manualslib.com/manual/389821/Macromedia-Flash-8-Developing-Flash-Lite-2-X.html?page=18).
++No Flash Lite frame-rate limit is imposed.
+ 
+ Compound device sounds and their native encoding require verification against real authored samples.
+ 
+-- 
+2.43.0
+

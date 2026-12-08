@@ -1,0 +1,101 @@
+From 0c25361680b244cac267305d7ba978962bbd6f44 Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 11:47:04 +0900
+Subject: [PATCH 13/16] core: Let the embedder set what getTimer() reports
+
+An embedder that paces frames itself can give AVM1 content a steadier clock
+than the moment each action runs. Without an override getTimer() is unchanged.
+
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ core/src/avm1/activation.rs |  8 +++++---
+ core/src/context.rs         |  3 +++
+ core/src/player.rs          | 17 +++++++++++++++++
+ 3 files changed, 25 insertions(+), 3 deletions(-)
+
+diff --git a/core/src/avm1/activation.rs b/core/src/avm1/activation.rs
+index 058dea2b..11b168a9 100644
+--- a/core/src/avm1/activation.rs
++++ b/core/src/avm1/activation.rs
+@@ -1283,9 +1283,11 @@ impl<'a, 'gc> Activation<'a, 'gc> {
+             *self.context.time_offset += 1;
+         }
+ 
+-        let time = Instant::now()
+-            .duration_since(self.context.start_time)
+-            .as_millis() as u32;
++        let time = self.context.timer_override.unwrap_or_else(|| {
++            Instant::now()
++                .duration_since(self.context.start_time)
++                .as_millis() as u32
++        });
+         let result = time.wrapping_add(*self.context.time_offset);
+         self.context.avm1.push(result.into());
+         Ok(FrameControl::Continue)
+diff --git a/core/src/context.rs b/core/src/context.rs
+index 4650a00c..a6424687 100644
+--- a/core/src/context.rs
++++ b/core/src/context.rs
+@@ -196,6 +196,9 @@ pub struct UpdateContext<'gc> {
+     /// The instant at which the current update started.
+     pub update_start: Instant,
+ 
++    /// What getTimer() reports this frame, if the embedder sets the clock itself.
++    pub timer_override: Option<u32>,
++
+     /// The maximum amount of time that can be called before a `Error::ExecutionTimeout`
+     /// is raised. This defaults to 15 seconds but can be changed.
+     pub max_execution_duration: Duration,
+diff --git a/core/src/player.rs b/core/src/player.rs
+index 0309e53d..20cd26ae 100644
+--- a/core/src/player.rs
++++ b/core/src/player.rs
+@@ -397,6 +397,9 @@ pub struct Player {
+     /// The instant at which the SWF was launched.
+     start_time: Instant,
+ 
++    /// What getTimer() reports, if the embedder sets the clock itself.
++    timer_override: Option<u32>,
++
+     /// The maximum amount of time that can be called before a `Error::ExecutionTimeout`
+     /// is raised. This defaults to 15 seconds but can be changed.
+     max_execution_duration: Duration,
+@@ -1017,6 +1020,18 @@ impl Player {
+         })
+     }
+ 
++    /// The time since the SWF was launched, as getTimer() would see it now.
++    pub fn time_since_start(&self) -> Duration {
++        Instant::now().duration_since(self.start_time)
++    }
++
++    /// Make getTimer() report `ms` until the next call; `None` restores the real clock.
++    /// Content that derives its physics from the time between frames moves evenly when the
++    /// embedder steps this clock smoothly.
++    pub fn set_timer_override(&mut self, ms: Option<u32>) {
++        self.timer_override = ms;
++    }
++
+     pub fn quality(&mut self) -> StageQuality {
+         self.mutate_with_update_context(|context| context.stage.quality())
+     }
+@@ -2433,6 +2448,7 @@ impl Player {
+                 external_interface,
+                 start_time: this.start_time,
+                 update_start: Instant::now(),
++                timer_override: this.timer_override,
+                 max_execution_duration: this.max_execution_duration,
+                 focus_tracker: stage.focus_tracker(),
+                 times_get_time_called: 0,
+@@ -3228,6 +3244,7 @@ impl PlayerBuilder {
+                 frame_accumulator: FloatDuration::ZERO,
+                 recent_run_frame_timings: VecDeque::with_capacity(10),
+                 start_time: Instant::now(),
++                timer_override: None,
+                 time_offset: 0,
+                 time_til_next_timer: None,
+                 max_execution_duration: self.max_execution_duration,
+-- 
+2.43.0
+

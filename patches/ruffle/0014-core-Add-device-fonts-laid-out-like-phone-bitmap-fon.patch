@@ -1,0 +1,144 @@
+From 6fd12037dd171dd796c06f2ed6f5efe0e1ac27ac Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 12:27:04 +0900
+Subject: [PATCH 14/16] core: Add device fonts laid out like phone bitmap fonts
+
+FontDefinition::PhoneFontFile loads a font file whose lines are one em high:
+the typographic ascender and descender (a CJK font's ideographic em box) with
+no line gap. Content made for phones sizes its text fields for the phone's
+bitmap font, and the hhea metrics of a font such as Noto Sans CJK made each
+line about 45% taller, so lower lines were clipped.
+
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ core/src/backend/ui.rs     | 11 +++++++++++
+ core/src/font.rs           | 28 +++++++++++++++++++++++++++-
+ core/src/font/font_face.rs | 16 ++++++++++++++++
+ core/src/library.rs        | 20 ++++++++++++++++++++
+ 4 files changed, 74 insertions(+), 1 deletion(-)
+
+diff --git a/core/src/backend/ui.rs b/core/src/backend/ui.rs
+index b68f74fc..27a348c5 100644
+--- a/core/src/backend/ui.rs
++++ b/core/src/backend/ui.rs
+@@ -26,6 +26,17 @@ pub enum FontDefinition<'a> {
+         index: u32,
+     },
+ 
++    /// A font file laid out like a phone's bitmap font: each line is one em, from the
++    /// font's typographic ascender and descender, with no line gap. Content made for
++    /// phones sizes its text fields for that.
++    PhoneFontFile {
++        name: String,
++        is_bold: bool,
++        is_italic: bool,
++        data: FontFileData,
++        index: u32,
++    },
++
+     /// Font rendered externally.
+     ExternalRenderer {
+         name: String,
+diff --git a/core/src/font.rs b/core/src/font.rs
+index ef1fb60b..2ab16a8b 100644
+--- a/core/src/font.rs
++++ b/core/src/font.rs
+@@ -327,9 +327,35 @@ impl<'gc> Font<'gc> {
+         data: FontFileData,
+         font_index: u32,
+         font_type: FontType,
++    ) -> Result<Font<'gc>, ttf_parser::FaceParsingError> {
++        Self::from_face(gc_context, descriptor, data, font_index, font_type, false)
++    }
++
++    /// A font file with lines one em high, like a phone's bitmap font.
++    pub fn from_phone_font_file(
++        gc_context: &Mutation<'gc>,
++        descriptor: FontDescriptor,
++        data: FontFileData,
++        font_index: u32,
++        font_type: FontType,
++    ) -> Result<Font<'gc>, ttf_parser::FaceParsingError> {
++        Self::from_face(gc_context, descriptor, data, font_index, font_type, true)
++    }
++
++    fn from_face(
++        gc_context: &Mutation<'gc>,
++        descriptor: FontDescriptor,
++        data: FontFileData,
++        font_index: u32,
++        font_type: FontType,
++        em_lines: bool,
+     ) -> Result<Font<'gc>, ttf_parser::FaceParsingError> {
+         let face = FontFace::new(data, font_index)?;
+-        let metrics = face.metrics();
++        let metrics = if em_lines {
++            face.em_metrics()
++        } else {
++            face.metrics()
++        };
+ 
+         Ok(Font(Gc::new(
+             gc_context,
+diff --git a/core/src/font/font_face.rs b/core/src/font/font_face.rs
+index 2f25c0fe..0725642c 100644
+--- a/core/src/font/font_face.rs
++++ b/core/src/font/font_face.rs
+@@ -151,6 +151,22 @@ impl FontFace {
+         }
+     }
+ 
++    /// Lines one em high: the typographic ascender and descender (for CJK fonts the
++    /// ideographic em box), without a line gap. Falls back to `metrics`.
++    pub fn em_metrics(&self) -> FontMetrics {
++        let face = ttf_parser::Face::parse(&self.data, self.font_index)
++            .expect("Font was already checked to be valid");
++        match (face.typographic_ascender(), face.typographic_descender()) {
++            (Some(a), Some(d)) if a > 0 && d <= 0 => FontMetrics {
++                scale: self.scale,
++                ascent: a as i32,
++                descent: -(d as i32),
++                leading: 0,
++            },
++            _ => self.metrics(),
++        }
++    }
++
+     pub fn get_glyph(&self, character: char) -> Option<&Glyph> {
+         let face = ttf_parser::Face::parse(&self.data, self.font_index)
+             .expect("Font was already checked to be valid");
+diff --git a/core/src/library.rs b/core/src/library.rs
+index 20c11f4d..e429689f 100644
+--- a/core/src/library.rs
++++ b/core/src/library.rs
+@@ -656,6 +656,26 @@ impl<'gc> Library<'gc> {
+                     tracing::warn!("Failed to load device font from file");
+                 }
+             }
++            FontDefinition::PhoneFontFile {
++                name,
++                is_bold,
++                is_italic,
++                data,
++                index,
++            } => {
++                let descriptor = FontDescriptor::from_parts(&name, is_bold, is_italic);
++                if let Ok(font) = Font::from_phone_font_file(
++                    gc_context,
++                    descriptor,
++                    data,
++                    index,
++                    FontType::Device,
++                ) {
++                    self.device_fonts.register(font);
++                } else {
++                    tracing::warn!("Failed to load device font from file");
++                }
++            }
+             FontDefinition::ExternalRenderer {
+                 name,
+                 is_bold,
+-- 
+2.43.0
+

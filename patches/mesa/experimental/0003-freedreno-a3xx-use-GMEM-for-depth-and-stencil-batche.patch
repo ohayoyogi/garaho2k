@@ -1,0 +1,42 @@
+From bb3b017a01879373d4e4a1d1ba7ddfd2be57bc8b Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 17:21:03 +0000
+Subject: [PATCH 3/8] freedreno/a3xx: use GMEM for depth and stencil batches
+
+The a3xx register XML describes RB_DEPTH_INFO.DEPTH_BASE as an offset in GMEM; the separate stencil base uses the same GMEM layout. Bypass rendering cannot safely address these attachments, and may fault near address zero. Select tiled rendering whenever a draw batch has a depth or stencil attachment, including when sysmem is forced for debugging.
+
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ src/gallium/drivers/freedreno/freedreno_gmem.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/src/gallium/drivers/freedreno/freedreno_gmem.c b/src/gallium/drivers/freedreno/freedreno_gmem.c
+index f7fa5978..8e6c86bb 100644
+--- a/src/gallium/drivers/freedreno/freedreno_gmem.c
++++ b/src/gallium/drivers/freedreno/freedreno_gmem.c
+@@ -9,6 +9,7 @@
+ #include "pipe/p_state.h"
+ #include "util/format/u_format.h"
+ #include "util/hash_table.h"
++#include "util/log.h"
+ #include "util/macros.h"
+ #include "util/u_debug.h"
+ #include "util/u_dump.h"
+@@ -754,6 +755,13 @@ fd_gmem_render_tiles(struct fd_batch *batch)
+       sysmem = true;
+    }
+ 
++   /* a3xx depth and stencil base registers address GMEM, even in bypass. */
++   if (!batch->nondraw && is_a3xx(ctx->screen) && pfb->zsbuf) {
++      if (FD_DBG(SYSMEM))
++         mesa_logw_once("a3xx の深度・ステンシル描画では sysmem 指定を無視します");
++      sysmem = false;
++   }
++
+    fd_reset_wfi(batch);
+ 
+    ctx->stats.batch_total++;
+-- 
+2.43.0
+

@@ -1,0 +1,78 @@
+From d87dac056a672c3e8d87d36cfe86d44b6b04ab9c Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 16:08:38 +0000
+Subject: [PATCH 03/16] Recognize Flash Lite FSCommand2 action
+
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ swf/src/avm1/opcode.rs | 1 +
+ swf/src/avm1/read.rs   | 1 +
+ swf/src/avm1/types.rs  | 1 +
+ swf/src/avm1/write.rs  | 1 +
+ swf/src/test_data.rs   | 1 +
+ 5 files changed, 5 insertions(+)
+
+diff --git a/swf/src/avm1/opcode.rs b/swf/src/avm1/opcode.rs
+index 3b409cf1..3d2a7bd6 100644
+--- a/swf/src/avm1/opcode.rs
++++ b/swf/src/avm1/opcode.rs
+@@ -40,6 +40,7 @@ pub enum OpCode {
+     Throw = 0x2A,
+     CastOp = 0x2B,
+     ImplementsOp = 0x2C,
++    FsCommand2 = 0x2D,
+ 
+     RandomNumber = 0x30,
+     MBStringLength = 0x31,
+diff --git a/swf/src/avm1/read.rs b/swf/src/avm1/read.rs
+index a82cd0e6..a427e74e 100644
+--- a/swf/src/avm1/read.rs
++++ b/swf/src/avm1/read.rs
+@@ -135,6 +135,7 @@ impl<'a> Reader<'a> {
+                 OpCode::Equals => Action::Equals,
+                 OpCode::Equals2 => Action::Equals2,
+                 OpCode::Extends => Action::Extends,
++                OpCode::FsCommand2 => Action::FsCommand2,
+                 OpCode::GetMember => Action::GetMember,
+                 OpCode::GetProperty => Action::GetProperty,
+                 OpCode::GetTime => Action::GetTime,
+diff --git a/swf/src/avm1/types.rs b/swf/src/avm1/types.rs
+index 269da4b0..8d517004 100644
+--- a/swf/src/avm1/types.rs
++++ b/swf/src/avm1/types.rs
+@@ -36,6 +36,7 @@ pub enum Action<'a> {
+     Equals,
+     Equals2,
+     Extends,
++    FsCommand2,
+     GetMember,
+     GetProperty,
+     GetTime,
+diff --git a/swf/src/avm1/write.rs b/swf/src/avm1/write.rs
+index 664f826d..461d7eb4 100644
+--- a/swf/src/avm1/write.rs
++++ b/swf/src/avm1/write.rs
+@@ -62,6 +62,7 @@ impl<W: Write> Writer<W> {
+             Action::Extends => self.write_small_action(OpCode::Extends),
+             Action::GetMember => self.write_small_action(OpCode::GetMember),
+             Action::GetProperty => self.write_small_action(OpCode::GetProperty),
++            Action::FsCommand2 => self.write_small_action(OpCode::FsCommand2),
+             Action::GetTime => self.write_small_action(OpCode::GetTime),
+             Action::GetUrl(action) => self.write_get_url(action),
+             Action::GetUrl2(action) => self.write_get_url_2(*action),
+diff --git a/swf/src/test_data.rs b/swf/src/test_data.rs
+index 2b0d255c..b0a9b8dc 100644
+--- a/swf/src/test_data.rs
++++ b/swf/src/test_data.rs
+@@ -2592,6 +2592,7 @@ pub fn avm1_tests() -> Vec<Avm1TestData> {
+         (4, Action::CharToAscii, vec![0x32]),
+         (4, Action::Divide, vec![0x0D]),
+         (4, Action::Equals, vec![0x0E]),
++        (4, Action::FsCommand2, vec![0x2d]),
+         (4, Action::GetTime, vec![0x34]),
+         (
+             3,
+-- 
+2.43.0
+

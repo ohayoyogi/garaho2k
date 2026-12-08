@@ -1,0 +1,50 @@
+From cafade0d75e2025d28b75e4b3a7b5c8674f3c1a9 Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 23:20:03 +0000
+Subject: [PATCH 4/8] freedreno/a3xx: try cache mode for long A304 shaders
+
+The instruction buffer size on A304 is not established. Test whether using the existing cache mode for shaders longer than 64 units avoids hangs. FD_A304_IDIV_CACHE=0 restores the previous behavior for comparison.
+
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ src/gallium/drivers/freedreno/a3xx/fd3_program.c | 16 +++++++++++++++-
+ 1 file changed, 15 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/drivers/freedreno/a3xx/fd3_program.c b/src/gallium/drivers/freedreno/a3xx/fd3_program.c
+index 7471bd3a..59fcf077 100644
+--- a/src/gallium/drivers/freedreno/a3xx/fd3_program.c
++++ b/src/gallium/drivers/freedreno/a3xx/fd3_program.c
+@@ -8,6 +8,7 @@
+ 
+ #include "pipe/p_state.h"
+ #include "util/format/u_format.h"
++#include "util/u_debug.h"
+ #include "util/u_inlines.h"
+ #include "util/u_math.h"
+ #include "util/u_memory.h"
+@@ -112,7 +113,20 @@ fd3_program_emit(struct fd_ringbuffer *ring, struct fd3_emit *emit, int nr,
+     *      same for all a3xx or whether we need to consider the gpuid
+     */
+ 
+-   if ((fpbuffersz + vpbuffersz) > 128) {
++   /* A304 may have a smaller instruction buffer.  Keep this workaround
++    * switchable until it has been verified on hardware; CACHE uses the
++    * existing a3xx allocation and invalidation path.
++    */
++   bool a304_cache = fd_dev_gpu_id(vp->compiler->dev_id) == 304 &&
++      debug_get_bool_option("FD_A304_IDIV_CACHE", true);
++
++   if (a304_cache && fpbuffersz > 64 && vpbuffersz < 112) {
++      fpbuffer = CACHE;
++      fpbuffersz = 256 - vpbuffersz;
++   } else if (a304_cache && vpbuffersz > 64 && fpbuffersz < 112) {
++      vpbuffer = CACHE;
++      vpbuffersz = 256 - fpbuffersz;
++   } else if ((fpbuffersz + vpbuffersz) > 128) {
+       if (fpbuffersz < 112) {
+          /* FP:BUFFER   VP:CACHE  */
+          vpbuffer = CACHE;
+-- 
+2.43.0
+

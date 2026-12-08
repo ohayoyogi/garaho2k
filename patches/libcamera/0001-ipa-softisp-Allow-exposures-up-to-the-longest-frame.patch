@@ -1,0 +1,139 @@
+From 677e26403978fe229db7372f18577238554eb24d Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Sat, 7 Nov 2026 23:46:14 +0900
+Subject: [PATCH 1/2] ipa: softisp: Allow exposures up to the longest frame
+
+The AGC capped the exposure at the V4L2_CID_EXPOSURE maximum of the
+default VBLANK, so in dim light the soft ISP stayed at the minimum frame
+duration and made up the rest with digital gain, even though
+FrameDurationLimits allowed longer frames (the libipa \todo).
+
+Derive the sensor's exposure margin from the default frame length and
+the exposure maximum, let the exposure grow up to the longest frame
+VBLANK allows, and size the frame for the exposure plus that margin.
+The soft ISP IPA now sends the resulting VBLANK with the exposure and
+gain; the simple pipeline handler delays it with priority, and when it
+applies controls directly it sets VBLANK first, as the exposure range
+depends on it.
+
+On an OV8858 (KYF31) indoors: 441 ms exposures at about 2 fps instead
+of 33 ms with x24 digital gain.
+
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ src/ipa/libipa/agc.cpp                   | 22 ++++++++++++++++++----
+ src/ipa/libipa/agc.h                     |  1 +
+ src/ipa/softisp/softisp.cpp              |  1 +
+ src/libcamera/pipeline/simple/simple.cpp | 18 +++++++++++++++++-
+ 4 files changed, 37 insertions(+), 5 deletions(-)
+
+diff --git a/src/ipa/libipa/agc.cpp b/src/ipa/libipa/agc.cpp
+index 182dd73..5e160b8 100644
+--- a/src/ipa/libipa/agc.cpp
++++ b/src/ipa/libipa/agc.cpp
+@@ -409,12 +409,23 @@ int AgcAlgorithm::configure(agc::Session &session, agc::ActiveState &state,
+ 		frameDurations[i] = frameSize * 1000000U / config.sensorInfo.pixelRate;
+ 	}
+ 
++	/*
++	 * The V4L2_CID_EXPOSURE limits are those of the VBLANK in force, which
++	 * is the default one when the sensor has just been configured. The
++	 * difference between that frame length and the maximum exposure is the
++	 * sensor's exposure margin; with it, the exposure can grow up to the
++	 * longest frame the VBLANK range allows, lengthening frames as needed
++	 * within the FrameDurationLimits.
++	 */
++	session.sensor.exposureMargin =
++		std::max<int32_t>(static_cast<int32_t>(frameHeights[2]) - maxExposure, 0);
++	maxExposure = std::max<int32_t>(maxExposure,
++					frameHeights[1] - session.sensor.exposureMargin);
++
+ 	/*
+ 	 * When the AGC computes the new exposure values for a frame, it needs
+ 	 * to know the limits for exposure time and analogue gain. As it depends
+ 	 * on the sensor, update it with the controls.
+-	 *
+-	 * \todo take VBLANK into account for maximum exposure time
+ 	 */
+ 	session.minExposureTime = minExposure * session.lineDuration;
+ 	session.maxExposureTime = maxExposure * session.lineDuration;
+@@ -830,10 +841,13 @@ void AgcAlgorithm::process(const agc::Session &session, agc::ActiveState &state,
+ 
+ 	/*
+ 	 * Expand the target frame duration so that we do not run faster than
+-	 * the minimum frame duration when we have short exposures.
++	 * the minimum frame duration when we have short exposures, and so that
++	 * the frame is long enough for the exposure and the sensor's margin.
+ 	 */
+ 	processFrameDuration(session, frameContext,
+-			     std::max(frameContext.minFrameDuration, newExposureTime));
++			     std::max<utils::Duration>(frameContext.minFrameDuration,
++						       newExposureTime +
++						       session.sensor.exposureMargin * lineDuration));
+ 
+ 	fillMetadata(session, frameContext, metadata);
+ }
+diff --git a/src/ipa/libipa/agc.h b/src/ipa/libipa/agc.h
+index a5700d2..12f2b45 100644
+--- a/src/ipa/libipa/agc.h
++++ b/src/ipa/libipa/agc.h
+@@ -47,6 +47,7 @@ struct Session {
+ 
+ 	struct {
+ 		Size outputSize;
++		uint32_t exposureMargin;
+ 	} sensor;
+ 
+ 	bool autoAllowed;
+diff --git a/src/ipa/softisp/softisp.cpp b/src/ipa/softisp/softisp.cpp
+index 00249a3..9bd9f68 100644
+--- a/src/ipa/softisp/softisp.cpp
++++ b/src/ipa/softisp/softisp.cpp
+@@ -256,6 +256,7 @@ void IPASoftIsp::processStats(const uint32_t frame,
+ 	ControlList ctrls(context_.sensorControls);
+ 	agc::prepareControls(ctrls, context_.camHelper.get(),
+ 			     frameContext.agc.exposure, frameContext.agc.gain);
++	ctrls.set(V4L2_CID_VBLANK, static_cast<int32_t>(frameContext.agc.vblank));
+ 	setSensorControls.emit(ctrls);
+ }
+ 
+diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
+index 35e0664..2311717 100644
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -572,6 +572,7 @@ SimpleCameraData::SimpleCameraData(SimplePipelineHandler *pipe,
+ 	std::unordered_map<uint32_t, DelayedControls::ControlParams> params = {
+ 		{ V4L2_CID_ANALOGUE_GAIN, { delays.gainDelay, false } },
+ 		{ V4L2_CID_EXPOSURE, { delays.exposureDelay, false } },
++		{ V4L2_CID_VBLANK, { delays.vblankDelay, true } },
+ 	};
+ 	delayedCtrls_ = std::make_unique<DelayedControls>(sensor_->device(), params);
+ 
+@@ -1058,7 +1059,22 @@ void SimpleCameraData::setSensorControls(const ControlList &sensorControls)
+ 	 * Both problems should be fixed.
+ 	 */
+ 	if (!frameStartEmitter_) {
+-		ControlList ctrls(sensorControls);
++		/*
++		 * VBLANK changes the exposure range, and controls set together
++		 * are validated against the ranges in force: set it first.
++		 */
++		ControlList vblank(sensor_->controls());
++		ControlList ctrls(sensor_->controls());
++
++		for (const auto &[id, value] : sensorControls) {
++			if (id == V4L2_CID_VBLANK)
++				vblank.set(id, value);
++			else
++				ctrls.set(id, value);
++		}
++
++		if (!vblank.empty())
++			sensor_->setControls(&vblank);
+ 		sensor_->setControls(&ctrls);
+ 	}
+ }
+-- 
+2.43.0
+

@@ -8,8 +8,9 @@
 set -eu
 M=$(cd "$(dirname "$0")" && pwd)
 S=$M/src
-[ -d $S/libcamera ] || git clone -q --depth 1 -b v0.8.0 https://git.libcamera.org/libcamera/libcamera.git $S/libcamera
-[ -d $S/lc-build ] || meson setup $S/lc-build $S/libcamera --cross-file $M/tools/armhf-cross.txt \
+mkdir -p "$S"
+[ -d "$S/libcamera" ] || sh "$M/../patches/libcamera/apply.sh" "$S/libcamera"
+[ -d "$S/lc-build" ] || meson setup "$S/lc-build" "$S/libcamera" --cross-file "$M/device-tools/armhf-cross.txt" \
 	--prefix=/usr/local --buildtype=release -Dpipelines=simple -Dipas=softisp \
 	-Dcam=enabled -Dgstreamer=disabled -Dqcam=disabled -Dv4l2=enabled -Dtest=false \
 	-Ddocumentation=disabled -Dlc-compliance=disabled -Dpycamera=disabled \

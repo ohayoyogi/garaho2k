@@ -1,0 +1,53 @@
+From cbac83242dcbfc3098d46c3aad4408967149e9f9 Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 17:31:43 +0900
+Subject: [PATCH 09/16] swf: Optional Shift_JIS for SWF 5 and older strings
+
+SwfStr::set_legacy_shift_jis(true) makes encoding_for_version return
+SHIFT_JIS instead of WINDOWS-1252 for SWF 5 and older, as a Japanese system
+code page would.
+
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ swf/src/string.rs | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/swf/src/string.rs b/swf/src/string.rs
+index a8caddea..fc2c4062 100644
+--- a/swf/src/string.rs
++++ b/swf/src/string.rs
+@@ -1,6 +1,8 @@
+ //! String type used by SWF files.
+ 
+ pub use encoding_rs::{Encoding, SHIFT_JIS, UTF_8, WINDOWS_1252};
++
++static LEGACY_SHIFT_JIS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+ use std::{borrow::Cow, fmt};
+ 
+ /// A bstr-like string type analogous to [`str`] that's returned by SWF parsing functions:
+@@ -141,11 +143,21 @@ impl SwfStr {
+     pub fn encoding_for_version(swf_version: u8) -> &'static Encoding {
+         if swf_version >= 6 {
+             UTF_8
++        } else if LEGACY_SHIFT_JIS.load(std::sync::atomic::Ordering::Relaxed) {
++            SHIFT_JIS
+         } else {
+             WINDOWS_1252
+         }
+     }
+ 
++    /// Decode SWF 5 and older strings as Shift_JIS instead of WINDOWS-1252.
++    ///
++    /// The legacy encoding followed the player's system code page. Content made
++    /// for Japanese phones (Flash Lite 1.x) stores its text in Shift_JIS.
++    pub fn set_legacy_shift_jis(enabled: bool) {
++        LEGACY_SHIFT_JIS.store(enabled, std::sync::atomic::Ordering::Relaxed);
++    }
++
+     /// Returns the byte slice of this string.
+     ///
+     /// # Examples
+-- 
+2.43.0
+

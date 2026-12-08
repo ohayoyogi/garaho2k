@@ -1,0 +1,620 @@
+From 731f1674dfaef2422d102808b11c824fdf4daf2c Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 17:03:20 +0000
+Subject: [PATCH 06/16] Route Flash Lite device sounds to the host
+
+Signed-off-by: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ core/src/avm1/globals/sound.rs         |  41 +++++++--
+ core/src/backend/audio.rs              | 120 +++++++++++++++++++++++++
+ core/src/backend/device_sound_test.swf | Bin 0 -> 144 bytes
+ core/src/character.rs                  |  10 +++
+ core/src/context.rs                    |   8 ++
+ core/src/debug_ui/movie.rs             |   2 +-
+ core/src/display_object/movie_clip.rs  |  43 ++++++++-
+ core/src/external.rs                   |  50 +++++++++++
+ core/src/player.rs                     |  16 +++-
+ docs/flashlite.md                      |  47 +++++++++-
+ swf/src/types.rs                       |   5 ++
+ swf/src/write.rs                       |  27 ++++++
+ 12 files changed, 354 insertions(+), 15 deletions(-)
+ create mode 100644 core/src/backend/device_sound_test.swf
+
+diff --git a/core/src/avm1/globals/sound.rs b/core/src/avm1/globals/sound.rs
+index baab6a13..adb3f4ba 100644
+--- a/core/src/avm1/globals/sound.rs
++++ b/core/src/avm1/globals/sound.rs
+@@ -116,6 +116,7 @@ pub struct Sound<'gc>(Gc<'gc, SoundData<'gc>>);
+ struct SoundData<'gc> {
+     /// The sound that is attached to this object.
+     sound: Cell<Option<SoundHandle>>,
++    device_sound: Lock<Option<Gc<'gc, crate::character::DeviceSound>>>,
+ 
+     /// The instance of the last played sound on this object.
+     sound_instance: Cell<Option<SoundInstanceHandle>>,
+@@ -156,6 +157,7 @@ impl<'gc> Sound<'gc> {
+             mc,
+             SoundData {
+                 sound: Cell::new(None),
++                device_sound: Lock::new(None),
+                 sound_instance: Cell::new(None),
+                 target,
+                 position: Cell::new(0),
+@@ -458,12 +460,18 @@ fn attach_sound<'gc>(
+             return Ok(Value::Undefined);
+         };
+ 
+-        if let Some((_, Character::Sound(sound_handle))) = activation
++        let character = activation
+             .context
+             .library
+             .library_for_movie_mut(movie)
+-            .character_by_export_name(&name)
+-        {
++            .character_by_export_name(&name);
++        if let Some((_, Character::DeviceSound(device))) = character {
++            let write = Gc::write(activation.gc(), sound.0);
++            unlock!(write, SoundData, device_sound).set(Some(device));
++            sound.set_sound(activation, this, None);
++        } else if let Some((_, Character::Sound(sound_handle))) = character {
++            let write = Gc::write(activation.gc(), sound.0);
++            unlock!(write, SoundData, device_sound).set(None);
+             sound.set_sound(activation, this, Some(sound_handle));
+             sound.set_duration(
+                 activation
+@@ -586,6 +594,7 @@ fn load_sound<'gc>(
+         && let Some(url) = args.get(0)
+     {
+         let url = url.coerce_to_string(activation)?;
++        unlock!(Gc::write(activation.gc(), sound.0), SoundData, device_sound).set(None);
+         let is_streaming = args
+             .get(1)
+             .unwrap_or(&Value::Undefined)
+@@ -819,7 +828,14 @@ pub fn start<'gc>(
+ 
+             // TODO: Handle loops > u16::MAX.
+             let loops = (loops as u16).max(1);
+-            if let Some(sound_handle) = sound.sound() {
++            if let Some(device) = sound.0.device_sound.get() {
++                activation.context.external_interface.play_device_sound(
++                    device.id,
++                    device.format,
++                    &device.data,
++                    loops,
++                );
++            } else if let Some(sound_handle) = sound.sound() {
+                 if is_streaming {
+                     // Streaming MP3s can only have a single active instance.
+                     if let Some(sound_instance) = sound.sound_instance() {
+@@ -880,12 +896,17 @@ fn stop<'gc>(
+                 return Ok(Value::Undefined);
+             };
+ 
+-            if let Some((_, Character::Sound(sound))) = activation
++            let character = activation
+                 .context
+                 .library
+                 .library_for_movie_mut(movie)
+-                .character_by_export_name(&name)
+-            {
++                .character_by_export_name(&name);
++            if let Some((_, Character::DeviceSound(device))) = character {
++                activation
++                    .context
++                    .external_interface
++                    .stop_device_sound(device.id);
++            } else if let Some((_, Character::Sound(sound))) = character {
+                 // FIXME: This isn't entirely correct. We should only
+                 // stop sounds with this name on this particular sound object;
+                 // right now we're stopping *all* sound objects playing this sound.
+@@ -901,6 +922,12 @@ fn stop<'gc>(
+             }
+             sound.set_sound_instance(None);
+         } else if let Some(owner) = sound.owner(activation) {
++            if let Some(device) = sound.0.device_sound.get() {
++                activation
++                    .context
++                    .external_interface
++                    .stop_device_sound(device.id);
++            }
+             // Usage 3: If there is no name and we have an owner,
+             // then stop all sound running within a given clip.
+             activation.context.stop_sounds_with_display_object(owner);
+diff --git a/core/src/backend/audio.rs b/core/src/backend/audio.rs
+index cd3d0a15..73b06b5d 100644
+--- a/core/src/backend/audio.rs
++++ b/core/src/backend/audio.rs
+@@ -802,6 +802,22 @@ impl<'gc> AudioManager<'gc> {
+         character_id: CharacterId,
+         sound_info: &SoundInfo,
+     ) {
++        let character = context
++            .library
++            .library_for_movie_mut(display_object.movie())
++            .character_by_id(character_id);
++        if let Some(crate::character::Character::DeviceSound(sound)) = character {
++            match sound_info.event {
++                swf::SoundEvent::Stop => context.external_interface.stop_device_sound(sound.id),
++                _ => context.external_interface.play_device_sound(
++                    sound.id,
++                    sound.format,
++                    &sound.data,
++                    sound_info.num_loops,
++                ),
++            }
++            return;
++        }
+         if let Some(handle) = context
+             .library
+             .library_for_movie_mut(display_object.movie())
+@@ -912,3 +928,107 @@ impl Default for SoundTransform {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod device_sound_tests {
++    use super::*;
++    use crate::external::{DeviceSoundFormat, FsCommand2Provider, FsCommand2Result, Value};
++    use std::{cell::RefCell, rc::Rc};
++
++    struct Provider(Rc<RefCell<Vec<String>>>);
++    impl FsCommand2Provider for Provider {
++        fn on_fs_command2(&self, _: &str, _: &[Value]) -> FsCommand2Result {
++            FsCommand2Result {
++                value: Value::Number(-1.0),
++                variable_value: None,
++            }
++        }
++        fn play_device_sound(&self, id: u32, format: DeviceSoundFormat, data: &[u8], loops: u16) {
++            self.0
++                .borrow_mut()
++                .push(format!("play {id} {format:?} {data:?} {loops}"));
++        }
++        fn stop_device_sound(&self, id: u32) {
++            self.0.borrow_mut().push(format!("stop {id}"));
++        }
++        fn stop_all_device_sounds(&self) {
++            self.0.borrow_mut().push("all".into());
++        }
++    }
++
++    #[test]
++    fn embedded_device_sounds_follow_profile() {
++        let bytes = include_bytes!("device_sound_test.swf");
++        for enabled in [false, true] {
++            let events = Rc::new(RefCell::new(Vec::new()));
++            let movie = crate::tag_utils::SwfMovieData::from_data(
++                bytes,
++                "file:///test.swf".into(),
++                None,
++                None,
++            )
++            .unwrap();
++            let mut builder = crate::PlayerBuilder::new()
++                .with_movie(movie)
++                .with_fs_command2_provider(Box::new(Provider(events.clone())));
++            if enabled {
++                builder = builder.with_flash_lite(crate::FlashLiteProfile::default());
++            }
++            let player = builder.build();
++            player.lock().unwrap().run_frame();
++            player.lock().unwrap().run_frame();
++            let events = events.borrow();
++            if enabled {
++                assert_eq!(events.iter().filter(|e| e.starts_with("play ")).count(), 2);
++                assert!(events.iter().any(|e| e.contains(" Midi ")));
++                assert!(events.iter().any(|e| e.contains(" Smaf ")));
++                assert_eq!(events.iter().filter(|e| e.starts_with("stop ")).count(), 2);
++            } else {
++                assert!(events.is_empty());
++            }
++        }
++    }
++
++    #[test]
++    fn timeline_routes_device_events_and_stop_all() {
++        let events = Rc::new(RefCell::new(Vec::new()));
++        let player = crate::PlayerBuilder::new()
++            .with_flash_lite(crate::FlashLiteProfile::default())
++            .with_movie(crate::tag_utils::SwfMovieData::empty(7, None))
++            .with_fs_command2_provider(Box::new(Provider(events.clone())))
++            .build();
++        player
++            .lock()
++            .unwrap()
++            .mutate_with_update_context(|context| {
++                let root = context.stage.root_clip().unwrap();
++                let sound = gc_arena::Gc::new(
++                    context.gc(),
++                    crate::character::DeviceSound {
++                        id: 123,
++                        format: DeviceSoundFormat::Midi,
++                        data: b"MThd".to_vec(),
++                    },
++                );
++                context
++                    .library
++                    .library_for_movie_mut(root.movie())
++                    .register_character(9, crate::character::Character::DeviceSound(sound));
++                let mut info = swf::SoundInfo {
++                    event: swf::SoundEvent::Event,
++                    in_sample: None,
++                    out_sample: None,
++                    num_loops: 2,
++                    envelope: None,
++                };
++                AudioManager::perform_sound_event(root.into(), context, 9, &info);
++                info.event = swf::SoundEvent::Stop;
++                AudioManager::perform_sound_event(root.into(), context, 9, &info);
++                context.stop_all_sounds();
++            });
++        assert_eq!(
++            &*events.borrow(),
++            &["play 123 Midi [77, 84, 104, 100] 2", "stop 123", "all"]
++        );
++    }
++}
+diff --git a/core/src/backend/device_sound_test.swf b/core/src/backend/device_sound_test.swf
+new file mode 100644
+index 0000000000000000000000000000000000000000..78d5c4f808673256e373e2fe880c3425bf3beeb1
+GIT binary patch
+literal 144
+zcmZ<@4`!Lbz`#(zz?s0naDst>pNYYl>Hq)#3z-=iJ^>{dd_yu)fD{`LGcqLjh7@H3
+zSu70y^%)KWl`!mJW`e5o^>qQtXgd3acmiow21cN)Z%7c3%^(CKfV`68LLkKgVjF85
+R2I^#R0Gpx!Vk<ZRg#ob|7qb8W
+
+literal 0
+HcmV?d00001
+
+diff --git a/core/src/character.rs b/core/src/character.rs
+index f1843308..b719ac69 100644
+--- a/core/src/character.rs
++++ b/core/src/character.rs
+@@ -27,10 +27,20 @@ pub enum Character<'gc> {
+     MorphShape(MorphShape<'gc>),
+     Text(Text<'gc>),
+     Sound(#[collect(require_static)] SoundHandle),
++    DeviceSound(Gc<'gc, DeviceSound>),
+     Video(Video<'gc>),
+     BinaryData(Gc<'gc, BinaryData>),
+ }
+ 
++#[derive(Collect, Debug)]
++#[collect(no_drop)]
++pub struct DeviceSound {
++    pub id: u32,
++    #[collect(require_static)]
++    pub format: crate::external::DeviceSoundFormat,
++    pub data: Vec<u8>,
++}
++
+ #[derive(Collect, Debug)]
+ #[collect(no_drop)]
+ pub struct BitmapCharacter<'gc> {
+diff --git a/core/src/context.rs b/core/src/context.rs
+index fd29417d..4650a00c 100644
+--- a/core/src/context.rs
++++ b/core/src/context.rs
+@@ -333,6 +333,14 @@ impl<'gc> UpdateContext<'gc> {
+     }
+ 
+     pub fn stop_all_sounds(&mut self) {
++        if self
++            .system
++            .flash_lite
++            .as_ref()
++            .is_some_and(|p| p.device_sound)
++        {
++            self.external_interface.stop_all_device_sounds();
++        }
+         self.audio_manager.stop_all_sounds(self.audio)
+     }
+ 
+diff --git a/core/src/debug_ui/movie.rs b/core/src/debug_ui/movie.rs
+index 461e6511..9a172cd8 100644
+--- a/core/src/debug_ui/movie.rs
++++ b/core/src/debug_ui/movie.rs
+@@ -339,7 +339,7 @@ pub fn open_character_button(ui: &mut Ui, character: Character) {
+         Character::Font(_) => "Font",
+         Character::MorphShape(_) => "MorphShape",
+         Character::Text(_) => "Text",
+-        Character::Sound(_) => "Sound",
++        Character::Sound(_) | Character::DeviceSound(_) => "Sound",
+         Character::Video(_) => "Video",
+         Character::BinaryData(_) => "BinaryData",
+     };
+diff --git a/core/src/display_object/movie_clip.rs b/core/src/display_object/movie_clip.rs
+index 4f8a2973..15d3e97a 100644
+--- a/core/src/display_object/movie_clip.rs
++++ b/core/src/display_object/movie_clip.rs
+@@ -2831,6 +2831,22 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
+         self.0.stop_audio_stream(context);
+ 
+         if self.is_root() {
++            let ids: Vec<u32> = context
++                .library
++                .library_for_movie_mut(self.movie())
++                .characters()
++                .values()
++                .filter_map(|c| {
++                    if let Character::DeviceSound(sound) = c {
++                        Some(sound.id)
++                    } else {
++                        None
++                    }
++                })
++                .collect();
++            for id in ids {
++                context.external_interface.stop_device_sound(id);
++            }
+             context
+                 .audio_manager
+                 .stop_sounds_on_parent_and_children(context.audio, self.into());
+@@ -3926,7 +3942,30 @@ impl<'gc, 'a> MovieClipShared<'gc> {
+         reader: &mut SwfStream<'a>,
+     ) -> Result<(), Error> {
+         let sound = reader.read_define_sound()?;
+-        if let Ok(handle) = context.audio.register_sound(&sound) {
++        let compression = sound.format.compression as u8;
++        let format = crate::external::DeviceSoundFormat::sniff(sound.data, compression);
++        let enabled = context
++            .system
++            .flash_lite
++            .as_ref()
++            .is_some_and(|p| p.device_sound);
++        if enabled
++            && (compression == 15
++                || matches!(compression, 9 | 12 | 13 | 14)
++                    && !matches!(format, crate::external::DeviceSoundFormat::Unknown(_)))
++        {
++            static NEXT_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
++            let device_sound = gc_arena::Gc::new(
++                context.gc(),
++                crate::character::DeviceSound {
++                    id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
++                    format,
++                    data: sound.data.to_vec(),
++                },
++            );
++            self.library_mut(context)
++                .register_character(sound.id, Character::DeviceSound(device_sound));
++        } else if let Ok(handle) = context.audio.register_sound(&sound) {
+             self.library_mut(context)
+                 .register_character(sound.id, Character::Sound(handle));
+         } else {
+@@ -4392,7 +4431,7 @@ impl<'gc, 'a> MovieClip<'gc> {
+                             }
+                             Some(Character::BinaryData(_)) => {}
+                             Some(Character::Font(_)) => {}
+-                            Some(Character::Sound(_)) => {}
++                            Some(Character::Sound(_) | Character::DeviceSound(_)) => {}
+                             Some(Character::Bitmap(bitmap)) => {
+                                 if let Some(bitmap_class) =
+                                     BitmapClass::from_class_object(class_object, activation.context)
+diff --git a/core/src/external.rs b/core/src/external.rs
+index ca900a7b..5317477d 100644
+--- a/core/src/external.rs
++++ b/core/src/external.rs
+@@ -344,9 +344,37 @@ pub trait FsCommandProvider {
+     fn on_fs_command(&self, command: &str, args: &str) -> bool;
+ }
+ 
++/// Device sound detected from its embedded payload. MLD uses the MFi container;
++/// `melo` is reported as Mld because the signature does not distinguish them.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum DeviceSoundFormat {
++    Midi,
++    Smaf,
++    Mld,
++    Mfi,
++    Unknown(u8),
++}
++
++impl DeviceSoundFormat {
++    pub fn sniff(data: &[u8], compression: u8) -> Self {
++        if data.starts_with(b"MThd") {
++            Self::Midi
++        } else if data.starts_with(b"MMMD") {
++            Self::Smaf
++        } else if data.starts_with(b"melo") {
++            Self::Mld
++        } else {
++            Self::Unknown(compression)
++        }
++    }
++}
++
+ /// Host implementation of Flash Lite fscommand2 operations.
+ pub trait FsCommand2Provider {
+     fn on_fs_command2(&self, command: &str, args: &[Value]) -> FsCommand2Result;
++    fn play_device_sound(&self, _id: u32, _format: DeviceSoundFormat, _data: &[u8], _loops: u16) {}
++    fn stop_device_sound(&self, _id: u32) {}
++    fn stop_all_device_sounds(&self) {}
+ }
+ 
+ /// Return value and optional output for commands that write a named variable.
+@@ -453,6 +481,16 @@ impl<'gc> ExternalInterface<'gc> {
+         result
+     }
+ 
++    pub fn play_device_sound(&self, id: u32, format: DeviceSoundFormat, data: &[u8], loops: u16) {
++        self.fs_commands2.play_device_sound(id, format, data, loops);
++    }
++    pub fn stop_device_sound(&self, id: u32) {
++        self.fs_commands2.stop_device_sound(id);
++    }
++    pub fn stop_all_device_sounds(&self) {
++        self.fs_commands2.stop_all_device_sounds();
++    }
++
+     pub fn soft_keys_active(&self) -> bool {
+         self.soft_keys_active
+     }
+@@ -532,3 +570,15 @@ mod flash_lite_tests {
+         assert!(!supported.soft_keys_active());
+     }
+ }
++
++#[cfg(test)]
++mod device_sound_tests {
++    use super::DeviceSoundFormat as F;
++    #[test]
++    fn sniff_formats() {
++        assert_eq!(F::sniff(b"MThd....", 15), F::Midi);
++        assert_eq!(F::sniff(b"MMMD....", 15), F::Smaf);
++        assert_eq!(F::sniff(b"melo....", 15), F::Mld);
++        assert_eq!(F::sniff(b"other", 9), F::Unknown(9));
++    }
++}
+diff --git a/core/src/player.rs b/core/src/player.rs
+index 5861b1ef..7a8da254 100644
+--- a/core/src/player.rs
++++ b/core/src/player.rs
+@@ -2600,13 +2600,27 @@ impl Drop for Player {
+ 
+ /// Player factory, which can be used to configure the aspects of a Ruffle player.
+ /// Frontend-supplied Flash Lite identity and legacy capability variables.
+-#[derive(Clone, Debug, Default)]
++#[derive(Clone, Debug)]
+ pub struct FlashLiteProfile {
+     pub version: String,
+     pub capabilities_version: String,
+     pub os: String,
+     pub manufacturer: String,
+     pub capabilities: std::collections::BTreeMap<String, f64>,
++    pub device_sound: bool,
++}
++
++impl Default for FlashLiteProfile {
++    fn default() -> Self {
++        Self {
++            version: String::new(),
++            capabilities_version: String::new(),
++            os: String::new(),
++            manufacturer: String::new(),
++            capabilities: Default::default(),
++            device_sound: true,
++        }
++    }
+ }
+ 
+ pub struct PlayerBuilder {
+diff --git a/docs/flashlite.md b/docs/flashlite.md
+index 99352d86..579e6688 100644
+--- a/docs/flashlite.md
++++ b/docs/flashlite.md
+@@ -43,12 +43,51 @@ Existing
+ Ruffle focus navigation is desktop-oriented; handset D-pad focus behavior still
+ needs verification and implementation. No Flash Lite frame-rate limit is imposed.
+ 
+-Device sounds are not implemented. Adobe documents device-native MIDI/MFi/SMAF
+-as event sounds, but the SWF encoding and compound sound representation require
+-verification against samples before adding a parser or playback hook. No audio
+-synthesis is included.
++Compound device sounds and their native encoding require verification against real authored samples.
+ 
+ References: [Flash Lite 1.x ActionScript reference](https://manualzilla.com/doc/7421199/adobe%C2%AE-flash%C2%AE-lite%E2%84%A2-1.x-adobe%C2%AE-actionscript%C2%AE-language),
+ [Flash Lite 2.x and 3.x ActionScript reference](https://manualzilla.com/doc/7447335/flash-lite-2.x-and-3.x-actionscript-language-reference),
+ [Adobe Flash Professional sound documentation](https://help.adobe.com/archive/en/flash/cs6/flash_reference.pdf),
+ [FSCommand2 opcode reference](https://www.m2osw.com/book/export/html/347).
++
++## Device sound API
++
++With `FlashLiteProfile::device_sound` enabled (the default for a profile),
++DefineSound compression 15 is routed to the FSCommand2 provider. Reserved
++compression values 9 and 12–14 are also routed if the payload begins with a
++recognized signature. This is an experimental fallback: the [Flash CS3 manual](https://www.adobe.com/support/documentation/archived_content/en/flash/cs3/flash_cs3_help.pdf)
++confirms native data in the SWF but does not specify its compression value;
++the [FLV specification](https://veovera.org/docs/legacy/video-file-format-v10-0-spec.pdf)
++assigns 15 to device-specific audio. This does not establish the SWF encoding.
++No synthesis is provided. `melo` is classified as `Mld`, since MLD is an MFi
++container and the signature alone does not distinguish them.
++
++```rust
++pub struct FlashLiteProfile {
++    pub version: String,
++    pub capabilities_version: String,
++    pub os: String,
++    pub manufacturer: String,
++    pub capabilities: std::collections::BTreeMap<String, f64>,
++    pub device_sound: bool,
++}
++pub enum DeviceSoundFormat { Midi, Smaf, Mld, Mfi, Unknown(u8) }
++impl DeviceSoundFormat {
++    pub fn sniff(data: &[u8], compression: u8) -> Self;
++}
++pub trait FsCommand2Provider {
++    fn on_fs_command2(&self, command: &str, args: &[Value]) -> FsCommand2Result;
++    fn play_device_sound(&self, id: u32, format: DeviceSoundFormat, data: &[u8], loops: u16) { }
++    fn stop_device_sound(&self, id: u32) { }
++    fn stop_all_device_sounds(&self) { }
++}
++```
++
++The ID is unique per registered sound in a process. The byte slice is borrowed
++for the call; a provider that plays asynchronously must copy it. The hooks have
++no-op defaults. Loop count comes from the SWF sound info or `Sound.start`.
++
++The provider owns playback and completion tracking. `Start` and `Event` sound
++records both invoke `play_device_sound`; the core cannot suppress a `Start`
++while the same device sound is still playing because the hook does not report
++completion. Trimming, envelopes, and compound device sounds are not decoded.
+diff --git a/swf/src/types.rs b/swf/src/types.rs
+index e269acfa..e12cd988 100644
+--- a/swf/src/types.rs
++++ b/swf/src/types.rs
+@@ -1041,6 +1041,11 @@ pub enum AudioCompression {
+     G711MuLawPCM = 8,
+     Aac = 10,
+     Speex = 11,
++    Reserved9 = 9,
++    Reserved12 = 12,
++    Reserved13 = 13,
++    Reserved14 = 14,
++    DeviceSpecific = 15,
+ }
+ 
+ impl AudioCompression {
+diff --git a/swf/src/write.rs b/swf/src/write.rs
+index 66465e51..b5466f1d 100644
+--- a/swf/src/write.rs
++++ b/swf/src/write.rs
+@@ -3034,6 +3034,33 @@ mod tests {
+         assert_eq!(reread, Tag::DefineText2(Box::new(text)));
+     }
+ 
++    #[test]
++    fn device_sound_roundtrip() {
++        use crate::read::Reader;
++        for compression in [
++            AudioCompression::DeviceSpecific,
++            AudioCompression::Reserved9,
++        ] {
++            let sound = Sound {
++                id: 7,
++                format: SoundFormat {
++                    compression,
++                    sample_rate: 44100,
++                    is_stereo: false,
++                    is_16_bit: true,
++                },
++                num_samples: 0,
++                data: b"MThd\0\0\0\x06",
++            };
++            let mut buf = Vec::new();
++            Writer::new(&mut buf, 7).write_define_sound(&sound).unwrap();
++            assert_eq!(
++                Reader::new(&buf, 7).read_tag().unwrap(),
++                Tag::DefineSound(sound)
++            );
++        }
++    }
++
+     #[test]
+     fn write_define_font_info() {
+         use crate::read::Reader;
+-- 
+2.43.0
+
