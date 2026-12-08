@@ -1,0 +1,26 @@
+[package]
+name = "flashlite-player"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+futures = "0.3"
+libc = "0.2"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+ruffle_core = { path = "../ruffle-player/core", features = ["default_font", "audio", "mp3"] }
+ruffle_render = { path = "../ruffle-player/render" }
+ruffle_render_wgpu = { path = "../ruffle-player/render/wgpu" }
+ruffle_render_tinyskia = { path = "../ruffle-player/render/tinyskia" }
+
+wayland-client = { version = "0.31", optional = true }
+wayland-protocols = { version = "0.32", features = ["client", "staging"], optional = true }
+memmap2 = { version = "0.9", optional = true }
+cpal = { version = "0.16.0", optional = true }
+zbus = { version = "6", optional = true }
+
+[features]
+default = ["wayland", "alsa", "dbus"]
+alsa = ["dep:cpal"]
+dbus = ["dep:zbus"]
+wayland = ["dep:wayland-client", "dep:wayland-protocols", "dep:memmap2"]
