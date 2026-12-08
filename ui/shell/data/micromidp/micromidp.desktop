@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Javaアプリ
+Icon=applications-games
+Exec=/opt/micromidp/micromidp-launch planetjump.jar
+Path=/opt/micromidp
+Terminal=false
+# F2 and the standby start this MIDlet directly; the app list shows the J2ME manager only.
+NoDisplay=true

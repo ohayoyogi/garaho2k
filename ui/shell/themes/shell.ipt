@@ -1,0 +1,429 @@
+;< "themes/default.ipt"
+[style shell settings volume label]{
+	.[font-size [12]]
+	.[margin [0] [0] [0] [14]]
+}
+[style shell settings slider fill]{
+	.[vfill]
+	.[background-color	[0xFF] [0xFF] [0xFF] [0xFF]]
+}
+[style shell settings slider handle]{
+	.[vfill]
+	.[width [18]]
+	.[height [18]]
+	.[corner-radius [9]]
+	.[margin [0] [0] [0] [-9]]
+	.[background-color	[0xFF] [0xFF] [0xFF] [0xFF]]
+}
+[style shell settings slider]{
+	.[align at center]
+	.[width [72]]
+	.[max-width [72]]
+	.[height [10]]
+	.[max-height [10]]
+	.[margin [0] [0] [0] [10]]
+	.[background-color	[0x7F] [0x7F] [0x7F] [0xFF]]
+}
+[style shell settings toggle]{
+	.[flow ltr]
+	.[hfill]
+	.[padding [8] [8] [8] [8]]
+	.[margin [0] [6] [8] [6]]
+	.[corner-radius [8]]
+}
+[style shell settings toggle :focus]{
+	[style shell settings toggle]
+	[focus colors]
+}
+; An on/off switch: a track with a knob at the left (off) or the right (on)
+[style shell settings switch]{
+	.[flow ltr]
+	.[align at center]
+	.[width [44]]
+	.[height [24]]
+	.[corner-radius [12]]
+	.[padding [3] [3] [3] [3]]
+	.[background-color	[0x55] [0x55] [0x55] [0xFF]]
+}
+[style shell settings switch on]{
+	[style shell settings switch]
+	.[background-color	[0x34] [0xC7] [0x59] [0xFF]]
+}
+[style shell settings switch knob]{
+	.[width [18]]
+	.[height [18]]
+	.[corner-radius [9]]
+	.[background-color	[0xFF] [0xFF] [0xFF] [0xFF]]
+}
+[style shell settings switch knob on]{
+	[style shell settings switch knob]
+	.[margin [0] [0] [0] [20]]
+}
+[style shell settings brightness]{
+	.[flow ltr]
+	.[hfill]
+	.[padding [8] [4] [8] [4]]
+	.[margin [0] [6] [8] [6]]
+	.[corner-radius [8]]
+}
+[style shell settings brightness :focus]{
+	[style shell settings brightness]
+	[focus colors]
+}
+; Pushes the switch to the right end of its row
+[style shell settings gap]{
+	.[hfill]
+}
+; The arrows beside the slider, shown while it is selected
+[style shell settings arrow]{
+	.[align at center]
+	.[width [16]]
+}
+[style shell settings arrow right]{
+	[style shell settings arrow]
+	.[margin [0] [0] [0] [12]]
+}
+[style shell settings toggle icon]{
+	.[align at center]
+}
+[style shell settings toggle label]{
+	.[align at center]
+	.[margin [0] [8] [0] [8]]
+	.[font-size [14]]
+}
+[style shell settings row]{
+	.[align at center]
+	.[flow ltr]
+}
+; A row whose one box spans the width of the panel
+[style shell settings wide row]{
+	.[flow down]
+	.[hfill]
+}
+[style shell settings]{
+	.[padding [0] [0] [0] [0]]
+	.[background-color	[0x00] [0x00] [0x00] [0xFF]]
+	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+	[default font]
+}
+[style shell dialer phone number]{
+	.[align at center]
+	.[hfill]
+	.[hlimit]
+	[set wrap_mode ELLIPSIZE_START]
+	.[margin [0] [5] [0] [5]]
+}
+[style shell dialer phone number field]{
+	.[flow ltr]
+	.[hfill]
+	.[hlimit]
+	.[height [120]]
+	.[background-color	[0x00] [0x7F] [0x00] [0xFF]]
+}
+[style shell dialer]{
+	.[background-color	[0x00] [0x00] [0x00] [0x7F]]
+	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+	[default font]
+}
+[build shell dialer]{
+	[box ["shell dialer phone number field"]]
+	[box ["shell dialer phone number"]]
+	[put [#\n 0] endbox]
+	[endbox]
+}
+[style shell slot error]{
+	.[font-weight [700]]
+	.[content-color		[0xFF] [0x00] [0x00] [0xFF]]
+}
+[build shell slot]{
+	[box ["shell slot label"]]
+	[put [#\n 0] endbox]
+}
+[style shell slot pin digit]{
+	.[margin [0] [2] [0] [2]]
+	.[align at center]
+	.[width [6]]
+	.[height [6]]
+	.[corner-radius [3]]
+	.[background-color	[0x00] [0x00] [0x00] [0xFF]]
+}
+[build shell slot pin digit]{
+}
+[style shell slot pin input]{
+	.[flow ltr]
+	.[padding [0] [5] [0] [5]]
+	.[hfill]
+	.[height [30]]
+	[input colors]
+}
+[style shell slot pin input container]{
+	.[hfill]
+}
+[style shell slot button]{
+	.[hfill]
+	.[padding [10] [10] [10] [10]]
+	[menu colors]
+}
+[style shell slot button :focus]{
+	[style shell slot button]
+	[focus colors]
+}
+[build shell slot button]{
+	[box ["shell slot label"]]
+	[put [#\n 0] endbox]
+	[box ["shell slot error"]]
+	[put [#\n 1] endbox]
+	[box ["shell slot pin"]]
+	[put [#\n 2] endbox]
+	[box ["shell slot pin input container"]]
+	[put [#\n 3] endbox]
+}
+[style shell slot dialog slots]{
+	.[hfill]
+	.[max-height [100]]
+	[default colors]
+}
+[style shell slot dialog]{
+	.[background-color	[0x00] [0x00] [0x00] [0x7F]]
+	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+	.[padding [0] [0] [30] [0]]
+	[default font]
+}
+[build shell slot dialog]{
+	[box ["fill"]]
+	[endbox]
+	[box ["shell slot dialog slots"]]
+	[put [#\n 0] endbox]
+}
+[style shell call head]{
+	.[padding [0] [0] [0] [0]]
+	.[vfill]
+	.[hfill]
+	.[background-color	[0x00] [0x7F] [0x00] [0xFF]]
+	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+}
+[style shell call type]{
+	.[align at center]
+}
+[style shell call phone number]{
+	.[padding [5] [5] [5] [5]]
+	.[font-size [20]]
+}
+[style shell call state]{
+	.[padding [5] [5] [5] [5]]
+}
+[style shell call]{
+	.[padding [0] [0] [30] [0]]
+	[default font]
+	[default colors]
+}
+[build shell call]{
+	[box ["shell call head"]]
+	[box ["shell call type"]]
+	[put [#\n 0] endbox]
+	[endbox]
+	[box ["shell call phone number"]]
+	[put [#\n 1] endbox]
+	[box ["shell call state"]]
+	[put [#\n 2] endbox]
+}
+[style shell top panel item]{
+	.[align at center]
+	.[margin [0] [1] [0] [1]]
+}
+[style shell top panel]{
+	.[flow ltr]
+	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+	[default font]
+	.[font-size [12]]
+}
+[style shell top panel power]{
+	.[align at center]
+	.[margin [0] [2] [0] [2]]
+	.[font-size [11]]
+}
+[build shell top panel]{
+	[box ["shell top panel item"]] ; input method icon
+	[put [#\n 0] endbox]
+	[box ["shell top panel item"]] ; input method text
+	[put [#\n 1] endbox]
+	[box ["fill"]]
+	[endbox]
+	[box ["shell top panel item"]] ; cellular signal
+	[put [#\n 4] endbox]
+	[box ["shell top panel item"]] ; Wi-Fi signal
+	[put [#\n 5] endbox]
+	[box ["shell top panel item"]] ; manner mode
+	[put [#\n 6] endbox]
+	[box ["shell top panel power"]] ; battery, on the same line as the clock
+	[put [#\n 3] endbox]
+	[box ["shell top panel item"]] ; clock
+	[put [#\n 2] endbox]
+}
+[style shell homescreen]{
+	.[flow down]
+	[default font]
+}
+[style shell homescreen clock]{
+	.[margin [0] [0] [0] [0]]
+	.[align at center]
+	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+	.[font-size [45]]
+	.[font-weight [700]]
+}
+[style shell homescreen cellular]{
+	.[margin [25] [0] [0] [10]]
+	.[height [30]]
+	.[align at start]
+	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+}
+[build shell homescreen]{
+	[box ["shell homescreen cellular"]]
+	[put [#\n 1] endbox]
+	[box ["shell homescreen clock"]]
+	[put [#\n 0] endbox]
+}
+[style shell overview]{
+	.[background-color	[0x00] [0x00] [0x00] [0x7F]]
+	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+	.[padding [0] [0] [0] [0]]
+	[default font]
+}
+[style shell overview hint]{
+	.[flow ltr]
+	.[margin [5]]
+}
+[style shell overview hint icon]{
+	.[padding [0] [5] [0] [0]]
+}
+[build shell overview]{
+	[box ["shell overview hints"]]
+	[put [#\n 0] endbox]
+}
+[style shell applist]{
+	.[text at center]
+	.[hfill]
+	.[padding [1] [0] [0] [0]]
+	.[font-size [19]]
+	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+	[default font]
+}
+[style shell applist title]{
+	.[hfill]
+	.[hlimit]
+	.[max-width [228]]
+	.[ellipsize]
+	.[padding [1] [0] [0] [0]]
+}
+[build shell applist]{
+	[box ["shell applist title"]]
+	[put [#\n 0] endbox]
+}
+[style shell applist page]{
+	.[flow down]
+	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+}
+[style shell applist apps]{
+	.[align at center]
+	.[margin [50] [0] [38] [0]]
+	.[vfill]
+}
+[build shell applist page]{
+	[box ["shell applist apps"]]
+	[put [#\n 0] endbox]
+}
+[style shell applist row]{
+	.[align at center]
+	.[flow ltr]
+	.[width [192]]
+}
+[style shell applist app]{
+	.[flow down]
+	.[corner-radius [18]]
+	.[content-color		[0xFF] [0xFF] [0xFF] [0xFF]]
+	.[width [64]]
+	.[max-width [64]]
+	.[height [64]]
+	.[max-height [64]]
+	.[clip]
+}
+[style shell applist app :selected]{
+	[style shell applist app]
+	.[content-color		[0x00] [0x00] [0x00] [0xFF]]
+	.[background-color	[0xA0] [0xC0] [0xC0] [0xFF]]
+}
+[style shell applist app sub]{
+	.[flow ltr]
+	.[align at center]
+	.[vfill]
+}
+[style shell applist app icon]{
+	.[align at center]
+}
+[build shell applist app]{
+	[box ["shell applist app sub"]]
+		[box ["shell applist app icon"]]
+		[put [#\n 0] endbox]
+	[endbox]
+}
+[style shell notification popup]{
+	.[hfill]
+	.[vfill]
+	.[flow ltr]
+	[default font]
+	[menu colors]
+}
+[style shell notification icon]{
+	.[align at center]
+	.[margin [5]]
+}
+[style shell notification text]{
+	.[hfill]
+	.[flow down]
+	.[align at center]
+	.[margin [5]]
+}
+[style shell notification summary]{
+	.[align at start]
+	.[font-size [17]]
+}
+[style shell notification body]{
+	.[align at start]
+	.[font-size [14]]
+}
+[build shell notification popup]{
+	[box ["shell notification icon"]]
+	[put [#\n 0] endbox]
+	[box ["shell notification text"]]
+		[box ["shell notification summary"]]
+		[put [#\n 1] endbox]
+		[box ["shell notification body"]]
+		[put [#\n 2] endbox]
+	[endbox]
+}
+
+[style shell input dialog]{
+  .[padding [8] [8] [30] [8]]
+  [default font]
+  [default colors]
+}
+[style shell input dialog title]{
+  .[hfill]
+  .[padding [4] [4] [8] [4]]
+}
+[style shell input dialog edit]{
+  .[hfill]
+  .[vfill]
+}
+[style shell input dialog count]{
+  .[hfill]
+  .[padding [5] [4] [5] [4]]
+}
+[build shell input dialog]{
+  [box ["shell input dialog title"]]
+  [put [#\n 0] endbox]
+  [box ["shell input dialog edit"]]
+  [put [#\n 1] endbox]
+  [box ["shell input dialog count"]]
+  [put [#\n 2] endbox]
+}

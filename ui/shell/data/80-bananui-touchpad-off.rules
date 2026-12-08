@@ -1,0 +1,4 @@
+# Keep libinput off every touchpad while the flag exists.
+# The shell's "touchpad" shortcut creates or removes the flag and replays the device.
+# Copy to /etc/udev/rules.d/ (after 60-input-id.rules, which sets ID_INPUT_TOUCHPAD).
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHPAD}=="1", TEST=="/etc/bananui/touchpad-off", ENV{LIBINPUT_IGNORE_DEVICE}="1"

@@ -1,0 +1,41 @@
+#!/bin/sh
+# Start micromidp for bananui-shell's end-key dialog (shell.ini [power] micromidp-dialog=true).
+#   micromidp-launch JAR
+#   micromidp-launch --suite ID --midlet ORDINAL   (an installed suite; the J2ME manager's
+#                                                  runtime.ini launcher= runs MIDlets this way)
+# The shell creates two FIFOs in the session's runtime directory: micromidp.ctl (commands
+# to micromidp) and micromidp.notify (its "[ldev] ..." notifications, on stdout). See
+# micromidp's docs/LINUX-DEVICE-LAUNCHER.md.
+#
+# A shell that re-opens an app raises the existing window and resumes it, so this only runs
+# for a first start, or for a different MIDlet while one is suspended; the old one is ended
+# first (exit, then SIGTERM, then SIGKILL), since this VM runs one MIDlet at a time.
+set -u
+rt=${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}
+ctl=$rt/micromidp.ctl
+notify=$rt/micromidp.notify
+pidf=$rt/micromidp.pid
+dir=${MICROMIDP_DIR:-/opt/micromidp}
+
+alive() { [ -n "${old:-}" ] && kill -0 "$old" 2>/dev/null && grep -q micromidp "/proc/$old/cmdline" 2>/dev/null; }
+wait_gone() { n=$1; while [ "$n" -gt 0 ] && alive; do sleep 0.1; n=$((n - 1)); done; }
+
+old=$(cat "$pidf" 2>/dev/null || true)
+if alive; then
+    # O_NONBLOCK-ish: a FIFO with no reader would block the shell's echo forever.
+    timeout 1 sh -c 'echo exit > "$0"' "$ctl" 2>/dev/null
+    wait_gone 60
+    if alive; then kill -TERM "$old" 2>/dev/null; wait_gone 30; fi
+    if alive; then kill -KILL "$old" 2>/dev/null; wait_gone 10; fi
+fi
+echo $$ > "$pidf"
+
+[ -p "$ctl" ] || mkfifo -m 600 "$ctl"
+cd "$dir" || exit 1
+# stdout is the notification channel. The FIFO is opened read-write so this never blocks;
+# without the shell's FIFO (feature off), the notifications go to a log like before.
+if [ -p "$notify" ]; then exec 1<>"$notify"; else exec 1>/tmp/micromidp.notify.log; fi
+# fit: fill the window at any output scale (integer leaves borders unless it is 2).
+exec ./micromidp-linuxdev --display wayland --scale fit --keymap keymaps/kyf31.keymap \
+    --data /tmp/mmdata --cache /tmp/mmcache --on-exit quit \
+    --input "cmd:$ctl" "$@" 2>/tmp/micromidp.log

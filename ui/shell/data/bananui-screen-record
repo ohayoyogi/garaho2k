@@ -1,0 +1,66 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# bananui-screen-record OUTPUT.mp4 [FPS]
+#
+# The shell's screen recorder. It records the screen with wf-recorder and stops on SIGINT
+# (or SIGTERM), like wf-recorder itself. When the ALSA loopback card is there (snd-aloop,
+# with the device's asound.conf sending what the phone plays to it as well), it also records
+# that sound and muxes both into OUTPUT after the stop. Without it, or with
+# BANANUI_RECORD_AUDIO=0, it is plain wf-recorder.
+#   BANANUI_RECORD_AUDIO_DEVICE   capture device (default hw:Loopback,1,0)
+set -u
+out=${1:?usage: bananui-screen-record OUTPUT.mp4 [FPS]}
+fps=${2:-15}
+set -- -y -c libx264 -x yuv420p -p preset=ultrafast -p tune=zerolatency -p crf=26 -r "$fps"
+
+dev=${BANANUI_RECORD_AUDIO_DEVICE:-hw:Loopback,1,0}
+if [ "${BANANUI_RECORD_AUDIO:-1}" = 0 ] || ! grep -q '\[Loopback' /proc/asound/cards 2>/dev/null ||
+   ! command -v arecord > /dev/null || ! command -v ffmpeg > /dev/null; then
+	exec wf-recorder "$@" -f "$out"
+fi
+
+base=${out%.mp4}
+video=$base.video.mp4
+audio=$base.audio.wav
+vstart=$base.vstart
+trap 'kill -INT $vpid 2>/dev/null' INT TERM
+now() { read -r up _ < /proc/uptime; echo "$up"; }
+
+# The loopback runs at the dmix's format; the capture has to match it.
+astart=$(now)
+arecord -q -D "$dev" -f S16_LE -r 48000 -c 2 -t wav "$audio" &
+apid=$!
+wf-recorder "$@" -f "$video" &
+vpid=$!
+# wf-recorder opens its output when the first frame arrives and counts the video's time
+# from that frame, so the sound recorded before it is cut off when muxing. Without this
+# the sound came out late by wf-recorder's start-up time.
+(
+	while kill -0 $vpid 2>/dev/null && [ ! -s "$video" ]; do sleep 0.02; done
+	now > "$vstart"
+) &
+wpid=$!
+# A trapped signal interrupts wait; keep waiting until wf-recorder has finished the file.
+while kill -0 $vpid 2>/dev/null; do wait $vpid; done
+kill -INT $apid 2>/dev/null
+wait $apid
+wait $wpid
+skip=$(awk -v a="$astart" -v v="$(cat "$vstart" 2>/dev/null)" \
+	'BEGIN { d = v - a; if (v == "" || d < 0) d = 0; printf "%.3f", d }')
+rm -f "$vstart"
+echo "bananui-screen-record: sound starts ${skip}s before the first frame; cut" >&2
+
+if [ ! -s "$video" ]; then
+	rm -f "$video" "$audio" "$vstart"
+	exit 1
+fi
+if [ -s "$audio" ] &&
+   ffmpeg -nostdin -v error -y -i "$video" -ss "$skip" -i "$audio" -map 0:v:0 -map 1:a:0 \
+	-c:v copy -c:a aac -b:a 128k -shortest -movflags +faststart "$out"; then
+	rm -f "$video" "$audio"
+else
+	# Keep the picture at least.
+	rm -f "$out" "$audio"
+	mv "$video" "$out"
+fi
+exit 0
