@@ -1,9 +1,12 @@
 #!/bin/bash
 # Assemble initramfs-kyf31.cpio.gz from rootfs-init/ (busybox-static, modules, tools)
 # with the scripts from initramfs/ and the micromidp launcher from tools/scripts.
+# rootfs-init/ comes from mk-rootfs-init.sh.  KBUILD=DIR: kernel build dir (default build/).
 set -eu
 M=$(cd "$(dirname "$0")" && pwd)
 RF=$M/rootfs-init
+KB=${KBUILD:-$M/build}
+[ -x "$RF/bin/busybox" ] || { echo "no $RF: run boot/mk-rootfs-init.sh first" >&2; exit 1; }
 install -m 755 "$M/initramfs/init" "$RF/init"
 for f in kyf31-net kyf31-udhcpc kyf31-services kyf31-ui kyf31-bananui kyf31-status kyf31-appbridge kyf31-sysroot kyf31-wwan kyf31-mtp kyf31-hangwatch kyf31-kmsglog; do
 	install -m 755 "$M/initramfs/$f" "$RF/bin/$f"
@@ -12,18 +15,17 @@ done
 install -m 755 "$M/kyf31-audio.sh" "$RF/bin/kyf31-audio"
 install -m 755 "$M/kyf31-modem.sh" "$RF/bin/kyf31-modem"
 # Cellular: the modem's QMI/data ports (modules) and the data-call holder kyf31-wwan runs
-install -m 644 "$M/build/drivers/net/wwan/qcom_bam_dmux.ko" "$M/build/drivers/net/wwan/rpmsg_wwan_ctrl.ko" "$RF/lib/modules/"
+install -m 644 "$KB/drivers/net/wwan/qcom_bam_dmux.ko" "$KB/drivers/net/wwan/rpmsg_wwan_ctrl.ko" "$RF/lib/modules/"
 # Venus video decoding (kyf31-modem loads them once the firmware is in place)
-install -m 644 "$M/build/drivers/media/v4l2-core/v4l2-mem2mem.ko" \
-	"$M/build/drivers/media/platform/qcom/venus/venus-core.ko" \
-	"$M/build/drivers/media/platform/qcom/venus/venus-dec.ko" "$RF/lib/modules/"
+install -m 644 "$KB/drivers/media/v4l2-core/v4l2-mem2mem.ko" \
+	"$KB/drivers/media/platform/qcom/venus/venus-core.ko" \
+	"$KB/drivers/media/platform/qcom/venus/venus-dec.ko" "$RF/lib/modules/"
 # MTP: FunctionFS as a module while the kernel lacks CONFIG_USB_CONFIGFS_F_FS (mk-usb-f-fs.sh)
-if [ -f "$M/build/usb_f_fs/usb_f_fs.ko" ]; then
-	install -m 644 "$M/build/usb_f_fs/usb_f_fs.ko" "$RF/lib/modules/"
+if [ -f "$KB/usb_f_fs/usb_f_fs.ko" ]; then
+	install -m 644 "$KB/usb_f_fs/usb_f_fs.ko" "$RF/lib/modules/"
 fi
 install -m 644 "$M/device-tools/kyf31-wds.py" "$RF/bin/kyf31-wds.py"
 install -m 755 "$M/kyf31-pixshot.sh" "$RF/bin/kyf31-pixshot"
-install -m 755 "$M/device-tools/kyf31-pixcam" "$RF/bin/kyf31-pixcam"
 # The micromidp launcher from tools/scripts; without it, keep the one already staged.
 if [ -f "$M/../tools/scripts/kyf31_ml_launcher.sh" ]; then
 	install -m 755 "$M/../tools/scripts/kyf31_ml_launcher.sh" "$RF/bin/kyf31-launcher"

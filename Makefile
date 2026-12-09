@@ -3,7 +3,7 @@
 SHELL := /bin/sh
 OUT_DIR ?= $(CURDIR)/out
 
-.PHONY: help ui ui-test debs device-config prepare-ruffle flashlite standby wroomd emulator initramfs rootfs check
+.PHONY: help ui ui-test debs device-config prepare-ruffle flashlite standby wroomd emulator rootfs-init initramfs rootfs check
 
 help:
 	@echo "Garaho2k build targets:"
@@ -16,7 +16,8 @@ help:
 	@echo "  make standby         - Generate original Flash Lite standby SWFs in ui/flashlite-standby"
 	@echo "  make wroomd          - Build system/wroomd (Rust QMI/QMUX daemon) inside trixie armhf chroot"
 	@echo "  make emulator        - Build UI stack + desktop emulator inside amd64 trixie chroot"
-	@echo "  make initramfs       - Assemble boot/initramfs-kyf31.cpio.gz"
+	@echo "  make rootfs-init     - Build boot/rootfs-init (busybox, device tools, LD7032 module; KBUILD=kernel build dir)"
+	@echo "  make initramfs       - Assemble boot/initramfs-kyf31.cpio.gz from boot/rootfs-init"
 	@echo "  make rootfs          - Build reproducible Debian trixie armhf rootfs tarball via mm_chroot.sh"
 	@echo "  make check           - Validate shell script syntax and device-config packaging on host"
 
@@ -50,8 +51,12 @@ emulator:
 	./scripts/build-ui.sh --amd64
 	./tools/scripts/amd64_chroot.sh 'cd /work/garaho2k/emulator && meson setup --reconfigure _build-amd64 . --prefix=/usr/local 2>/dev/null || meson setup _build-amd64 . --prefix=/usr/local && ninja -C _build-amd64 && ninja -C _build-amd64 install'
 
+rootfs-init:
+	sh ./boot/fetch-busybox.sh
+	./tools/scripts/mm_chroot.sh '$(if $(KBUILD),KBUILD=$(KBUILD) )/work/garaho2k/boot/mk-rootfs-init.sh'
+
 initramfs:
-	./boot/mk-initramfs.sh
+	$(if $(KBUILD),KBUILD=$(KBUILD) )./boot/mk-initramfs.sh
 
 rootfs:
 	mkdir -p "$(OUT_DIR)"

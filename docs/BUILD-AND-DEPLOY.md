@@ -68,7 +68,9 @@ make rootfs
   - KYF31: `qcom-msm8909-kyocera-kyf31.dtb`
   - KYF39: `qcom-msm8909-kyocera-kyf39.dtb`（`&pm8916_l17` は `3037500` uV を使用）
 - **ブートローダ (`lk2nd`)**: `lk2nd` リポジトリの `tools/kyf31/build.sh` でビルドし、[`tools/scripts/avb1_sign.py`](../tools/scripts/avb1_sign.py) で AVB1 署名。
-- **`initramfs`**: `make initramfs`（[`boot/mk-initramfs.sh`](../boot/mk-initramfs.sh)）。
+- **`initramfs`**: カーネルのビルド後に次の 2 段階で作ります。`KBUILD` はカーネルのビルド（`O=`）ディレクトリで、省略時は `boot/build`。
+  1. `make rootfs-init KBUILD=...`: [`boot/fetch-busybox.sh`](../boot/fetch-busybox.sh) が `versions.lock` で固定した Debian 12 の `busybox-static` を `boot/dl/` に取得・照合し、[`boot/mk-rootfs-init.sh`](../boot/mk-rootfs-init.sh) が `mm_chroot.sh` 内で `boot/rootfs-init/` を作る（busybox とアプレットのリンク、静的リンクの `kyf31-pixcam`・`kyf31-sntp`、`kinj`、`kyf31-camera`、`ld7032.ko`）。
+  2. `make initramfs KBUILD=...`（[`boot/mk-initramfs.sh`](../boot/mk-initramfs.sh)）: `boot/initramfs/` のスクリプトと残りのモジュール（`qcom_bam_dmux`・`rpmsg_wwan_ctrl`・venus、あれば `usb_f_fs.ko`）を加えて `boot/initramfs-kyf31.cpio.gz` を作る。`usb_f_fs.ko` は [`boot/mk-usb-f-fs.sh`](../boot/mk-usb-f-fs.sh)（`KSRC`・`KBUILD`）で先に作っておく。
 - **`micromidp`**: `versions.lock` の `MICROMIDP_COMMIT` および `MICRO_SMAF_SYNTH_COMMIT` を用い、`mm_chroot.sh` 内で `linuxdev` ターゲットを `VKVM_SYNTH=mss` でビルド。
 
 ### デスクトップエミュレータ

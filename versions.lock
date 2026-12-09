@@ -54,3 +54,8 @@ FEEDBACKD_LOCAL_VERSION="0.8.2-1+kyf31"
 # igel-interpreter subproject bundled under ui/libbananui/subprojects/igel-interpreter
 IGEL_INTERPRETER_REPO="https://git.abscue.de/stachel-os/igel-interpreter.git"
 IGEL_INTERPRETER_COMMIT="4fcf8c8e4522209485454d343f14cacf6ea922a7"
+
+# Static busybox for the initramfs (boot/mk-rootfs-init.sh): Debian 12 busybox-static armhf
+BUSYBOX_DEB="busybox-static_1.35.0-4+deb12u1+b1_armhf.deb"
+BUSYBOX_DEB_URL="https://deb.debian.org/debian/pool/main/b/busybox/busybox-static_1.35.0-4+deb12u1+b1_armhf.deb"
+BUSYBOX_DEB_SHA256="2f68dbeaebeda49f3cde34ac421d5add85fb1c837ff7c4a4971945340d9d66ff"
