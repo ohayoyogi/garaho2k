@@ -1,7 +1,7 @@
 #!/bin/sh
 # Bridge between the apps in the UI rootfs (settings, camera) and the hardware outside it.
 # Started by kyf31-bananui, as root, outside the chroot. The apps only write request lines
-# to FIFOs in the UI's runtime directory; see bananui-src/codex/apps-report.md.
+# to FIFOs in the UI's runtime directory:
 #   audio-request:  volume N (0..10) | mute 0|1        -> kyf31-audio volume
 #                   media N | ring N (0..10)           -> kyf31-audio level
 #   camera-request: preview-start W H | preview-stop | shoot ID
