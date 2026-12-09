@@ -3,6 +3,7 @@
 # shared libraries these pull in to be listed by name first.
 build-essential
 cargo
+gettext
 git
 libanthy-dev
 libcairo2-dev
