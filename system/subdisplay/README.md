@@ -25,7 +25,7 @@ font, image codec or timezone database required. Run in the initramfs namespace.
 
 Build: `./build.sh` (calls the approved mm_chroot wrapper).
 Host tests: `./test.sh` (ASan/UBSan, mocked device ioctls, PNG decoder checks).
-Artifacts: `mainline/standalone/out/subdisplay/`.
+Artifact: `out/kyf31-subdisplay` (at the top of the repository).
 
 `kyf31-subdisplay --dump frame.png [unix-time [battery-percent [charging-0-or-1]]]`
 works without any device access. `-1` battery means unavailable.

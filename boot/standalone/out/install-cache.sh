@@ -7,7 +7,7 @@ set -euo pipefail
 P=$1
 K=$(cd "$(dirname "$0")/../../.." && pwd)
 M="python3 $K/tools/scripts/kyf31_mlsh.py"
-SSH="ssh -o BatchMode=yes -o UserKnownHostsFile=$K/mainline/standalone/out/known_hosts -i $HOME/.ssh/id_ed25519 root@${PHONE_WIFI_ADDR:-$(cat "$K/mainline/standalone/out/phone-addr")}"
+SSH="ssh -o BatchMode=yes -o UserKnownHostsFile=$K/boot/standalone/out/known_hosts -i $HOME/.ssh/id_ed25519 root@${PHONE_WIFI_ADDR:-$(cat "$K/boot/standalone/out/phone-addr")}"
 stage=/data/local/kyf31/deploy
 sum=$(sha256sum "$P" | cut -d' ' -f1)
 $M "mkdir -p $stage"

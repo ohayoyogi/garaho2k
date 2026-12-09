@@ -7,7 +7,7 @@
 set -euo pipefail
 O=$(cd "$(dirname "$0")" && pwd)
 K=$(cd "$O/../../../.." && pwd)
-SSH="ssh -o BatchMode=yes -o UserKnownHostsFile=$K/mainline/standalone/out/known_hosts -i $HOME/.ssh/id_ed25519 root@${PHONE_WIFI_ADDR:-$(cat "$K/mainline/standalone/out/phone-addr")}"
+SSH="ssh -o BatchMode=yes -o UserKnownHostsFile=$K/boot/standalone/out/known_hosts -i $HOME/.ssh/id_ed25519 root@${PHONE_WIFI_ADDR:-$(cat "$K/boot/standalone/out/phone-addr")}"
 T=/initrd/data/local/trixie
 stage=/initrd/data/local/kyf31/deploy/apps
 sum=$(cat "$O/apps.sha256")

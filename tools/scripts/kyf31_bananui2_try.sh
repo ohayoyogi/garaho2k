@@ -4,7 +4,7 @@
 set -euo pipefail
 K=$(cd "$(dirname "$0")/../.." && pwd)
 M=$K/tools/scripts/kyf31_mlsh.py
-B=$K/mainline/standalone/out/bananui2/device.tar.gz
+B=$K/boot/standalone/out/bananui2/device.tar.gz
 [ -f "$B" ]
 python3 "$M" --push "$B" /data/local/bananui2.tar.gz
 python3 "$M" 'set -eu

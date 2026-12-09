@@ -24,7 +24,7 @@ fi
 install -m 644 "$M/device-tools/kyf31-wds.py" "$RF/bin/kyf31-wds.py"
 install -m 755 "$M/kyf31-pixshot.sh" "$RF/bin/kyf31-pixshot"
 install -m 755 "$M/device-tools/kyf31-pixcam" "$RF/bin/kyf31-pixcam"
-# mm_chroot.sh exposes mainline/, but not tools/: reuse the staged launcher there.
+# The micromidp launcher from tools/scripts; without it, keep the one already staged.
 if [ -f "$M/../tools/scripts/kyf31_ml_launcher.sh" ]; then
 	install -m 755 "$M/../tools/scripts/kyf31_ml_launcher.sh" "$RF/bin/kyf31-launcher"
 else
