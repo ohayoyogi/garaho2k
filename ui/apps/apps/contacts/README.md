@@ -70,4 +70,4 @@ BANANUI_CONTACTS_DIR="$PWD/build/demo-state" build/bananui-contacts
 
 実機での発信画面・着信・かな入力・スリープ復帰の最終確認は別途必要です。架空データの番号へ実際に発信しないでください。
 
-共有開発環境での撮影は `tests/screenshots.sh` で再実行できます。`tools/shot.sh`、専用の `/tmp/xdg-contacts`、専用の共有メモリ退避先を使い、画像を `../shots/contacts/final-0.png` から `final-5.png` に保存します。画面用アプリは私有バスを使います。シェルの終了時に出る compositor 切断ログは撮影後の終了処理に伴うもので、アプリの標準エラーログは空です。
+共有開発環境での撮影は `tests/screenshots.sh` で再実行できます。`tools/headless/shot.sh`、専用の `/tmp/xdg-contacts`、専用の共有メモリ退避先を使い、画像を `out/shots/contacts/final-0.png` から `final-5.png` に保存します。画面用アプリは私有バスを使います。シェルの終了時に出る compositor 切断ログは撮影後の終了処理に伴うもので、アプリの標準エラーログは空です。
