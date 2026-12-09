@@ -40,7 +40,7 @@ garaho2k/
 ├── patches/                   # 大規模 upstream フォークを置き換えるクリーンな git format-patch 列
 │   ├── feedbackd/             # Debian feedbackd 0.8.2-1 向け LED 優先度・充電共存・振動パッチ
 │   ├── libcamera/             # libcamera v0.8.0 向け長時間露光・CAMSS VFE PIX 3A パッチ (2 枚)
-│   ├── mesa/                  # Mesa 25.0.7 向け Adreno 304 識別・viewport 再発行パッチ (コア 2 枚 + 実験 6 枚)
+│   ├── mesa/                  # Mesa 25.0.7 向け Adreno 304 パッチ 8 枚（識別・シェーダ配置・SoC リセット修正）
 │   └── ruffle/                # Ruffle 向け Flash Lite プロファイル・tiny-skia 描画パッチ (16 枚)
 ├── tools/                     # ホスト側 chroot ラッパ・AVB1 署名・KEDL 書き込み・画面キャプチャ道具
 ├── emulator/                  # PC デスクトップ上でガラケー UI と物理キー配列を試せるエミュレータ

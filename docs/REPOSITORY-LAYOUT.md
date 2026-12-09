@@ -35,7 +35,7 @@
 | パス | 対象 upstream | ベース版 / コミット | 適用スクリプト |
 |---|---|---|---|
 | `patches/ruffle/` | `ruffle-rs/ruffle` | `ba256098319cc30ca524d0af6188022c3301b8b1` | `patches/ruffle/prepare.sh`（16 枚 + optional 1 枚、`ui/ruffle-player` へ展開） |
-| `patches/mesa/` | `mesa/mesa` | `mesa-25.0.7` (`742a20f48c59e8649533c84c4d49dd95b403f5da`) | `patches/mesa/apply.sh`（コア 2 枚 + `experimental/` 6 枚） |
+| `patches/mesa/` | `mesa/mesa` | `mesa-25.0.7` (`742a20f48c59e8649533c84c4d49dd95b403f5da`) | `patches/mesa/apply.sh`（8 枚を順に適用） |
 | `patches/libcamera/` | `libcamera/libcamera` | `v0.8.0` (`df8e348d64b4932a0676256ed24f0da3ee9438bc`) | `patches/libcamera/apply.sh`（2 枚、`boot/build-libcamera.sh` から自動適用） |
 | `patches/feedbackd/` | Debian `trixie` `feedbackd` | `0.8.2-1` | `patches/feedbackd/build.sh` / `rootfs/mk-feedbackd.sh` |
 
@@ -75,5 +75,5 @@
 | `ui/flashlite-standby/` | `flashlite-poc` | `main` |
 | `emulator/` | `bananui-emulator` | `main` |
 | `patches/ruffle/` | `ruffle-kyf31` | `phone-keycodes`（16 パッチ線形化） |
-| `patches/mesa/` | `mesa-kyf31` | `a304-ruffle-hang` + `a304-constwfi` |
+| `patches/mesa/` | `mesa-kyf31` | `a304-constwfi`（`kyf31-a304`〜`a304-place` を含む線形 8 コミット） |
 | `patches/libcamera/` | `libcamera-kyf31` | `kyf31-long-exposure` |

@@ -1,7 +1,7 @@
 From faa552347369fe1c333d88c0c36c45d636f31d7c Mon Sep 17 00:00:00 2001
 From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
 Date: Wed, 25 Nov 2026 00:47:51 +0900
-Subject: [PATCH 2/2] freedreno/a3xx: re-emit viewport for every draw on A304
+Subject: [PATCH 2/8] freedreno/a3xx: re-emit viewport for every draw on A304
 
 On Adreno 304, a GMEM batch with several draws randomly locks up the
 GPU (Ruffle's Flash renderer hits it within a few frames), and the
