@@ -44,10 +44,13 @@ garaho2k/
 │   └── ruffle/                # Ruffle 向け Flash Lite プロファイル・tiny-skia 描画パッチ (16 枚)
 ├── tools/                     # ホスト側 chroot ラッパ・AVB1 署名・KEDL 書き込み・画面キャプチャ道具
 ├── emulator/                  # PC デスクトップ上でガラケー UI と物理キー配列を試せるエミュレータ
-└── docs/                      # アーキテクチャ解説・再現手順・モノレポ対応表・設計レビュー
+└── docs/                      # アーキテクチャ・ビルド/配置ガイド・リポジトリ構成・rootfs 参照記録
 ```
 
-旧リポジトリとの 1 対 1 対応表は [`docs/MONOREPO-LAYOUT.md`](docs/MONOREPO-LAYOUT.md) を参照してください。
+詳細な設計・手順・構成は以下を参照してください：
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Garaho2k の全体設計と技術選定
+- [`docs/BUILD-AND-DEPLOY.md`](docs/BUILD-AND-DEPLOY.md) — ビルド・実機配置・検証手順
+- [`docs/REPOSITORY-LAYOUT.md`](docs/REPOSITORY-LAYOUT.md) — ディレクトリ構成・外部リポジトリ・パッチ列・ライセンス一覧
 
 ---
 

@@ -56,7 +56,7 @@ rootfs/compare-rootfs.sh t            # 実機の記録（docs/rootfs）と比�
 ## rootfs に入れないもの
 
 - **自作のプログラム**（/usr/local、/opt）：各リポジトリでビルドして上に入れる
-  （`../docs/REPRODUCE-KYF31.md`、`../standalone/out/apps/`）。dbus のポリシー、アイコン、
+  （`../docs/BUILD-AND-DEPLOY.md`、`../boot/standalone/out/apps/`）。dbus のポリシー、アイコン、
   `/etc/default/wroomd` もそちらで入る。
 - **起動のたびに initramfs が書くもの**：`/etc/bananui/phoc-kyf31.ini`、`/etc/xkb/`、
   `/usr/share/X11/xkb/symbols/kyf31`、`keycodes/evdev` への 1 行。

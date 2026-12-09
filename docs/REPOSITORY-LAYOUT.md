@@ -1,0 +1,79 @@
+# リポジトリ構成と管理方針
+
+本書は **Garaho2k** モノレポのディレクトリ構成、外部リポジトリの固定方針、パッチ列管理、およびライセンス構成をまとめます。
+
+---
+
+## 1. モノレポ内コンポーネント一覧
+
+| パス | 役割 | ライセンス |
+|---|---|---|
+| `boot/` | `initramfs` スクリプト、ブートイメージ作成、モデム・音声・カメラ・ワンセグ等の端末側補助ツール | リポジトリ内各ファイル表記に従う |
+| `rootfs/` | `mmdebstrap` による Debian 13 `trixie` `armhf` rootfs 再現レシピと設定パッケージ生成スクリプト | 同上 |
+| `devices/` | SoC 共通カーネル設定 (`msm8909/kernel.config`) と端末別定義 (`kyocera-kyf31/`, `kyocera-kyf39/`) | 同上 |
+| `tools/` | ホスト側 chroot ラッパ、AVB1 署名、KEDL 書き込み、画面キャプチャ・テスト支援スクリプト | 同上 |
+| `system/wroomd/` | QMI/QMUX モデム・SMS・モバイルデータ管理デーモン (Rust) | `GPL-3.0-or-later` (`COPYING.md`) |
+| `system/callaudio/` | VoLTE 通話音声ルーティングデーモン (C) | 各ファイル・ライセンス表記に従う |
+| `system/subdisplay/` | 背面 128×36 有機 EL サブ画面・開閉スリープ管理デーモン (C) | 同上 |
+| `ui/libbananui/` | UI ツールキット・デバイスプロファイル・日本語マルチタップ入力（`subprojects/igel-interpreter` 同梱） | `GPL-3.0-or-later` / `LGPL` (`COPYING.md`) |
+| `ui/shell/` | Wayland シェル・ホーム画面・待受・通知・クイック設定・画面録画 | `GPL-3.0-or-later` (`COPYING.md`) |
+| `ui/apps/` | 統合アプリスイート（設定・カメラ・動画・J2ME/KJX・メモ帳・電卓・ファイル・連絡先・SMS・TV・GPS） | `MIT` / `GPL-3.0-or-later` (`COPYING.md`, `LICENSES/`) |
+| `ui/clock/` | 時計・目覚ましアラーム（`feedbackd` 連携） | `GPL-3.0-or-later` (`COPYING.md`) |
+| `ui/browser/` | テンキー・ソフトキー操作向け WebKitGTK 6.0 ブラウザ | `LICENSE` 参照 |
+| `ui/flashlite/` | Flash Lite プレーヤー (Rust / Ruffle 組み込み) | 各ファイル・ライセンス表記に従う |
+| `ui/flashlite-standby/` | 自作待ち受け SWF ジェネレータ（`yozora`, `sora`, `hoshino`, `haguruma`） | 同上 |
+| `emulator/` | PC デスクトップ向けエミュレータ（画面 + 物理キー配列 + モデム模擬） | `LICENSE` 参照 |
+| `patches/` | 大規模 upstream プロジェクトに対する線形 `git format-patch` 列と適用スクリプト | 各 upstream ライセンスに準拠 |
+| `scripts/` | モノレポ一括ビルド（`build-ui.sh`, `build-debs.sh`） | — |
+
+---
+
+## 2. パッチ列管理（`patches/`）
+
+大規模な upstream プロジェクトはリポジトリ丸ごとのフォークを持たず、[`versions.lock`](../versions.lock) のベースコミットに対するクリーンなパッチ列として管理します。
+
+| パス | 対象 upstream | ベース版 / コミット | 適用スクリプト |
+|---|---|---|---|
+| `patches/ruffle/` | `ruffle-rs/ruffle` | `ba256098319cc30ca524d0af6188022c3301b8b1` | `patches/ruffle/prepare.sh`（16 枚 + optional 1 枚、`ui/ruffle-player` へ展開） |
+| `patches/mesa/` | `mesa/mesa` | `mesa-25.0.7` (`742a20f48c59e8649533c84c4d49dd95b403f5da`) | `patches/mesa/apply.sh`（コア 2 枚 + `experimental/` 6 枚） |
+| `patches/libcamera/` | `libcamera/libcamera` | `v0.8.0` (`df8e348d64b4932a0676256ed24f0da3ee9438bc`) | `patches/libcamera/apply.sh`（2 枚、`boot/build-libcamera.sh` から自動適用） |
+| `patches/feedbackd/` | Debian `trixie` `feedbackd` | `0.8.2-1` | `patches/feedbackd/build.sh` / `rootfs/mk-feedbackd.sh` |
+
+---
+
+## 3. 外部独立リポジトリ（`versions.lock`）
+
+カーネル・ブートローダおよび独立プロジェクトとして運用されているコンポーネントは外部リポジトリのまま [`versions.lock`](../versions.lock) でコミットを固定しています。
+
+| リポジトリ | 役割 | `versions.lock` キー |
+|---|---|---|
+| `linux` | メインライン Linux カーネル (`kyf31` / `kyf39`) | `LINUX_REPO`, `LINUX_KYF31_COMMIT`, `LINUX_KYF39_COMMIT` |
+| `lk2nd` | Qualcomm セカンドステージブートローダ | `LK2ND_REPO`, `LK2ND_KYF31_COMMIT`, `LK2ND_KYF39_COMMIT` |
+| `micromidp` | J2ME / MIDP / KJX ランタイム | `MICROMIDP_REPO`, `MICROMIDP_COMMIT` |
+| `micro-smaf-synth` | マイコン動作を想定した独立の軽量 SMAF ソフトウェアシンセサイザライブラリ | `MICRO_SMAF_SYNTH_REPO`, `MICRO_SMAF_SYNTH_COMMIT` |
+| `sonic011gamer/kedl` | 無改変の KEDL 書き込みツール | `KEDL_REPO` |
+
+---
+
+## 付録：旧分散リポジトリからの統合対応表
+
+`garaho2k` は `kyf31-mainline` をルート履歴とし、旧来の分散リポジトリ群を `git subtree` で履歴ごと統合して構築されています。
+
+| `garaho2k/` パス | 旧リポジトリ | 取り込み元ブランチ |
+|---|---|---|
+| `boot/`, `rootfs/`, `docs/`, `patches/feedbackd/`, `devices/kyocera-kyf31/` | `kyf31-mainline` | `docs-reproduce` |
+| `tools/` | `kyf31-tools` | `main`（+ `rust_cross.sh`, `amd64_chroot.sh`） |
+| `system/wroomd/` | `wroomd` | `powersave-restart` |
+| `system/callaudio/` | `callaudio` | `main` |
+| `system/subdisplay/` | `kyf31-subdisplay` | `unplug-timer` |
+| `ui/libbananui/` | `libbananui` | `debian-packaging`（`device-profile` 含む） |
+| `ui/shell/` | `bananui-shell` | `record-mark` + `debian-packaging` |
+| `ui/apps/` | `bananui-utilities` | `main` + `video-slice-threads` + `j2me-kjx` + `notes-keitai` + `debian-packaging` |
+| `ui/clock/` | `bananui-clock` | `feedback` |
+| `ui/browser/` | `keypad-browser` | `site-ua` |
+| `ui/flashlite/` | `flashlite-player` | `main` |
+| `ui/flashlite-standby/` | `flashlite-poc` | `main` |
+| `emulator/` | `bananui-emulator` | `main` |
+| `patches/ruffle/` | `ruffle-kyf31` | `phone-keycodes`（16 パッチ線形化） |
+| `patches/mesa/` | `mesa-kyf31` | `a304-ruffle-hang` + `a304-constwfi` |
+| `patches/libcamera/` | `libcamera-kyf31` | `kyf31-long-exposure` |

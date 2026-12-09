@@ -5,7 +5,7 @@
 #   2. the patched feedbackd (mk-feedbackd.sh) and kyf31-config (mk-kyf31-config.sh);
 #   3. customize.sh: host name, time zone, no machine id, sources.list.
 # Our own programs (/usr/local, /opt) are not part of it: they are built in their
-# repositories and installed on top (docs/REPRODUCE-KYF31.md).
+# repositories and installed on top (docs/BUILD-AND-DEPLOY.md).
 #
 # Runs as root on a Debian host with mmdebstrap >= 1.3 and qemu-user binfmt for armhf; the
 # kyf31-tools build chroot has both:

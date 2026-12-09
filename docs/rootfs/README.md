@@ -8,6 +8,7 @@
 | `manual-20261207.txt` | 明示的に入れたパッケージ（251 個）。`apt-mark showmanual` の出力。依存で入ったものは含まない |
 | `dpkg-verify-20261207.txt` | `dpkg --verify` の結果。パッケージのファイルを後から書き換えた箇所がわかる。「missing」の行はディレクトリごとの件数にまとめた |
 | `unowned-20261207.txt` | どのパッケージにも属さないファイルの一覧（パスだけ）。由来ごとに分けてある |
+| `deployed-manifest-20261207.txt` | 2026-12-07 時点の実機配備ファイル md5 照合一覧 |
 
 ## 版について
 
@@ -19,11 +20,11 @@
   （48 個はいまの trixie より古い版）。
 - 同じ版で再現したい場合（新しい版で動かなくなり、原因を切り分けたいときなど）は、
   snapshot.debian.org のその日付の時点を取得元にすれば入れられる。
-- Debian 以外の版は `feedbackd` 一式の `0.8.2-1+kyf31` だけ（`feedback/` のパッチで作り直したもの）。
+- Debian 以外の版は `feedbackd` 一式の `0.8.2-1+kyf31` だけ（`patches/feedbackd/` のパッチで作り直したもの）。
 
 ## 作り直す
 
-スクリプトは `../../rootfs/`（使い方は `../../rootfs/README.md`）。
+スクリプトは `rootfs/`（使い方は [`rootfs/README.md`](../../rootfs/README.md)）。
 mmdebstrap で minbase と `rootfs/packages.txt` を入れ、パッチを当てた feedbackd と
 自作の設定パッケージ `kyf31-config` を足す。udev は普通にパッケージとして入る。
 
