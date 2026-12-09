@@ -50,3 +50,7 @@ LIBCAMERA_BASE_COMMIT="df8e348d64b4932a0676256ed24f0da3ee9438bc"
 FEEDBACKD_DEBIAN_SUITE="trixie"
 FEEDBACKD_DEBIAN_VERSION="0.8.2-1"
 FEEDBACKD_LOCAL_VERSION="0.8.2-1+kyf31"
+
+# igel-interpreter subproject bundled under ui/libbananui/subprojects/igel-interpreter
+IGEL_INTERPRETER_REPO="https://git.abscue.de/stachel-os/igel-interpreter.git"
+IGEL_INTERPRETER_COMMIT="4fcf8c8e4522209485454d343f14cacf6ea922a7"

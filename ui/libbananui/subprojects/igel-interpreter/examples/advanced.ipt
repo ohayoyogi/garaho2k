@@ -1,0 +1,58 @@
+#!/usr/bin/env libigi-rt
+; Copyright (C) 2023 Affe Null
+
+; This program is free software: you can redistribute it and/or modify
+; it under the terms of the GNU Lesser General Public License as published by
+; the Free Software Foundation, either version 3 of the License, or
+; (at your option) any later version.
+
+; This program is distributed in the hope that it will be useful,
+; but WITHOUT ANY WARRANTY; without even the implied warranty of
+; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+; GNU Lesser General Public License for more details.
+
+; You should have received a copy of the GNU Lesser General Public License
+; along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+;< "control-flow.ipt"
+
+[perform calculation] -> \Z
+
+[test while] -> \Z {
+	.[do while [#1] [
+		[printZ [perform calculation]] [printNl]
+	] and]
+	.[while [#1] [
+		[test ok]
+	] and]
+	.[while [#0] [
+		[test failed]
+		.[return [#-1]]
+	]]
+	.[return [#0]]
+}
+
+[perform calculation] -> \Z {
+	[[#1] + [#2]] -> ret
+	.[if [ [#ret] - [#3] ] [
+		[test failed]
+	] end]
+}
+
+[main]{
+	[printText ["Hello, World!"]] [printNl]
+	[printZ [perform calculation]] [printNl]
+	.[if [ [[#\z 3] z+z [#\z 4]] z-z [#\z 7] ] [
+		[test failed]
+	]]
+	.[else [
+		[printZ [#1000]] [printNl]
+	]]
+	.[if [ [[#\R 0.5] R+R [#\R 0.5]] R-R [#\R 1] ] [
+		[test failed]
+	]]
+	.[else [
+		[printZ [#0xAFFE]] [printNl]
+	]]
+	[test while]
+}

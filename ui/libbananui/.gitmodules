@@ -1,4 +1,0 @@
-[submodule "subprojects/igel-interpreter"]
-	path = subprojects/igel-interpreter
-	url = https://git.abscue.de/stachel-os/igel-interpreter.git
-	branch = main
