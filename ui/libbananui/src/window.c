@@ -538,6 +538,8 @@ static int wayland_wnd_init(bWindow *wnd, const char *title,
 	xdg_toplevel_add_listener(ww->toplevel, &xdg_toplevel_listener, wnd);
 	xdg_toplevel_set_title(ww->toplevel, title);
 	xdg_toplevel_set_app_id(ww->toplevel, app_id);
+	/* Before the first commit: labwc then gives the window its size at once. */
+	xdg_toplevel_set_maximized(ww->toplevel);
 	wl_surface_commit(ww->wlsurf);
 	if(fullscreen) xdg_toplevel_set_fullscreen(ww->toplevel, NULL);
 
@@ -597,33 +599,30 @@ static const bWindowOps wayland_wnd_ops = {
 	.get_input_method = wayland_wnd_get_input_method
 };
 
+/* Return -1 if the dispatch no longer owns the repeat state. */
 static int dispatch_key(bWindow *wnd, enum xkb_key_direction dir,
 		int is_repeat)
 {
 	if (!wnd->xkbstate) return 0;
+	unsigned int generation = wnd->key_repeat_generation;
 	bKeyEvent ev = {
 		.wnd = wnd,
 		.keycode = wnd->keycode,
 		.is_repeat = is_repeat,
 	};
 	const xkb_keysym_t *keysyms;
-	int i, ret, numsyms;
+	int i, numsyms;
 	numsyms = xkb_state_key_get_syms(wnd->xkbstate, wnd->keycode,
 			&keysyms);
 	for(i = 0; i < numsyms; i++){
 		ev.seqnum = i;
 		ev.sym = keysyms[i];
-		if(dir == XKB_KEY_UP){
-			ret = bTriggerEventSafe(wnd->keyup,
-					&wnd->destroy_guard, &ev);
-		}
-		else if(dir == XKB_KEY_DOWN){
-			ret = bTriggerEventSafe(wnd->keydown,
-					&wnd->destroy_guard, &ev);
-		}
-		/* if window is destroyed */
-		if(ret < 0) return 0;
+		bEventHandler *handlers = dir == XKB_KEY_UP ? wnd->keyup : wnd->keydown;
+		if(bTriggerEventSafe(handlers, &wnd->destroy_guard, &ev) < 0)
+			return -1;
 	}
+	/* A handler may have processed another key or a keyboard leave. */
+	if(generation != wnd->key_repeat_generation) return -1;
 	if(dir == XKB_KEY_UP || !xkb_keymap_key_repeats(
 				xkb_state_get_keymap(wnd->xkbstate),
 				wnd->keycode))
@@ -635,6 +634,7 @@ static int dispatch_key(bWindow *wnd, enum xkb_key_direction dir,
 
 void bStopKeyRepeat(bWindow *wnd)
 {
+	wnd->key_repeat_generation++;
 	if(wnd->timeout_id){
 		g_source_remove(wnd->timeout_id);
 		wnd->timeout_id = 0;
@@ -645,25 +645,23 @@ static gboolean key_repeat_repeat(gpointer data)
 {
 	bWindow *wnd = data;
 	g_debug("Key repeat triggered on %p", wnd);
-	if(dispatch_key(wnd, XKB_KEY_DOWN, 1)){
-		return G_SOURCE_CONTINUE;
-	}
-	else {
-		wnd->timeout_id = 0;
-		return G_SOURCE_REMOVE;
-	}
+	int repeat = dispatch_key(wnd, XKB_KEY_DOWN, 1);
+	if(repeat > 0) return G_SOURCE_CONTINUE;
+	if(repeat == 0) wnd->timeout_id = 0;
+	return G_SOURCE_REMOVE;
 }
 
 static gboolean key_repeat_first(gpointer data)
 {
 	bWindow *wnd = data;
 	g_debug("First key repeat triggered on %p", wnd);
-	if(dispatch_key(wnd, XKB_KEY_DOWN, 1)){
+	int repeat = dispatch_key(wnd, XKB_KEY_DOWN, 1);
+	if(repeat > 0){
 		wnd->timeout_id = g_timeout_add(wnd->key_repeat_rate,
 				key_repeat_repeat,
 				wnd);
 	}
-	else {
+	else if(repeat == 0){
 		wnd->timeout_id = 0;
 	}
 	return G_SOURCE_REMOVE;
@@ -673,7 +671,7 @@ void bWindowKey(bWindow *wnd, xkb_keycode_t kc, enum xkb_key_direction dir)
 {
 	wnd->keycode = kc;
 	bStopKeyRepeat(wnd);
-	if(dispatch_key(wnd, dir, 0)){
+	if(dispatch_key(wnd, dir, 0) > 0){
 		wnd->timeout_id = g_timeout_add(wnd->key_repeat_delay,
 				key_repeat_first,
 				wnd);
