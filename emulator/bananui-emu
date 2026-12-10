@@ -4,13 +4,14 @@
 # modem, a fake battery and backlight, and a PC keyboard as the keypad. Nothing here
 # touches the host's radios, modem, backlight or power state.
 #
-#   bananui-emu [--headless] [--no-keypad] [--two-windows] [--scale N] [--size WxH]
+#   bananui-emu [--headless] [--no-keypad] [--two-windows] [--scale N] [--size WxH] [--compositor phoc|labwc]
 #
 # State (settings, messages, contacts) lives in ${BANANUI_EMU_HOME:-~/.local/share/bananui-emu}.
 set -eu
-headless=; no_keypad=; two_windows=; scale=2; size=480x854
+headless=; no_keypad=; two_windows=; scale=2; size=480x854; compositor=phoc
 while [ $# -gt 0 ]; do
 	case $1 in
+	--compositor) compositor=$2; shift ;;
 	--headless) headless=1 ;;
 	--no-keypad) no_keypad=1 ;;
 	--two-windows) two_windows=1 ;;
@@ -39,6 +40,27 @@ find_bin() {
 }
 shell=$(find_bin bananui-shell) || { echo 'bananui-emu: bananui-shell not found' >&2; exit 1; }
 modem=$(find_bin bananui-emu-modem) || { echo 'bananui-emu: bananui-emu-modem not found' >&2; exit 1; }
+
+case $compositor in
+phoc) ;;
+labwc)
+	for binary in labwc wlr-randr; do
+		command -v "$binary" >/dev/null || { echo "bananui-emu: $binary not found" >&2; exit 1; }
+	done
+	labwc_dir=
+	for d in "$here/../ui/shell/data/labwc" "$here/../share/bananui/labwc" \
+			/usr/local/share/bananui/labwc /usr/share/bananui/labwc; do
+		if [ -r "$d/rc.xml" ] && [ -x "$d/start.sh" ]; then
+			labwc_dir=$d
+			break
+		fi
+	done
+	[ -n "$labwc_dir" ] || { echo "bananui-emu: labwc session files not found" >&2; exit 1; }
+	export labwc_dir BANANUI_LABWC_START=$labwc_dir/start.sh BANANUI_LABWC_SHELL=$shell
+	export LABWC_SESSION_COMMAND="sh -c 'exec \"\$BANANUI_LABWC_START\"'"
+	;;
+*) echo "bananui-emu: unknown compositor $compositor" >&2; exit 2 ;;
+esac
 
 host_runtime=${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}
 host_wayland=${WAYLAND_DISPLAY:-}
@@ -116,7 +138,7 @@ printf '[core]\nxwayland=false\n\n[output:%s]\nmode=%s\nscale=%s\n' "$output" "$
 
 echo "bananui-emu: state in $home"
 echo "bananui-emu: events: DBUS_SYSTEM_BUS_ADDRESS=\$(cat $runtime/bus) bananui-emu-modem-ctl sms 090-0000-0001 テスト"
-export shell modem config runtime keypad host_runtime host_wayland one_window size scale
+export shell modem config runtime keypad host_runtime host_wayland one_window size scale compositor output
 dbus-run-session -- sh -eu -c '
 printf "%s\n" "$$" > "$runtime/session-pid"
 export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
@@ -128,16 +150,24 @@ for d in bananui-smsd bananui-calllogd; do
 	if command -v "$d" > /dev/null 2>&1; then "$d" > "$runtime/$d.log" 2>&1 & pids="$pids $!"; fi
 done
 trap '"'"'kill $pids 2>/dev/null || :'"'"' EXIT INT TERM
-phoc -C "$config" -E "$shell" &
-phoc_pid=$!
-pids="$pids $phoc_pid"
+start_compositor() {
+    if [ "$compositor" = labwc ]; then
+        export BANANUI_LABWC_OUTPUT=$output BANANUI_LABWC_SCALE=$scale BANANUI_LABWC_CUSTOM_MODE=$size
+        labwc -C "$labwc_dir" -S "$LABWC_SESSION_COMMAND" &
+    else
+        phoc -C "$config" -E "$shell" &
+    fi
+    compositor_pid=$!
+    pids="$pids $compositor_pid"
+}
+start_compositor
 if [ -n "$keypad" ]; then
-    while [ ! -S "$runtime/wayland-0" ] && kill -0 "$phoc_pid" 2>/dev/null; do sleep 0.1; done
+    while [ ! -S "$runtime/wayland-0" ] && kill -0 "$compositor_pid" 2>/dev/null; do sleep 0.1; done
     if [ -S "$runtime/wayland-0" ]; then
         if [ -n "$one_window" ] && ! BANANUI_EMU_TARGET="$runtime/wayland-0" "$keypad" --probe; then
             echo "bananui-emu: 画面の取得に対応していないため、２つのウィンドウで起動します" >&2
-            kill "$phoc_pid" 2>/dev/null || :
-            wait "$phoc_pid" 2>/dev/null || :
+            kill "$compositor_pid" 2>/dev/null || :
+            wait "$compositor_pid" 2>/dev/null || :
             if [ -n "$host_wayland" ]; then
                 case $host_wayland in /*) WAYLAND_DISPLAY=$host_wayland ;; *) WAYLAND_DISPLAY=$host_runtime/$host_wayland ;; esac
                 export WAYLAND_DISPLAY WLR_BACKENDS=wayland
@@ -149,8 +179,8 @@ if [ -n "$keypad" ]; then
                 echo "bananui-emu: 切り替え先のデスクトップがありません" >&2; exit 1
             fi
             printf "[core]\nxwayland=false\n\n[output:%s]\nmode=%s\nscale=%s\n" "$output" "$size" "$scale" > "$config"
-            phoc -C "$config" -E "$shell" & phoc_pid=$!; pids="$pids $phoc_pid"
-            while [ ! -S "$runtime/wayland-0" ] && kill -0 "$phoc_pid" 2>/dev/null; do sleep 0.1; done
+            start_compositor
+            while [ ! -S "$runtime/wayland-0" ] && kill -0 "$compositor_pid" 2>/dev/null; do sleep 0.1; done
             one_window=
         fi
         ( export XDG_RUNTIME_DIR="$host_runtime" WAYLAND_DISPLAY="$host_wayland" BANANUI_EMU_TARGET="$runtime/wayland-0"
@@ -160,7 +190,7 @@ if [ -n "$keypad" ]; then
         pids="$pids $!"
     fi
 fi
-wait "$phoc_pid"
+wait "$compositor_pid"
 ' &
 session_pid=$!
 wait "$session_pid"
