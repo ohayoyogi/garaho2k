@@ -28,10 +28,28 @@ index 2008e97..0b93b6c 100644
    for (int i = 0; i <= FBD_FEEDBACK_LED_COLOR_RGB; i++) {
      g_autofree char *color = NULL;
      g_autofree char *enum_name = NULL;
-@@ -121,6 +113,29 @@ fbd_dev_led_supports_color_default (FbdDevLed           *led,
+@@ -121,6 +113,47 @@ fbd_dev_led_supports_color_default (FbdDevLed           *led,
  }
  
  
++#include "fbd-bananui-sysd.h"
++
++static gboolean
++led_grant (GUdevDevice *device)
++{
++  /* The kernel recreates the trigger attributes when the trigger changes. */
++  if (geteuid () == 0 || g_strcmp0 (g_udev_device_get_name (device), "rgb:indicator"))
++    return TRUE;
++  int fd = -1;
++  if (!sysd_request (&fd, "led-grant")) {
++    g_warning ("Cannot grant access to LED trigger attributes");
++    return FALSE;
++  }
++  close (fd);
++  return TRUE;
++}
++
++
 +static gboolean
 +led_has_trigger (const char *triggers, const char *name)
 +{
@@ -58,7 +76,7 @@ index 2008e97..0b93b6c 100644
  static gboolean
  fbd_dev_led_start_periodic_default (FbdDevLed *led,
                                      guint      max_brightness_percentage,
-@@ -135,7 +150,30 @@ fbd_dev_led_start_periodic_default (FbdDevLed *led,
+@@ -135,7 +168,32 @@ fbd_dev_led_start_periodic_default (FbdDevLed *led,
    priv = fbd_dev_led_get_instance_private (led);
  
    max =  priv->max_brightness * (max_brightness_percentage / 100.0);
@@ -78,6 +96,7 @@ index 2008e97..0b93b6c 100644
 +    /* Light first: the driver blinks at the current brightness. */
 +    if (fbd_dev_led_set_brightness (led, (gint)max) &&
 +        fbd_udev_set_sysfs_path_attr_as_string (priv->dev, "trigger", "timer", &err) &&
++        led_grant (priv->dev) &&
 +        fbd_udev_set_sysfs_path_attr_as_string (priv->dev, "delay_on", str, &err) &&
 +        fbd_udev_set_sysfs_path_attr_as_string (priv->dev, "delay_off", str, &err))
 +      return TRUE;
@@ -85,12 +104,13 @@ index 2008e97..0b93b6c 100644
 +             err ? err->message : "brightness");
 +  }
 +  if (freq && g_strstr_len (g_udev_device_get_sysfs_attr (priv->dev, "trigger") ?: "", -1, "pattern")) {
-+    if (!fbd_udev_set_sysfs_path_attr_as_string (priv->dev, "trigger", "pattern", NULL))
++    if (!fbd_udev_set_sysfs_path_attr_as_string (priv->dev, "trigger", "pattern", NULL) ||
++        !led_grant (priv->dev))
 +      return fbd_dev_led_set_brightness (led, (gint)max);
      g_autofree gchar *str = NULL;
      g_autoptr (GError) err = NULL;
      gdouble t;
-@@ -169,6 +207,8 @@ fbd_dev_led_set_property (GObject      *object,
+@@ -169,6 +227,8 @@ fbd_dev_led_set_property (GObject      *object,
    switch (property_id) {
    case PROP_DEV:
      priv->dev = g_value_dup_object (value);
@@ -585,16 +605,17 @@ diff --git a/src/fbd-feedback-vibra.c b/src/fbd-feedback-vibra.c
 index 6973d80..a60e31d 100644
 --- a/src/fbd-feedback-vibra.c
 +++ b/src/fbd-feedback-vibra.c
-@@ -14,6 +14,8 @@
+@@ -14,6 +14,9 @@
  #include "fbd-feedback-vibra.h"
  #include "fbd-feedback-vibra-priv.h"
  #include "fbd-feedback-manager.h"
 +#include <fcntl.h>
 +#include <unistd.h>
++#include "fbd-bananui-sysd.h"
  
  /**
   * SECTION:fbd-feedback-vibra
-@@ -36,6 +38,8 @@ typedef struct _FbdFeedbackVibraPrivate {
+@@ -36,6 +39,8 @@ typedef struct _FbdFeedbackVibraPrivate {
    guint      duration;
    guint      timer_id;
    double     max_strength;
@@ -603,12 +624,13 @@ index 6973d80..a60e31d 100644
  
    GSettings *settings;
  } FbdFeedbackVibraPrivate;
-@@ -43,6 +47,42 @@ typedef struct _FbdFeedbackVibraPrivate {
+@@ -43,6 +48,60 @@ typedef struct _FbdFeedbackVibraPrivate {
  G_DEFINE_TYPE_WITH_PRIVATE (FbdFeedbackVibra, fbd_feedback_vibra, FBD_TYPE_FEEDBACK_BASE);
  
  
 +static guint wake_users;
 +static gint64 wake_deadline;
++static int wake_socket = -1;
 +
 +static void
 +wake_write (const char *path, const char *value)
@@ -626,10 +648,22 @@ index 6973d80..a60e31d 100644
 +  gint64 now = g_get_monotonic_time ();
 +  g_autofree char *value = NULL;
 +  wake_deadline = MAX (wake_deadline, now + ((gint64)priv->duration + 2000) * 1000);
-+  value = g_strdup_printf ("feedbackd-vibra %" G_GUINT64_FORMAT,
-+                           (guint64)(wake_deadline - now) * 1000);
++  if (geteuid () != 0) {
++    guint duration = MIN ((wake_deadline - now + 999) / 1000, 60000);
++    g_autofree char *request = g_strdup_printf ("wakelock feedback %u", duration);
++
++    /* The daemon may have restarted while a previous vibration was active. */
++    if (!sysd_request (&wake_socket, request) && !sysd_request (&wake_socket, request)) {
++      g_warning ("Cannot acquire feedback wake lock");
++      return;
++    }
++  } else {
++    value = g_strdup_printf ("feedbackd-vibra %" G_GUINT64_FORMAT,
++                             (guint64)(wake_deadline - now) * 1000);
++  }
 +  if (!priv->wake_locked) { priv->wake_locked = TRUE; wake_users++; }
-+  wake_write ("/sys/power/wake_lock", value);
++  if (value)
++    wake_write ("/sys/power/wake_lock", value);
 +}
 +
 +static void
@@ -639,14 +673,19 @@ index 6973d80..a60e31d 100644
 +  priv->wake_locked = FALSE;
 +  if (--wake_users == 0) {
 +    wake_deadline = 0;
-+    wake_write ("/sys/power/wake_unlock", "feedbackd-vibra");
++    if (geteuid () == 0)
++      wake_write ("/sys/power/wake_unlock", "feedbackd-vibra");
++    else if (wake_socket >= 0) {
++      close (wake_socket);
++      wake_socket = -1;
++    }
 +  }
 +}
 +
  static void
  on_max_haptic_strength_changed (FbdFeedbackVibra *self)
  {
-@@ -61,6 +101,7 @@ on_timeout_expired (FbdFeedbackVibra *self)
+@@ -61,6 +120,7 @@ on_timeout_expired (FbdFeedbackVibra *self)
    FbdDevVibra *dev = fbd_feedback_manager_get_dev_vibra (manager);
  
    fbd_dev_vibra_stop (dev);
@@ -654,7 +693,7 @@ index 6973d80..a60e31d 100644
    priv->timer_id = 0;
    fbd_feedback_base_done (FBD_FEEDBACK_BASE (self));
  }
-@@ -75,7 +116,16 @@ fbd_feedback_vibra_run (FbdFeedbackBase *base)
+@@ -75,7 +135,16 @@ fbd_feedback_vibra_run (FbdFeedbackBase *base)
  
    klass = FBD_FEEDBACK_VIBRA_GET_CLASS (self);
    g_return_if_fail (klass->start_vibra);
@@ -672,7 +711,7 @@ index 6973d80..a60e31d 100644
  
    priv->timer_id = g_timeout_add_once (priv->duration,
                                         (GSourceOnceFunc)on_timeout_expired,
-@@ -97,6 +147,7 @@ fbd_feedback_vibra_end (FbdFeedbackBase *base)
+@@ -97,6 +166,7 @@ fbd_feedback_vibra_end (FbdFeedbackBase *base)
    g_return_if_fail (klass->end_vibra);
    klass->end_vibra (self);
    g_clear_handle_id (&priv->timer_id, g_source_remove);
@@ -680,7 +719,7 @@ index 6973d80..a60e31d 100644
    fbd_feedback_base_done (FBD_FEEDBACK_BASE (self));
  }
  
-@@ -146,6 +197,8 @@ fbd_feedback_vibra_finalize (GObject *object)
+@@ -146,6 +216,8 @@ fbd_feedback_vibra_finalize (GObject *object)
    FbdFeedbackVibra *self = FBD_FEEDBACK_VIBRA (object);
    FbdFeedbackVibraPrivate *priv = fbd_feedback_vibra_get_instance_private (self);
  
@@ -689,7 +728,7 @@ index 6973d80..a60e31d 100644
    g_clear_object (&priv->settings);
  
    G_OBJECT_CLASS (fbd_feedback_vibra_parent_class)->finalize (object);
-@@ -232,3 +285,11 @@ fbd_feedback_vibra_get_max_strength (FbdFeedbackVibra *self)
+@@ -232,3 +304,11 @@ fbd_feedback_vibra_get_max_strength (FbdFeedbackVibra *self)
  
    return priv->max_strength;
  }
@@ -996,3 +1035,49 @@ index afa0207..925561f 100644
 +  FBD_UMOCKDEV_TEST_ADD ("/feedbackd/fbd/dev/led/timer", test_timer_blink, "led-multicolor");
    return g_test_run();
  }
+diff --git a/src/fbd-bananui-sysd.h b/src/fbd-bananui-sysd.h
+new file mode 100644
+--- /dev/null
++++ b/src/fbd-bananui-sysd.h
+@@ -0,0 +1,41 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <glib.h>
++#include <poll.h>
++#include <string.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++static inline gboolean
++sysd_request (int *fd, const char *request)
++{
++  struct sockaddr_un addr = { .sun_family = AF_UNIX };
++  const char *dir = g_getenv ("BANANUI_SYS_DIR");
++  char reply[8];
++
++  if (*fd < 0) {
++    gsize n = g_snprintf (addr.sun_path, sizeof addr.sun_path, "%s/control",
++                          dir && *dir ? dir : "/run/bananui-sys");
++    if (n >= sizeof addr.sun_path)
++      return FALSE;
++    *fd = socket (AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
++    if (*fd < 0)
++      return FALSE;
++    if (connect (*fd, (struct sockaddr *)&addr, sizeof addr) < 0)
++      goto fail;
++  }
++
++  struct pollfd pfd = { .fd = *fd, .events = POLLIN };
++  gsize len = strlen (request);
++  if (send (*fd, request, len, MSG_NOSIGNAL) == (ssize_t)len &&
++      poll (&pfd, 1, 120) == 1 &&
++      recv (*fd, reply, sizeof reply, MSG_TRUNC) == 2 && !memcmp (reply, "ok", 2))
++    return TRUE;
++
++fail:
++  close (*fd);
++  *fd = -1;
++  return FALSE;
++}

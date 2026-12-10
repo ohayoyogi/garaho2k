@@ -28,7 +28,10 @@
 #include "call.h"
 #include "cellular_manager.h"
 #include "dbus/modem-dbus.h"
+#include "homescreen.h"
+#include "shell.h"
 #include "shell_ini.h"
+#include "sysd_client.h"
 
 /* While mobile data is wanted but not up, try to start it this often. */
 #define DATA_RETRY_SECONDS 30
@@ -56,6 +59,7 @@ struct _BshCellularManager {
   GFileMonitor       *ini_monitors[2];
   guint               reconcile_id, retry_id;
   int                 rfkill_applied;      /* -1: not yet */
+  GCancellable       *airplane_request;
   int                 radio_applied;       /* -1: not yet, or a slot came since */
   gboolean            data_requested;      /* Start sent, the call not seen to end */
   gint64              data_requested_at;
@@ -75,6 +79,10 @@ static void schedule_reconcile (BshCellularManager *self, guint delay_ms);
 static void
 update_call_wake_lock (BshCellularManager *self)
 {
+  if (geteuid () != 0) {
+    bsh_sysd_hold (BSH_SYSD_CALL, g_hash_table_size (self->calls) > 0);
+    return;
+  }
   const char *file = g_hash_table_size (self->calls) ?
     "/sys/power/wake_lock" : "/sys/power/wake_unlock";
   int fd = open (file, O_WRONLY | O_CLOEXEC);
@@ -262,13 +270,36 @@ renew_dhcp_cb (gpointer data)
 }
 
 static void
+airplane_warning (const char *text)
+{
+  BshShell *shell = bsh_shell_get_default ();
+  if (!shell)
+    return;
+  GDBusConnection *bus = shell->notification_manager ?
+    g_dbus_interface_skeleton_get_connection (G_DBUS_INTERFACE_SKELETON (shell->notification_manager)) : NULL;
+  /* DHCP can fail after the home screen has been covered by another app. */
+  if (bus) {
+    g_dbus_connection_call (bus, "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+                            "org.freedesktop.Notifications", "Notify",
+                            g_variant_new ("(susssasa{sv}i)", "設定", 0, "", text, "",
+                                           NULL, NULL, -1),
+                            NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
+  } else if (shell->homescreen) {
+    homescreen_toast (shell->homescreen, text);
+  }
+}
+
+static void
 radio_power_done_cb (GObject *source, GAsyncResult *result, gpointer data)
 {
   g_autoptr(GError) error = NULL;
 
   if (!wroomd_dbus_wroomd_slot_call_set_radio_power_finish (WROOMD_DBUS_WROOMD_SLOT (source),
-                                                            result, &error))
+                                                            result, &error)) {
     g_warning ("SetRadioPower: %s", error->message);
+    if (geteuid () != 0)
+      airplane_warning ("モバイル通信の電波を切り替えられませんでした");
+  }
 }
 
 static void
@@ -343,6 +374,59 @@ retry_cb (gpointer data)
   return G_SOURCE_REMOVE;
 }
 
+static void
+airplane_done (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr(BshCellularManager) self = data;
+  g_autoptr(GError) error = NULL;
+  g_autofree char *reply = bsh_sysd_finish (result, &error);
+
+  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    return;
+  g_clear_object (&self->airplane_request);
+  if (!g_strcmp0 (reply, "ok")) {
+    if (self->rfkill_applied)
+      g_signal_emit (self, airplane_applied_signal, 0, TRUE);
+    return;
+  }
+  gboolean dhcp_failed = !g_strcmp0 (reply, "error dhcp-renew");
+  if (!dhcp_failed)
+    self->rfkill_applied = -1;
+  g_warning ("Cannot apply airplane mode: %s", error ? error->message : reply);
+  airplane_warning (dhcp_failed ? "Wi-Fiの接続を更新できませんでした" :
+                                   "機内モードを切り替えられませんでした");
+}
+
+static void
+apply_airplane (BshCellularManager *self, gboolean airplane)
+{
+  g_debug ("Wi-Fi and Bluetooth %s", airplane ? "off" : "on");
+  if (geteuid () != 0 && rfkill_root ()) {
+    if (self->airplane_request)
+      g_cancellable_cancel (self->airplane_request);
+    g_clear_object (&self->airplane_request);
+    self->airplane_request = g_cancellable_new ();
+    self->rfkill_applied = airplane;
+    bsh_sysd_request (airplane ? "airplane 1" : "airplane 0",
+                      airplane ? 500 : 32000, self->airplane_request,
+                      airplane_done, g_object_ref (self));
+    /* Unblocking starts at once, while the daemon checks DHCP 10 and 30 s later. */
+    if (!airplane)
+      g_signal_emit (self, airplane_applied_signal, 0, FALSE);
+    return;
+  }
+
+  if (geteuid () == 0) {
+    set_rfkill (airplane);
+    if (!airplane && self->rfkill_applied == TRUE) {
+      g_timeout_add_seconds (10, renew_dhcp_cb, NULL);
+      g_timeout_add_seconds (30, renew_dhcp_cb, NULL);
+    }
+  }
+  self->rfkill_applied = airplane;
+  g_signal_emit (self, airplane_applied_signal, 0, airplane);
+}
+
 /* Bring the radios and mobile data in line with shell.ini. Called whenever the file,
  * the slots or a network's state change, and to retry. */
 static void
@@ -357,16 +441,8 @@ reconcile (BshCellularManager *self)
   void *key, *slot;
 
   update_data_active (self);
-  if (self->rfkill_applied != airplane) {
-    g_debug ("Wi-Fi and Bluetooth %s", airplane ? "off" : "on");
-    set_rfkill (airplane);
-    if (!airplane && self->rfkill_applied == TRUE) {
-      g_timeout_add_seconds (10, renew_dhcp_cb, NULL);
-      g_timeout_add_seconds (30, renew_dhcp_cb, NULL);
-    }
-    self->rfkill_applied = airplane;
-    g_signal_emit (self, airplane_applied_signal, 0, airplane);
-  }
+  if (self->rfkill_applied != airplane)
+    apply_airplane (self, airplane);
   if (self->radio_applied != !airplane && g_hash_table_size (self->slots)) {
     g_debug ("Modem radio %s", airplane ? "off" : "on");
     g_hash_table_iter_init (&iter, self->slots);
@@ -936,6 +1012,8 @@ bsh_cellular_manager_set_airplane_mode (BshCellularManager *self, gboolean on)
 
   if (!bsh_shell_ini_set ("radio", "airplane", on ? "true" : "false", &error)) {
     g_warning ("Cannot save airplane mode: %s", error->message);
+    if (geteuid () != 0)
+      airplane_warning ("機内モードを保存できませんでした");
     return FALSE;
   }
   g_clear_handle_id (&self->reconcile_id, g_source_remove);

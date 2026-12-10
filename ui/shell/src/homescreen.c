@@ -42,6 +42,7 @@
 #include "battery_policy.h"
 #include "power_request.h"
 #include "shell_ini.h"
+#include "sysd_client.h"
 #include "notification.h"
 
 #define NUM_APP_COLUMNS 3
@@ -105,6 +106,10 @@ struct bsh_homescreen {
 static void battery_wake_lock(gboolean hold)
 {
   if (g_getenv("BANANUI_TEST_POWER_SUPPLY_DIR")) return;
+  if (geteuid() != 0) {
+    bsh_sysd_hold(BSH_SYSD_LOW_BATTERY, hold);
+    return;
+  }
   const char *path = hold ? "/sys/power/wake_lock" : "/sys/power/wake_unlock";
   int fd = open(path, O_WRONLY | O_CLOEXEC);
   if (fd < 0) { g_debug("Battery wake lock unavailable"); return; }

@@ -1,6 +1,11 @@
 #include "../src/ini.h"
 #include <glib/gstdio.h>
+#include <errno.h>
+#include <string.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <poll.h>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -146,10 +151,77 @@ static void defaults(void)
     g_rmdir(dir);
 }
 
+static gpointer apn_peer(gpointer data)
+{
+    int listener = GPOINTER_TO_INT(data);
+    struct pollfd wait = { .fd = listener, .events = POLLIN };
+    static const char *const requests[] = {"apn ", "apn denied"};
+    static const char *const replies[] = {"ok", "error apn-save"};
+    for (guint i = 0; i < G_N_ELEMENTS(requests); i++) {
+        char request[128];
+        g_assert_cmpint(poll(&wait, 1, 1000), ==, 1);
+        int peer = accept(listener, NULL, NULL);
+        g_assert_cmpint(peer, >=, 0);
+        struct pollfd incoming = { .fd = peer, .events = POLLIN };
+        g_assert_cmpint(poll(&incoming, 1, 1000), ==, 1);
+        ssize_t n = recv(peer, request, sizeof request, 0);
+        g_assert_cmpint(n, >, 0);
+        g_assert_cmpmem(request, n, requests[i], strlen(requests[i]));
+        g_assert_cmpint(send(peer, replies[i], strlen(replies[i]), MSG_NOSIGNAL), ==, (ssize_t)strlen(replies[i]));
+        close(peer);
+    }
+    return NULL;
+}
+
+static void defaults_daemon(void)
+{
+    if (geteuid() == 0) {
+        g_test_skip("non-root APN save");
+        return;
+    }
+    g_autoptr(GError) error = NULL;
+    g_assert_false(defaults_save_apn("unused", "bad\nvalue", &error));
+    g_assert_error(error, G_FILE_ERROR, G_FILE_ERROR_INVAL);
+    g_clear_error(&error);
+
+    g_autofree char *dir = g_dir_make_tmp("bananui-apn-XXXXXX", &error);
+    g_assert_no_error(error);
+    g_autofree char *control = g_build_filename(dir, "control", NULL);
+    struct sockaddr_un addr = { .sun_family = AF_UNIX };
+    g_assert_cmpuint(g_strlcpy(addr.sun_path, control, sizeof addr.sun_path), <, sizeof addr.sun_path);
+    int listener = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    g_assert_cmpint(listener, >=, 0);
+    int bound = bind(listener, (struct sockaddr *)&addr, sizeof addr);
+    if (bound < 0 && (errno == EPERM || errno == EACCES)) {
+        close(listener);
+        g_rmdir(dir);
+        g_test_skip("Unix socket bind is denied");
+        return;
+    }
+    g_assert_cmpint(bound, ==, 0);
+    g_assert_cmpint(listen(listener, 2), ==, 0);
+    g_autofree char *path = g_build_filename(dir, "wroomd", NULL);
+    g_assert_true(g_file_set_contents(path, "WROOMD_DEFAULT_APN=unchanged\n", -1, NULL));
+    g_setenv("BANANUI_SYS_DIR", dir, TRUE);
+    GThread *peer = g_thread_new("apn-peer", apn_peer, GINT_TO_POINTER(listener));
+    g_assert_true(defaults_save_apn(path, "", &error));
+    g_assert_no_error(error);
+    g_assert_false(defaults_save_apn(path, "denied", &error));
+    g_assert_error(error, G_FILE_ERROR, G_FILE_ERROR_FAILED);
+    g_thread_join(peer);
+    close(listener);
+    g_autofree char *value = defaults_get_apn(path, NULL);
+    g_assert_cmpstr(value, ==, "unchanged");
+    g_remove(path);
+    g_remove(control);
+    g_rmdir(dir);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     g_test_add_func("/ini/preserve-atomic-invalid-new", rewrite);
     g_test_add_func("/defaults/preserve-atomic-apn", defaults);
+    g_test_add_func("/defaults/non-root-apn", defaults_daemon);
     return g_test_run();
 }

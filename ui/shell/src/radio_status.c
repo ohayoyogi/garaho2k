@@ -2,9 +2,11 @@
 #define G_LOG_DOMAIN "bsh-radio-status"
 #include "radio_status.h"
 #include "cellular_manager.h"
+#include "sysd_client.h"
 #include <stdlib.h>
 #include <bananui/device.h>
 #include <string.h>
+#include <unistd.h>
 
 #define POLL_SECONDS 20
 #define MIN_INTERVAL_US (5 * G_USEC_PER_SEC)
@@ -119,9 +121,30 @@ static void finished(GObject *source, GAsyncResult *result, gpointer data)
 	if (out) parse(r, out);
 }
 
+static void wifi_finished(GObject *source, GAsyncResult *result, gpointer data)
+{
+	g_autoptr(GError) error = NULL;
+	g_autofree char *reply = bsh_sysd_finish(result, &error);
+	if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
+	struct bsh_radio_status *r = data;
+	r->running = FALSE;
+	int wifi = -1;
+	if (reply && g_str_has_prefix(reply, "ok wpa_state=COMPLETED "))
+		wifi = percent(number_after(reply, "rssi=", -90), -90, -50);
+	bsh_standby_set_wifi(r->standby, wifi);
+	if (!wroomd_present())
+		bsh_standby_set_cellular(r->standby, "", -1);
+}
+
 static void poll_now(struct bsh_radio_status *r)
 {
 	if (r->running) return;
+	if (geteuid() != 0) {
+		r->running = TRUE;
+		r->polled_at = g_get_monotonic_time();
+		bsh_sysd_request("wifi-status", 1250, r->cancel, wifi_finished, r);
+		return;
+	}
 	g_autoptr(GError) error = NULL;
 	const char *wifi = bDeviceGetString("network", "wifi");
 	const char *qmux = bDeviceGetString("network", "qmux");
