@@ -83,6 +83,9 @@ typedef struct bsWindow {
 	/*< public >*/
 	/* Appended for ABI compatibility: the library allocates bWindow. */
 	bEventHandler *closereq;
+
+	/*< private >*/
+	unsigned int key_repeat_generation;
 } bWindow;
 
 /**
