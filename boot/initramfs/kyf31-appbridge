@@ -17,13 +17,54 @@ CAM=$RT/camera
 LOG=${KYF31_APPBRIDGE_LOG:-/run/kyf31-appbridge.log}
 PICS=$UI_HOME/Pictures
 
-log() { echo "$(date +%T) $*" >> "$LOG"; }
 export LC_ALL=C
+
+log_output() {
+	# A single writer keeps concurrent diagnostics within the RAM budget.
+	awk -v logfile="$LOG" '
+		BEGIN { limit=262144; printf "%s", "" > logfile; close(logfile) }
+		{
+			line=substr($0, 1, limit-1)
+			if (size + length(line) + 1 > limit) {
+				printf "%s", "" > logfile; close(logfile); size=0
+			}
+			print line >> logfile; close(logfile); size+=length(line)+1
+		}'
+}
+log() { printf '%s %s\n' "$(date +%T)" "$*" >&3; }
+
+# Read one byte at a time so NUL cannot hide the length or look like a newline.
+# After 128 bytes (more than any valid request), discard through the next newline.
+read_request() {
+	line=
+	length=0
+	while IFS= read -r -n 1 -d '' byte; do
+		case $byte in
+		'
+') return 0 ;;
+		'') line=; length=128 ;;
+		*)
+			if [ "$length" -lt 128 ]; then
+				length=$((length + 1))
+				line=$line$byte
+				[ "$length" -lt 128 ] || line=
+			fi ;;
+		esac
+	done
+	return 1
+}
 
 # pixcam replaces the preview through a temporary file, so give it a public umask.
 umask 022
+log_dir=$(mktemp -d "${LOG}.XXXXXX") || exit 1
+mkfifo "$log_dir/input" || { rmdir "$log_dir"; exit 1; }
+log_output < "$log_dir/input" &
+log_pid=$!
+exec 3> "$log_dir/input"
+rm -f "$log_dir/input"
+rmdir "$log_dir"
 mkdir -p "$CAM" || exit 1
-ui_exec /bin/mkdir -p "$PICS" || log "cannot create Pictures"
+ui_exec /bin/mkdir -p "$PICS" 3>&- || log "cannot create Pictures"
 for f in audio-request camera-request usb-request; do
 	ui_fifo "$RT/$f" || { log "cannot create $RT/$f"; exit 1; }
 done
@@ -33,7 +74,7 @@ rm -f "$CAM/preview.ppm" "$CAM/preview.ppm.tmp"
 
 # ---------------------------------------------------------------- audio
 audio_loop() {
-	ini=$(ui_audio_config 2>/dev/null) || ini=
+	ini=$(ui_audio_config 3>&- 2>/dev/null) || ini=
 	master=$(printf '%s\n' "$ini" | sed -n '/^\[volume\]/,/^\[/ s/^[[:space:]]*master[[:space:]]*=[[:space:]]*//p' | head -1)
 	muted=$(printf '%s\n' "$ini" | sed -n '/^\[volume\]/,/^\[/ s/^[[:space:]]*muted[[:space:]]*=[[:space:]]*//p' | head -1)
 	case $master in [0-9]|10) ;; *) master=10 ;; esac
@@ -45,14 +86,14 @@ audio_loop() {
 		case $n in [0-9]|10) log "$(kyf31-audio level $u $n 2>&1)" ;; esac
 	done
 	while :; do
-		while IFS= read -r line; do
+		while read_request; do
 			case $line in
 			"volume "[0-9]|"volume 10") master=${line#volume } ;;
 			"mute 1") muted=true ;;
 			"mute 0") muted=false ;;
 			"media "[0-9]|"media 10"|"ring "[0-9]|"ring 10")
 				log "$(kyf31-audio level $line 2>&1)"; continue ;;
-			*) log "audio: ignored request"; continue ;;
+			*) continue ;;
 			esac
 			log "$(kyf31-audio volume $master $muted 2>&1)"
 		done < "$RT/audio-request"
@@ -62,11 +103,10 @@ audio_loop() {
 # ------------------------------------------------------------------ usb
 usb_loop() {
 	while :; do
-		while IFS= read -r line; do
+		while read_request; do
 			case $line in
-			"mtp 1") log "mtp on"; kyf31-mtp on ;;
-			"mtp 0") log "mtp off"; kyf31-mtp off ;;
-			*) log "usb: ignored request" ;;
+			"mtp 1") log "mtp on"; kyf31-mtp on 3>&- ;;
+			"mtp 0") log "mtp off"; kyf31-mtp off 3>&- ;;
 			esac
 		done < "$RT/usb-request"
 	done
@@ -114,19 +154,19 @@ preview_start() {
 	preview_stop
 	pv_size=$1
 	for d in proc sys dev; do grep -q " $L/$d " /proc/mounts || mount -o bind /$d $L/$d; done
-	if ! route 1632x1224 >> $LOG 2>&1; then
+	if ! route 1632x1224 >&3 2>&1; then
 		st "error preview カメラの経路を設定できません"
 		return
 	fi
 	lens_hold
 	init=$(pv_init)
-	kyf31-pixcam -p "$CAM/preview.ppm" -s "$pv_size" ${init:+-I $init} > $STATE.new 2>> "$LOG" &
+	kyf31-pixcam -p "$CAM/preview.ppm" -s "$pv_size" ${init:+-I $init} > $STATE.new 2>&3 3>&- &
 	pv_pid=$!
 	sleep 1
 	if ! kill -0 "$pv_pid" 2>/dev/null; then
 		wait "$pv_pid" 2>/dev/null
 		pv_pid=
-		st "error preview カメラを起動できません: $(tail -1 $LOG)"
+		st "error preview カメラを起動できません"
 	fi
 }
 deliver_photo() {
@@ -142,7 +182,7 @@ deliver_photo() {
 		trap "exit 1" HUP INT TERM
 		cat > "$part"
 		ln -T -- "$part" "$2"
-	' sh "$PICS" "$1"
+	' sh "$PICS" "$1" 3>&-
 }
 
 valid_size() {
@@ -173,7 +213,7 @@ shoot() {
 	[ -n "$resume" ] && init=$(pv_init)
 	# kyf31-pixshot prints the converged 3A line, "captured" once the sensor is free, then
 	# the JPEG. The preview comes back while the JPEG is still being written.
-	PIXINIT=$init setsid kyf31-pixshot "$tmp" > "$out" 2>> "$LOG" &
+	PIXINIT=$init setsid kyf31-pixshot "$tmp" > "$out" 2>&3 3>&- &
 	sp=$!
 	shot=
 	while kill -0 $sp 2>/dev/null; do
@@ -219,18 +259,15 @@ camera_loop() {
 	}
 	trap stop_camera TERM INT HUP
 	while :; do
-		while IFS= read -r line; do
+		while read_request; do
 			set -- $line
 			case ${1:-} in
 			preview-start)
 				if [ "$#" -eq 3 ] && valid_size "$2" && valid_size "$3"; then
 					preview_start "$2x$3"
-				else
-					log "camera: bad size"
 				fi ;;
 			preview-stop) [ "$#" -ne 1 ] || { preview_stop; lens_release; } ;;
 			shoot) [ "$#" -eq 2 ] && valid_id "$2" && shoot "$2" ;;
-			*) log "camera: ignored request" ;;
 			esac
 		done < "$RT/camera-request"
 	done
@@ -244,6 +281,15 @@ usb_loop &
 usb_pid=$!
 # the UI shows the MTP state from the start (kyf31-mtp rewrites it when it starts or stops)
 [ -e "$RT/usb-mtp" ] || { [ -e /data/local/kyf31/mtp-on ] && echo on || echo off; } > "$RT/usb-mtp"
-trap 'kill -TERM $camera_pid $audio_pid $usb_pid 2>/dev/null; killall kyf31-pixcam 2>/dev/null; wait; exit 0' TERM INT HUP
+stop_bridge() {
+	kill -TERM "$camera_pid" "$audio_pid" "$usb_pid" 2>/dev/null
+	killall kyf31-pixcam 2>/dev/null
+	wait "$camera_pid" "$audio_pid" "$usb_pid"
+	exec 3>&-
+	wait "$log_pid"
+	exit 0
+}
+trap stop_bridge TERM INT HUP
 log "started"
+exec 3>&-
 wait

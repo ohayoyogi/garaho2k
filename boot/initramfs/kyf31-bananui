@@ -33,28 +33,30 @@ if [ ! -d "$R/run/bananui" ]; then
 	chown -h "$UI_UID:$UI_GID" "$R/run/bananui"
 fi
 
-# Storage also needs its owner restored when booting the root session again.
-# Never change ownership through a symlink or via a pre-existing hard link.
-if [ ! -e "$SYS/store-ready" ]; then
-	mkdir -p "$R/var/lib/bananui"
-	if [ -n "$(find "$R/var/lib/bananui" -xdev -type f -links +1 -print 2>/dev/null | head -n 1)" ]; then
-		find "$R/var/lib/bananui" -xdev ! \( -type f -links +1 \) -exec chown -h "$UI_UID:$UI_GID" {} +
-	else
-		chown -hR "$UI_UID:$UI_GID" "$R/var/lib/bananui"
-	fi
-	: > "$SYS/store-ready"
+# Only switch owners across session modes, before the new owner uses the store.
+# Leave an already-owned tree alone because its owner can change it during a walk.
+store=$R/var/lib/bananui
+mkdir -p "$store"
+if [ ! -L "$store" ] && store_uid=$(stat -c %u "$store") && [ "$store_uid" != "$UI_UID" ]; then
+	# Do not follow symlinks or change regular files linked outside the store.
+	find "$store" -xdev -mindepth 1 ! \( -type f -links +1 \) -exec chown -h "$UI_UID:$UI_GID" {} +
+	# Mark the switch complete only after the children have been processed.
+	chown -h "$UI_UID:$UI_GID" "$store"
 fi
 if [ "$UI_UID" != 0 ]; then
+	# An unusable user directory must leave the system configuration available.
 	ui_exec /bin/sh -ec '
 		umask 077
 		mkdir -p "$HOME/.config/bananui"
+		rc=0
 		for f in shell.ini home.ini audio.ini; do
 			dst=$HOME/.config/bananui/$f
-			if [ -f "/etc/bananui/$f" ] && [ ! -e "$dst" ]; then
-				(set -C; cat "/etc/bananui/$f" > "$dst") || :
+			if [ -f "/etc/bananui/$f" ] && [ ! -e "$dst" ] && [ ! -L "$dst" ]; then
+				(set -C; cat "/etc/bananui/$f" > "$dst") || rc=1
 			fi
 		done
-	'
+		exit "$rc"
+	' || echo "kyf31-bananui: warning: cannot initialize user configuration" >&2
 	for f in /sys/class/backlight/*/brightness /sys/class/backlight/*/bl_power \
 	    /sys/power/wake_lock /sys/power/wake_unlock \
 	    /sys/class/leds/rgb:indicator/trigger /sys/class/leds/rgb:indicator/brightness \
@@ -96,6 +98,27 @@ power_fifo=$SYS/power-request
 session_pid=/run/kyf31-ui-session.pid
 ui_fifo "$power_fifo"
 
+# Read one byte at a time so NUL cannot hide the length or look like a newline.
+# After 128 bytes (more than any valid request), discard through the next newline.
+read_request() {
+	line=
+	length=0
+	while IFS= read -r -n 1 -d '' byte; do
+		case $byte in
+		'
+') return 0 ;;
+		'') line=; length=128 ;;
+		*)
+			if [ "$length" -lt 128 ]; then
+				length=$((length + 1))
+				line=$line$byte
+				[ "$length" -lt 128 ] || line=
+			fi ;;
+		esac
+	done
+	return 1
+}
+
 stop_ui_user() {
  # The UI's private mount namespace hides its chroot from readlink /proc/PID/root.
  [ "$UI_UID" != 0 ] || return 0
@@ -108,8 +131,8 @@ stop_ui_user() {
 }
 (
  while :; do
-  request=
-  IFS= read -r request < "$power_fifo" || continue
+  read_request < "$power_fifo" || continue
+  request=$line
   # System sleep (suspend-to-idle), requested by the shell when the open phone's
   # display has been off for the configured time (kyf31-subdisplay sleeps a closed
   # phone itself). It returns on a wakeup (a key, the lid, an RTC alarm).

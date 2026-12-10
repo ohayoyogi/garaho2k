@@ -41,3 +41,15 @@ if deliver_photo failed.jpg < "$PICS" 2>/dev/null; then exit 1; fi
 test ! -e "$PICS/failed.jpg"
 test -z "$(find "$PICS" -name '.kyf31-shot.*' -print)"
 echo "Camera validation, public status and exclusive photo delivery passed"
+
+# Send diagnostics through the same pipe as the workers, then wait for the log.
+printf '%0270000d\n' 0 >&3
+log "after rollover"
+exec 3>&-
+wait "$log_pid"
+test "$(wc -c < "$LOG")" -le 262144
+test "$(wc -l < "$LOG")" -eq 1
+grep -q 'after rollover$' "$LOG"
+printf '%0270000d\n' 0 | log_output
+test "$(wc -c < "$LOG")" -eq 262144
+echo "Appbridge log size limit and rollover passed"
