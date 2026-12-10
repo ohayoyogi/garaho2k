@@ -1,0 +1,32 @@
+# Extra packages for the build tree (BUILD_TREE=1, scripts/build-all.sh): the -dev packages
+# and tools our programs build with, from the host's build rootfs. Not on the phone.
+bison
+debhelper
+dpkg-dev
+fakeroot
+flex
+gettext
+gobject-introspection
+libasound2-dev
+libavcodec-dev
+libavformat-dev
+libavutil-dev
+libcanberra-dev
+libdrm-dev
+libgirepository1.0-dev
+libgmobile-dev
+libgsound-dev
+libgtk-4-dev
+libgudev-1.0-dev
+libjson-glib-dev
+libsqlite3-dev
+libswresample-dev
+libswscale-dev
+libumockdev-dev
+libwayland-egl-backend-dev
+libwebkitgtk-6.0-dev
+python3-mako
+python3-yaml
+systemd-dev
+umockdev
+valac

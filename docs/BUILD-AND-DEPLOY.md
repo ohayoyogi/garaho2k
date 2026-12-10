@@ -27,7 +27,7 @@ make device-config   # out/debs/kyf31-config_1.0_all.deb を生成
 
 ### UI スタック & システムデーモン
 ```sh
-# libbananui → shell → apps → clock → browser → callaudio を依存順にビルド & インストール
+# libbananui → shell → apps → clock → browser → callaudio → subdisplay → settings-daemons（upstream、versions.lock で固定）を依存順にビルド & インストール
 make ui
 # 単体テスト付き
 make ui-test
@@ -61,17 +61,42 @@ make rootfs
 # 既存の feedbackd .deb がある場合は FEEDBACKD_DEBS=/path/to/debs を指定して再ビルドを省略可能
 ```
 
-### カーネル・`lk2nd`・`initramfs`・`micromidp`
-外部リポジトリの固定コミットは [`versions.lock`](../versions.lock) を参照してください。
+### カーネル・`lk2nd`・`initramfs`・Mesa・`micromidp`・libcamera
+外部リポジトリの固定コミットは [`versions.lock`](../versions.lock) を参照してください。取得は [`scripts/fetch-pinned.sh`](../scripts/fetch-pinned.sh) が行います（そのコミットだけを浅く取得）。`DEVICE` は `kyf31`（省略時）か `kyf39` です。
 
-- **カーネル**: [`devices/msm8909/kernel.config`](../devices/msm8909/kernel.config) を `.config` にコピーし、`mm_chroot.sh` 内で `ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- zImage dtbs modules` を実行。
+```sh
+make kernel [DEVICE=kyf39]        # boot/linux[-kyf39] に取得、boot/build[-kyf39] にビルド（zImage dtbs modules、usb_f_fs.ko）
+make rootfs-init initramfs        # initramfs（下記）
+make cache-payload [DEVICE=...]   # boot/out/extlinux-DEV/ と .tar.gz（zImage-dtb、DEV.dtb、initramfs、extlinux.conf、SHA256SUMS）
+make lk2nd [DEVICE=...]           # boot/out/lk2nd-DEV/ に lk2nd をビルドし AVB1 署名・検証
+make mesa                         # patches/mesa を適用した Mesa を /usr/local/mesa-a304 にビルド・インストール（trixie 内、約 2 時間）
+make micromidp                    # phoneME + linuxdev (Wayland, KDDI-P, mss) をビルドし /opt/micromidp にインストール
+make libcamera                    # boot/src/libcamera-armhf.tgz
+```
+
+- **カーネル**: [`devices/msm8909/kernel.config`](../devices/msm8909/kernel.config) を `.config` にして `olddefconfig` 後にビルド（[`boot/build-kernel.sh`](../boot/build-kernel.sh)）。
   - KYF31: `qcom-msm8909-kyocera-kyf31.dtb`
   - KYF39: `qcom-msm8909-kyocera-kyf39.dtb`（`&pm8916_l17` は `3037500` uV を使用）
-- **ブートローダ (`lk2nd`)**: `lk2nd` リポジトリの `tools/kyf31/build.sh` でビルドし、[`tools/scripts/avb1_sign.py`](../tools/scripts/avb1_sign.py) で AVB1 署名。
 - **`initramfs`**: カーネルのビルド後に次の 2 段階で作ります。`KBUILD` はカーネルのビルド（`O=`）ディレクトリで、省略時は `boot/build`。
   1. `make rootfs-init KBUILD=...`: [`boot/fetch-busybox.sh`](../boot/fetch-busybox.sh) が `versions.lock` で固定した Debian 12 の `busybox-static` を `boot/dl/` に取得・照合し、[`boot/mk-rootfs-init.sh`](../boot/mk-rootfs-init.sh) が `mm_chroot.sh` 内で `boot/rootfs-init/` を作る（busybox とアプレットのリンク、静的リンクの `kyf31-pixcam`・`kyf31-sntp`、`kinj`、`kyf31-camera`、`ld7032.ko`）。
-  2. `make initramfs KBUILD=...`（[`boot/mk-initramfs.sh`](../boot/mk-initramfs.sh)）: `boot/initramfs/` のスクリプトと残りのモジュール（`qcom_bam_dmux`・`rpmsg_wwan_ctrl`・venus、あれば `usb_f_fs.ko`）を加えて `boot/initramfs-kyf31.cpio.gz` を作る。`usb_f_fs.ko` は [`boot/mk-usb-f-fs.sh`](../boot/mk-usb-f-fs.sh)（`KSRC`・`KBUILD`）で先に作っておく。
-- **`micromidp`**: `versions.lock` の `MICROMIDP_COMMIT` および `MICRO_SMAF_SYNTH_COMMIT` を用い、`mm_chroot.sh` 内で `linuxdev` ターゲットを `VKVM_SYNTH=mss` でビルド。
+  2. `make initramfs KBUILD=...`（[`boot/mk-initramfs.sh`](../boot/mk-initramfs.sh)）: `boot/initramfs/` のスクリプトと残りのモジュール（`qcom_bam_dmux`・`rpmsg_wwan_ctrl`・venus、あれば `usb_f_fs.ko`）を加えて `boot/initramfs-kyf31.cpio.gz` を作る。
+- **`lk2nd`**: [`boot/build-lk2nd.sh`](../boot/build-lk2nd.sh)。署名鍵は lk2nd リポジトリの `certs/`（AOSP テスト鍵）。
+- **rootfs への追加インストール**: [`scripts/install-rootfs.sh`](../scripts/install-rootfs.sh) が Flash Lite、wroomd、端末用スクリプト、ブラウザのラッパと設定、libcamera、`kyf31-isdbt` を rootfs に入れます。
+
+### 一括ビルドと実機との比較
+[`scripts/build-all.sh`](../scripts/build-all.sh) は、ビルド環境の作成から実機マニフェストとの比較までを順に実行します（qemu 下で数時間）。
+
+```sh
+tools/scripts/mk-build-env.sh     # (build-all の env 段) Debian 12 chroot、Rust、JDK 8 を versions.lock の版で作成
+scripts/build-all.sh              # env rootfs ui wroomd flashlite mesa micromidp libcamera install kernel initramfs payload lk2nd compare
+FROM=mesa scripts/build-all.sh    # 途中から再開
+ONLY="ui install compare" scripts/build-all.sh   # 指定した段だけ
+```
+
+- 各段のログは `out/logs/NN-段.log`。
+- rootfs 段は `BUILD_TREE=1` で作ります。ヘッダとコンパイラを残し、[`rootfs/packages-buildtree.txt`](../rootfs/packages-buildtree.txt) の開発パッケージを加えたビルド用ツリーです（端末に入れる rootfs ではありません）。
+- 最後の [`scripts/compare-deployed.sh`](../scripts/compare-deployed.sh) は [`docs/rootfs/deployed-manifest-20261207.txt`](rootfs/deployed-manifest-20261207.txt) と md5 を比べ、`SAME`/`DIFF`/`MISSING` を出します。ビルドパスや最適化レベルの違いでも `DIFF` になるため、実機との差は `nm -D` やカーネルの `.config` で確認します。
+- 2026-12-10 の確認結果（新規ワークスペースでの通しビルド）: カーネル `.config` は実機と同一、`micromidp` はバイト一致。`extlinux.conf` と `initramfs` のスクリプトは一致。DTB の差は公開カーネルに含めない 2 点（DEBUG の sleep-trace ノード、OV8858 の link-frequencies）のみ。
 
 ### デスクトップエミュレータ
 ```sh

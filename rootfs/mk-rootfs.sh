@@ -16,6 +16,8 @@
 #                                   the tested versions are a record, not a requirement.
 #        MIRROR=URL                 another Debian mirror.
 #        FEEDBACKD_DEBS=DIR         prebuilt feedbackd packages (else built into out/feedbackd).
+#        BUILD_TREE=1               keep headers and compiler internals: a tree to build our
+#                                   programs in (scripts/build-all.sh), not the phone's copy.
 set -eu
 [ $# -eq 1 ] || { echo "usage: $0 OUT.tar" >&2; exit 2; }
 R=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -35,9 +37,15 @@ done
 cp "$R"/out/kyf31-config_*_all.deb "$D/"
 
 PKGS=$(grep -v '^#' "$R/packages.txt" | paste -sd, -)
+[ "${BUILD_TREE:-0}" != 1 ] || PKGS=$PKGS,$(grep -v '^#' "$R/packages-buildtree.txt" | paste -sd, -)
 
 # The same paths the phone's rootfs was copied without (documentation, translations,
-# headers, compiler internals), except the copyright files.
+# headers, compiler internals), except the copyright files. A build tree keeps the headers
+# and compiler internals.
+DEVEXCL="--dpkgopt=path-exclude=/usr/include/* --dpkgopt=path-exclude=/usr/lib/gcc/* --dpkgopt=path-exclude=/usr/lib/llvm-19/*"
+[ "${BUILD_TREE:-0}" != 1 ] || DEVEXCL=
+set -f
+# shellcheck disable=SC2086
 mmdebstrap --mode=root --architectures=armhf --variant=minbase \
 	--aptopt="$APTOPT" \
 	--dpkgopt='path-exclude=/usr/share/doc/*' \
@@ -45,9 +53,7 @@ mmdebstrap --mode=root --architectures=armhf --variant=minbase \
 	--dpkgopt='path-exclude=/usr/share/man/*' \
 	--dpkgopt='path-exclude=/usr/share/locale/*' \
 	--dpkgopt='path-include=/usr/share/locale/locale.alias' \
-	--dpkgopt='path-exclude=/usr/include/*' \
-	--dpkgopt='path-exclude=/usr/lib/gcc/*' \
-	--dpkgopt='path-exclude=/usr/lib/llvm-19/*' \
+	$DEVEXCL \
 	--include="$PKGS" \
 	--customize-hook="copy-in $D /tmp" \
 	--customize-hook="chroot \"\$1\" sh -eu -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/${D##*/}/*.deb && rm -rf /tmp/${D##*/}'" \
