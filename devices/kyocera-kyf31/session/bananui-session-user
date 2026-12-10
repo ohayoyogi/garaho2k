@@ -1,0 +1,556 @@
+#!/usr/bin/python3 -I
+"""Rename the UI's data between homes while its services are stopped."""
+import argparse
+import contextlib
+import ctypes
+import fcntl
+import json
+import os
+import re
+import secrets
+import stat
+import sys
+
+ROOT_HOME = "/root"
+UI_HOME = "/home/bananui"
+JOURNAL = "/var/lib/bananui-session"
+STORE = "/var/lib/bananui"
+SHELL = "/etc/bananui/shell.ini"
+RUNTIME = "/.config/bananui-utils/runtime.ini"
+DATA = "/.local/share/bananui-utils/j2me"
+CACHE = "/.cache/bananui-utils/j2me"
+KNOWN = (
+    "/.config/bananui", "/.local/share/bananui-utils", "/Pictures", "/Videos",
+    "/Downloads", "/.config/keypad-browser", "/.local/share/keypad-browser",
+    "/.local/state/keypad-browser", "/.local/share/bananui-tv", "/.local/share/kyf31-tv",
+    "/.cache/flashlite-player", RUNTIME,
+)
+EDITS = ("/.config/bananui/home.ini", "/.config/bananui/shell.ini", RUNTIME,
+         "/.cache/flashlite-player/levels", "/.cache/flashlite-player/quality")
+RUNNING = re.compile(
+    r"^(?:(?:bananui|kyf31)-(?:shell|smsd|calllogd|alarmd)|"
+    r"kyf31-(?:bananui|ui|mtp)|phoc|labwc|umtprd|"
+    r"(?:keypad-)?browser|WebKitWebProcess|micromidp)(?:$|[-.])"
+)
+DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+MAX_CONFIG = 256 * 1024
+libc = ctypes.CDLL(None, use_errno=True)
+
+
+class Refused(Exception):
+    pass
+
+
+def checked(result, path):
+    if result != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), path)
+
+
+def is_under(path, parent):
+    return path == parent or path.startswith(parent + "/")
+
+
+class Tree:
+    def __init__(self, root, fake):
+        self.fd = os.open(root, DIR)
+        self.owner = (os.geteuid(), os.getegid())
+        self.ui_owner = self.owner if fake else (1100, 1100)
+
+    @contextlib.contextmanager
+    def directory(self, path, create=False):
+        fd = os.dup(self.fd)
+        try:
+            prefix = ""
+            for name in path.strip("/").split("/") if path.strip("/") else ():
+                if name in ("", ".", ".."):
+                    raise Refused(f"invalid directory path {path}")
+                prefix += "/" + name
+                try:
+                    child = os.open(name, DIR, dir_fd=fd)
+                except FileNotFoundError:
+                    if not create:
+                        raise
+                    os.mkdir(name, 0o700, dir_fd=fd)
+                    child = os.open(name, DIR, dir_fd=fd)
+                    owner = self.ui_owner if is_under(prefix, UI_HOME) else self.owner
+                    os.fchown(child, *owner)
+                    os.fsync(fd)
+                os.close(fd)
+                fd = child
+            yield fd
+        finally:
+            os.close(fd)
+
+    def info(self, path):
+        parent, name = path.rsplit("/", 1)
+        try:
+            with self.directory(parent) as fd:
+                return os.stat(name, dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+
+    def read(self, path, limit, required=False):
+        parent, name = path.rsplit("/", 1)
+        try:
+            with self.directory(parent) as fd:
+                info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise Refused(f"skipping linked or non-regular file {path}")
+                file_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+                with os.fdopen(file_fd, "rb") as handle:
+                    actual = os.fstat(handle.fileno())
+                    if not stat.S_ISREG(actual.st_mode) or actual.st_nlink != 1:
+                        raise Refused(f"skipping linked or non-regular file {path}")
+                    value = handle.read(limit + 1)
+                if len(value) > limit:
+                    raise Refused(f"file exceeds {limit} bytes: {path}")
+                return value, actual
+        except FileNotFoundError:
+            if required:
+                raise
+            return None, None
+
+    def replace(self, path, data, mode, owner=None):
+        parent, name = path.rsplit("/", 1)
+        with self.directory(parent) as fd:
+            tmp = ".bananui-session-" + secrets.token_hex(8)
+            out = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
+            try:
+                with os.fdopen(out, "wb") as handle:
+                    handle.write(data)
+                    handle.flush()
+                    if owner is not None:
+                        os.fchown(handle.fileno(), *owner)
+                    os.fchmod(handle.fileno(), mode)
+                    os.fsync(handle.fileno())
+                os.replace(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
+                os.fsync(fd)
+            finally:
+                try:
+                    os.unlink(tmp, dir_fd=fd)
+                except FileNotFoundError:
+                    pass
+
+    def inspect_entry(self, fd, name, path, device, owner=None):
+        # Pin the inode without opening special files or dereferencing a link.
+        link_fd = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=fd)
+        try:
+            info = os.fstat(link_fd)
+            if info.st_dev != device:
+                raise Refused(f"nested filesystem at {path}")
+            size = info.st_size if stat.S_ISREG(info.st_mode) else 0
+            if stat.S_ISDIR(info.st_mode):
+                child = os.open(".", DIR, dir_fd=link_fd)
+                try:
+                    with os.scandir(child) as entries:
+                        for entry in entries:
+                            size += self.inspect_entry(child, entry.name, path + "/" + entry.name,
+                                                       device, owner)
+                    if owner is not None:
+                        os.fsync(child)
+                finally:
+                    os.close(child)
+            if owner is not None:
+                if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+                    print(f"skipping hard-linked file {path}", file=sys.stderr)
+                elif (info.st_uid, info.st_gid) != owner:
+                    # AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW, including symlinks themselves.
+                    checked(libc.fchownat(link_fd, b"", *owner, 0x1100), path)
+            return size
+        finally:
+            os.close(link_fd)
+
+    def inspect(self, path, info, owner=None):
+        parent, name = path.rsplit("/", 1)
+        with self.directory(parent) as fd:
+            return self.inspect_entry(fd, name, path, info.st_dev, owner)
+
+
+def identity(info):
+    return [info.st_dev, info.st_ino] if info else None
+
+
+class Plan:
+    def __init__(self, tree):
+        self.tree = tree
+        self.moves = []
+        self.conflicts = []
+
+    def backing(self, path):
+        # Find the original inode at a path after all the preceding renames.
+        for move in reversed(self.moves):
+            src, dst = move["src"], move["dst"]
+            if is_under(path, dst):
+                path = src + path[len(dst):]
+            elif is_under(path, src):
+                return None
+        return path
+
+    def info(self, path):
+        backing = self.backing(path)
+        return self.tree.info(backing) if backing else None
+
+    def projected(self, path):
+        for move in self.moves:
+            src, dst = move["src"], move["dst"]
+            if is_under(path, src):
+                path = dst + path[len(src):]
+            elif is_under(path, dst):
+                return None
+        return path
+
+    def empty(self, path):
+        actual = self.backing(path)
+        with self.tree.directory(actual) as fd, os.scandir(fd) as entries:
+            if any(self.info(path + "/" + entry.name) for entry in entries):
+                return False
+        return not any(move["dst"].rsplit("/", 1)[0] == path and self.info(move["dst"])
+                       for move in self.moves)
+
+    def add(self, src, dst):
+        if src == dst:
+            return
+        actual = self.backing(src)
+        info = self.tree.info(actual) if actual else None
+        if info is None:
+            return
+        if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+            self.conflicts.append(f"{src}: expected a file or directory")
+            return
+        target = self.info(dst)
+        dst_parent = dst.rsplit("/", 1)[0]
+        parent = dst_parent
+        while parent and self.info(parent) is None:
+            parent = parent.rsplit("/", 1)[0]
+        parent_info = self.info(parent) if parent else os.fstat(self.tree.fd)
+        if info.st_dev != parent_info.st_dev or (target and target.st_dev != info.st_dev):
+            self.conflicts.append(f"{src} -> {dst}: different filesystems")
+        elif target and not (stat.S_ISDIR(info.st_mode) and stat.S_ISDIR(target.st_mode)
+                             and self.empty(dst)):
+            self.conflicts.append(f"{dst}: destination exists")
+        else:
+            self.moves.append({"src": src, "dst": dst, "id": identity(info),
+                               "empty": identity(target), "size": self.tree.inspect(actual, info)})
+
+
+def ensure_stopped(tree):
+    try:
+        with tree.directory("/proc") as fd:
+            pids = [name for name in os.listdir(fd) if name.isdecimal()]
+    except FileNotFoundError:
+        return
+    busy = []
+    for pid in pids:
+        with contextlib.ExitStack() as stack:
+            try:
+                fd = stack.enter_context(tree.directory("/proc/" + pid))
+                values = []
+                for name in ("comm", "cmdline", "status"):
+                    with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd), "rb") as handle:
+                        values.append(handle.read(8192))
+            except FileNotFoundError:
+                continue
+        comm, cmdline, status = values
+        names = [comm.rstrip()] + [arg.rsplit(b"/", 1)[-1] for arg in cmdline.split(b"\0")[:2]]
+        uid = re.search(rb"(?m)^Uid:\s+(\d+)\s+(\d+)", status)
+        if any(RUNNING.match(name.decode(errors="replace")) for name in names) or (
+                uid and b"1100" in uid.groups()):
+            busy.append(pid)
+    if busy:
+        raise Refused("stop the UI, its supervisor and services first (PIDs " + ", ".join(busy) + ")")
+
+
+def runtime_value(value):
+    escapes = {b"s": b" ", b"t": b"\t", b"n": b"\n", b"r": b"\r", b"\\": b"\\"}
+    return re.sub(rb"\\(.)", lambda m: escapes.get(m[1], m[0]), value)
+
+
+def runtime_entries(data):
+    group = b""
+    for line in data.splitlines(keepends=True):
+        section = re.fullmatch(rb"[ \t]*\[([^]]+)\]\s*", line)
+        if section:
+            group = section[1]
+        entry = re.fullmatch(
+            rb"([ \t]*(data-dir|cache-dir)[ \t]*=[ \t]*)([^\r\n]*?)([ \t]*\r?\n?)", line)
+        yield line, entry if group == b"runtime" else None
+
+
+def runtime_paths(data):
+    return {entry[2].decode(): os.fsdecode(runtime_value(entry[3]))
+            for _, entry in runtime_entries(data or b"") if entry and entry[3]}
+
+
+def runtime_source(path, default, legacy):
+    if path is None:
+        return legacy
+    if path in (default, legacy):
+        return path
+    # A configured data directory may be a separate store. Limit this to
+    # root's data under /root or /tmp; never move a system directory or keys.
+    parts = path.split("/")
+    if (any(ord(char) < 32 for char in path) or
+            len(parts) < 3 or parts[:2] not in (["", "root"], ["", "tmp"]) or
+            any(part in ("", ".", "..", ".ssh", ".gnupg") for part in parts[2:]) or
+            (parts[2].startswith(".") and not is_under(path, ROOT_HOME + DATA.rsplit("/", 1)[0])
+             and not is_under(path, ROOT_HOME + CACHE.rsplit("/", 1)[0])) or
+            any(is_under(ROOT_HOME + name, path) for name in KNOWN)):
+        raise Refused(f"unsafe runtime.ini storage path {path}")
+    return path
+
+
+def make_plan(tree, target, active):
+    plan = Plan(tree)
+    paths = {}
+    if target == "bananui":
+        try:
+            values = runtime_paths(tree.read(ROOT_HOME + RUNTIME, MAX_CONFIG)[0])
+        except Refused as error:
+            print(error, file=sys.stderr)
+            values = {}
+        stores = (("data-dir", DATA, "/tmp/mmdata"), ("cache-dir", CACHE, "/tmp/mmcache"))
+        for key, suffix, legacy in stores:
+            root_default = ROOT_HOME + suffix
+            have_legacy = tree.info(legacy)
+            chosen = runtime_source(values.get(key, legacy if have_legacy else root_default),
+                                    root_default, legacy)
+            if have_legacy and chosen != legacy:
+                plan.conflicts.append(f"{legacy} and configured {chosen}: choose one store")
+            if is_under(chosen, "/tmp"):
+                info = tree.info(chosen)
+                if info and (info.st_uid != tree.owner[0] or not stat.S_ISDIR(info.st_mode)):
+                    plan.conflicts.append(f"{chosen}: expected a root-owned directory")
+            if chosen != root_default:
+                paths[chosen] = UI_HOME + suffix
+
+        for item in KNOWN:
+            plan.add(ROOT_HOME + item, UI_HOME + item)
+        for src, dst in paths.items():
+            projected = UI_HOME + src[len(ROOT_HOME):] if is_under(
+                src, ROOT_HOME + "/.local/share/bananui-utils") else src
+            plan.add(projected, dst)
+    else:
+        # Replay exact origins first (including separately configured J2ME
+        # stores), then include newly created items in the known locations.
+        for move in reversed(active.get("moves", [])):
+            plan.add(move["dst"], move["src"])
+        for item in (*KNOWN, CACHE):
+            plan.add(UI_HOME + item, ROOT_HOME + item)
+        for src, dst in active.get("paths", {}).items():
+            paths[dst] = src
+            if not any(move["dst"] == dst for move in active.get("moves", [])):
+                # An explicitly configured but absent store can acquire data
+                # in the new session. Give that data its configured origin.
+                projected = plan.projected(dst)
+                if projected:
+                    plan.add(projected, src)
+
+    if plan.conflicts:
+        raise Refused("\n".join(plan.conflicts))
+    return {"target": target, "moves": plan.moves, "paths": paths, "next": 0, "edit": 0,
+            "tag": secrets.token_hex(8)}
+
+
+def move_item(tree, move, owner):
+    src, dst = move["src"], move["dst"]
+    info = tree.info(src)
+    current = tree.info(dst)
+    if info is not None:
+        if identity(info) != move["id"] or identity(current) not in (None, move["empty"]):
+            raise Refused(f"source or destination changed: {src} -> {dst}")
+        src_parent, src_name = src.rsplit("/", 1)
+        dst_parent, dst_name = dst.rsplit("/", 1)
+        with tree.directory(src_parent) as src_fd, tree.directory(dst_parent, create=True) as dst_fd:
+            if info.st_dev != os.fstat(dst_fd).st_dev:
+                raise Refused(f"different filesystems: {src} -> {dst}")
+            if current:
+                # rmdir refuses a directory that gained contents after preflight.
+                os.rmdir(dst_name, dir_fd=dst_fd)
+            # RENAME_NOREPLACE. There is deliberately no copy or overwrite fallback.
+            checked(libc.renameat2(src_fd, os.fsencode(src_name), dst_fd, os.fsencode(dst_name), 1), dst)
+            os.fsync(dst_fd)
+            os.fsync(src_fd)
+        current = tree.info(dst)
+    if identity(current) != move["id"]:
+        raise Refused(f"could not recover move: {src} -> {dst}")
+    tree.inspect(dst, current, owner)
+
+
+def configured_user(data):
+    session = False
+    user = "root"
+    for line in data.splitlines():
+        section = re.fullmatch(rb"[ 	]*\[([^]]+)\]\s*", line)
+        if section:
+            session = section[1] == b"session"
+        if session and re.match(rb"^[ 	]*user\s*=", line):
+            user = "bananui" if line.split(b"=", 1)[1].strip() == b"bananui" else "root"
+    return user
+
+
+def switch_user(data, target):
+    out = []
+    session = False
+    inserted = False
+    for line in data.splitlines(keepends=True):
+        section = re.fullmatch(rb"[ \t]*\[([^]]+)\]\s*", line)
+        if section:
+            session = section[1] == b"session"
+            if session and target == "bananui" and not inserted:
+                out.extend((line.rstrip(b"\r\n") + b"\n", b"user=bananui\n"))
+                inserted = True
+                continue
+        if not (session and re.match(rb"^[ \t]*user\s*=", line)):
+            out.append(line)
+    if target == "bananui" and not inserted:
+        out.append(b"\n[session]\nuser=bananui\n")
+    return b"".join(out)
+
+
+def rewrite(data, target, paths, runtime=False):
+    old, new = (ROOT_HOME, UI_HOME) if target == "bananui" else (UI_HOME, ROOT_HOME)
+    translations = {os.fsencode(k): os.fsencode(v) for k, v in paths.items()}
+    if target == "bananui":
+        translations.setdefault(b"/tmp/mmdata", os.fsencode(UI_HOME + DATA))
+        translations.setdefault(b"/tmp/mmcache", os.fsencode(UI_HOME + CACHE))
+    if runtime:
+        # GKeyFile also permits escaped spaces in explicitly configured paths.
+        lines = []
+        for line, entry in runtime_entries(data):
+            dest = translations.get(runtime_value(entry[3])) if entry else None
+            if dest is not None:
+                line = entry[1] + dest.replace(b"\\", b"\\\\").replace(b" ", b"\\s") + entry[4]
+            lines.append(line)
+        data = b"".join(lines)
+    translations[os.fsencode(old + "/")] = os.fsencode(new + "/")
+    pattern = rb"|".join(re.escape(key) + (b"" if key.endswith(b"/") else rb"(?=$|[/\s])")
+                        for key in sorted(translations, key=len, reverse=True))
+    return re.sub(pattern, lambda match: translations[match[0]], data)
+
+
+def rewrite_file(tree, path, index, pending, system=False):
+    try:
+        data, info = tree.read(path, MAX_CONFIG, required=system)
+    except Refused as error:
+        if system:
+            raise
+        print(error, file=sys.stderr)
+        return
+    if data is None:
+        return
+    target = pending["target"]
+    updated = (switch_user(data, target) if system else
+               rewrite(data, target, pending["paths"], runtime=path.endswith(RUNTIME)))
+    if updated == data:
+        return
+    backup = f"{JOURNAL}/backup-{index}"
+    previous, _ = tree.read(backup, MAX_CONFIG + 32)
+    marker = pending["tag"].encode() + b"\n"
+    if previous is None or not previous.startswith(marker):
+        tree.replace(backup, marker + data, 0o600)
+    owner = tree.owner if system or target == "root" else tree.ui_owner
+    tree.replace(path, updated, stat.S_IMODE(info.st_mode) & 0o777, owner)
+
+
+def run(tree, args):
+    ensure_stopped(tree)
+    config, _ = tree.read(SHELL, MAX_CONFIG, required=True)
+    state_path = JOURNAL + "/state.json"
+
+    def save():
+        tree.replace(state_path, json.dumps(state).encode() + b"\n", 0o600)
+
+    with contextlib.ExitStack() as stack:
+        # Lock an existing parent so a failed preflight leaves even the
+        # journal directory untouched.
+        fd = stack.enter_context(tree.directory("/var/lib"))
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if tree.info(JOURNAL):
+            journal_fd = stack.enter_context(tree.directory(JOURNAL))
+            info = os.fstat(journal_fd)
+            if info.st_uid != tree.owner[0] or stat.S_IMODE(info.st_mode) != 0o700:
+                raise Refused(f"{JOURNAL} must be owned by root with mode 0700")
+        data, _ = tree.read(state_path, 1024 * 1024)
+        state = json.loads(data) if data else {}
+        active = state.get("active", {})
+        pending = state.get("pending")
+        if args.action == "status":
+            selected = configured_user(config)
+            print(f"Configured session: {selected}")
+            if pending:
+                print(f"Interrupted switch to {pending['target']}. Run that command again to resume.")
+            else:
+                pending = make_plan(tree, "bananui" if selected == "root" else "root", active)
+            for move in pending["moves"][pending["next"]:]:
+                print(f"{move['size']:>12} bytes  {move['src']} -> {move['dst']}")
+            info = tree.info(STORE)
+            if info:
+                print(f"{tree.inspect(STORE, info):>12} bytes  {STORE} (ownership only)")
+            return
+
+        target = args.action
+        if pending is None:
+            if target == "bananui" and active and configured_user(config) == "bananui":
+                print("Already migrated to bananui.")
+                return
+            pending = state["pending"] = make_plan(tree, target, active)
+            if target == "bananui" and active:
+                pending["moves"] = active["moves"] + pending["moves"]
+                pending["next"] = len(active["moves"])
+                pending["paths"] = active["paths"] | pending["paths"]
+            info = tree.info(STORE)
+            if info:
+                if not stat.S_ISDIR(info.st_mode):
+                    raise Refused(f"{STORE} must be a directory")
+                tree.inspect(STORE, info)
+            with tree.directory(JOURNAL, create=True):
+                save()
+        elif pending["target"] != target:
+            raise Refused(f"resume the interrupted switch with '{pending['target']}' first")
+
+        owner = tree.owner if target == "root" else tree.ui_owner
+        for move in pending["moves"][pending["next"]:]:
+            move_item(tree, move, owner)
+            print(f"{move['src']} -> {move['dst']}", flush=True)
+            pending["next"] += 1
+            save()
+        home = ROOT_HOME if target == "root" else UI_HOME
+        info = tree.info(STORE)
+        if info:
+            if not stat.S_ISDIR(info.st_mode):
+                raise Refused(f"{STORE} must be a directory")
+            tree.inspect(STORE, info, owner)
+
+        for index, path in enumerate(EDITS[pending["edit"]:], pending["edit"]):
+            rewrite_file(tree, home + path, index, pending)
+            pending["edit"] += 1
+            save()
+        # Publish the selection only after all data and ownership are ready.
+        rewrite_file(tree, SHELL, len(EDITS), pending, system=True)
+        state["active"] = pending if target == "bananui" else {}
+        state["last"] = pending
+        state.pop("pending")
+        save()
+        print(f"Configured session: {target}. Reboot to activate it.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("status", "bananui", "root"))
+    parser.add_argument("--root", help="use a disposable test root instead of /")
+    args = parser.parse_args()
+    if not args.root and os.geteuid() != 0:
+        parser.error("run as root inside the UI rootfs")
+    if args.root and os.path.realpath(args.root) == "/":
+        parser.error("--root must point to a disposable test root")
+    try:
+        run(Tree(args.root or "/", args.root is not None), args)
+    except (OSError, Refused, ValueError) as error:
+        print(f"bananui-session-user: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

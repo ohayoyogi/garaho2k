@@ -229,6 +229,7 @@ openssh-client
 openssl
 openssl-provider-legacy
 passwd
+python3
 perl-base
 phoc
 pkg-config
