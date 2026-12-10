@@ -54,8 +54,30 @@ def is_under(path, parent):
 class Tree:
     def __init__(self, root, fake):
         self.fd = os.open(root, DIR)
+        self.mountinfo = os.path.join(root, "proc/self/mountinfo")
+        self.fake = fake
+        self.mounts = set()
         self.owner = (os.geteuid(), os.getegid())
         self.ui_owner = self.owner if fake else (1100, 1100)
+
+    def read_mounts(self):
+        try:
+            with open(self.mountinfo, "rb") as handle:
+                # Field 5 is the mount point. Decode the kernel's octal escapes.
+                self.mounts = {
+                    os.fsdecode(re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8)]),
+                                       line.split()[4]))
+                    for line in handle
+                }
+        except FileNotFoundError:
+            if not self.fake:
+                raise
+
+    def mounted(self, path, subtree=False):
+        # The root mount is the starting filesystem. Bind mounts below it
+        # can share st_dev but still block renames or expose unrelated data.
+        return {mount for mount in self.mounts if mount != "/" and
+                (is_under(path, mount) or (subtree and is_under(mount, path)))}
 
     @contextlib.contextmanager
     def directory(self, path, create=False):
@@ -176,6 +198,7 @@ class Plan:
         self.tree = tree
         self.moves = []
         self.conflicts = []
+        self.mounts = set()
 
     def backing(self, path):
         # Find the original inode at a path after all the preceding renames.
@@ -214,6 +237,11 @@ class Plan:
         actual = self.backing(src)
         info = self.tree.info(actual) if actual else None
         if info is None:
+            return
+        mounts = (self.tree.mounted(src, subtree=True) | self.tree.mounted(dst, subtree=True)
+                  | self.tree.mounted(actual, subtree=True))
+        if mounts:
+            self.mounts.update(mounts)
             return
         if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
             self.conflicts.append(f"{src}: expected a file or directory")
@@ -321,15 +349,17 @@ def make_plan(tree, target, active):
                 info = tree.info(chosen)
                 if info and (info.st_uid != tree.owner[0] or not stat.S_ISDIR(info.st_mode)):
                     plan.conflicts.append(f"{chosen}: expected a root-owned directory")
-            if chosen != root_default:
-                paths[chosen] = UI_HOME + suffix
+            paths[chosen] = UI_HOME + suffix
 
         for item in KNOWN:
             plan.add(ROOT_HOME + item, UI_HOME + item)
         for src, dst in paths.items():
-            projected = UI_HOME + src[len(ROOT_HOME):] if is_under(
-                src, ROOT_HOME + "/.local/share/bananui-utils") else src
-            plan.add(projected, dst)
+            projected = plan.projected(src)
+            if projected is not None:
+                plan.add(projected, dst)
+        # Rewrite only paths whose original data reaches a new location.
+        paths = {src: dst for src in paths if tree.info(src)
+                 and (dst := plan.projected(src)) is not None and dst != src}
     else:
         # Replay exact origins first (including separately configured J2ME
         # stores), then include newly created items in the known locations.
@@ -338,16 +368,19 @@ def make_plan(tree, target, active):
         for item in (*KNOWN, CACHE):
             plan.add(UI_HOME + item, ROOT_HOME + item)
         for src, dst in active.get("paths", {}).items():
-            paths[dst] = src
             if not any(move["dst"] == dst for move in active.get("moves", [])):
                 # An explicitly configured but absent store can acquire data
                 # in the new session. Give that data its configured origin.
                 projected = plan.projected(dst)
                 if projected:
                     plan.add(projected, src)
+            projected = plan.projected(dst)
+            if tree.info(dst) and projected is not None and projected != dst:
+                paths[dst] = projected
 
-    if plan.conflicts:
-        raise Refused("\n".join(plan.conflicts))
+    conflicts = plan.conflicts + mount_conflicts(plan.mounts)
+    if conflicts:
+        raise Refused("\n".join(conflicts))
     return {"target": target, "moves": plan.moves, "paths": paths, "next": 0, "edit": 0,
             "tag": secrets.token_hex(8)}
 
@@ -411,9 +444,6 @@ def switch_user(data, target):
 def rewrite(data, target, paths, runtime=False):
     old, new = (ROOT_HOME, UI_HOME) if target == "bananui" else (UI_HOME, ROOT_HOME)
     translations = {os.fsencode(k): os.fsencode(v) for k, v in paths.items()}
-    if target == "bananui":
-        translations.setdefault(b"/tmp/mmdata", os.fsencode(UI_HOME + DATA))
-        translations.setdefault(b"/tmp/mmcache", os.fsencode(UI_HOME + CACHE))
     if runtime:
         # GKeyFile also permits escaped spaces in explicitly configured paths.
         lines = []
@@ -422,7 +452,10 @@ def rewrite(data, target, paths, runtime=False):
             if dest is not None:
                 line = entry[1] + dest.replace(b"\\", b"\\\\").replace(b" ", b"\\s") + entry[4]
             lines.append(line)
-        data = b"".join(lines)
+        return b"".join(lines)
+    if target == "bananui":
+        translations.setdefault(b"/tmp/mmdata", os.fsencode(UI_HOME + DATA))
+        translations.setdefault(b"/tmp/mmcache", os.fsencode(UI_HOME + CACHE))
     translations[os.fsencode(old + "/")] = os.fsencode(new + "/")
     pattern = rb"|".join(re.escape(key) + (b"" if key.endswith(b"/") else rb"(?=$|[/\s])")
                         for key in sorted(translations, key=len, reverse=True))
@@ -453,6 +486,22 @@ def rewrite_file(tree, path, index, pending, system=False):
     tree.replace(path, updated, stat.S_IMODE(info.st_mode) & 0o777, owner)
 
 
+def mount_conflicts(mounts):
+    return [f"mount point: {path}" for path in sorted(mounts)]
+
+
+def check_mounts(tree, pending):
+    home = ROOT_HOME if pending["target"] == "root" else UI_HOME
+    mounts = tree.mounted(STORE, subtree=True) | tree.mounted(JOURNAL, subtree=True)
+    for path in (SHELL, *(home + item for item in EDITS[pending["edit"]:])):
+        mounts.update(tree.mounted(path))
+    for move in pending["moves"][pending["next"]:]:
+        for path in (move["src"], move["dst"]):
+            mounts.update(tree.mounted(path, subtree=True))
+    if mounts:
+        raise Refused("\n".join(mount_conflicts(mounts)))
+
+
 def run(tree, args):
     ensure_stopped(tree)
     config, _ = tree.read(SHELL, MAX_CONFIG, required=True)
@@ -466,6 +515,7 @@ def run(tree, args):
         # journal directory untouched.
         fd = stack.enter_context(tree.directory("/var/lib"))
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        tree.read_mounts()
         if tree.info(JOURNAL):
             journal_fd = stack.enter_context(tree.directory(JOURNAL))
             info = os.fstat(journal_fd)
@@ -499,6 +549,7 @@ def run(tree, args):
                 pending["moves"] = active["moves"] + pending["moves"]
                 pending["next"] = len(active["moves"])
                 pending["paths"] = active["paths"] | pending["paths"]
+            check_mounts(tree, pending)
             info = tree.info(STORE)
             if info:
                 if not stat.S_ISDIR(info.st_mode):
@@ -508,6 +559,8 @@ def run(tree, args):
                 save()
         elif pending["target"] != target:
             raise Refused(f"resume the interrupted switch with '{pending['target']}' first")
+        else:
+            check_mounts(tree, pending)
 
         owner = tree.owner if target == "root" else tree.ui_owner
         for move in pending["moves"][pending["next"]:]:

@@ -137,12 +137,56 @@ class MigrationTest(unittest.TestCase):
         inode = write(self.root, origin, "saved").stat().st_ino
         self.run_migration("bananui")
         self.assert_user_data_for_configured_path()
-        write(self.root, "/home/bananui" + MIGRATION.CACHE + "/new", "new")
+        self.assertIn("cache-dir=/tmp/mmcache",
+                      (self.root / ("home/bananui" + MIGRATION.RUNTIME)).read_text())
+        write(self.root, "/tmp/mmcache/new", "new")
         self.run_migration("root")
         self.assertEqual((self.root / origin[1:]).stat().st_ino, inode)
         self.assertEqual((self.root / "tmp/mmcache/new").read_text(), "new")
         self.assertIn("data-dir=/root/.local/share/bananui-utils/custom",
                       (self.root / ("root" + MIGRATION.RUNTIME)).read_text())
+
+    def test_configured_store_inside_downloads(self):
+        (self.root / "tmp/mmdata/suite").unlink()
+        (self.root / "tmp/mmdata").rmdir()
+        (self.root / "tmp/mmcache/cache").unlink()
+        (self.root / "tmp/mmcache").rmdir()
+        origin = "/root/Downloads/custom"
+        absent = "/root/Downloads/absent-cache"
+        write(self.root, "/root" + MIGRATION.RUNTIME,
+              f"[runtime]\ndata-dir={origin}\ncache-dir={absent}\n")
+        source = write(self.root, origin + "/suite", "saved")
+        inode = source.stat().st_ino
+        self.run_migration("bananui")
+        self.assert_user_data_for_configured_path()
+        self.assertIn(f"cache-dir={absent}\n",
+                      (self.root / ("home/bananui" + MIGRATION.RUNTIME)).read_text())
+        self.assertFalse((self.root / "home/bananui/Downloads/custom").exists())
+        self.run_migration("root")
+        self.assertEqual(source.stat().st_ino, inode)
+        self.assertIn(f"data-dir={origin}\n",
+                      (self.root / ("root" + MIGRATION.RUNTIME)).read_text())
+
+    def test_mount_points_leave_data_untouched(self):
+        write(self.root, "/root/Videos/clips today/video", "keep")
+        write(self.root, "/proc/self/mountinfo",
+              "1 0 1:1 / / rw - ext4 /dev/test rw\n"
+              "2 1 1:1 /bind /root/Pictures rw - ext4 /dev/test rw\n"
+              "3 1 1:1 /bind /home/bananui/.cache rw - ext4 /dev/test rw\n"
+              "4 1 1:1 /bind /root/Videos/clips\\040today rw - ext4 /dev/test rw\n"
+              "5 1 1:1 /bind /root/.config/bananui-utils rw - ext4 /dev/test rw\n"
+              "6 1 1:1 /bind /home/bananui/Videos rw - ext4 /dev/test rw\n")
+        before = (self.root / MIGRATION.SHELL[1:]).read_bytes()
+        with self.assertRaises(MIGRATION.Refused) as error:
+            self.run_migration("bananui")
+        for path in ("/root/Pictures", "/home/bananui/.cache", "/root/Videos/clips today",
+                     "/root/.config/bananui-utils", "/home/bananui/Videos"):
+            self.assertIn(f"mount point: {path}\n", str(error.exception) + "\n")
+        self.assertEqual((self.root / MIGRATION.SHELL[1:]).read_bytes(), before)
+        self.assertTrue((self.root / "root/.config/bananui/home.ini").is_file())
+        self.assertTrue((self.root / "tmp/mmdata/suite").is_file())
+        self.assertFalse((self.root / MIGRATION.JOURNAL[1:]).exists())
+        self.assertEqual(list((self.root / "home/bananui").iterdir()), [])
 
     def assert_user_data_for_configured_path(self):
         self.assertEqual((self.root / ("home/bananui" + MIGRATION.DATA + "/suite")).read_text(),
