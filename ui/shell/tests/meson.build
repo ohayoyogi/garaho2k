@@ -90,3 +90,7 @@ test('key-forward-remapped', key_forward_test, args: ['remapped'],
 key_router_test = executable('test-key-router', 'test-key-router.c', '../src/key_router.c', wl_proto_sources,
   include_directories: include_directories('../src', '../protocols'), dependencies: shell_deps)
 test('key-router', key_router_test)
+
+list_menu_test = executable('test-list-menu', 'test-list-menu.c', '../src/list_menu.c', wl_proto_sources,
+  include_directories: include_directories('../src', '../protocols'), dependencies: shell_deps)
+test('list-menu', list_menu_test)

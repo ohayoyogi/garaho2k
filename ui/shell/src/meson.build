@@ -46,6 +46,7 @@ shell_sources = files(
   'text_edit.c',
   'launch_context.c',
   'layerwindow.c',
+  'list_menu.c',
   'micromidp_ctl.c',
   'monitor_manager.c',
   'notification.c',
