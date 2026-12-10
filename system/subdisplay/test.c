@@ -2,12 +2,22 @@
 #define _GNU_SOURCE
 #include <stdarg.h>
 #include <assert.h>
+#include <unistd.h>
 static int fake_ioctl(int fd,unsigned long op,...);
+static long test_syscall(long op,int dirfd,const char *path,const void *how,size_t size);
 #define ioctl fake_ioctl
+#define syscall test_syscall
 #define main daemon_main
 #include "subdisplay.c"
 #undef main
+#undef syscall
 #undef ioctl
+static int openat2_error;
+static long test_syscall(long op,int dirfd,const char *path,const void *how,size_t size){
+ assert(op==SYS_openat2);
+ if(openat2_error){errno=openat2_error;return -1;}
+ return syscall(op,dirfd,path,how,size);
+}
 static int calls;
 static unsigned long expected;
 static int desired;
@@ -63,12 +73,28 @@ int main(void){
  FILE *f=fopen(ini,"w");assert(f);
  assert(fputs("[power]\r\nsuspend-on-close = 38 \r\nsuspend-on-close =  \r\n[other]\nsuspend-on-close=0\n",f)>=0);
  assert(!fclose(f));
- assert(!setenv("KYF31_SHELL_INI",ini,1));assert(lidsleep()==38);assert(!unsetenv("KYF31_SHELL_INI"));
- assert(!symlink(ini,link));assert(read_lidsleep(link)<0);assert(!unlink(link));
- assert(!mkfifo(link,0600));assert(read_lidsleep(link)<0);assert(!unlink(link));
- assert(read_lidsleep(dir)<0);
+ uid_t uid=getuid(),wrong_uid=uid==0?1:0;
+ char owner[32];snprintf(owner,sizeof owner,"%lu",(unsigned long)uid);
+ assert(!setenv("KYF31_SHELL_INI",ini,1));assert(!setenv("KYF31_SHELL_INI_UID",owner,1));
+ assert(lidsleep()==38);
+ assert(!unsetenv("KYF31_SHELL_INI"));assert(!unsetenv("KYF31_SHELL_INI_UID"));
+ assert(read_lidsleep(ini,&wrong_uid)<0);
+ assert(!symlink(ini,link));assert(read_lidsleep(link,&uid)<0);assert(!unlink(link));
+ assert(!symlink(".",link));
+ char alias[256];snprintf(alias,sizeof alias,"%s/driver/shell.ini",dir);
+ struct open_how how={.flags=O_RDONLY,.resolve=RESOLVE_NO_SYMLINKS};
+ int probe=syscall(SYS_openat2,AT_FDCWD,ini,&how,sizeof how);
+ if(probe>=0){close(probe);assert(read_lidsleep(alias,&uid)<0);}
+ else assert(errno==ENOSYS);
+ openat2_error=EPERM;assert(read_lidsleep(ini,&uid)<0);
+ openat2_error=ENOSYS;assert(read_lidsleep(alias,&uid)==38);
+ openat2_error=0;assert(!unlink(link));
+ assert(!linkat(AT_FDCWD,ini,AT_FDCWD,link,0));
+ assert(read_lidsleep(ini,&uid)<0);assert(!unlink(link));
+ assert(!mkfifo(link,0600));assert(read_lidsleep(link,&uid)<0);assert(!unlink(link));
+ assert(read_lidsleep(dir,&uid)<0);
  int fd=open(ini,O_WRONLY);assert(fd>=0);assert(!ftruncate(fd,64*1024+1));
- assert(read_lidsleep(ini)<0);assert(!unlink(ini));assert(!rmdir(dir));
+ assert(read_lidsleep(ini,&uid)<0);assert(!unlink(ini));assert(!rmdir(dir));
  sigset_t blocked,previous;sigemptyset(&blocked);sigaddset(&blocked,SIGTERM);
  assert(!sigprocmask(SIG_BLOCK,&blocked,&previous));
  struct sigaction sa={.sa_handler=sigstop};sigemptyset(&sa.sa_mask);assert(!sigaction(SIGTERM,&sa,NULL));
@@ -81,7 +107,7 @@ int main(void){
  assert(!raise(SIGTERM));retry_display(&d,&delay,&previous);
  assert(d.fd==-1&&delay==2&&stop);fail_ioctl=0;
  assert(!sigprocmask(SIG_SETMASK,&previous,NULL));
- puts("PASS: shell.ini override, regular file and size checks");
+ puts("PASS: shell.ini override, owner, links, openat2 fallback, regular file and size checks");
  puts("PASS: resources NULL EFAULT regression, capacity, driver selection, pending SIGTERM, retry release");
  puts("PASS: CRTC on/off, fb blank, lid state, padded pitch, dirty framebuffer");return 0;
 }

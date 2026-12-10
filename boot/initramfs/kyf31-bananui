@@ -259,7 +259,8 @@ trap 'exit 0' HUP INT TERM
 if [ -x /data/local/kyf31/kyf31-subdisplay ]; then
 	kyf31_shell_ini=
 	[ "$UI_UID" = 0 ] || kyf31_shell_ini=$R$UI_HOME/.config/bananui/shell.ini
-	KYF31_SHELL_INI="$kyf31_shell_ini" /data/local/kyf31/kyf31-subdisplay \
+	KYF31_SHELL_INI="$kyf31_shell_ini" KYF31_SHELL_INI_UID="$UI_UID" \
+		/data/local/kyf31/kyf31-subdisplay \
 		>/data/local/kyf31/subdisplay.log 2>&1 &
 	subdisplay_pid=$!
 fi
