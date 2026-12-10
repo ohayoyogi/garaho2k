@@ -538,6 +538,8 @@ static int wayland_wnd_init(bWindow *wnd, const char *title,
 	xdg_toplevel_add_listener(ww->toplevel, &xdg_toplevel_listener, wnd);
 	xdg_toplevel_set_title(ww->toplevel, title);
 	xdg_toplevel_set_app_id(ww->toplevel, app_id);
+	/* Before the first commit: labwc then gives the window its size at once. */
+	xdg_toplevel_set_maximized(ww->toplevel);
 	wl_surface_commit(ww->wlsurf);
 	if(fullscreen) xdg_toplevel_set_fullscreen(ww->toplevel, NULL);
 
