@@ -206,7 +206,7 @@ static bool im_hold_key(struct bsh_input_method *im, uint32_t key, bool down)
 		g_source_remove(s->hold_timer);
 		s->hold_timer = 0;
 	}
-	if (!s->hold_long) im_run_shortcut(im, s->shortcuts[i]);
+	if (!s->hold_long && !im_menus_opening(im)) im_run_shortcut(im, s->shortcuts[i]);
 	return true;
 }
 

@@ -13,6 +13,17 @@
 
 static GString *calls;
 static const char *taker;
+static bool opening;
+
+bool im_menus_opening(struct bsh_input_method *im)
+{
+	return opening;
+}
+
+void im_clear_cancel(struct bsh_input_method *im)
+{
+	g_assert_not_reached();
+}
 
 static bool called(const char *name, uint32_t key, bool down)
 {
@@ -122,6 +133,23 @@ static void test_unpaired(void)
 	expect(pressed, KEY_POWER, false, "power", true, "-dialog -power");
 }
 
+static void test_menu_opening(void)
+{
+	g_autoptr(GHashTable) pressed = g_hash_table_new(NULL, NULL);
+
+	expect(pressed, KEY_A, true, NULL, false, ALL("+"));
+	opening = true;
+	expect(pressed, KEY_1, true, NULL, true, "");
+	expect(pressed, KEY_ENTER, true, NULL, true, "");
+	expect(pressed, KEY_ENTER, false, NULL, true, "");
+	expect(pressed, KEY_A, true, NULL, true, "");
+	expect(pressed, KEY_A, false, "dialog", false, "");
+	opening = false;
+	expect(pressed, KEY_1, true, NULL, true, "");
+	expect(pressed, KEY_1, false, NULL, true, "");
+	g_assert_cmpuint(g_hash_table_size(pressed), ==, 0);
+}
+
 int main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
@@ -129,5 +157,8 @@ int main(int argc, char **argv)
 	g_test_add_func("/key-router/order", test_order);
 	g_test_add_func("/key-router/release", test_release);
 	g_test_add_func("/key-router/unpaired", test_unpaired);
-	return g_test_run();
+	g_test_add_func("/key-router/menu-opening", test_menu_opening);
+	int result = g_test_run();
+	g_string_free(calls, TRUE);
+	return result;
 }

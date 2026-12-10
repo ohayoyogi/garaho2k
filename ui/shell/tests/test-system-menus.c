@@ -264,6 +264,140 @@ static void test_switch_missing(gconstpointer data)
 	teardown();
 }
 
+static void nested_keys(void)
+{
+	guint before = handler_calls;
+	tap(KEY_F3);
+	tap(KEY_CAMERA);
+	tap(KEY_F3);
+	tap(KEY_CAMERA);
+	tap(KEY_1);
+	route(KEY_ENTER, true);
+	tap(KEY_POWER);
+	g_assert_cmpuint(handler_calls, ==, before);
+	g_assert_cmpuint(forwarded, ==, 0);
+}
+
+static void test_repeated_open(gconstpointer data)
+{
+	uint32_t key = GPOINTER_TO_UINT(data);
+	struct toplevel top;
+	setup();
+	map(&top, "A");
+	during_create = nested_keys;
+	tap(key);
+	g_assert_cmpuint(creates, ==, 1);
+	g_assert_cmpuint(windows, ==, 1);
+	guint before = handler_calls;
+	route(KEY_ENTER, false);
+	g_assert_cmpuint(handler_calls, ==, before);
+	g_assert_cmpuint(forwarded, ==, 0);
+	tap(KEY_ESC);
+	while (g_main_context_iteration(NULL, FALSE)) {}
+	g_assert_cmpuint(cancels, ==, 0);
+	g_assert_cmpuint(closes, ==, 0);
+	unmap(&top);
+	teardown();
+}
+
+static void tap_power(void)
+{
+	tap(KEY_POWER);
+}
+
+static void test_nested_short_power(void)
+{
+	struct toplevel top;
+	setup();
+	map(&top, "A");
+	set_active(&top, true);
+	home_visible = false;
+	during_create = tap_power;
+	tap(KEY_CAMERA);
+	while (g_main_context_iteration(NULL, FALSE)) {}
+	g_assert_cmpuint(cancels, ==, 0);
+	g_assert_cmpuint(closes, ==, 0);
+	tap(KEY_ESC);
+	unmap(&top);
+	teardown();
+}
+
+static void release_power_and_hold(void)
+{
+	route(KEY_POWER, false);
+	route(KEY_F5, false);
+}
+
+static void test_pending_releases(void)
+{
+	struct toplevel top;
+	setup();
+	map(&top, "A");
+	set_active(&top, true);
+	home_visible = false;
+	route(KEY_POWER, true);
+	route(KEY_F5, true);
+	during_create = release_power_and_hold;
+	tap(KEY_CAMERA);
+	while (g_main_context_iteration(NULL, FALSE)) {}
+	g_assert_cmpuint(closes, ==, 0);
+	g_assert_cmpuint(cancels, ==, 0);
+	g_assert_cmpuint(toasts, ==, 0);
+	g_assert_cmpuint(windows, ==, 1);
+	/* A fresh power press still starts its timer. */
+	route(KEY_POWER, true);
+	g_assert_nonnull(g_main_context_find_source_by_user_data(NULL, &im));
+	route(KEY_POWER, false);
+	unmap(&top);
+	teardown();
+}
+
+static void release_power(void)
+{
+	route(KEY_POWER, false);
+}
+
+static void test_power_overlay(void)
+{
+	struct toplevel top;
+	setup();
+	map(&top, "A");
+	im_switch_open(&im);
+	route(KEY_POWER, true);
+	during_create = release_power;
+	GSource *timer = g_main_context_find_source_by_user_data(NULL, &im);
+	g_assert_nonnull(timer);
+	g_source_set_ready_time(timer, 0);
+	g_main_context_iteration(NULL, FALSE);
+	g_assert_cmpuint(windows, ==, 2);
+	/* Short power closes the switcher first, leaving the power menu open. */
+	tap(KEY_POWER);
+	g_assert_cmpuint(windows, ==, 1);
+	tap(KEY_POWER);
+	g_assert_cmpuint(windows, ==, 0);
+	g_assert_cmpuint(cancels, ==, 0);
+	unmap(&top);
+	teardown();
+}
+
+static void test_create_failure(void)
+{
+	struct toplevel top;
+	setup();
+	map(&top, "A");
+	fail_create = true;
+	im_switch_open(&im);
+	g_assert_cmpuint(windows, ==, 0);
+	fail_create = false;
+	im_switch_open(&im);
+	im_switch_open(&im);
+	g_assert_cmpuint(creates, ==, 2);
+	g_assert_cmpuint(windows, ==, 1);
+	tap(KEY_ESC);
+	unmap(&top);
+	teardown();
+}
+
 int main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
@@ -280,6 +414,12 @@ int main(int argc, char **argv)
 	g_test_add_data_func("/system-menus/switch/closed", GINT_TO_POINTER(CLOSED), test_switch_missing);
 	g_test_add_data_func("/system-menus/switch/closing", GINT_TO_POINTER(CLOSING), test_switch_missing);
 	g_test_add_data_func("/system-menus/switch/replaced", GINT_TO_POINTER(REPLACED), test_switch_missing);
+	g_test_add_data_func("/system-menus/open/switcher", GUINT_TO_POINTER(KEY_F3), test_repeated_open);
+	g_test_add_data_func("/system-menus/open/manner", GUINT_TO_POINTER(KEY_CAMERA), test_repeated_open);
+	g_test_add_func("/system-menus/open/short-power", test_nested_short_power);
+	g_test_add_func("/system-menus/open/pending-releases", test_pending_releases);
+	g_test_add_func("/system-menus/open/power-overlay", test_power_overlay);
+	g_test_add_func("/system-menus/open/failure", test_create_failure);
 	int result = g_test_run();
 	g_remove(file);
 	g_rmdir(dir);

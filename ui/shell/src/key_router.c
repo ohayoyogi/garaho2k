@@ -13,6 +13,8 @@
 #define PRESS_CONSUMED (1U << 31)	/* not forwarded to the app */
 #define PRESS_ROUTED (1U << 30)		/* by a handler below, not by the keymap */
 
+static char dropped_press;	/* press discarded until its release */
+
 static bool any_release(uint32_t key, bool consumed)
 {
 	return true;
@@ -61,15 +63,37 @@ bool bsh_key_router_dispatch(struct bsh_input_method *im, GHashTable *pressed,
 			     uint32_t time, uint32_t key, uint32_t action, bool down)
 {
 	gpointer saved;
+	gpointer device_key = GUINT_TO_POINTER(key);
+	bool seen = g_hash_table_lookup_extended(pressed, device_key, NULL, &saved);
+	bool opening = im_menus_opening(im);
 	bool routed = false, consumed;
 
-	if (!down && g_hash_table_lookup_extended(pressed, GUINT_TO_POINTER(key), NULL, &saved)) {
+	if (down && (opening || (seen && saved == &dropped_press))) {
+		/* Keep the original binding if this is a repeat. */
+		if (!seen)
+			g_hash_table_insert(pressed, device_key, &dropped_press);
+		return true;
+	}
+
+	if (!down && seen) {
+		g_hash_table_remove(pressed, device_key);
+		if (saved == &dropped_press)
+			return true;
 		/* Retain the press binding across mode, modifier and focus changes. */
 		action = GPOINTER_TO_UINT(saved);
-		g_hash_table_remove(pressed, GUINT_TO_POINTER(key));
 		routed = action & PRESS_ROUTED;
 		consumed = action & PRESS_CONSUMED;
 		action &= ~(PRESS_ROUTED | PRESS_CONSUMED);
+		if (opening) {
+			/* Finish any hold without running a release action. */
+			if (power_release(action, consumed))
+				im_power_key(im, action, false);
+			if (hold_release(action, consumed))
+				im_shortcut_key(im, action, false);
+			if (clear_release(action, consumed) && !im_dialog_key(im, action, false))
+				im_clear_cancel(im);
+			return consumed;
+		}
 		for (guint i = 0; i < G_N_ELEMENTS(handlers); i++) {
 			if (handlers[i].release && handlers[i].release(action, consumed) &&
 			    handlers[i].handle(im, action, false))
@@ -80,11 +104,19 @@ bool bsh_key_router_dispatch(struct bsh_input_method *im, GHashTable *pressed,
 		return consumed;
 	}
 
+	if (opening)
+		return true;
+
+	/* A handler opening a menu can dispatch this key's release before it returns. */
+	gpointer pending = GUINT_TO_POINTER(action | PRESS_CONSUMED | PRESS_ROUTED);
+	if (down)
+		g_hash_table_insert(pressed, device_key, pending);
+
 	for (guint i = 0; i < G_N_ELEMENTS(handlers) && !routed; i++)
 		routed = handlers[i].handle(im, action, down);
 	consumed = routed || im_handle_key(im, time, action, down);
-	if (down)
-		g_hash_table_insert(pressed, GUINT_TO_POINTER(key),
+	if (down && g_hash_table_lookup(pressed, device_key) == pending)
+		g_hash_table_insert(pressed, device_key,
 				GUINT_TO_POINTER(action | (consumed ? PRESS_CONSUMED : 0) |
 					(routed ? PRESS_ROUTED : 0)));
 	return consumed;

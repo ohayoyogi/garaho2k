@@ -37,6 +37,7 @@ enum { MENU_MM, MENU_MANNER, MENU_SWITCHER, MENU_POWER, MENUS };
 
 struct im_menus {
 	BshListMenu *open[MENUS];
+	bool opening;
 	bool mm_ready;			/* micromidp has stopped for its dialog */
 	GArray *switch_ids;
 	guint switch_timer;		/* closes the empty switcher */
@@ -47,6 +48,24 @@ struct im_menus {
 struct im_menus *im_menus_new(void)
 {
 	return g_new0(struct im_menus, 1);
+}
+
+bool im_menus_opening(struct bsh_input_method *im)
+{
+	return im->menus->opening;
+}
+
+static bool open_menu(struct bsh_input_method *im, int which, const char *title,
+		const char *const *items, int n, int initial, gboolean digit_select,
+		BshListMenuChoose choose)
+{
+	struct im_menus *m = im->menus;
+	if (m->opening || m->open[which])
+		return false;
+	m->opening = true;
+	m->open[which] = bsh_list_menu_open(title, items, n, initial, digit_select, choose, im);
+	m->opening = false;
+	return m->open[which] != NULL;
 }
 
 static void close_menu(struct bsh_input_method *im, int which)
@@ -94,8 +113,7 @@ static void im_mm_open(struct bsh_input_method *im)
 {
 	static const char *const items[] = { "終了", "中断", "キャンセル" };
 	im->menus->mm_ready = false;
-	im->menus->open[MENU_MM] = bsh_list_menu_open(NULL, items, 3, 2, TRUE, im_mm_choose, im);
-	if (im->menus->open[MENU_MM])
+	if (open_menu(im, MENU_MM, NULL, items, 3, 2, TRUE, im_mm_choose))
 		mmctl_dialog_start(im_mm_ready, im);
 }
 
@@ -130,10 +148,9 @@ void im_switch_open(struct bsh_input_method *im)
 	g_autoptr(GPtrArray) names = window_manager_switcher_names(shell->window_manager, ids);
 	/* The first entry is the app in front: start on the one behind it. */
 	int initial = names->len > 1 && !homescreen_visible(shell->homescreen) ? 1 : 0;
-	im->menus->open[MENU_SWITCHER] = bsh_list_menu_open(
+	if (open_menu(im, MENU_SWITCHER,
 		names->len ? "アプリ切替" : "起動中のアプリはありません",
-		(const char *const *)names->pdata, names->len, initial, TRUE, im_switch_choose, im);
-	if (im->menus->open[MENU_SWITCHER]) {
+		(const char *const *)names->pdata, names->len, initial, TRUE, im_switch_choose)) {
 		im->menus->switch_ids = g_steal_pointer(&ids);
 		if (!names->len)
 			im->menus->switch_timer = g_timeout_add(1500, im_switch_timeout, im);
@@ -187,8 +204,8 @@ void im_manner_open(struct bsh_input_method *im)
 		bsh_list_menu_key(*menu, KEY_DOWN, TRUE);
 		return;
 	}
-	*menu = bsh_list_menu_open("マナーモード", manner_labels, 3, 0, TRUE, im_manner_choose, im);
-	if (!*menu) return;
+	if (!open_menu(im, MENU_MANNER, "マナーモード", manner_labels, 3, 0, TRUE, im_manner_choose))
+		return;
 	g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
 	if (bus)
 		g_dbus_connection_call(bus, "org.sigxcpu.Feedback", "/org/sigxcpu/Feedback",
@@ -216,7 +233,7 @@ static gboolean im_power_show(gpointer data)
 	if (m->open[MENU_POWER])
 		bsh_list_menu_select(m->open[MENU_POWER], 2);
 	else
-		m->open[MENU_POWER] = bsh_list_menu_open(NULL, items, 3, 2, FALSE, im_power_choose, im);
+		open_menu(im, MENU_POWER, NULL, items, 3, 2, FALSE, im_power_choose);
 	return G_SOURCE_REMOVE;
 }
 
@@ -255,7 +272,7 @@ bool im_power_key(struct bsh_input_method *im, uint32_t key, bool down)
 		} else if (!down && m->power_down) {
 			m->power_down = false;
 			g_clear_handle_id(&m->power_timer, g_source_remove);
-			if (!m->power_long)
+			if (!m->power_long && !m->opening)
 				im_power_short(im);
 		}
 		return true;
