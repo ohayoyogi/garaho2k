@@ -7,6 +7,7 @@ M=$(cd "$(dirname "$0")" && pwd)
 RF=$M/rootfs-init
 KB=${KBUILD:-$M/build}
 [ -x "$RF/bin/busybox" ] || { echo "no $RF: run boot/mk-rootfs-init.sh first" >&2; exit 1; }
+[ -x "$RF/bin/kyf31-usbtelnet" ] || { echo "$RF is older than kyf31-usbtelnet: run boot/mk-rootfs-init.sh again" >&2; exit 1; }
 install -m 755 "$M/initramfs/init" "$RF/init"
 for f in kyf31-net kyf31-udhcpc kyf31-services kyf31-ui kyf31-bananui kyf31-status kyf31-appbridge kyf31-sysroot kyf31-wwan kyf31-mtp kyf31-hangwatch kyf31-kmsglog; do
 	install -m 755 "$M/initramfs/$f" "$RF/bin/$f"

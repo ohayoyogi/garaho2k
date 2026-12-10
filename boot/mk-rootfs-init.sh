@@ -2,7 +2,7 @@
 # Build boot/rootfs-init/, the base tree that mk-initramfs.sh adds the init scripts to:
 #   - static busybox from the pinned Debian package (boot/fetch-busybox.sh) and a symlink
 #     for each of its applets
-#   - the static device tools kyf31-pixcam and kyf31-sntp, built from boot/device-tools/
+#   - the static device tools kyf31-pixcam, kyf31-sntp and kyf31-usbtelnet, built from boot/device-tools/
 #   - kinj and kyf31-camera (shell scripts)
 #   - the LD7032 sub-display module from the kernel build (the other modules and
 #     usb_f_fs.ko are added by mk-initramfs.sh)
@@ -39,6 +39,7 @@ done
 "$CC" -O2 -Wall -static -o "$RF/bin/kyf31-sntp" "$M/device-tools/kyf31-sntp.c" 2>&1 |
 	grep -vE 'getaddrinfo.*statically linked|in function .query.:' >&2 || true
 [ -x "$RF/bin/kyf31-sntp" ]
+"$CC" -O2 -Wall -static -o "$RF/bin/kyf31-usbtelnet" "$M/device-tools/kyf31-usbtelnet.c"
 
 install -m 755 "$M/device-tools/kinj.sh" "$RF/bin/kinj"
 install -m 755 "$M/kyf31-camera.sh" "$RF/bin/kyf31-camera"
