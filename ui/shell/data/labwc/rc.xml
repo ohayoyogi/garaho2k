@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<labwc_config>
+  <!-- Match phoc's key repeat. An unused binding suppresses labwc's defaults. -->
+  <keyboard>
+    <repeatRate>33</repeatRate>
+    <repeatDelay>500</repeatDelay>
+    <keybind key="W-F24"><action name="None"/></keybind>
+  </keyboard>
+  <!-- Match phone mode by maximizing app windows without server decorations. -->
+  <windowRules>
+    <windowRule identifier="*" serverDecoration="no"><action name="Maximize"/></windowRule>
+  </windowRules>
+</labwc_config>
