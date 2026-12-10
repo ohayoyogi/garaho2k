@@ -343,7 +343,7 @@ fi
 {
 	if [ "$compositor" = labwc ]; then
 		export BANANUI_LABWC_OUTPUT=DSI-1 BANANUI_LABWC_SCALE=$scale
-		chroot "$R" /usr/bin/dbus-run-session -- /usr/bin/labwc \
+		LABWC_HIDE_CURSOR_AT_START=1 chroot "$R" /usr/bin/dbus-run-session -- /usr/bin/labwc \
 			-C "$labwc_config" -S "$labwc_config/start.sh"
 	else
 		[ -z "$labwc_fallback" ] || echo "$labwc_fallback" >&2
