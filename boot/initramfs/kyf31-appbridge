@@ -1,7 +1,7 @@
 #!/bin/sh
 # Bridge between the apps in the UI rootfs (settings, camera) and the hardware outside it.
 # Started by kyf31-bananui, as root, outside the chroot. The apps only write request lines
-# to FIFOs in the UI's runtime directory:
+# to FIFOs in the root-owned runtime directory:
 #   audio-request:  volume N (0..10) | mute 0|1        -> kyf31-audio volume
 #                   media N | ring N (0..10)           -> kyf31-audio level
 #   camera-request: preview-start W H | preview-stop | shoot ID
@@ -9,35 +9,39 @@
 #     usb-mtp       on | off | error (written by kyf31-mtp)
 #     camera/preview.ppm  replaced atomically while previewing (kyf31-pixcam -p)
 #     camera/status       appended: focusing ID | shooting ID | done ID PATH | error ID MSG
-# Photos go to the UI rootfs's /root/Pictures (the path in "done" is the one the app sees).
-R=${KYF31_UI_ROOT:-/data/local/trixie}
+# Photos are delivered with the UI user's own rights.
+. /bin/kyf31-session
 L=${KYF31_LINUX_ROOT:-$(kyf31-sysroot)}
-RT=$R/run/bananui
+RT=$UI_ROOT$UI_SYS_DIR
 CAM=$RT/camera
 LOG=${KYF31_APPBRIDGE_LOG:-/run/kyf31-appbridge.log}
-PICS=/root/Pictures
+PICS=$UI_HOME/Pictures
 
-log() { echo "$(date +%T) $*" >> $LOG; }
+log() { echo "$(date +%T) $*" >> "$LOG"; }
+export LC_ALL=C
 
-mkdir -p "$CAM" "$R$PICS"
+# pixcam replaces the preview through a temporary file, so give it a public umask.
+umask 022
+mkdir -p "$CAM" || exit 1
+ui_exec /bin/mkdir -p "$PICS" || log "cannot create Pictures"
 for f in audio-request camera-request usb-request; do
-	rm -f "$RT/$f"
-	mkfifo -m 600 "$RT/$f" || { log "cannot create $RT/$f"; exit 1; }
+	ui_fifo "$RT/$f" || { log "cannot create $RT/$f"; exit 1; }
 done
 : > "$CAM/status"
+chmod 0644 "$CAM/status"
 rm -f "$CAM/preview.ppm" "$CAM/preview.ppm.tmp"
 
 # ---------------------------------------------------------------- audio
 audio_loop() {
-	ini=$R/etc/bananui/audio.ini
-	master=$(sed -n '/^\[volume\]/,/^\[/ s/^[[:space:]]*master[[:space:]]*=[[:space:]]*//p' "$ini" 2>/dev/null | head -1)
-	muted=$(sed -n '/^\[volume\]/,/^\[/ s/^[[:space:]]*muted[[:space:]]*=[[:space:]]*//p' "$ini" 2>/dev/null | head -1)
+	ini=$(ui_audio_config 2>/dev/null) || ini=
+	master=$(printf '%s\n' "$ini" | sed -n '/^\[volume\]/,/^\[/ s/^[[:space:]]*master[[:space:]]*=[[:space:]]*//p' | head -1)
+	muted=$(printf '%s\n' "$ini" | sed -n '/^\[volume\]/,/^\[/ s/^[[:space:]]*muted[[:space:]]*=[[:space:]]*//p' | head -1)
 	case $master in [0-9]|10) ;; *) master=10 ;; esac
 	[ "$muted" = true ] || muted=false
 	# the software volumes, in case the card came up before the UI rootfs did (without the
 	# card yet, kyf31-modem applies them when it routes the audio)
 	[ -e /proc/asound/card0 ] && for u in media ring; do
-		n=$(sed -n "/^\[volume\]/,/^\[/ s/^[[:space:]]*$u[[:space:]]*=[[:space:]]*//p" "$ini" 2>/dev/null | head -1)
+		n=$(printf '%s\n' "$ini" | sed -n "/^\[volume\]/,/^\[/ s/^[[:space:]]*$u[[:space:]]*=[[:space:]]*//p" | head -1)
 		case $n in [0-9]|10) log "$(kyf31-audio level $u $n 2>&1)" ;; esac
 	done
 	while :; do
@@ -116,7 +120,7 @@ preview_start() {
 	fi
 	lens_hold
 	init=$(pv_init)
-	kyf31-pixcam -p "$CAM/preview.ppm" -s "$pv_size" ${init:+-I $init} > $STATE.new 2>> $LOG &
+	kyf31-pixcam -p "$CAM/preview.ppm" -s "$pv_size" ${init:+-I $init} > $STATE.new 2>> "$LOG" &
 	pv_pid=$!
 	sleep 1
 	if ! kill -0 "$pv_pid" 2>/dev/null; then
@@ -125,21 +129,51 @@ preview_start() {
 		st "error preview カメラを起動できません: $(tail -1 $LOG)"
 	fi
 }
+deliver_photo() {
+	# Publish only after a complete write. ln -T refuses all existing names,
+	# including symlinks and directories, and the trap removes the partial.
+	ui_exec /bin/sh -ec '
+		umask 077
+		mkdir -p -- "$1"
+		cd -- "$1"
+		part=$(mktemp .kyf31-shot.XXXXXX)
+		cleanup() { rm -f -- "$part"; }
+		trap cleanup EXIT
+		trap "exit 1" HUP INT TERM
+		cat > "$part"
+		ln -T -- "$part" "$2"
+	' sh "$PICS" "$1"
+}
+
+valid_size() {
+	case $1 in ''|0*|*[!0-9]*|?????*) return 1 ;; esac
+	[ "$1" -le 4096 ]
+}
+
+valid_id() {
+	case $1 in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
+	[ "${#1}" -le 64 ]
+}
+
 shoot() {
 	id=$1
 	resume=$pv_size
 	[ -n "$pv_pid" ] || resume=
 	preview_stop
 	st "focusing $id"
-	tmp=/tmp/kyf31-shot-$$.jpg
-	out=/tmp/kyf31-shot-$$.out
-	rm -f "$L$tmp" $out
+	shot_dir=$(mktemp -d "$L/run/kyf31-shot.XXXXXX") || {
+		st "error $id 撮影に失敗しました"
+		[ -z "$resume" ] || preview_start "$resume"
+		return
+	}
+	tmp=${shot_dir#"$L"}/shot.jpg
+	out=$shot_dir/shot.out
 	# from the preview's state only when it just ran (the light may have changed since)
 	init=
 	[ -n "$resume" ] && init=$(pv_init)
 	# kyf31-pixshot prints the converged 3A line, "captured" once the sensor is free, then
 	# the JPEG. The preview comes back while the JPEG is still being written.
-	PIXINIT=$init kyf31-pixshot "$tmp" > $out 2>> $LOG &
+	PIXINIT=$init setsid kyf31-pixshot "$tmp" > "$out" 2>> "$LOG" &
 	sp=$!
 	shot=
 	while kill -0 $sp 2>/dev/null; do
@@ -152,37 +186,50 @@ shoot() {
 	grep -q '^captured$' $out && [ -n "$resume" ] && preview_start "$resume"
 	wait $sp
 	ok=$?
+	sp=
 	while IFS= read -r l; do log "shot: $l"; done < $out
-	rm -f $out
 	if [ $ok = 0 ] && [ -s "$L$tmp" ]; then
 		name=KYF31_$(date +%Y%m%d_%H%M%S).jpg
-		if mv "$L$tmp" "$R$PICS/$name"; then
+		if deliver_photo "$name" < "$L$tmp"; then
 			st "done $id $PICS/$name"
 		else
 			st "error $id 写真を保存できません"
 		fi
 	else
-		rm -f "$L$tmp"
 		st "error $id 撮影に失敗しました"
 	fi
+	rm -rf "$shot_dir"
+	shot_dir=
 	# a failed shot that never freed the sensor: bring the preview back now
 	[ -n "$resume" ] && [ -z "$pv_pid" ] && preview_start "$resume"
 	return 0
 }
 camera_loop() {
 	set -f	# request words are data, never globs
-	trap 'preview_stop; exit 0' TERM INT HUP
+	shot_dir=
+	sp=
+	stop_camera() {
+		preview_stop
+		if [ -n "$sp" ]; then
+			kill -TERM -- "-$sp" 2>/dev/null
+			wait "$sp" 2>/dev/null
+		fi
+		[ -z "$shot_dir" ] || rm -rf "$shot_dir"
+		exit 0
+	}
+	trap stop_camera TERM INT HUP
 	while :; do
 		while IFS= read -r line; do
 			set -- $line
-			case $1 in
+			case ${1:-} in
 			preview-start)
-				case "$2x$3" in
-				[1-9]*x[1-9]*) preview_start "$2x$3" ;;
-				*) log "camera: bad size" ;;
-				esac ;;
-			preview-stop) preview_stop; lens_release ;;
-			shoot) [ -n "${2:-}" ] && shoot "$2" ;;
+				if [ "$#" -eq 3 ] && valid_size "$2" && valid_size "$3"; then
+					preview_start "$2x$3"
+				else
+					log "camera: bad size"
+				fi ;;
+			preview-stop) [ "$#" -ne 1 ] || { preview_stop; lens_release; } ;;
+			shoot) [ "$#" -eq 2 ] && valid_id "$2" && shoot "$2" ;;
 			*) log "camera: ignored request" ;;
 			esac
 		done < "$RT/camera-request"

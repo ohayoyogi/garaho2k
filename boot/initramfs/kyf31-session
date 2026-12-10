@@ -1,0 +1,113 @@
+# Sourced by the initramfs services. Cache only the validated seat selection, so a
+# change to the system INI cannot split a running boot between two UIDs.
+UI_ROOT=${KYF31_UI_ROOT:-/data/local/trixie}
+UI_SYS_DIR=/run/bananui-sys
+UI_LOG_DIR=/var/log/bananui
+
+ui_select() {
+	selection=$(awk '
+		/^[[:space:]]*\[/ { session = ($0 ~ /^[[:space:]]*\[session\][[:space:]]*\r?$/) }
+		session && /^[[:space:]]*(user|seat)[[:space:]]*=/ {
+			key=$0; sub(/=.*/, "", key); gsub(/[[:space:]]/, "", key)
+			val=$0; sub(/^[^=]*=[[:space:]]*/, "", val); sub(/[[:space:]]*$/, "", val)
+			if (key == "user") user=val; else seat=val
+		}
+		END { if (user == "bananui") print (seat == "noop" ? "noop" : "seatd") }
+	' "$UI_ROOT/etc/bananui/shell.ini" 2>/dev/null) || return 0
+	[ -n "$selection" ] || return 0
+	reason=
+	if [ -L "$UI_ROOT/etc/bananui/shell.ini" ] ||
+	   [ "$(stat -c %u "$UI_ROOT/etc/bananui/shell.ini")" != 0 ]; then
+		reason='system shell.ini must be owned by root'
+	elif ! awk -F: '$1 == "bananui" && $3 == 1100 && $4 == 1100 && $6 == "/home/bananui" { ok=1 }
+		END { exit !ok }' "$UI_ROOT/etc/passwd"; then
+		reason='missing passwd entry for bananui (1100:1100)'
+	elif [ -L "$UI_ROOT/home/bananui" ] || [ ! -d "$UI_ROOT/home/bananui" ] ||
+	     [ "$(stat -c %u "$UI_ROOT/home/bananui")" != 1100 ]; then
+		reason='missing home owned by bananui'
+	elif [ ! -x "$UI_ROOT/usr/bin/setpriv" ]; then
+		reason='missing setpriv'
+	elif [ "$selection" = seatd ] && [ ! -x "$UI_ROOT/usr/sbin/seatd" ]; then
+		reason='missing seatd'
+	elif [ ! -x "$UI_ROOT/usr/local/sbin/bananui-sysd" ]; then
+		reason='missing bananui-sysd'
+	elif ! awk -F: -v seat="$selection" '
+		$1 == "audio" { audio=1 }
+		$1 == "video" { video=1 }
+		$1 == "input" { input=1 }
+		END { exit !(audio && (seat != "noop" || (video && input))) }
+	' "$UI_ROOT/etc/group"; then
+		reason='missing device groups'
+	fi
+	if [ -n "$reason" ]; then
+		echo "kyf31-session: $reason; using root" > /dev/kmsg
+	else
+		printf '%s\n' "$selection"
+	fi
+}
+
+ui_session_file=/run/kyf31-session
+if [ ! -e "$ui_session_file" ]; then
+	# init calls us before starting the workers. Publish atomically even if
+	# two manually started services happen to call us at the same time.
+	ui_selection=$(ui_select)
+	ui_session_tmp=$(mktemp /run/kyf31-session.XXXXXX)
+	printf '%s\n' "${ui_selection:-root}" > "$ui_session_tmp"
+	ln "$ui_session_tmp" "$ui_session_file" 2>/dev/null || true
+	rm -f "$ui_session_tmp"
+fi
+UI_SEAT=$(cat "$ui_session_file")
+case "$UI_SEAT" in
+seatd|noop)
+	UI_USER=bananui UI_UID=1100 UI_GID=1100 UI_HOME=/home/bananui UI_GROUPS=audio
+	[ "$UI_SEAT" != noop ] || UI_GROUPS=audio,video,input
+	;;
+*)
+	UI_USER=root UI_UID=0 UI_GID=0 UI_HOME=/root UI_GROUPS= UI_SEAT=noop
+	;;
+esac
+
+ui_exec() (
+	if [ "$UI_UID" = 0 ]; then
+		exec chroot "$UI_ROOT" "$@"
+	fi
+	export HOME="$UI_HOME" USER="$UI_USER" LOGNAME="$UI_USER" SHELL=/bin/sh
+	exec chroot "$UI_ROOT" /usr/bin/setpriv --reuid "$UI_UID" --regid "$UI_GID" \
+		--groups "$UI_GROUPS" "$@"
+)
+
+ui_cat() {
+	# Open the path after dropping privileges. A FIFO or a device must not
+	# block the root supervisor, and config readers only need a small prefix.
+	if [ "$UI_UID" = 0 ]; then
+		timeout -k 1 2 chroot "$UI_ROOT" /usr/bin/head -c 65536 -- "$1"
+	else
+		timeout -k 1 2 chroot "$UI_ROOT" /usr/bin/setpriv --reuid "$UI_UID" --regid "$UI_GID" \
+			--groups "$UI_GROUPS" /usr/bin/head -c 65536 -- "$1"
+	fi
+}
+
+ui_audio_config() {
+	if [ "$UI_UID" = 0 ]; then
+		cat "${KYF31_AUDIO_INI:-$UI_ROOT/etc/bananui/audio.ini}"
+	else
+		ui_cat "$UI_HOME/.config/bananui/audio.ini" 2>/dev/null || ui_cat /etc/bananui/audio.ini
+	fi
+}
+
+ui_runtime() {
+	[ -d "$UI_ROOT/usr" ] || return 0
+	mkdir -p "$UI_ROOT/run" "$UI_ROOT$UI_LOG_DIR"
+	grep -q " $UI_ROOT/run " /proc/mounts ||
+		mount -t tmpfs -o mode=755,nosuid,nodev tmpfs "$UI_ROOT/run" || return 1
+	mkdir -p "$UI_ROOT$UI_SYS_DIR"
+	chmod 0755 "$UI_ROOT$UI_SYS_DIR"
+	chmod 0750 "$UI_ROOT$UI_LOG_DIR"
+}
+
+ui_fifo() {
+	rm -f "$1" &&
+		mkfifo -m 0600 "$1" &&
+		chgrp "$UI_GID" "$1" &&
+		{ [ "$UI_UID" = 0 ] || chmod 0620 "$1"; }
+}

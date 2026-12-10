@@ -1,0 +1,38 @@
+#!/bin/sh
+# Run in a new mount namespace (unshare -m). Keep only the mounts needed by
+# the UI before covering initramfs rootfs, which Linux cannot pivot_root.
+set -eu
+R=$1
+shift
+stage=/kyf31-ui-root
+mkdir -p "$stage"
+mount --make-rprivate /
+mount -o bind "$R" "$stage"
+for d in proc sys dev dev/pts dev/shm run; do
+	mount -o bind "$R/$d" "$stage/$d"
+done
+
+# Snapshot the old mountpoints before dropping /proc. Sorting longest paths
+# first puts nested mounts before their parents; reverse mount ID breaks ties
+# for stacked mounts at the same path. Keep the staged tree and nothing else.
+old_mounts=$(awk -v stage="$stage" '
+	$5 != "/" && $5 != stage && index($5, stage "/") != 1 {
+		print length($5), $1, $5
+	}' /proc/self/mountinfo | sort -k1,1nr -k2,2nr)
+while read -r length id path; do
+	[ -n "$path" ] || continue
+	target=$(printf '%b' "$path")
+	# Best effort: a mount that stays busy is only a cleanup concern (the
+	# poweroff path frees /data with its own lazy unmount), and a lazy detach
+	# still hides it from the UI. A hard failure here must not, under set -e,
+	# stop the whole session and send kyf31-ui into its restart loop.
+	umount "$target" 2>/dev/null || umount -l "$target" 2>/dev/null || true
+done <<EOF_MOUNTS
+$old_mounts
+EOF_MOUNTS
+
+cd "$stage"
+mount -o move . /
+# chroot to the moved mount using cwd, since the process still has the
+# original initramfs as its root. This becomes the namespace root for bwrap.
+exec chroot . "$@"

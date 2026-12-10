@@ -9,6 +9,9 @@ export PATH=/bin:/sbin
 export TZ=JST-9
 
 mount -t proc proc /proc
+# Protect privileged services opening files in sticky directories.
+echo 1 > /proc/sys/fs/protected_symlinks
+echo 1 > /proc/sys/fs/protected_hardlinks
 mount -t sysfs sysfs /sys
 # ramoops: the previous boot's console (and a panic record), kept in RAM by lk2nd
 mount -t pstore pstore /sys/fs/pstore 2>/dev/null
@@ -148,6 +151,8 @@ for i in $(seq 1 50); do [ -n "$(part userdata)" ] && break; sleep 0.1; done
 if ! grep -q kyf31.nodata /proc/cmdline && mount -t ext4 -o noatime $(part userdata) /data; then
 	say "userdata on /data"
 	kyf31-services > /dev/null 2>&1
+	. /bin/kyf31-session
+	ui_runtime
 	# MTP for a PC's file manager; it re-binds the USB gadget once (see kyf31-mtp)
 	kyf31-mtp > /dev/null 2>&1 &
 	kyf31-net > /dev/null 2>&1 &

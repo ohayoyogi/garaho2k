@@ -16,7 +16,10 @@ re-suspends right after the wakeup, as the lid did on the morning of 2026-11-15.
 """
 import argparse, json, os, random, signal, subprocess, sys, time
 
-FIFO = "/run/bananui/power-request"
+SYS_DIR = os.environ.get("BANANUI_SYS_DIR") or (
+    "/run/bananui-sys" if os.path.isdir("/run/bananui-sys") else "/run/bananui"
+)
+FIFO = os.environ.get("BANANUI_POWER_REQUEST") or f"{SYS_DIR}/power-request"
 RTC = "/sys/class/rtc/rtc0"
 BMS = "/sys/class/power_supply/pm8916-bms-vm"
 USB = "/sys/class/power_supply/smb1357/online"

@@ -13,15 +13,15 @@
 # A softvol control only exists once its PCM has been opened, and goes with the card.
 C="chroot $(kyf31-sysroot) /usr/bin/amixer -q -c 0 cset"
 set_() { $C name="$1" "$2" || echo "kyf31-audio: cannot set '$1'" >&2; }
-UI=${KYF31_UI_ROOT:-/data/local/trixie}
-ini=${KYF31_AUDIO_INI:-$UI/etc/bananui/audio.ini}
-ini_get() { sed -n "/^\[volume\]/,/^\[/ s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$ini" 2>/dev/null | head -1 | tr -d '\r '; }
+. /bin/kyf31-session
+UI=$UI_ROOT
+ini=$(ui_audio_config 2>/dev/null) || ini=
+ini_get() { printf '%s\n' "$ini" | sed -n "/^\[volume\]/,/^\[/ s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" | head -1 | tr -d '\r '; }
 # Digital volume: 84 is 0 dB, one step 4 dB down to level 1 (-36 dB); 0 or muted: 0 (-84 dB).
 dv() {
 	if [ -n "${vol_master:-}" ]; then
 		m=$vol_master; mu=${vol_muted:-false}
 	else
-		[ -f "$ini" ] || { echo 84; return; }
 		m=$(ini_get master); mu=$(ini_get muted)
 	fi
 	case $m in [0-9]|10) ;; *) m=10 ;; esac
@@ -34,7 +34,7 @@ level() {
 	case $2 in [0-9]|10) ;; *) return 2 ;; esac
 	if ! chroot "$UI" /usr/bin/amixer -q -c 0 cget name="$c" >/dev/null 2>&1; then
 		# open the PCM once (no samples) so that softvol creates its control
-		chroot "$UI" /usr/bin/env KYF31_SOUND=$1 /usr/bin/aplay -q -t raw -f S16_LE -r 48000 \
+		ui_exec /usr/bin/env KYF31_SOUND=$1 /usr/bin/aplay -q -t raw -f S16_LE -r 48000 \
 			-c 2 /dev/null 2>/dev/null
 	fi
 	# 0 is the lowest softvol step (-90 dB: silent); 1..10 are the top ten 3 dB steps
