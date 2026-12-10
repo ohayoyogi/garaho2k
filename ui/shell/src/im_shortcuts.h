@@ -14,7 +14,6 @@ void im_load_shortcuts(struct bsh_input_method *im);
 void im_go_home(gpointer data);
 void im_end_app(gpointer data);
 bool im_shortcut_is(struct bsh_input_method *im, uint32_t key, const char *action);
-bool im_hold_key(struct bsh_input_method *im, uint32_t key, bool down);
 bool im_shortcut_key(struct bsh_input_method *im, uint32_t key, bool down);
 
 #endif

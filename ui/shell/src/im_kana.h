@@ -15,7 +15,8 @@ void im_kana_commit(struct bsh_input_method *im);
 void im_kana_clear(struct bsh_input_method *im, bool phrase);
 bool im_kana_page_key(struct bsh_input_method *im, bool next, bool down);
 void im_prediction_cancel(struct bsh_input_method *im);
-bool im_handle_post_key(struct bsh_input_method *im, uint32_t key, uint32_t action_key);
+bool im_kana_pound_key(struct bsh_input_method *im, uint32_t key, bool down);
+bool im_post_key(struct bsh_input_method *im, uint32_t key, bool down);
 bool im_handle_kana_key(struct bsh_input_method *im, uint32_t key, bool down);
 
 #endif

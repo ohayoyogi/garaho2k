@@ -53,6 +53,7 @@ struct bsh_input_method {
 	struct xkb_context *xkb_context;
 	struct xkb_state *xkb_state;
 	GHashTable *pressed_keys;
+	uint32_t device_key;	/* the key being routed, before im_keycode() */
 	GHashTable *forwarded_keys;
 
 	/* The text field */
@@ -73,5 +74,11 @@ void im_commit(struct bsh_input_method *im);
 void im_commit_text(struct bsh_input_method *im, const char *text);
 void im_commit_pending(struct bsh_input_method *im);
 void im_remove_preedit(struct bsh_input_method *im);
+
+/* Key handlers of input_method.c itself, for key_router.c */
+bool im_compose_key(struct bsh_input_method *im, uint32_t key, bool down);
+bool im_dialog_key(struct bsh_input_method *im, uint32_t key, bool down);
+bool im_back_pending(struct bsh_input_method *im, uint32_t key, bool down);
+int im_handle_key(struct bsh_input_method *im, uint32_t time, uint32_t keycode, bool down);
 
 #endif

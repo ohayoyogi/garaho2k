@@ -86,3 +86,7 @@ test('key-forward-kyf31', key_forward_test, args: ['kyf31'],
   env: ['BANANUI_DEVICE_PROFILE=' + meson.current_source_dir() / 'profiles/kyf31.ini'])
 test('key-forward-remapped', key_forward_test, args: ['remapped'],
   env: ['BANANUI_DEVICE_PROFILE=' + meson.current_source_dir() / 'profiles/remapped.ini'])
+
+key_router_test = executable('test-key-router', 'test-key-router.c', '../src/key_router.c', wl_proto_sources,
+  include_directories: include_directories('../src', '../protocols'), dependencies: shell_deps)
+test('key-router', key_router_test)

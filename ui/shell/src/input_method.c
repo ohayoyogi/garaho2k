@@ -39,6 +39,7 @@
 #include "input_method.h"
 #include "input_method_private.h"
 #include "key_forward.h"
+#include "key_router.h"
 #include "micromidp_ctl.h"
 #include "settings.h"
 #include "shell.h"
@@ -46,8 +47,6 @@
 #include "system_menus.h"
 #include "text-input-unstable-v3-client-protocol.h"
 #include "top_panel.h"
-
-#define KANA_KEY (1 << 30)
 
 static bool want_autolowercase(gunichar uch)
 {
@@ -139,7 +138,7 @@ static void im_render_pending(struct bsh_input_method *im)
 	}
 }
 
-static bool im_back_pending(struct bsh_input_method *im, uint32_t key, bool down)
+bool im_back_pending(struct bsh_input_method *im, uint32_t key, bool down)
 {
 	if (!down || key != KEY_NUMERIC_POUND || !im->current_char)
 		return false;
@@ -149,7 +148,7 @@ static bool im_back_pending(struct bsh_input_method *im, uint32_t key, bool down
 	return true;
 }
 
-static int im_handle_key(struct bsh_input_method *im, uint32_t time,
+int im_handle_key(struct bsh_input_method *im, uint32_t time,
 			 uint32_t keycode, bool down)
 {
 	BshShell *shell = bsh_shell_get_default();
@@ -351,69 +350,39 @@ static void keyboard_handle_keymap(void *data,
 	close(fd);
 }
 
-static void keyboard_handle_key(void *data,
-		struct zwp_input_method_keyboard_grab_v2 *grab,
-		uint32_t serial, uint32_t time, uint32_t key, uint32_t down)
+/* Right Alt with the shortcut modifier changes the mode: keep the pending letter. */
+bool im_compose_key(struct bsh_input_method *im, uint32_t key, bool down)
+{
+	if (down && key == KEY_RIGHTALT && (im->next_state & IM_FLAG('z')) && im->current_char) {
+		im_remove_preedit(im);
+		im_commit_pending(im);
+		im_commit(im);
+	}
+	return false;
+}
+
+bool im_dialog_key(struct bsh_input_method *im, uint32_t key, bool down)
+{
+	return input_dialog_ime_key(key, down, im->current_char || im_kana_composing(im));
+}
+
+/* The one entry for keys, whatever delivers them: route the key, then forward it to the
+ * app if nothing in the shell consumed it. key is the device's evdev code. */
+static void bsh_key_route(struct bsh_input_method *im, uint32_t time, uint32_t key, bool down)
 {
 	BshShell *shell = bsh_shell_get_default();
-	struct bsh_input_method *im = data;
 	uint32_t old_flags = im->next_state;
-	uint32_t action_key;
 	uint32_t forward_key = bsh_forward_key(im->forwarded_keys, key, down, bDeviceKeyRole(key));
-	gpointer saved;
-	bool ret, kana = false;
+	uint32_t action_key = im_keycode(im, key);
+	bool ret;
 
 	if (down && bsh_shell_key_activity(shell)) {
-		g_hash_table_insert(im->pressed_keys, GUINT_TO_POINTER(key),
-			GUINT_TO_POINTER(im_keycode(im, key) | KANA_KEY | RELEASE_KEY));
+		bsh_key_router_swallow(im->pressed_keys, key, action_key);
 		return;
 	}
 
-	if (!down && g_hash_table_lookup_extended(im->pressed_keys,
-			GUINT_TO_POINTER(key), NULL, &saved)) {
-		action_key = GPOINTER_TO_UINT(saved);
-		g_hash_table_remove(im->pressed_keys, GUINT_TO_POINTER(key));
-		/* Retain the press binding across mode, modifier and focus changes. */
-		kana = action_key & KANA_KEY;
-		ret = action_key & RELEASE_KEY;
-		action_key &= ~(KANA_KEY | RELEASE_KEY);
-		if (input_dialog_ime_key(action_key, false, im->current_char || im_kana_composing(im)))
-			ret = true;
-		else if (action_key == KEY_BACKSPACE && ret)
-			ret |= im_editing_key(im, action_key, false);
-		else if (action_key == KEY_POWER)
-			ret |= im_power_key(im, action_key, false);
-		else if (action_key == KEY_F3 || action_key == KEY_F4 ||
-			 (action_key >= KEY_F5 && action_key <= KEY_F7))
-			ret |= im_hold_key(im, action_key, false) ||
-				im_handle_key(im, time, action_key, false);
-		else if (!kana)
-			ret |= im_handle_key(im, time, action_key, false);
-	} else {
-		action_key = im_keycode(im, key);
-		if (down && action_key == KEY_RIGHTALT && (im->next_state & IM_FLAG('z')) &&
-				im->current_char) {
-			im_remove_preedit(im);
-			im_commit_pending(im);
-			im_commit(im);
-		}
-		kana = input_dialog_ime_key(action_key, down, im->current_char || im_kana_composing(im)) ||
-			im_power_key(im, action_key, down) ||
-			im_symbols_key(im, action_key, down) ||
-			im_mode_key(im, action_key, down) ||
-			im_shortcut_key(im, action_key, down) ||
-			im_editing_key(im, action_key, down) ||
-			im_back_pending(im, action_key, down) ||
-			(down && action_key == KEY_NUMERIC_POUND && im_kana_composing(im) &&
-			 im_handle_kana_key(im, action_key, down)) ||
-			(down && im_handle_post_key(im, key, action_key)) ||
-			im_handle_kana_key(im, action_key, down);
-		ret = kana || im_handle_key(im, time, action_key, down);
-		if (down)
-			g_hash_table_insert(im->pressed_keys, GUINT_TO_POINTER(key),
-					GUINT_TO_POINTER(action_key | (ret ? RELEASE_KEY : 0) |
-						(kana ? KANA_KEY : 0)));
-	}
+	im->device_key = key;
+	ret = bsh_key_router_dispatch(im, im->pressed_keys, time, key, action_key, down);
 
 	if(old_flags != im->next_state){
 		g_debug("key updated state");
@@ -450,6 +419,13 @@ static void keyboard_handle_key(void *data,
 	zwp_virtual_keyboard_v1_key(im->virtual_keyboard, time, forward_key, down);
 	/* Key events should arrive immediately */
 	wl_display_flush(shell->disp);
+}
+
+static void keyboard_handle_key(void *data,
+		struct zwp_input_method_keyboard_grab_v2 *grab,
+		uint32_t serial, uint32_t time, uint32_t key, uint32_t down)
+{
+	bsh_key_route(data, time, key, down);
 }
 
 static void keyboard_handle_modifiers(void *data,

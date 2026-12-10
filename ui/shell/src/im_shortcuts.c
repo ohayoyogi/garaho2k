@@ -183,7 +183,7 @@ static bool im_hold_slots(uint32_t key, int *short_i, int *long_i)
 /* Mail and browser keys on the standby: a press runs mail/browser, a hold of 0.6 s
  * mail-long/browser-long. In apps they stay app keys unless the IME handles them.
  * Engraved F1-F3 with fN-long set work the same way everywhere. */
-bool im_hold_key(struct bsh_input_method *im, uint32_t key, bool down)
+static bool im_hold_key(struct bsh_input_method *im, uint32_t key, bool down)
 {
 	struct im_shortcuts *s = im->shortcuts;
 	int i, long_i;

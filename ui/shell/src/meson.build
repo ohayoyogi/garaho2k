@@ -36,6 +36,7 @@ shell_sources = files(
   'im_symbols.c',
   'input_method.c',
   'key_forward.c',
+  'key_router.c',
   'screen_record.c',
   'touchpad.c',
   'dialog_input_method.c',

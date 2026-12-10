@@ -432,14 +432,18 @@ static void im_kana_update(struct bsh_input_method *im)
 		k->candidate_idle = g_idle_add(im_candidates_show, im);
 }
 
-bool im_handle_post_key(struct bsh_input_method *im, uint32_t key, uint32_t action_key)
+/* The post-conversion keys are configured by device code or by action. */
+bool im_post_key(struct bsh_input_method *im, uint32_t key, bool down)
 {
 	struct im_kana *k = im->kana;
+	uint32_t device_key = im->device_key;
+	if (!down)
+		return false;
 	if (!(im->next_state & IM_FLAG_EDITING) || !(im->next_state & IM_FLAG_KANA) ||
 			(im->next_state & IM_FLAG_DISABLED) || !k->reading->len)
 		return false;
-	if (!(key <= KEY_MAX && im->post_keys[key]) &&
-			!(action_key <= KEY_MAX && im->post_keys[action_key]))
+	if (!(device_key <= KEY_MAX && im->post_keys[device_key]) &&
+			!(key <= KEY_MAX && im->post_keys[key]))
 		return false;
 	im_kana_fix_pending(im);
 	if (k->segments && k->segment == k->segments->len) {
@@ -806,6 +810,13 @@ bool im_handle_kana_key(struct bsh_input_method *im, uint32_t key, bool down)
 			return true;
 	}
 	return false;
+}
+
+/* # in a reading steps the last kana back, even if # is a post-conversion key. */
+bool im_kana_pound_key(struct bsh_input_method *im, uint32_t key, bool down)
+{
+	return down && key == KEY_NUMERIC_POUND && im->kana->reading->len &&
+		im_handle_kana_key(im, key, down);
 }
 
 bool im_kana_composing(struct bsh_input_method *im)
