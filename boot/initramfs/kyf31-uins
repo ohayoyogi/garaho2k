@@ -25,8 +25,10 @@ while read -r length id path; do
 	# Best effort: a mount that stays busy is only a cleanup concern (the
 	# poweroff path frees /data with its own lazy unmount), and a lazy detach
 	# still hides it from the UI. A hard failure here must not, under set -e,
-	# stop the whole session and send kyf31-ui into its restart loop.
-	umount "$target" 2>/dev/null || umount -l "$target" 2>/dev/null || true
+	# stop the whole session and send kyf31-ui into its restart loop. No
+	# redirection to /dev/null: the old /dev is one of the mounts going away,
+	# and a failed redirection would skip the umount without a word.
+	umount "$target" || umount -l "$target" || true
 done <<EOF_MOUNTS
 $old_mounts
 EOF_MOUNTS
