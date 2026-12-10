@@ -51,6 +51,7 @@ struct wm_toplevel {
 
 struct bsh_window_manager {
 	GList *toplevels;
+	struct wm_toplevel *last_activated;
 };
 
 static void update_softkey_focus(struct bsh_window_manager *wm)
@@ -111,6 +112,7 @@ static void handle_toplevel_state(void *data,
 	}
 	if(activated && !toplevel->activated){
 		g_debug("Toplevel now activated");
+		wm->last_activated = toplevel;
 		wm->toplevels = g_list_remove_link(wm->toplevels,
 				toplevel->link);
 		wm->toplevels = g_list_concat(toplevel->link,
@@ -169,6 +171,11 @@ static void handle_toplevel_closed(void *data,
 	struct wm_toplevel *toplevel = data;
 	struct bsh_window_manager *wm = toplevel->wm;
 
+	/* labwc can send deactivation before the closed event. */
+	bool was_active = wm->last_activated == toplevel;
+	if (was_active)
+		wm->last_activated = NULL;
+
 	wm->toplevels = g_list_delete_link(wm->toplevels, toplevel->link);
 	for (GList *tl = wm->toplevels; tl; tl = tl->next) {
 		struct wm_toplevel *other = tl->data;
@@ -178,7 +185,7 @@ static void handle_toplevel_closed(void *data,
 	}
 	update_softkey_focus(wm);
 	zwlr_foreign_toplevel_handle_v1_destroy(handle);
-	if(toplevel->activated){
+	if(was_active){
 		GList *tl;
 		g_debug("Active toplevel closed (app_id %s)", toplevel->app_id);
 		bsh_input_method_focus_gone(shell->input_method);

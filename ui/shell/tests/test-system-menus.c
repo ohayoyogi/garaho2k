@@ -217,6 +217,42 @@ static void teardown(void)
 	g_free(shell.window_manager);
 }
 
+static void test_active_close(gconstpointer data)
+{
+	struct toplevel top;
+	setup();
+	map(&top, "A");
+	home_visible = false;
+	set_active(&top, true);
+	if (GPOINTER_TO_INT(data))
+		set_active(&top, false);
+	top.listener->closed(top.data, (void *)&top);
+	g_assert_true(home_visible);
+
+	/* A later inactive window can reuse the Wayland handle. */
+	map(&top, "B");
+	home_visible = false;
+	unmap(&top);
+	g_assert_false(home_visible);
+	teardown();
+}
+
+static void test_close_after_switch(void)
+{
+	struct toplevel a, b;
+	setup();
+	map(&a, "A");
+	map(&b, "B");
+	home_visible = false;
+	set_active(&a, true);
+	set_active(&b, true);
+	unmap(&a);
+	g_assert_false(home_visible);
+	unmap(&b);
+	g_assert_true(home_visible);
+	teardown();
+}
+
 static void test_switch_reordered(void)
 {
 	struct toplevel a, b;
@@ -410,6 +446,9 @@ int main(int argc, char **argv)
 	g_assert_true(g_file_set_contents(file, "[shortcuts]\nmail=switcher\nside=manner\n"
 			"user1=toast:short\nuser1-long=toast:long\n", -1, NULL));
 
+	g_test_add_data_func("/window-manager/close/active", GINT_TO_POINTER(0), test_active_close);
+	g_test_add_data_func("/window-manager/close/deactivated", GINT_TO_POINTER(1), test_active_close);
+	g_test_add_func("/window-manager/close/after-switch", test_close_after_switch);
 	g_test_add_func("/system-menus/switch/reordered", test_switch_reordered);
 	g_test_add_data_func("/system-menus/switch/closed", GINT_TO_POINTER(CLOSED), test_switch_missing);
 	g_test_add_data_func("/system-menus/switch/closing", GINT_TO_POINTER(CLOSING), test_switch_missing);
