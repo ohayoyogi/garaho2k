@@ -5,11 +5,14 @@
 #include <gio/gio.h>
 #include <glib-unix.h>
 #include <glib/gstdio.h>
+#include <linux/capability.h>
 #include <linux/input.h>
 #include <sys/ioctl.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/file.h>
+#include <sys/syscall.h>
 #include <sys/timerfd.h>
 #include <sys/un.h>
 #include <fcntl.h>
@@ -35,6 +38,19 @@ static gboolean fallback_active;
 
 static void feedback_start(void);
 static void feedback_stop(void);
+
+static gboolean clear_exec_caps(void)
+{
+    /* Keep permitted and effective caps for wakeup and suspend inhibition, but
+     * let exec of the ordinary user binaries start without either capability. */
+    if (prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0L, 0L, 0L) < 0 && errno != EINVAL)
+        return FALSE;
+    struct __user_cap_header_struct header = {.version = _LINUX_CAPABILITY_VERSION_3};
+    struct __user_cap_data_struct caps[_LINUX_CAPABILITY_U32S_3];
+    if (syscall(SYS_capget, &header, caps) < 0) return FALSE;
+    for (size_t i = 0; i < G_N_ELEMENTS(caps); i++) caps[i].inheritable = 0;
+    return syscall(SYS_capset, &header, caps) == 0;
+}
 
 static void wake_lock(gboolean acquire)
 {
@@ -550,6 +566,9 @@ int main(int argc, char **argv)
     }
     if (timeout_option < 1 || timeout_option > 300 || (!no_wake && timeout_option != 300)) {
         g_printerr("鳴動時間の指定が不正です\n"); return 1;
+    }
+    if (!clear_exec_caps()) {
+        g_printerr("子プロセスへの権限継承を解除できません: %s\n", g_strerror(errno)); return 1;
     }
     no_ui = no_ui_option;
     ring_seconds = timeout_option;

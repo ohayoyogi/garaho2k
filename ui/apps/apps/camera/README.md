@@ -11,3 +11,4 @@ ninja -C _build install
 ```
 
 外部ブリッジの要求先と状態ディレクトリは `BANANUI_CAMERA_REQUEST` と `BANANUI_CAMERA_DIR` で変更できます。
+未指定の場合は `BANANUI_SYS_DIR`、存在する場合は `/run/bananui-sys`、最後に `/run/bananui` の順で基準ディレクトリを選びます。

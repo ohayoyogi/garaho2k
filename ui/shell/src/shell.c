@@ -34,7 +34,6 @@
 #include <signal.h>
 #include <sys/ioctl.h>
 #include <sys/file.h>
-#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include "bsh_wayland.h"
@@ -42,6 +41,7 @@
 #include "homescreen.h"
 #include "input_method.h"
 #include "launch_context.h"
+#include "power_request.h"
 #include "settings.h"
 #include "top_panel.h"
 #include "system_softkeys.h"
@@ -352,17 +352,7 @@ static void maybe_suspend(gint64 since, guint after)
   if (bsh_cellular_manager_has_calls(bsh_cellular_manager_get_default()) || usb_host_attached())
     return;
   suspend_requested_at = now;
-  g_autofree char *path = g_build_filename(g_get_user_runtime_dir(), "power-request", NULL);
-  int fd = open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
-  struct stat st;
-  if (fd >= 0 && (fstat(fd, &st) < 0 || !S_ISFIFO(st.st_mode))) {
-    close(fd);
-    fd = -1;
-    errno = EINVAL;
-  }
-  if (fd < 0 || write(fd, "suspend\n", 8) != 8)
-    g_debug("Suspend request failed: %s", g_strerror(errno));
-  if (fd >= 0) close(fd);
+  bsh_power_request("suspend\n");
 }
 
 /* An app that shows something to watch (the TV) writes its pid to

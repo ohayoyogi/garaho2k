@@ -61,8 +61,9 @@ GKeyFile 形式です。`[page]` に必須の `id`, `title`、任意の `after`,
 `/etc/bananui/audio.ini` の `[volume]` に `master`（既定 5）、`media` と `ring`
 （既定 10）、`muted`（true / false）を保存します。メディアは通常のアプリ音、
 着信音・通知は着信音、SMS 音、アラーム音です。変更時は FIFO
-`/run/bananui/audio-request` にそれぞれ `volume N`、`media N`、`ring N`、
+`audio-request` にそれぞれ `volume N`、`media N`、`ring N`、
 `mute 0|1` を改行付きで送ります。パスは検証用の環境変数
 `BANANUI_AUDIO_CONFIG` と `BANANUI_AUDIO_REQUEST` で変更できます。
+FIFO の基準ディレクトリは `BANANUI_SYS_DIR`、存在する場合は `/run/bananui-sys`、最後に `/run/bananui` の順です。
 
 確認音には任意の GSound が必要です。suite の Meson オプション `settings_sound_preview` は既定で `auto` です。

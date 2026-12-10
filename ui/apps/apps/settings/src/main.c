@@ -2,6 +2,7 @@
 #include <bananui/systemsoftkeys.h>
 #include "ini.h"
 #include "audio.h"
+#include "../../sys-dir.h"
 #include "preview.h"
 #include "manner.h"
 #include "plugins.h"
@@ -296,7 +297,7 @@ static void apn_leave(gboolean keep)
         g_autofree char *text = bGetInputText(app.input);
         g_strstrip(text);
         GError *error = NULL;
-        if (!defaults_set_apn(app.wroomd, text, &error)) {
+        if (!defaults_save_apn(app.wroomd, text, &error)) {
             message(g_error_matches(error, G_FILE_ERROR, G_FILE_ERROR_INVAL) ?
                 "APN は半角英数字・点・ハイフンの100文字以内です" :
                 "保存できません。設定ファイルを確認してください");
@@ -726,7 +727,8 @@ static int keydown(void *param, void *data)
             }
             GError *error = NULL;
             if (audio_save(app.audio, n, value, &error)) {
-                message(audio_send(env_path("BANANUI_AUDIO_REQUEST", "/run/bananui/audio-request"), n, value)
+                g_autofree char *request = sys_path("BANANUI_AUDIO_REQUEST", "audio-request");
+                message(audio_send(request, n, value)
                     ? "音量を変更しました" : "次回起動時に反映");
                 GKeyFile *file = load(app.audio);
                 gboolean muted = g_key_file_get_boolean(file, "volume", "muted", NULL);

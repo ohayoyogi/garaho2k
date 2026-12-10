@@ -75,6 +75,7 @@ J2ME管理からのファイル選択には`--pick-j2me`を使う。この場合
 micromidpの登録済みアプリを一覧し、詳細・起動・登録確認・削除確認を提供する。suite storeの一覧と永続IDをruntimeから取得し、アプリ側で独自の登録データベースを作らない。実行時はWaylandでphocへ接続するmicromidpを使う。
 
 実行ファイルとruntime資材の場所は`$XDG_CONFIG_HOME/bananui-utils/runtime.ini`で設定する。対応版と設定・操作は[docs/J2ME.md](docs/J2ME.md)を参照。
+管理画面と `micromidp-launch` は `[runtime]` の `data-dir` と `cache-dir` を共用する。未指定なら自分が所有する既存の `/tmp/mmdata` と `/tmp/mmcache`、それもなければ XDG のデータ／キャッシュディレクトリ内の `bananui-utils/j2me` を使う。
 
 ## 構成
 

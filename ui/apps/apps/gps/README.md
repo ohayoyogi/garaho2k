@@ -74,13 +74,14 @@ SIGTERM / SIGINT / バス切断では停止応答を待ちます（上限８秒�
 
 ## 生の測位文
 
-既定の `/run/bananui/location.nmea` は所有者だけが読める FIFO です。
+`location.nmea` は所有者だけが読める FIFO です。基準ディレクトリは
+`BANANUI_SYS_DIR`、存在する場合は `/run/bananui-sys`、最後に `/run/bananui` の順です。
 `--nmea-fifo=別のパス` または `--nmea-fifo=` で変更／無効化できます。
 親ディレクトリは事前に作成してください。読み手や満杯の FIFO を待ちません。
 遅い読み手では文を落とします。複数の読み手には分配されるため、一つの読み手を想定します。
 NMEA は `$...*hh\r\n` で流れます。gpsd などの NMEA 入力へ利用できます。
 FIFO の利用自体は測位の参照を追加しないため、ツール利用中も D-Bus の参照が必要です。
-例えば UI を開いたまま `cat /run/bananui/location.nmea` で確認できます。
+例えば UI を開いたまま、FIFO の所有者が `cat /run/bananui-sys/location.nmea` で確認できます。
 実測の位置をログへ保存する際は取扱いに注意してください。
 
 ## 実機なしの試験・撮影

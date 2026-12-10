@@ -1,4 +1,5 @@
 #include "audio.h"
+#include "../sys_dir.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -30,13 +31,8 @@ void audio_read(int *volume, gboolean *muted)
 
 static void send_request(gboolean mute, int value)
 {
-  const char *path = g_getenv("BANANUI_AUDIO_REQUEST");
-  g_autofree char *fallback = NULL;
-  if (!path || !*path) {
-    fallback = g_build_filename(g_get_user_runtime_dir(), "audio-request", NULL);
-    path = fallback;
-  }
-  int fd = open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+  g_autofree char *path = bsh_sys_path("BANANUI_AUDIO_REQUEST", "audio-request");
+  int fd = open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
   if (fd < 0)
     return;
   struct stat st;

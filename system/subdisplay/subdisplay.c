@@ -16,6 +16,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include <drm.h>
@@ -211,20 +212,38 @@ static int suspend_now(void){
 /* Seconds from closing to sleep: [power] suspend-on-close in the UI's shell.ini
  * (the user's file if it exists, else the system one; as bananui-shell reads it).
  * 0 means never; the default is 10. The clock still shows for its first 10 s. */
+static int read_lidsleep(const char *path){
+ /* The settings path may be user-controlled. Open without following its final
+  * link or waiting for a FIFO, and bound the read even if the file grows. */
+ int fd=open(path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);if(fd<0)return -1;
+ struct stat st;
+ if(fstat(fd,&st)||!S_ISREG(st.st_mode)){close(fd);return -1;}
+ char buf[64*1024+1];size_t len=0;ssize_t nread;
+ do {
+  nread=read(fd,buf+len,sizeof buf-len);
+  if(nread>0)len+=(size_t)nread;
+ }while((nread>0&&len<sizeof buf)||(nread<0&&errno==EINTR));
+ close(fd);
+ if(nread<0||len==sizeof buf||memchr(buf,0,len))return -1;
+ buf[len]=0;
+ int power=0,v=10;char *next=buf,*l;
+ while((l=strsep(&next,"\n"))){
+  char *k=l+strspn(l," \t");k[strcspn(k,"\r")]=0;
+  if(*k=='['){power=!strcmp(k,"[power]");continue;}
+  if(!power||strncmp(k,"suspend-on-close",16))continue;
+  char *e=k+16+strspn(k+16," \t");if(*e++!='=')continue;
+  char *end;errno=0;long n=strtol(e,&end,10);if(end==e)continue;
+  if(!errno&&!end[strspn(end," \t")]&&n>=0&&n<=86400)v=(int)n;
+ }
+ return v;
+}
 static int lidsleep(void){
+ const char *path=getenv("KYF31_SHELL_INI");
+ int v=path&&*path?read_lidsleep(path):-1;
+ if(v>=0)return v;
  static const char *const paths[]={"/data/local/trixie/root/.config/bananui/shell.ini","/data/local/trixie/etc/bananui/shell.ini"};
  for(size_t i=0;i<sizeof paths/sizeof paths[0];i++){
-  FILE *f=fopen(paths[i],"r");if(!f)continue;
-  char l[256];int power=0,v=10;
-  while(fgets(l,sizeof l,f)){
-   char *k=l+strspn(l," \t");k[strcspn(k,"\r\n")]=0;
-   if(*k=='['){power=!strcmp(k,"[power]");continue;}
-   if(!power||strncmp(k,"suspend-on-close",16))continue;
-   char *e=k+16+strspn(k+16," \t");if(*e++!='=')continue;
-   char *end;errno=0;long n=strtol(e,&end,10);end+=strspn(end," \t");
-   if(!errno&&end!=e&&!*end&&n>=0&&n<=86400)v=(int)n;
-  }
-  fclose(f);return v;
+  v=read_lidsleep(paths[i]);if(v>=0)return v;
  }
  return 10;
 }

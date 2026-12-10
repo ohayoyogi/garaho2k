@@ -373,7 +373,9 @@ int main(int argc, char **argv)
     g_autofree char *videos = g_build_filename(g_get_home_dir(), "Videos", NULL),
                     *storage =
                         g_build_filename(g_get_user_data_dir(), "bananui-utils", "files", NULL);
-    const char *roots[] = {videos, storage, "/root/Pictures", NULL};
+    const char *special = g_get_user_special_dir(G_USER_DIRECTORY_PICTURES);
+    g_autofree char *pictures = special ? g_strdup(special) : g_build_filename(g_get_home_dir(), "Pictures", NULL);
+    const char *roots[] = {videos, storage, pictures, NULL};
     app.files = video_scan(roots);
     app.direct = argc > 1;
     app.loop = g_main_loop_new(NULL, FALSE);

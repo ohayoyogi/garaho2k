@@ -58,19 +58,30 @@ int main(void){
  char link[256];snprintf(link,sizeof link,"%s/driver",dir);
  assert(!symlink("../../drivers/msm",link));assert(!paneldriver(link));assert(!unlink(link));
  assert(!symlink("../../drivers/simpledrm",link));assert(!paneldriver(link));assert(!unlink(link));
- assert(!symlink("../../drivers/ld7032",link));assert(paneldriver(link));assert(!unlink(link));assert(!rmdir(dir));
+ assert(!symlink("../../drivers/ld7032",link));assert(paneldriver(link));assert(!unlink(link));
+ char ini[256];snprintf(ini,sizeof ini,"%s/shell.ini",dir);
+ FILE *f=fopen(ini,"w");assert(f);
+ assert(fputs("[power]\r\nsuspend-on-close = 38 \r\nsuspend-on-close =  \r\n[other]\nsuspend-on-close=0\n",f)>=0);
+ assert(!fclose(f));
+ assert(!setenv("KYF31_SHELL_INI",ini,1));assert(lidsleep()==38);assert(!unsetenv("KYF31_SHELL_INI"));
+ assert(!symlink(ini,link));assert(read_lidsleep(link)<0);assert(!unlink(link));
+ assert(!mkfifo(link,0600));assert(read_lidsleep(link)<0);assert(!unlink(link));
+ assert(read_lidsleep(dir)<0);
+ int fd=open(ini,O_WRONLY);assert(fd>=0);assert(!ftruncate(fd,64*1024+1));
+ assert(read_lidsleep(ini)<0);assert(!unlink(ini));assert(!rmdir(dir));
  sigset_t blocked,previous;sigemptyset(&blocked);sigaddset(&blocked,SIGTERM);
  assert(!sigprocmask(SIG_BLOCK,&blocked,&previous));
  struct sigaction sa={.sa_handler=sigstop};sigemptyset(&sa.sa_mask);assert(!sigaction(SIGTERM,&sa,NULL));
  /* Deliver in the former gap before sleeping: ppoll must wake immediately. */
  assert(!raise(SIGTERM));assert(!stop);
  assert(wait_events(NULL,0,60000,&previous)==-1&&errno==EINTR&&stop);
- stop=0;int delay=1;d=(struct display){.fd=open("/dev/null",O_RDWR)};assert(d.fd>=0);
+ stop=0;int delay=1;d=(struct display){.fd=fd};
  expected=FBIOBLANK;desired=0;fail_ioctl=1;
  assert(power(&d,0)==-1&&errno==EIO);
  assert(!raise(SIGTERM));retry_display(&d,&delay,&previous);
  assert(d.fd==-1&&delay==2&&stop);fail_ioctl=0;
  assert(!sigprocmask(SIG_SETMASK,&previous,NULL));
+ puts("PASS: shell.ini override, regular file and size checks");
  puts("PASS: resources NULL EFAULT regression, capacity, driver selection, pending SIGTERM, retry release");
  puts("PASS: CRTC on/off, fb blank, lid state, padded pitch, dirty framebuffer");return 0;
 }

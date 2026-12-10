@@ -2,6 +2,8 @@
 #include "j2me.h"
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static GQuark j2me_error_quark(void) { return g_quark_from_static_string("bananui-j2me-error"); }
 enum { J2ME_ERROR_PROTOCOL = 1, J2ME_ERROR_CONFIG };
@@ -208,17 +210,28 @@ invalid:
   return FALSE;
 }
 
+static char *store_dir(char *configured, const char *legacy, const char *base)
+{
+  if (configured && *configured) return configured;
+  g_free(configured);
+  /* Match micromidp-launch so the list and the running VM see the same suites. */
+  struct stat st;
+  if (lstat(legacy, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == geteuid())
+    return g_strdup(legacy);
+  return g_build_filename(base, "bananui-utils", "j2me", NULL);
+}
+
 gboolean bu_j2me_config_load(BuJ2meConfig *config, GError **error)
 {
   g_autofree char *path = g_build_filename(g_get_user_config_dir(), "bananui-utils", "runtime.ini", NULL);
   g_autoptr(GKeyFile) file = g_key_file_new();
-  g_autofree char *data_default = g_build_filename(g_get_user_data_dir(), "bananui-utils", "j2me", NULL);
-  g_autofree char *cache_default = g_build_filename(g_get_user_cache_dir(), "bananui-utils", "j2me", NULL);
   if (!g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, error)) return FALSE;
   config->executable = g_key_file_get_string(file, "runtime", "executable", NULL);
   config->lib_dir = g_key_file_get_string(file, "runtime", "lib-dir", NULL);
-  config->data_dir = g_key_file_get_string(file, "runtime", "data-dir", NULL);
-  config->cache_dir = g_key_file_get_string(file, "runtime", "cache-dir", NULL);
+  config->data_dir = store_dir(g_key_file_get_string(file, "runtime", "data-dir", NULL),
+                              "/tmp/mmdata", g_get_user_data_dir());
+  config->cache_dir = store_dir(g_key_file_get_string(file, "runtime", "cache-dir", NULL),
+                               "/tmp/mmcache", g_get_user_cache_dir());
   config->keymap = g_key_file_get_string(file, "runtime", "keymap", NULL);
   config->font = g_key_file_get_string(file, "runtime", "font", NULL);
   /* How the MIDP screen fills the window: integer (micromidp's default), fit, none, or a
@@ -228,8 +241,6 @@ gboolean bu_j2me_config_load(BuJ2meConfig *config, GError **error)
   /* A program that starts the VM for a MIDlet (micromidp-launch), so a MIDlet run from here
    * is the same single VM the shell's end-key dialog drives. */
   config->launcher = g_key_file_get_string(file, "runtime", "launcher", NULL);
-  if (!config->data_dir) config->data_dir = g_strdup(data_default);
-  if (!config->cache_dir) config->cache_dir = g_strdup(cache_default);
   if (!config->executable || !g_path_is_absolute(config->executable) || !g_file_test(config->executable, G_FILE_TEST_IS_EXECUTABLE) ||
       !config->lib_dir || !g_path_is_absolute(config->lib_dir) || !g_file_test(config->lib_dir, G_FILE_TEST_IS_DIR)) {
     g_set_error(error, j2me_error_quark(), J2ME_ERROR_CONFIG,

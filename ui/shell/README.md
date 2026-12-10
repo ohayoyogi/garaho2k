@@ -33,8 +33,11 @@ Contributions are welcome. For a list of contributors, see <https://git.abscue.d
 Hold EndCall for at least 1.5 seconds to open the power menu. A short press
 ends calls; otherwise it closes the app in front and shows the standby at once
 (the other apps keep running). The menu initially selects Cancel. Only an explicit
-OK on Power off or Restart writes to `$XDG_RUNTIME_DIR/power-request`; an
-initramfs supervisor must create this private FIFO and handle clean shutdown.
+OK on Power off or Restart writes to the `power-request` FIFO. An initramfs
+supervisor must create it and handle clean shutdown. The shell checks
+`BANANUI_POWER_REQUEST`, then `BANANUI_SYS_DIR`, then `/run/bananui-sys` if it
+exists, and finally `$XDG_RUNTIME_DIR`. Audio and USB use the same directory
+lookup with `BANANUI_AUDIO_REQUEST`, `BANANUI_USB_REQUEST` and `BANANUI_USB_STATE`.
 
 With `micromidp-dialog=true`, a short press over a running Java app opens
 1 終了 (end), 2 中断 (suspend) and 3 キャンセル (cancel) instead. The digit keys

@@ -28,7 +28,7 @@ gboolean audio_save(const char *path, int index, int value, GError **error)
 
 gboolean audio_send(const char *path, int index, int value)
 {
-    int fd = open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+    int fd = open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return FALSE;
     g_autofree char *line = g_strdup_printf("%s %d\n", commands[index], index == 3 ? !!value : CLAMP(value, 0, 10));
     struct stat st;
