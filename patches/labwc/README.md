@@ -1,0 +1,24 @@
+# KYF31 用 labwc
+
+Debian trixie の labwc 0.8.3-1 に、実 UID/GID と実効 UID/GID が一致する場合の root 起動許可と、起動時のカーソル非表示を追加します。`LABWC_HIDE_CURSOR_AT_START=1` を指定すると、最初のポインタ移動（相対・絶対）またはボタン入力までカーソルを隠します。
+
+## ビルド
+
+trixie armhf 環境で trixie main の `deb` と `deb-src` を有効にし、このディレクトリから実行します。APT の操作は root で実行します。
+
+```sh
+apt-get update
+apt-get install -y build-essential devscripts
+apt-get build-dep -y labwc=0.8.3-1
+./build.sh
+```
+
+`build.sh` は一時ディレクトリで Debian ソースを取得し、パッチを `debian/patches/series` に追加します。版を `0.8.3-1+kyf31.1` に更新し、`dpkg-buildpackage -b -uc -us` で quilt パッチの適用とバイナリビルドを行います。出力は `patches/labwc/out/`（第 1 引数で変更可）です。
+
+mmdebstrap と armhf の qemu-user binfmt があるビルドホストでは、リポジトリ直下から `sudo rootfs/mk-labwc.sh` でもビルドできます。出力は `rootfs/out/labwc/` です。`MIRROR` と `SNAPSHOT` は feedbackd と共通です。
+
+## インストール
+
+生成したパッケージを KYF31 の trixie に置き、root で `apt install wlr-randr ./labwc_0.8.3-1+kyf31.1_armhf.deb` を実行します。
+
+パッチのライセンスは labwc と同じ GPL-2.0-only です。

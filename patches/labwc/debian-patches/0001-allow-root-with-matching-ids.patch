@@ -1,0 +1,20 @@
+Description: Allow the KYF31 launcher to start labwc as root
+ The KYF31 launcher currently starts the UI as root. Remove this patch
+ after the launcher moves to a normal user. Require matching real and
+ effective user and group IDs, including for non-root setuid/setgid.
+Forwarded: not-needed
+
+diff --git a/src/main.c b/src/main.c
+index 403589f..a8bf994 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -54,9 +54,6 @@ usage(void)
+ static void
+ die_on_detecting_suid(void)
+ {
+-	if (geteuid() != 0 && getegid() != 0) {
+-		return;
+-	}
+ 	if (getuid() == geteuid() && getgid() == getegid()) {
+ 		return;
+ 	}
