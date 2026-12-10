@@ -1,6 +1,7 @@
 #!/bin/sh
 # Build labwc for armhf in a temporary trixie chroot, like mk-feedbackd.sh.
 # Usage: mk-labwc.sh [OUT] (default: rootfs/out/labwc)
+# KEYRING=FILE: Debian archive keys, for a host whose debian-archive-keyring has no trixie keys.
 set -eu
 R=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 M=$(dirname -- "$R")
@@ -12,6 +13,7 @@ OUT=$(CDPATH= cd -- "$OUT" && pwd)
 mmdebstrap --mode=root --architectures=armhf --variant=buildd \
 	--include=devscripts,ca-certificates \
 	--aptopt="$APTOPT" \
+	${KEYRING:+--keyring="$KEYRING"} \
 	--customize-hook="copy-in $M/patches/labwc /root" \
 	--customize-hook='chroot "$1" sh -eu -c "
 		apt-get update -qq
