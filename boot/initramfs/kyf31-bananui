@@ -29,6 +29,25 @@ if [ -f "$m" ] && [ -f "$R/usr/local/share/kyf31/kyf31-audio-tee.conf" ] &&
    { grep -q '^snd_aloop ' /proc/modules || insmod "$m" index=1 pcm_substreams=2; }; then
 	cp "$R/usr/local/share/kyf31/kyf31-audio-tee.conf" "$R/run/kyf31-audio-tee.conf"
 fi
+# phoc is the default, including when an opt-in labwc install is incomplete.
+compositor=phoc
+labwc_config=/usr/local/share/bananui/labwc
+labwc_fallback=
+if awk -F= '
+	/^\[/ { session = ($0 ~ /^\[session\][[:space:]]*$/) }
+	session && $1 ~ /^[[:space:]]*compositor[[:space:]]*$/ {
+		value = $2
+		gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
+	}
+	END { exit (value != "labwc") }
+' "$R/etc/bananui/shell.ini" 2>/dev/null; then
+	if [ -x "$R/usr/bin/labwc" ] && [ -x "$R/usr/bin/wlr-randr" ] &&
+	   [ -r "$R$labwc_config/rc.xml" ] && [ -x "$R$labwc_config/start.sh" ]; then
+		compositor=labwc
+	else
+		labwc_fallback='kyf31-bananui: labwc, wlr-randr or session files missing; falling back to phoc'
+	fi
+fi
 # Private FIFO accepts only explicit menu actions. A UI retry gets a fresh reader.
 power_fifo=$R/run/bananui/power-request
 rm -f "$power_fifo"
@@ -59,7 +78,7 @@ mkfifo -m 600 "$power_fifo"
   if [ -f /run/kyf31-ui.pid ]; then
    kill "$(cat /run/kyf31-ui.pid)" 2>/dev/null || true
   fi
-  killall bananui-shell phoc 2>/dev/null || true
+  killall bananui-shell "$compositor" 2>/dev/null || true
   sync
   # Wait for the init log saver, then exclude any later cache mount.
   # Bounded: if the saver died holding the lock, go on; a still-mounted cache
@@ -321,8 +340,17 @@ if [ ! -e "$R/run/bananui/log-started" ]; then
 fi
 # Stream in bounded chunks so a noisy compositor cannot fill userdata.
 # Oversized lines are truncated; each log file is at most 1 MiB.
-chroot "$R" /usr/bin/dbus-run-session -- /usr/bin/phoc \
-	-C /etc/bananui/phoc-kyf31.ini -E /usr/local/libexec/bananui-shell 2>&1 |
+{
+	if [ "$compositor" = labwc ]; then
+		export BANANUI_LABWC_OUTPUT=DSI-1 BANANUI_LABWC_SCALE=$scale
+		chroot "$R" /usr/bin/dbus-run-session -- /usr/bin/labwc \
+			-C "$labwc_config" -S "$labwc_config/start.sh"
+	else
+		[ -z "$labwc_fallback" ] || echo "$labwc_fallback" >&2
+		chroot "$R" /usr/bin/dbus-run-session -- /usr/bin/phoc \
+			-C /etc/bananui/phoc-kyf31.ini -E /usr/local/libexec/bananui-shell
+	fi
+} 2>&1 |
 	LC_ALL=C awk -v initial="$(wc -c < "$log")" -v logfile="$log" '
 	BEGIN { limit=1048576; size=initial }
 	{
