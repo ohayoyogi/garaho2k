@@ -1,0 +1,44 @@
+#!/bin/sh
+# Install the parts that scripts/build-ui.sh does not install into the trixie rootfs
+# ($G2K_WORKSPACE/rootfs-trixie-armhf), after they have been built:
+#   ui/flashlite (make flashlite), system/wroomd (make wroomd) and its configuration,
+#   boot/device-tools/kyf31-isdbt (built here, in the rootfs), kyf31-sleep-cycle,
+#   kyf31-touchwd, the KYF31 browser launcher and config, libcamera (make libcamera).
+# Mesa and micromidp install themselves (patches/mesa/build.sh, scripts/build-micromidp.sh).
+set -eu
+G2K=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+K=${G2K_WORKSPACE:-$(cd "$G2K/.." && pwd)}
+R=$K/rootfs-trixie-armhf
+[ -d "$R/usr/local" ] || { echo "no rootfs at $R" >&2; exit 1; }
+I="sudo install -D"
+
+FL=$G2K/ui/flashlite
+$I -m 755 "$FL/target/armv7-unknown-linux-gnueabihf/release/flashlite-player" "$R/usr/local/bin/flashlite-player"
+$I -m 644 "$FL/data/settings.d/flash.ini" "$R/usr/local/share/bananui/settings.d/flash.ini"
+$I -m 755 "$FL/flashlite-run" "$R/usr/local/bin/flashlite-run"
+$I -m 644 "$FL/org.bananui.FlashLitePlayer.desktop" "$R/usr/local/share/applications/org.bananui.FlashLitePlayer.desktop"
+$I -m 755 "$FL/mimeinfo-cache" "$R/usr/local/bin/mimeinfo-cache"
+
+W=$G2K/system/wroomd
+$I -m 755 "$W/target/release/wroomd" "$R/usr/local/bin/wroomd"
+$I -m 644 "$W/dbus/de.abscue.obp.Wroomd.conf" "$R/etc/dbus-1/system.d/de.abscue.obp.Wroomd.conf"
+$I -m 644 "$W/udev/77-wroomd-net-qcom.rules" "$R/etc/udev/rules.d/77-wroomd-net-qcom.rules"
+$I -m 644 "$G2K/boot/device-tools/wroomd.default" "$R/etc/default/wroomd"
+$I -m 755 "$G2K/boot/device-tools/kyf31-wroomd-net" "$R/usr/local/libexec/kyf31-wroomd-net"
+
+$I -m 755 "$G2K/boot/device-tools/kyf31-sleep-cycle" "$R/usr/local/bin/kyf31-sleep-cycle"
+$I -m 755 "$G2K/boot/initramfs/kyf31-touchwd" "$R/usr/local/sbin/kyf31-touchwd"
+
+B=$G2K/devices/kyocera-kyf31/browser
+$I -m 755 "$B/keypad-browser-kyf31" "$R/usr/local/bin/keypad-browser-kyf31"
+$I -m 644 "$B/config.ini" "$R/opt/keypad-browser/etc/xdg/keypad-browser/config.ini"
+
+LC=$G2K/boot/src/libcamera-armhf.tgz
+[ ! -f "$LC" ] || sudo tar -C "$R/usr/local" --no-same-owner -xzf "$LC"
+
+"$G2K/tools/scripts/trixie_chroot.sh" "set -e
+make -C /work/garaho2k/boot/device-tools/kyf31-isdbt kyf31-isdbt
+install -m 755 /work/garaho2k/boot/device-tools/kyf31-isdbt/kyf31-isdbt /usr/local/bin/kyf31-isdbt
+/usr/local/bin/mimeinfo-cache /usr/local/share/applications
+ldconfig"
+echo "installed into $R"

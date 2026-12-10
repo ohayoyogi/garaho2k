@@ -21,7 +21,7 @@ DEST=$1
 AM="-c user.name=garaho2k -c user.email=noreply@localhost am --quiet"
 
 if [ ! -e "$DEST/.git" ]; then
-	git clone --branch "$MESA_BASE_TAG" "$MESA_UPSTREAM_REPO" "$DEST"
+	git clone --depth 1 --branch "$MESA_BASE_TAG" "$MESA_UPSTREAM_REPO" "$DEST"
 	git -C "$DEST" checkout -B garaho2k "$MESA_BASE_COMMIT"
 fi
 

@@ -3,7 +3,7 @@
 SHELL := /bin/sh
 OUT_DIR ?= $(CURDIR)/out
 
-.PHONY: help ui ui-test debs device-config prepare-ruffle flashlite standby wroomd emulator rootfs-init initramfs rootfs check
+.PHONY: help ui ui-test debs device-config prepare-ruffle flashlite standby wroomd emulator kernel rootfs-init initramfs cache-payload lk2nd mesa micromidp libcamera rootfs check
 
 help:
 	@echo "Garaho2k build targets:"
@@ -16,8 +16,14 @@ help:
 	@echo "  make standby         - Generate original Flash Lite standby SWFs in ui/flashlite-standby"
 	@echo "  make wroomd          - Build system/wroomd (Rust QMI/QMUX daemon) inside trixie armhf chroot"
 	@echo "  make emulator        - Build UI stack + desktop emulator inside amd64 trixie chroot"
+	@echo "  make kernel          - Fetch the pinned kernel and build zImage, DTBs, modules (DEVICE=kyf31|kyf39)"
 	@echo "  make rootfs-init     - Build boot/rootfs-init (busybox, device tools, LD7032 module; KBUILD=kernel build dir)"
 	@echo "  make initramfs       - Assemble boot/initramfs-kyf31.cpio.gz from boot/rootfs-init"
+	@echo "  make cache-payload   - boot/out/extlinux-DEVICE.tar.gz for /cache (after kernel and initramfs)"
+	@echo "  make lk2nd           - Fetch the pinned lk2nd, build and AVB1-sign it (DEVICE=kyf31|kyf39)"
+	@echo "  make mesa            - Build the A304 Mesa in the trixie rootfs, install /usr/local/mesa-a304"
+	@echo "  make micromidp       - Build micromidp (KDDIP, mss synth), install /opt/micromidp in the rootfs"
+	@echo "  make libcamera       - Cross-build libcamera with patches/libcamera (boot/src/libcamera-armhf.tgz)"
 	@echo "  make rootfs          - Build reproducible Debian trixie armhf rootfs tarball via mm_chroot.sh"
 	@echo "  make check           - Validate shell script syntax and device-config packaging on host"
 
@@ -51,6 +57,26 @@ emulator:
 	./scripts/build-ui.sh --amd64
 	./tools/scripts/amd64_chroot.sh 'cd /work/garaho2k/emulator && meson setup --reconfigure _build-amd64 . --prefix=/usr/local 2>/dev/null || meson setup _build-amd64 . --prefix=/usr/local && ninja -C _build-amd64 && ninja -C _build-amd64 install'
 
+DEVICE ?= kyf31
+
+kernel:
+	./boot/build-kernel.sh $(DEVICE)
+
+cache-payload:
+	$(if $(KBUILD),KBUILD=$(KBUILD) )./boot/mk-cache-payload.sh $(DEVICE)
+
+lk2nd:
+	./boot/build-lk2nd.sh $(DEVICE)
+
+mesa:
+	./patches/mesa/build.sh
+
+micromidp:
+	./scripts/build-micromidp.sh
+
+libcamera:
+	./tools/scripts/mm_chroot.sh '/work/garaho2k/boot/build-libcamera.sh'
+
 rootfs-init:
 	sh ./boot/fetch-busybox.sh
 	./tools/scripts/mm_chroot.sh '$(if $(KBUILD),KBUILD=$(KBUILD) )/work/garaho2k/boot/mk-rootfs-init.sh'
@@ -60,7 +86,7 @@ initramfs:
 
 rootfs:
 	mkdir -p "$(OUT_DIR)"
-	./tools/scripts/mm_chroot.sh --root '/work/garaho2k/rootfs/mk-rootfs.sh /work/garaho2k/out/rootfs-trixie-armhf.tar'
+	./tools/scripts/mm_chroot.sh --root '$(if $(BUILD_TREE),BUILD_TREE=1 )/work/garaho2k/rootfs/mk-rootfs.sh /work/garaho2k/out/rootfs-trixie-armhf.tar'
 
 check:
 	@echo "Checking shell scripts..."

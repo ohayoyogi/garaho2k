@@ -1,0 +1,22 @@
+#!/bin/sh
+# KYF31 launcher for Keypad Browser (installed as /usr/local/bin/keypad-browser-kyf31).
+#
+# 1. The KYF31 userland is a chroot whose / is not a mount point. bubblewrap
+#    (WebKit's sandbox) then fails with "Failed to make / slave". Run the
+#    browser in a private mount namespace where / is a bind mount, so the
+#    sandbox works. The namespace disappears when the browser exits.
+# 2. The KYF31 config (software rendering, no decorations) comes from
+#    /opt/keypad-browser/etc/xdg; a user config in ~/.config still overrides it.
+BIN=/opt/keypad-browser/bin/keypad-browser
+export XDG_CONFIG_DIRS=/opt/keypad-browser/etc/xdg:${XDG_CONFIG_DIRS:-/etc/xdg}
+export GTK_A11Y=none
+if [ "$(id -u)" = 0 ] && [ -z "$KB_IN_ROOT" ] && ! mountpoint -q / 2>/dev/null; then
+  export KB_IN_ROOT=1
+  mkdir -p /run/kb-root
+  exec unshare -m --propagation unchanged sh -c '
+    d=$PWD
+    mount --rbind / /run/kb-root || exit 1
+    cd /run/kb-root && exec chroot . sh -c "cd \"\$0\" 2>/dev/null || cd /; exec \"\$@\"" "$d" "$@"
+  ' sh "$BIN" "$@"
+fi
+exec "$BIN" "$@"

@@ -40,3 +40,10 @@ __pycache__/
 *.py[cod]
 *~
 .DS_Store
+
+# Fetched sources and downloads (scripts/fetch-pinned.sh, boot/fetch-busybox.sh)
+/boot/linux*/
+/boot/src/
+/boot/dl/
+/boot/initramfs-kyf31.cpio.gz
+/boot/device-tools/kyf31-isdbt/kyf31-isdbt

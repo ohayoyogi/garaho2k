@@ -11,6 +11,8 @@ G2K=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 case "${1:-}" in
 	--trixie)
 		shift
+		# Fetched on the host: the upstream settings daemons are not vendored.
+		"$G2K/scripts/fetch-pinned.sh" settings-daemons "$G2K/work/settings-daemons"
 		exec "$G2K/tools/scripts/trixie_chroot.sh" "cd /work/garaho2k && ./scripts/build-ui.sh $*"
 		;;
 	--amd64)
@@ -35,16 +37,23 @@ ui/clock
 ui/browser
 system/callaudio
 system/subdisplay
+work/settings-daemons
 "
 
 for comp in $COMPONENTS; do
 	[ -f "$G2K/$comp/meson.build" ] || continue
 	bdir="$G2K/$comp/_build-$BUILD_SUFFIX"
+	# The browser lives in its own prefix on the phone (devices/kyocera-kyf31/browser).
+	prefix=$PREFIX
+	[ "$comp" != ui/browser ] || prefix=${BROWSER_PREFIX:-/opt/keypad-browser}
+	# The ISDB-T TV app (ffmpeg) is built for the phone only.
+	opts=
+	[ "$comp:$BUILD_SUFFIX" != ui/apps:armhf ] || opts=-Dtv=enabled
 	echo "=== Building $comp ($bdir) ==="
 	if [ ! -f "$bdir/build.ninja" ]; then
-		meson setup "$bdir" "$G2K/$comp" --prefix="$PREFIX"
+		meson setup "$bdir" "$G2K/$comp" --prefix="$prefix" $opts
 	else
-		meson setup --reconfigure "$bdir" "$G2K/$comp" --prefix="$PREFIX"
+		meson setup --reconfigure "$bdir" "$G2K/$comp" --prefix="$prefix" $opts
 	fi
 	ninja -C "$bdir"
 	if [ "$RUN_TESTS" -eq 1 ]; then
