@@ -2,18 +2,23 @@
 # Exercise the moved root, using only temporary mounts and fake device trees.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-if ! unshare -Urm true 2>/dev/null; then
-	echo "SKIP: unprivileged mount namespace unavailable"
+uins=${UINS_SCRIPT:-"$here/../initramfs/kyf31-uins"}
+namespace=-Urm
+if [ "$(id -u)" -eq 0 ]; then
+	namespace=-m
+fi
+if ! unshare "$namespace" true 2>/dev/null; then
+	echo "SKIP: mount namespace unavailable ($namespace)"
 	exit 77
 fi
 scratch=$(mktemp -d)
 trap 'rmdir "$scratch"' EXIT
-unshare -Urm sh -ec '
+unshare "$namespace" sh -ec '
 	root=$1
 	mount -t tmpfs tmpfs "$root"
 	mkdir -p "$root/bin" "$root/proc"
 	cp "$(command -v busybox)" "$root/bin/busybox"
-	cp "$2/../initramfs/kyf31-uins" "$root/uins"
+	cp "$2" "$root/uins"
 	mount --bind /proc "$root/proc"
 	cat > "$root/setup" <<\SETUP
 set -eu
@@ -41,18 +46,30 @@ test ! -e /initrd/data/hidden
 for path in /config /mnt /data; do
 	test ! -e "$path"
 done
-if /bin/busybox grep -Eq " /(data|mnt|config)(/| )" /proc/self/mountinfo; then
-	exit 1
-fi
 for path in /proc /sys /dev /dev/pts /dev/shm /run; do
 	/bin/busybox grep -Fq " $path " /proc/self/mountinfo
 done
 /bin/busybox unshare -Ur /bin/busybox true
 CHECK
-exec unshare -m /bin/sh /uins "$R" /bin/busybox sh /check
+cat > /observe <<\OBSERVE
+set -eu
+# Stay rooted at the old root and open mountinfo before /uins detaches /proc.
+# Holding the file open makes the old /proc use the lazy-unmount fallback.
+exec 3</proc/self/mountinfo
+/bin/sh /uins "$1" /bin/busybox sh /check 3<&-
+mounts=$(cat <&3)
+# The old root and the moved UI root each contribute one entry.
+# /check already verified the six mounts under the UI root.
+if [ "$(printf "%s\n" "$mounts" | wc -l)" -ne 8 ]; then
+	echo "Unexpected mounts in the UI mount namespace:" >&2
+	printf "%s\n" "$mounts" >&2
+	exit 1
+fi
+OBSERVE
+exec unshare -m /bin/sh /observe "$R"
 SETUP
 	cd "$root"
 	mount -n --move . /
 	exec chroot . /bin/busybox sh /setup
-' sh "$scratch" "$here"
+' sh "$scratch" "$uins"
 echo "UI mount namespace passed"
