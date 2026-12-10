@@ -61,50 +61,8 @@ struct im_candidate {
 	int anthy_index;
 };
 
-#define SHORTCUTS 11
-struct bsh_input_method {
-	/* f1, f2, f3, side, mail, mail-long, browser, browser-long, f1-long, f2-long, f3-long */
-	char *shortcuts[SHORTCUTS];
-	/* A key with a hold action (mail and browser on the standby, engraved F1-F3 with
-	 * fN-long set) is down: its short action waits for the release. */
-	uint32_t hold_key;
-	unsigned int hold_timer;
-	bool hold_long;
-	/* Manner mode chooser (the side key): 通常 / マナー / サイレント */
-	bWindow *manner_window;
-	int manner_choice, manner_current;
-	bWindow *power_window, *symbols_window, *mode_window;
-	bool mode_open;
-	guint mode_idle, mode_choice;
-	bWindow *mm_window;	/* microMIDP: 終了/中断/キャンセル */
-	int mm_choice;
-	bWindow *switch_window;	/* task switcher (the "switcher" shortcut, F3) */
-	GPtrArray *switch_names;
-	int switch_choice;
-	guint switch_timer;
-	bool mm_ready;
-	unsigned int symbols_idle, symbol_cursor;
-	bool symbols_open, mode_initialized;
-	unsigned int power_timer;
-	int power_choice;
-	bool power_down, power_long;
-	struct zwp_input_method_v2 *input_method;
-	struct zwp_input_method_keyboard_grab_v2 *grab;
-	struct zwp_virtual_keyboard_v1 *virtual_keyboard;
-	struct zwlr_virtual_pointer_v1 *virtual_pointer;
-	const char *current_chars, *current_char;
-	uint32_t serial;
-	uint32_t current_state, next_state;
-	uint32_t move_timestamp;
-	unsigned int move_timeout;
-	int move_x, move_y;
-	GHashTable *keys;
-	struct xkb_context *xkb_context;
-	struct xkb_state *xkb_state;
-	GHashTable *pressed_keys;
-	GHashTable *forwarded_keys;
-	bool post_keys[KEY_CNT];
-	char *post_key_hint;
+/* Kana multi-tap, Anthy conversion, the candidate window and predictions. */
+struct im_kana {
 	GString *reading;
 	GArray *kana_taps;
 	uint32_t kana_key;
@@ -118,20 +76,94 @@ struct bsh_input_method {
 	bWindow *candidate_window;
 	unsigned int candidate_idle;
 	bool candidate_creating;
-	ImTextEdit edit;
+};
+
+/* Clear: tap and hold, and deleting committed text. */
+struct im_clear {
 	ImClearHold clear_hold;
 	guint clear_timer;
-	uint32_t content_hint;
-	bool conversion_commit, have_surrounding;
 	/* Some apps (WebKit) report surrounding text but ignore delete_surrounding_text.
 	 * After a deletion the text it should have removed is kept here until the app
 	 * reports back; if the report is unchanged, Clear sends BackSpace instead. */
 	char *delete_check;
 	guint delete_check_cursor, delete_check_chars, delete_check_timer;
 	bool delete_check_after;
+	bool delete_by_key;
+};
+
+struct im_pointer {
+	struct zwlr_virtual_pointer_v1 *virtual_pointer;
+	uint32_t move_timestamp;
+	unsigned int move_timeout;
+	int move_x, move_y;
+};
+
+/* The power, manner, microMIDP and task switcher menus. */
+struct im_menus {
+	/* Manner mode chooser (the side key): 通常 / マナー / サイレント */
+	bWindow *manner_window;
+	int manner_choice, manner_current;
+	bWindow *power_window;
+	unsigned int power_timer;
+	int power_choice;
+	bool power_down, power_long;
+	bWindow *mm_window;	/* microMIDP: 終了/中断/キャンセル */
+	int mm_choice;
+	bool mm_ready;
+	bWindow *switch_window;	/* task switcher (the "switcher" shortcut, F3) */
+	GPtrArray *switch_names;
+	int switch_choice;
+	guint switch_timer;
+};
+
+#define SHORTCUTS 11
+struct im_shortcuts {
+	/* f1, f2, f3, side, mail, mail-long, browser, browser-long, f1-long, f2-long, f3-long */
+	char *shortcuts[SHORTCUTS];
+	/* A key with a hold action (mail and browser on the standby, engraved F1-F3 with
+	 * fN-long set) is down: its short action waits for the release. */
+	uint32_t hold_key;
+	unsigned int hold_timer;
+	bool hold_long;
+};
+
+struct bsh_input_method {
+	struct im_kana *kana;
+	struct im_clear *clear;
+	struct im_pointer *pointer;
+	struct im_menus *menus;
+	struct im_shortcuts *shortcuts;
+
+	struct zwp_input_method_v2 *input_method;
+	struct zwp_input_method_keyboard_grab_v2 *grab;
+	struct zwp_virtual_keyboard_v1 *virtual_keyboard;
+	uint32_t serial;
+
+	/* IM_FLAG_*, and the letter being chosen by multi-tap outside kana mode */
+	uint32_t current_state, next_state;
+	const char *current_chars, *current_char;
+
+	/* Keys: the keymap's actions, the post-conversion keys, and the keys held down */
+	GHashTable *keys;
+	bool post_keys[KEY_CNT];
+	char *post_key_hint;
+	struct xkb_context *xkb_context;
+	struct xkb_state *xkb_state;
+	GHashTable *pressed_keys;
+	GHashTable *forwarded_keys;
+
+	/* The text field */
+	ImTextEdit edit;
+	uint32_t content_hint;
+	bool conversion_commit, have_surrounding;
 	/* Up/Down moved the cursor and the client has not reported where to. */
 	bool cursor_stale;
-	bool delete_by_key;
+
+	/* Symbol table (im_symbols_*) and input mode chooser (im_mode_*) */
+	bWindow *symbols_window, *mode_window;
+	unsigned int symbols_idle, symbol_cursor;
+	guint mode_idle, mode_choice;
+	bool symbols_open, mode_open, mode_initialized;
 };
 
 #define RELEASE_KEY (1U << 31)
@@ -390,21 +422,23 @@ static bool im_back_pending(struct bsh_input_method *im, uint32_t key, bool down
 
 static void im_kana_fix_pending(struct bsh_input_method *im)
 {
-	if (im->kana_timeout)
-		g_source_remove(im->kana_timeout);
-	im->kana_timeout = 0;
-	im->kana_key = 0;
-	im->kana_index = 0;
+	struct im_kana *k = im->kana;
+	if (k->kana_timeout)
+		g_source_remove(k->kana_timeout);
+	k->kana_timeout = 0;
+	k->kana_key = 0;
+	k->kana_index = 0;
 }
 
 static gboolean im_kana_timeout(gpointer data)
 {
 	struct bsh_input_method *im = data;
+	struct im_kana *k = im->kana;
 
 	/* Fix the tap, but keep the entire reading in preedit. */
-	im->kana_timeout = 0;
-	im->kana_key = 0;
-	im->kana_index = 0;
+	k->kana_timeout = 0;
+	k->kana_key = 0;
+	k->kana_index = 0;
 	return G_SOURCE_REMOVE;
 }
 
@@ -436,67 +470,72 @@ static void im_candidate_add(GPtrArray *list, char *text, int anthy_index)
 
 static void im_candidates_hide(struct bsh_input_method *im)
 {
-	if (im->candidate_idle)
-		g_source_remove(im->candidate_idle);
-	im->candidate_idle = 0;
-	g_clear_pointer(&im->candidate_window, bDestroyWindow);
+	struct im_kana *k = im->kana;
+	if (k->candidate_idle)
+		g_source_remove(k->candidate_idle);
+	k->candidate_idle = 0;
+	g_clear_pointer(&k->candidate_window, bDestroyWindow);
 }
 
 static void im_prediction_cancel(struct bsh_input_method *im)
 {
-	if (im->prediction_timeout)
-		g_source_remove(im->prediction_timeout);
-	im->prediction_timeout = 0;
-	im->prediction_active = false;
-	if (!im->segments) {
-		g_clear_pointer(&im->candidates, g_ptr_array_unref);
+	struct im_kana *k = im->kana;
+	if (k->prediction_timeout)
+		g_source_remove(k->prediction_timeout);
+	k->prediction_timeout = 0;
+	k->prediction_active = false;
+	if (!k->segments) {
+		g_clear_pointer(&k->candidates, g_ptr_array_unref);
 		im_candidates_hide(im);
 	}
 }
 
 static void im_kana_stop_conversion(struct bsh_input_method *im)
 {
+	struct im_kana *k = im->kana;
 	im_prediction_cancel(im);
 	im_candidates_hide(im);
-	g_clear_pointer(&im->candidates, g_ptr_array_unref);
-	g_clear_pointer(&im->segments, g_ptr_array_unref);
-	g_clear_pointer(&im->post_candidates, g_ptr_array_unref);
-	g_clear_pointer(&im->selected, g_free);
-	im->segment = 0;
-	im->candidate_cursor = 0;
-	im->post_cursor = 0;
-	if (im->anthy)
-		anthy_reset_context(im->anthy);
+	g_clear_pointer(&k->candidates, g_ptr_array_unref);
+	g_clear_pointer(&k->segments, g_ptr_array_unref);
+	g_clear_pointer(&k->post_candidates, g_ptr_array_unref);
+	g_clear_pointer(&k->selected, g_free);
+	k->segment = 0;
+	k->candidate_cursor = 0;
+	k->post_cursor = 0;
+	if (k->anthy)
+		anthy_reset_context(k->anthy);
 }
 
 static void im_kana_reset(struct bsh_input_method *im)
 {
+	struct im_kana *k = im->kana;
 	im_kana_fix_pending(im);
 	im_kana_stop_conversion(im);
-	g_string_truncate(im->reading, 0);
-	g_array_set_size(im->kana_taps, 0);
+	g_string_truncate(k->reading, 0);
+	g_array_set_size(k->kana_taps, 0);
 }
 
 static char *im_kana_text(struct bsh_input_method *im, int *begin, int *end)
 {
+	struct im_kana *k = im->kana;
 	GString *text = g_string_new(NULL);
 
-	if (im->prediction_active || (im->segments && im->segment == im->segments->len)) {
-		struct im_candidate *candidate = g_ptr_array_index(im->candidates, im->candidate_cursor);
+	if (k->prediction_active || (k->segments && k->segment == k->segments->len)) {
+		struct im_candidate *candidate = g_ptr_array_index(k->candidates, k->candidate_cursor);
 		g_string_append(text, candidate->text);
 		*begin = 0;
 		*end = text->len;
-	} else if (im->segments) {
-		for (unsigned int i = 0; i < im->segments->len; i++) {
-			if (i == im->segment)
+	} else if (k->segments) {
+		for (unsigned int i = 0; i < k->segments->len; i++) {
+			if (i == k->segment)
 				*begin = text->len;
-			g_string_append(text, g_ptr_array_index(im->segments, i));
-			if (i == im->segment)
+			g_string_append(text, g_ptr_array_index(k->segments, i));
+			if (i == k->segment)
 				*end = text->len;
 		}
 	} else {
 		/* Keep a hiragana reading for Anthy, even in katakana mode. */
-		for (const char *p = im->reading->str; *p; p = g_utf8_next_char(p)) {
+		for (const char *p = k->reading->str; *p; p = g_utf8_next_char(p)) {
 			gunichar ch = g_utf8_get_char(p);
 			if ((im->next_state & IM_FLAG_KATAKANA) &&
 					ch >= 0x3041 && ch <= 0x3096)
@@ -510,13 +549,14 @@ static char *im_kana_text(struct bsh_input_method *im, int *begin, int *end)
 
 static char *im_anthy_candidate(struct bsh_input_method *im, int segment, int candidate)
 {
-	int length = anthy_get_segment(im->anthy, segment, candidate, NULL, 0);
+	struct im_kana *k = im->kana;
+	int length = anthy_get_segment(k->anthy, segment, candidate, NULL, 0);
 	char *text;
 
 	if (length < 0 || length > MAX_PREEDIT_BYTES)
 		return NULL;
 	text = g_malloc0(length + 1);
-	if (anthy_get_segment(im->anthy, segment, candidate, text, length + 1) < 0 ||
+	if (anthy_get_segment(k->anthy, segment, candidate, text, length + 1) < 0 ||
 			!g_utf8_validate(text, -1, NULL)) {
 		g_free(text);
 		return NULL;
@@ -572,13 +612,14 @@ static char *im_halfwidth_katakana(const char *katakana)
 
 static GPtrArray *im_kana_post_candidates(struct bsh_input_method *im)
 {
+	struct im_kana *k = im->kana;
 	GPtrArray *list = g_ptr_array_new_with_free_func(im_candidate_free);
 	GString *digits = g_string_new(NULL), *wide_digits = g_string_new(NULL);
 	GString *latin = g_string_new(NULL);
-	char *katakana = im_katakana(im->reading->str);
+	char *katakana = im_katakana(k->reading->str);
 
-	for (unsigned int i = 0; i < im->kana_taps->len; i++) {
-		struct im_kana_tap *tap = &g_array_index(im->kana_taps, struct im_kana_tap, i);
+	for (unsigned int i = 0; i < k->kana_taps->len; i++) {
+		struct im_kana_tap *tap = &g_array_index(k->kana_taps, struct im_kana_tap, i);
 		const char *action = g_hash_table_lookup(im->keys, GUINT_TO_POINTER(tap->key));
 		const char *chars = strstr(action, "\nt:") + 3;
 		unsigned int length = g_utf8_strlen(chars, strcspn(chars, "\n"));
@@ -596,20 +637,21 @@ static GPtrArray *im_kana_post_candidates(struct bsh_input_method *im)
 	g_string_free(latin, TRUE);
 	im_candidate_add(list, g_strdup(katakana), -5);
 	im_candidate_add(list, im_halfwidth_katakana(katakana), -6);
-	im_candidate_add(list, g_strdup(im->reading->str), -7);
+	im_candidate_add(list, g_strdup(k->reading->str), -7);
 	g_free(katakana);
 	return list;
 }
 
 static bool im_kana_load_candidates(struct bsh_input_method *im, int segment)
 {
+	struct im_kana *k = im->kana;
 	struct anthy_segment_stat stat;
 	GPtrArray *candidates;
 	unsigned int cursor = 0;
 
 	candidates = g_ptr_array_new_with_free_func(im_candidate_free);
-	if (segment < im->segments->len) {
-		if (anthy_get_segment_stat(im->anthy, segment, &stat) < 0 || stat.nr_candidate <= 0) {
+	if (segment < k->segments->len) {
+		if (anthy_get_segment_stat(k->anthy, segment, &stat) < 0 || stat.nr_candidate <= 0) {
 			g_ptr_array_unref(candidates);
 			return false;
 		}
@@ -622,27 +664,27 @@ static bool im_kana_load_candidates(struct bsh_input_method *im, int segment)
 			im_candidate_add(candidates, text, i);
 		}
 	}
-	if (im->segments->len == 1 || segment == im->segments->len) {
-		for (unsigned int i = 0; i < im->post_candidates->len; i++) {
-			struct im_candidate *candidate = g_ptr_array_index(im->post_candidates, i);
+	if (k->segments->len == 1 || segment == k->segments->len) {
+		for (unsigned int i = 0; i < k->post_candidates->len; i++) {
+			struct im_candidate *candidate = g_ptr_array_index(k->post_candidates, i);
 			im_candidate_add(candidates, g_strdup(candidate->text), candidate->anthy_index);
 		}
 	}
-	if (im->segment == im->segments->len)
-		im->post_cursor = im->candidate_cursor;
-	if (segment == im->segments->len)
-		cursor = MIN(im->post_cursor, candidates->len - 1);
+	if (k->segment == k->segments->len)
+		k->post_cursor = k->candidate_cursor;
+	if (segment == k->segments->len)
+		cursor = MIN(k->post_cursor, candidates->len - 1);
 	else {
 		for (unsigned int i = 0; i < candidates->len; i++) {
 			struct im_candidate *candidate = g_ptr_array_index(candidates, i);
-			if (candidate->anthy_index == im->selected[segment])
+			if (candidate->anthy_index == k->selected[segment])
 				cursor = i;
 		}
 	}
-	g_clear_pointer(&im->candidates, g_ptr_array_unref);
-	im->candidates = candidates;
-	im->segment = segment;
-	im->candidate_cursor = cursor;
+	g_clear_pointer(&k->candidates, g_ptr_array_unref);
+	k->candidates = candidates;
+	k->segment = segment;
+	k->candidate_cursor = cursor;
 	return true;
 }
 
@@ -676,23 +718,24 @@ static void im_candidate_draw_text(bWindow *wnd, const char *text, int y, int si
 static int im_candidates_render(void *param, void *data)
 {
 	struct bsh_input_method *im = data;
-	bWindow *wnd = im->candidate_window;
+	struct im_kana *k = im->kana;
+	bWindow *wnd = k->candidate_window;
 	cairo_t *cr = wnd->renderer;
-	int selected = im->candidate_cursor;
+	int selected = k->candidate_cursor;
 	int first = selected / 3 * 3;
 	const char *hint;
 	char *header;
 
-	if (!im->segments) {
-		header = g_strdup_printf("予測 %d/%u", selected + 1, im->candidates->len);
-		hint = im->prediction_active ? "↑↓ 予測  決定 確定  クリア 削除" : "↑ 予測を選択  ↓ 変換";
-	} else if (im->segment == im->segments->len) {
-		header = g_strdup_printf("全体 後変換  候補 %d/%u", selected + 1, im->candidates->len);
-		hint = im->segments->len ? "↑↓ 候補  ← 文節  決定 確定" : "↑↓ 候補  決定 確定";
+	if (!k->segments) {
+		header = g_strdup_printf("予測 %d/%u", selected + 1, k->candidates->len);
+		hint = k->prediction_active ? "↑↓ 予測  決定 確定  クリア 削除" : "↑ 予測を選択  ↓ 変換";
+	} else if (k->segment == k->segments->len) {
+		header = g_strdup_printf("全体 後変換  候補 %d/%u", selected + 1, k->candidates->len);
+		hint = k->segments->len ? "↑↓ 候補  ← 文節  決定 確定" : "↑↓ 候補  決定 確定";
 	} else {
 		header = g_strdup_printf("文節 %d/%u   候補 %d/%u",
-				im->segment + 1, im->segments->len, selected + 1, im->candidates->len);
-		hint = im->segments->len > 1 ? "↑↓ 候補  ←→ 文節/全体" : "↑↓ 候補  決定 確定";
+				k->segment + 1, k->segments->len, selected + 1, k->candidates->len);
+		hint = k->segments->len > 1 ? "↑↓ 候補  ←→ 文節/全体" : "↑↓ 候補  決定 確定";
 	}
 
 	cairo_set_source_rgb(cr, 0.08, 0.08, 0.08);
@@ -700,13 +743,13 @@ static int im_candidates_render(void *param, void *data)
 	cairo_set_source_rgb(cr, 1, 1, 1);
 	im_candidate_draw_text(wnd, header, 0, 12, NULL);
 	g_free(header);
-	for (int row = 0; row < 3 && first + row < im->candidates->len; row++) {
+	for (int row = 0; row < 3 && first + row < k->candidates->len; row++) {
 		int index = first + row;
 		int y = 20 + row * 24;
-		struct im_candidate *candidate = g_ptr_array_index(im->candidates, index);
+		struct im_candidate *candidate = g_ptr_array_index(k->candidates, index);
 		char *text = g_strdup_printf("%d  %s", index + 1,
 			(im->content_hint & ZWP_TEXT_INPUT_V3_CONTENT_HINT_HIDDEN_TEXT) ? "●●●" : candidate->text);
-		if (index == selected && (im->segments || im->prediction_active)) {
+		if (index == selected && (k->segments || k->prediction_active)) {
 			cairo_set_source_rgb(cr, 0.2, 0.35, 0.65);
 			cairo_rectangle(cr, 0, y, wnd->width, 24);
 			cairo_fill(cr);
@@ -716,17 +759,18 @@ static int im_candidates_render(void *param, void *data)
 		g_free(text);
 	}
 	cairo_set_source_rgb(cr, 0.8, 0.8, 0.8);
-	im_candidate_draw_text(wnd, hint, 94, 12, im->reading->len ? im->post_key_hint : NULL);
+	im_candidate_draw_text(wnd, hint, 94, 12, k->reading->len ? im->post_key_hint : NULL);
 	return 1;
 }
 
 static gboolean im_candidates_show(gpointer data)
 {
 	struct bsh_input_method *im = data;
+	struct im_kana *k = im->kana;
 	bWindow *wnd;
 
-	im->candidate_idle = 0;
-	im->candidate_creating = true;
+	k->candidate_idle = 0;
+	k->candidate_creating = true;
 	/* Layer window creation dispatches Wayland events; composition may change. */
 	wnd = bCreateLayerWindow("bananui-shell candidates",
 			NULL, 0, 112, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY,
@@ -734,16 +778,16 @@ static gboolean im_candidates_show(gpointer data)
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT, 112, 0);
-	im->candidate_creating = false;
+	k->candidate_creating = false;
 	if (!wnd) {
 		g_warning("Could not create candidate window");
 		return G_SOURCE_REMOVE;
 	}
-	if (!im->candidates || !im->candidates->len) {
+	if (!k->candidates || !k->candidates->len) {
 		bDestroyWindow(wnd);
 		return G_SOURCE_REMOVE;
 	}
-	im->candidate_window = wnd;
+	k->candidate_window = wnd;
 	bRegisterEventHandler(&wnd->redraw, im_candidates_render, im);
 	bRequestFrame(wnd);
 	return G_SOURCE_REMOVE;
@@ -751,6 +795,7 @@ static gboolean im_candidates_show(gpointer data)
 
 static void im_kana_update(struct bsh_input_method *im)
 {
+	struct im_kana *k = im->kana;
 	int begin = 0, end = 0;
 	char *text = im_kana_text(im, &begin, &end);
 
@@ -764,31 +809,32 @@ static void im_kana_update(struct bsh_input_method *im)
 	g_free(text);
 	im_commit(im);
 
-	if (!im->candidates || !im->candidates->len)
+	if (!k->candidates || !k->candidates->len)
 		return;
-	if (im->candidate_window)
-		bRequestFrame(im->candidate_window);
-	else if (!im->candidate_idle && !im->candidate_creating)
-		im->candidate_idle = g_idle_add(im_candidates_show, im);
+	if (k->candidate_window)
+		bRequestFrame(k->candidate_window);
+	else if (!k->candidate_idle && !k->candidate_creating)
+		k->candidate_idle = g_idle_add(im_candidates_show, im);
 }
 
 static bool im_handle_post_key(struct bsh_input_method *im, uint32_t key, uint32_t action_key)
 {
+	struct im_kana *k = im->kana;
 	if (!(im->next_state & IM_FLAG_EDITING) || !(im->next_state & IM_FLAG_KANA) ||
-			(im->next_state & IM_FLAG_DISABLED) || !im->reading->len)
+			(im->next_state & IM_FLAG_DISABLED) || !k->reading->len)
 		return false;
 	if (!(key <= KEY_MAX && im->post_keys[key]) &&
 			!(action_key <= KEY_MAX && im->post_keys[action_key]))
 		return false;
 	im_kana_fix_pending(im);
-	if (im->segments && im->segment == im->segments->len) {
-		im->candidate_cursor = (im->candidate_cursor + 1) % im->candidates->len;
+	if (k->segments && k->segment == k->segments->len) {
+		k->candidate_cursor = (k->candidate_cursor + 1) % k->candidates->len;
 	} else {
 		/* Retain the original reading and tap history, discarding engine choices.
 		 * An empty segment array denotes the standalone whole-reading list. */
 		im_kana_stop_conversion(im);
-		im->segments = g_ptr_array_new_with_free_func(g_free);
-		im->candidates = im_kana_post_candidates(im);
+		k->segments = g_ptr_array_new_with_free_func(g_free);
+		k->candidates = im_kana_post_candidates(im);
 	}
 	im_kana_update(im);
 	return true;
@@ -796,20 +842,21 @@ static bool im_handle_post_key(struct bsh_input_method *im, uint32_t key, uint32
 
 static bool im_anthy_ensure_context(struct bsh_input_method *im)
 {
-	if (!im->anthy_initialized) {
+	struct im_kana *k = im->kana;
+	if (!k->anthy_initialized) {
 		if (anthy_init() < 0) {
 			g_warning("Could not initialize Anthy; kana input remains available");
 			return false;
 		}
-		im->anthy_initialized = true;
+		k->anthy_initialized = true;
 	}
-	if (!im->anthy) {
-		im->anthy = anthy_create_context();
-		if (!im->anthy)
+	if (!k->anthy) {
+		k->anthy = anthy_create_context();
+		if (!k->anthy)
 			return false;
-		if (anthy_context_set_encoding(im->anthy, ANTHY_UTF8_ENCODING) < 0) {
-			anthy_release_context(im->anthy);
-			im->anthy = NULL;
+		if (anthy_context_set_encoding(k->anthy, ANTHY_UTF8_ENCODING) < 0) {
+			anthy_release_context(k->anthy);
+			k->anthy = NULL;
 			return false;
 		}
 	}
@@ -819,27 +866,28 @@ static bool im_anthy_ensure_context(struct bsh_input_method *im)
 static gboolean im_prediction_update(gpointer data)
 {
 	struct bsh_input_method *im = data;
+	struct im_kana *k = im->kana;
 	struct anthy_prediction_stat stat;
 	GPtrArray *candidates;
 
-	im->prediction_timeout = 0;
-	if (!input_dialog_predictions_allowed() || !im->reading->len || im->segments || im->prediction_active ||
+	k->prediction_timeout = 0;
+	if (!input_dialog_predictions_allowed() || !k->reading->len || k->segments || k->prediction_active ||
 			!(im->next_state & IM_FLAG_EDITING) || !(im->next_state & IM_FLAG_KANA) ||
 			(im->next_state & (IM_FLAG_DISABLED | IM_FLAG_VIRTUAL_POINTER | IM_FLAG('z'))))
 		return G_SOURCE_REMOVE;
 	if (!im_anthy_ensure_context(im) ||
-			anthy_set_prediction_string(im->anthy, im->reading->str) < 0 ||
-			anthy_get_prediction_stat(im->anthy, &stat) < 0)
+			anthy_set_prediction_string(k->anthy, k->reading->str) < 0 ||
+			anthy_get_prediction_stat(k->anthy, &stat) < 0)
 		return G_SOURCE_REMOVE;
 	candidates = g_ptr_array_new_with_free_func(im_candidate_free);
 	for (int i = 0; i < MIN(stat.nr_prediction, MAX_PREDICTIONS); i++) {
-		int length = anthy_get_prediction(im->anthy, i, NULL, 0);
+		int length = anthy_get_prediction(k->anthy, i, NULL, 0);
 		char *text;
 
 		if (length <= 0 || length > MAX_PREEDIT_BYTES)
 			continue;
 		text = g_malloc0(length + 1);
-		if (anthy_get_prediction(im->anthy, i, text, length + 1) < 0 ||
+		if (anthy_get_prediction(k->anthy, i, text, length + 1) < 0 ||
 				!g_utf8_validate(text, -1, NULL)) {
 			g_free(text);
 			continue;
@@ -850,56 +898,58 @@ static gboolean im_prediction_update(gpointer data)
 		g_ptr_array_unref(candidates);
 		return G_SOURCE_REMOVE;
 	}
-	g_clear_pointer(&im->candidates, g_ptr_array_unref);
-	im->candidates = candidates;
-	im->candidate_cursor = 0;
+	g_clear_pointer(&k->candidates, g_ptr_array_unref);
+	k->candidates = candidates;
+	k->candidate_cursor = 0;
 	im_kana_update(im);
 	return G_SOURCE_REMOVE;
 }
 
 static void im_kana_reading_changed(struct bsh_input_method *im)
 {
+	struct im_kana *k = im->kana;
 	/* Do not let a stale prefix be selected or a pending query replace conversion. */
 	im_prediction_cancel(im);
-	if (im->reading->len)
-		im->prediction_timeout = g_timeout_add(PREDICTION_TIMEOUT_MS, im_prediction_update, im);
+	if (k->reading->len)
+		k->prediction_timeout = g_timeout_add(PREDICTION_TIMEOUT_MS, im_prediction_update, im);
 	im_kana_update(im);
 }
 
 static void im_kana_commit(struct bsh_input_method *im)
 {
+	struct im_kana *k = im->kana;
 	int begin = 0, end = 0;
 	char *text;
 
-	if (!im->reading->len)
+	if (!k->reading->len)
 		return;
 	text = im_kana_text(im, &begin, &end);
 	im_remove_preedit(im);
 	/* One engine segment is one deletion phrase; send one standard commit
 	 * transaction per segment, since commit_string replaces a pending string. */
-	if (im->segments && im->segment < im->segments->len && !im->prediction_active) {
+	if (k->segments && k->segment < k->segments->len && !k->prediction_active) {
 		im->conversion_commit = true;
-		for (guint i = 0; i < im->segments->len; i++) {
-			im_commit_text(im, g_ptr_array_index(im->segments, i));
+		for (guint i = 0; i < k->segments->len; i++) {
+			im_commit_text(im, g_ptr_array_index(k->segments, i));
 			im_commit(im);
 		}
 		im->conversion_commit = false;
 	} else {
-		im->conversion_commit = im->prediction_active || im->segments != NULL;
+		im->conversion_commit = k->prediction_active || k->segments != NULL;
 		im_commit_text(im, text);
 		im->conversion_commit = false;
 	}
 	g_free(text);
-	if (im->prediction_active && !(im->content_hint & ZWP_TEXT_INPUT_V3_CONTENT_HINT_SENSITIVE_DATA)) {
-		struct im_candidate *candidate = g_ptr_array_index(im->candidates, im->candidate_cursor);
-		if (anthy_commit_prediction(im->anthy, candidate->anthy_index) < 0)
+	if (k->prediction_active && !(im->content_hint & ZWP_TEXT_INPUT_V3_CONTENT_HINT_SENSITIVE_DATA)) {
+		struct im_candidate *candidate = g_ptr_array_index(k->candidates, k->candidate_cursor);
+		if (anthy_commit_prediction(k->anthy, candidate->anthy_index) < 0)
 			g_warning("Could not learn committed prediction");
 	} else if (!(im->content_hint & ZWP_TEXT_INPUT_V3_CONTENT_HINT_SENSITIVE_DATA) &&
-	           im->segments && im->segment < im->segments->len) {
+	           k->segments && k->segment < k->segments->len) {
 		/* Anthy 0.4 learns prediction history when the final segment is committed.
 		 * Generated whole-reading candidates have no corresponding engine index. */
-		for (unsigned int i = 0; i < im->segments->len; i++) {
-			if (im->selected[i] >= 0 && anthy_commit_segment(im->anthy, i, im->selected[i]) < 0)
+		for (unsigned int i = 0; i < k->segments->len; i++) {
+			if (k->selected[i] >= 0 && anthy_commit_segment(k->anthy, i, k->selected[i]) < 0)
 				g_warning("Could not learn committed segment %u", i);
 		}
 	}
@@ -909,23 +959,24 @@ static void im_kana_commit(struct bsh_input_method *im)
 
 static void im_kana_convert(struct bsh_input_method *im)
 {
+	struct im_kana *k = im->kana;
 	struct anthy_conv_stat stat;
 
 	im_kana_fix_pending(im);
 	im_prediction_cancel(im);
 	if (!im_anthy_ensure_context(im))
 		goto failed;
-	if (anthy_set_string(im->anthy, im->reading->str) < 0 ||
-			anthy_get_stat(im->anthy, &stat) < 0 || stat.nr_segment <= 0)
+	if (anthy_set_string(k->anthy, k->reading->str) < 0 ||
+			anthy_get_stat(k->anthy, &stat) < 0 || stat.nr_segment <= 0)
 		goto failed;
-	im->segments = g_ptr_array_new_with_free_func(g_free);
-	im->post_candidates = im_kana_post_candidates(im);
-	im->selected = g_new0(int, stat.nr_segment);
+	k->segments = g_ptr_array_new_with_free_func(g_free);
+	k->post_candidates = im_kana_post_candidates(im);
+	k->selected = g_new0(int, stat.nr_segment);
 	for (int i = 0; i < stat.nr_segment; i++) {
 		char *text = im_anthy_candidate(im, i, 0);
 		if (!text)
 			goto failed;
-		g_ptr_array_add(im->segments, text);
+		g_ptr_array_add(k->segments, text);
 	}
 	if (!im_kana_load_candidates(im, 0))
 		goto failed;
@@ -939,16 +990,18 @@ failed:
 
 static void im_kana_delete_last(struct bsh_input_method *im)
 {
-	char *last = g_utf8_find_prev_char(im->reading->str,
-			im->reading->str + im->reading->len);
+	struct im_kana *k = im->kana;
+	char *last = g_utf8_find_prev_char(k->reading->str,
+			k->reading->str + k->reading->len);
 	if (last)
-		g_string_truncate(im->reading, last - im->reading->str);
-	if (last && im->kana_taps->len)
-		g_array_set_size(im->kana_taps, im->kana_taps->len - 1);
+		g_string_truncate(k->reading, last - k->reading->str);
+	if (last && k->kana_taps->len)
+		g_array_set_size(k->kana_taps, k->kana_taps->len - 1);
 }
 
 static void im_kana_variant(struct bsh_input_method *im)
 {
+	struct im_kana *k = im->kana;
 	static const char *variants[] = {
 		"あぁ", "いぃ", "うぅゔ", "えぇ", "おぉ",
 		"かがゕ", "きぎ", "くぐ", "けげゖ", "こご",
@@ -961,7 +1014,7 @@ static void im_kana_variant(struct bsh_input_method *im)
 	gunichar ch;
 
 	im_kana_fix_pending(im);
-	last = g_utf8_find_prev_char(im->reading->str, im->reading->str + im->reading->len);
+	last = g_utf8_find_prev_char(k->reading->str, k->reading->str + k->reading->len);
 	if (!last)
 		return;
 	ch = g_utf8_get_char(last);
@@ -973,8 +1026,8 @@ static void im_kana_variant(struct bsh_input_method *im)
 					p = variants[i];
 				/* Do not log input characters. */
 				/* A variant changes the glyph, not the digit or tap count. */
-				g_string_truncate(im->reading, last - im->reading->str);
-				g_string_append_unichar(im->reading, g_utf8_get_char(p));
+				g_string_truncate(k->reading, last - k->reading->str);
+				g_string_append_unichar(k->reading, g_utf8_get_char(p));
 				return;
 			}
 		}
@@ -984,6 +1037,7 @@ static void im_kana_variant(struct bsh_input_method *im)
 /* Matching keyups are swallowed by the grab handler; handle orphan * keyups too. */
 static bool im_handle_kana_key(struct bsh_input_method *im, uint32_t key, bool down)
 {
+	struct im_kana *k = im->kana;
 	static const char *kana[] = {
 		"わをんゎー", "あいうえおぁぃぅぇぉ", "かきくけこ", "さしすせそ",
 		"たちつてとっ", "なにぬねの", "はひふへほ", "まみむめも",
@@ -1003,7 +1057,7 @@ static bool im_handle_kana_key(struct bsh_input_method *im, uint32_t key, bool d
 	 * modifier set. Its release must never execute the legacy -z binding. */
 	if (key == KEY_NUMERIC_STAR) {
 		if (down) {
-			if (im->segments)
+			if (k->segments)
 				im_kana_stop_conversion(im);
 			im_kana_variant(im);
 			im_kana_reading_changed(im);
@@ -1016,35 +1070,35 @@ static bool im_handle_kana_key(struct bsh_input_method *im, uint32_t key, bool d
 		im_kana_commit(im);
 		return false;
 	}
-	if (key == KEY_NUMERIC_POUND && im->segments)
+	if (key == KEY_NUMERIC_POUND && k->segments)
 		return true;
-	if (key == KEY_NUMERIC_POUND && im->reading->len && im->kana_taps->len) {
-		struct im_kana_tap tap = g_array_index(im->kana_taps, struct im_kana_tap, im->kana_taps->len - 1);
+	if (key == KEY_NUMERIC_POUND && k->reading->len && k->kana_taps->len) {
+		struct im_kana_tap tap = g_array_index(k->kana_taps, struct im_kana_tap, k->kana_taps->len - 1);
 		int d = tap.key == KEY_0 ? 0 : tap.key - KEY_1 + 1;
 		const char *cycle = kana[d];
 		const char *current = g_utf8_offset_to_pointer(cycle, (tap.count - 1) % g_utf8_strlen(cycle, -1));
 		const char *previous = im_cycle_previous(cycle, current);
 		im_kana_fix_pending(im);
 		im_kana_delete_last(im);
-		g_string_append_unichar(im->reading, g_utf8_get_char(previous));
+		g_string_append_unichar(k->reading, g_utf8_get_char(previous));
 		tap.count = g_utf8_pointer_to_offset(cycle, previous) + 1;
-		g_array_append_val(im->kana_taps, tap);
-		im->kana_key = tap.key;
-		im->kana_index = tap.count - 1;
-		im->kana_timeout = g_timeout_add(KANA_TIMEOUT_MS, im_kana_timeout, im);
+		g_array_append_val(k->kana_taps, tap);
+		k->kana_key = tap.key;
+		k->kana_index = tap.count - 1;
+		k->kana_timeout = g_timeout_add(KANA_TIMEOUT_MS, im_kana_timeout, im);
 		im_kana_reading_changed(im);
 		return true;
 	}
 
-	if (im->prediction_active) {
+	if (k->prediction_active) {
 		if (key == KEY_UP || key == KEY_DOWN) {
-			im->candidate_cursor = (im->candidate_cursor + im->candidates->len +
-					(key == KEY_DOWN ? 1 : -1)) % im->candidates->len;
+			k->candidate_cursor = (k->candidate_cursor + k->candidates->len +
+					(key == KEY_DOWN ? 1 : -1)) % k->candidates->len;
 			im_kana_update(im);
 			return true;
 		}
 		if (key == KEY_BACKSPACE || key == KEY_LEFT || key == KEY_RIGHT) {
-			im->prediction_active = false;
+			k->prediction_active = false;
 			im_kana_update(im);
 			return true;
 		}
@@ -1053,28 +1107,28 @@ static bool im_handle_kana_key(struct bsh_input_method *im, uint32_t key, bool d
 			return key == KEY_ENTER;
 		}
 		/* A digit edits the original reading, without accepting the prediction. */
-		im->prediction_active = false;
+		k->prediction_active = false;
 	}
-	if (im->segments) {
+	if (k->segments) {
 		if (key == KEY_UP || key == KEY_DOWN) {
 			struct im_candidate *candidate;
-			im->candidate_cursor = (im->candidate_cursor + im->candidates->len +
-					(key == KEY_DOWN ? 1 : -1)) % im->candidates->len;
-			candidate = g_ptr_array_index(im->candidates, im->candidate_cursor);
-			if (im->segment < im->segments->len) {
-				im->selected[im->segment] = candidate->anthy_index;
-				g_free(g_ptr_array_index(im->segments, im->segment));
-				g_ptr_array_index(im->segments, im->segment) = g_strdup(candidate->text);
+			k->candidate_cursor = (k->candidate_cursor + k->candidates->len +
+					(key == KEY_DOWN ? 1 : -1)) % k->candidates->len;
+			candidate = g_ptr_array_index(k->candidates, k->candidate_cursor);
+			if (k->segment < k->segments->len) {
+				k->selected[k->segment] = candidate->anthy_index;
+				g_free(g_ptr_array_index(k->segments, k->segment));
+				g_ptr_array_index(k->segments, k->segment) = g_strdup(candidate->text);
 			}
 			im_kana_update(im);
 			return true;
 		}
 		if (key == KEY_LEFT || key == KEY_RIGHT) {
-			if (!im->segments->len)
+			if (!k->segments->len)
 				return true;
 			/* Multi-segment conversion has one extra, whole-reading list. */
-			int last = im->segments->len > 1 ? im->segments->len : im->segments->len - 1;
-			int segment = CLAMP(im->segment + (key == KEY_RIGHT ? 1 : -1),
+			int last = k->segments->len > 1 ? k->segments->len : k->segments->len - 1;
+			int segment = CLAMP(k->segment + (key == KEY_RIGHT ? 1 : -1),
 					0, last);
 			if (im_kana_load_candidates(im, segment))
 				im_kana_update(im);
@@ -1092,29 +1146,29 @@ static bool im_handle_kana_key(struct bsh_input_method *im, uint32_t key, bool d
 	if (digit >= 0) {
 		unsigned int index = 0;
 		gunichar ch;
-		if (im->kana_key == key) {
-			index = im->kana_index + 1;
+		if (k->kana_key == key) {
+			index = k->kana_index + 1;
 			im_kana_delete_last(im);
 		}
 		im_kana_fix_pending(im);
 		ch = g_utf8_get_char(g_utf8_offset_to_pointer(kana[digit],
 				index % g_utf8_strlen(kana[digit], -1)));
-		if (im->reading->len + g_unichar_to_utf8(ch, NULL) <= MAX_READING_BYTES) {
+		if (k->reading->len + g_unichar_to_utf8(ch, NULL) <= MAX_READING_BYTES) {
 			struct im_kana_tap tap = { key, index + 1 };
-			g_string_append_unichar(im->reading, ch);
-			g_array_append_val(im->kana_taps, tap);
-			im->kana_key = key;
-			im->kana_index = index;
-			im->kana_timeout = g_timeout_add(KANA_TIMEOUT_MS, im_kana_timeout, im);
+			g_string_append_unichar(k->reading, ch);
+			g_array_append_val(k->kana_taps, tap);
+			k->kana_key = key;
+			k->kana_index = index;
+			k->kana_timeout = g_timeout_add(KANA_TIMEOUT_MS, im_kana_timeout, im);
 		}
 		im_kana_reading_changed(im);
 		return true;
 	}
-	if (im->reading->len) {
-		if (key == KEY_UP && im->candidates && im->candidates->len) {
+	if (k->reading->len) {
+		if (key == KEY_UP && k->candidates && k->candidates->len) {
 			im_kana_fix_pending(im);
-			im->prediction_active = true;
-			im->candidate_cursor = 0;
+			k->prediction_active = true;
+			k->candidate_cursor = 0;
 			im_kana_update(im);
 			return true;
 		}
@@ -1128,7 +1182,7 @@ static bool im_handle_kana_key(struct bsh_input_method *im, uint32_t key, bool d
 			im_kana_reading_changed(im);
 			return true;
 		}
-		if (key == KEY_RIGHT && !im->segments) {
+		if (key == KEY_RIGHT && !k->segments) {
 			im_kana_fix_pending(im);
 			return true;
 		}
@@ -1139,6 +1193,57 @@ static bool im_handle_kana_key(struct bsh_input_method *im, uint32_t key, bool d
 	return false;
 }
 
+static bool im_kana_composing(struct bsh_input_method *im)
+{
+	return im->kana->reading->len;
+}
+
+/* The clear key while composing: drop the last kana, or the whole reading. */
+static void im_kana_clear(struct bsh_input_method *im, bool phrase)
+{
+	/* Conversion cancellation retains the reading for a character deletion. */
+	im_kana_stop_conversion(im);
+	im_kana_fix_pending(im);
+	if (phrase)
+		im_kana_reset(im);
+	else
+		im_kana_delete_last(im);
+	im_kana_reading_changed(im);
+}
+
+/* The mail and browser keys page through the candidates while there are any. */
+static bool im_kana_page_key(struct bsh_input_method *im, bool next, bool down)
+{
+	struct im_kana *k = im->kana;
+	if (!k->candidates || !k->candidates->len)
+		return false;
+	if (down) {
+		k->candidate_cursor = im_page_move(k->candidate_cursor, k->candidates->len, 3, next);
+		if (k->segments && k->segment < k->segments->len) {
+			struct im_candidate *candidate = g_ptr_array_index(k->candidates, k->candidate_cursor);
+			k->selected[k->segment] = candidate->anthy_index;
+			g_free(g_ptr_array_index(k->segments, k->segment));
+			g_ptr_array_index(k->segments, k->segment) = g_strdup(candidate->text);
+		} else if (k->reading->len) k->prediction_active = true;
+		im_kana_update(im);
+	}
+	return true;
+}
+
+static struct im_kana *im_kana_new(void)
+{
+	struct im_kana *kana = g_new0(struct im_kana, 1);
+
+	kana->reading = g_string_new(NULL);
+	kana->kana_taps = g_array_new(FALSE, FALSE, sizeof(struct im_kana_tap));
+	return kana;
+}
+
+static struct im_clear *im_clear_new(void)
+{
+	return g_new0(struct im_clear, 1);
+}
+
 static guint32 im_clear_now(void)
 {
 	return (guint32)(g_get_monotonic_time() / 1000);
@@ -1146,15 +1251,16 @@ static guint32 im_clear_now(void)
 
 static void im_delete_check_stop(struct bsh_input_method *im)
 {
-	if (im->delete_check_timer) g_source_remove(im->delete_check_timer);
-	im->delete_check_timer = 0;
-	g_clear_pointer(&im->delete_check, g_free);
+	struct im_clear *c = im->clear;
+	if (c->delete_check_timer) g_source_remove(c->delete_check_timer);
+	c->delete_check_timer = 0;
+	g_clear_pointer(&c->delete_check, g_free);
 }
 
 static gboolean im_delete_check_expired(gpointer data)
 {
 	struct bsh_input_method *im = data;
-	im->delete_check_timer = 0;
+	im->clear->delete_check_timer = 0;
 	im_delete_check_stop(im);
 	return G_SOURCE_REMOVE;
 }
@@ -1180,15 +1286,9 @@ static void im_send_delete_key(struct bsh_input_method *im, bool after)
 
 static void im_clear_delete(struct bsh_input_method *im, bool phrase)
 {
-	if (im->reading->len) {
-		/* Conversion cancellation retains the reading for a character deletion. */
-		im_kana_stop_conversion(im);
-		im_kana_fix_pending(im);
-		if (phrase)
-			im_kana_reset(im);
-		else
-			im_kana_delete_last(im);
-		im_kana_reading_changed(im);
+	struct im_clear *c = im->clear;
+	if (im_kana_composing(im)) {
+		im_kana_clear(im, phrase);
 	} else if (im->current_char) {
 		im->current_char = im->current_chars = NULL;
 		im->next_state &= ~IM_FLAG_PENDING_AFFECTS_CASE;
@@ -1205,57 +1305,84 @@ static void im_clear_delete(struct bsh_input_method *im, bool phrase)
 		guint bytes = im_text_edit_delete_forward(&im->edit, &after);
 		if (!bytes) { im_send_delete_key(im, false); return; }
 		guint chars = g_utf8_strlen(before + (after ? cursor : im->edit.cursor), bytes);
-		if (im->delete_by_key) {
+		if (c->delete_by_key) {
 			for (guint i = 0; i < chars; i++) im_send_delete_key(im, after);
 			return;
 		}
 		zwp_input_method_v2_delete_surrounding_text(im->input_method, after ? 0 : bytes, after ? bytes : 0);
 		im_commit(im);
 		im_delete_check_stop(im);
-		im->delete_check = g_steal_pointer(&before);
-		im->delete_check_cursor = cursor;
-		im->delete_check_chars = chars;
-		im->delete_check_after = after;
-		im->delete_check_timer = g_timeout_add(500, im_delete_check_expired, im);
+		c->delete_check = g_steal_pointer(&before);
+		c->delete_check_cursor = cursor;
+		c->delete_check_chars = chars;
+		c->delete_check_after = after;
+		c->delete_check_timer = g_timeout_add(500, im_delete_check_expired, im);
 	}
 }
 
 static void im_clear_cancel(struct bsh_input_method *im)
 {
-	if (im->clear_timer) g_source_remove(im->clear_timer);
-	im->clear_timer = 0;
-	im->clear_hold = (ImClearHold) { 0 };
+	struct im_clear *c = im->clear;
+	if (c->clear_timer) g_source_remove(c->clear_timer);
+	c->clear_timer = 0;
+	c->clear_hold = (ImClearHold) { 0 };
 }
 
 static gboolean im_clear_timeout(gpointer data)
 {
 	struct bsh_input_method *im = data;
-	if (im_clear_tick(&im->clear_hold, im_clear_now()))
+	if (im_clear_tick(&im->clear->clear_hold, im_clear_now()))
 		im_clear_delete(im, false);
 	return G_SOURCE_CONTINUE;
 }
 
+/* A text field got the focus. */
+static void im_clear_focus(struct bsh_input_method *im)
+{
+	im->clear->delete_by_key = false;
+	im_delete_check_stop(im);
+}
+
+/* The app reported its text: the first report after a deletion, unchanged, means the
+ * deletion was ignored. */
+static void im_clear_surrounding(struct bsh_input_method *im, const char *text, uint32_t cursor)
+{
+	struct im_clear *c = im->clear;
+	if (!c->delete_check)
+		return;
+	bool ignored = cursor == c->delete_check_cursor && !strcmp(text, c->delete_check);
+	guint chars = c->delete_check_chars;
+	bool after = c->delete_check_after;
+	im_delete_check_stop(im);
+	if (ignored) {
+		g_message("delete_surrounding_text ignored; Clear sends BackSpace in this field");
+		c->delete_by_key = true;
+		for (guint i = 0; i < chars; i++) im_send_delete_key(im, after);
+	}
+}
+
 static bool im_editing_key(struct bsh_input_method *im, uint32_t key, bool down)
 {
+	struct im_clear *c = im->clear;
 	if (!(im->next_state & IM_FLAG_EDITING) ||
 			(im->next_state & IM_FLAG_VIRTUAL_POINTER)) return false;
 	if (key == KEY_BACKSPACE) {
 		if (down && im->have_surrounding && !im->edit.text->len &&
-		    !im->reading->len && !im->current_char) {
+		    !im_kana_composing(im) && !im->current_char) {
 			im_prediction_cancel(im);
 			return false;
 		}
 		if (down) {
-			if (im_clear_press(&im->clear_hold, im_clear_now()))
-				im->clear_timer = g_timeout_add(50, im_clear_timeout, im);
+			if (im_clear_press(&c->clear_hold, im_clear_now()))
+				c->clear_timer = g_timeout_add(50, im_clear_timeout, im);
 		} else {
-			int action = im_clear_release(&im->clear_hold, im_clear_now());
+			int action = im_clear_release(&c->clear_hold, im_clear_now());
 			im_clear_cancel(im);
 			if (action) im_clear_delete(im, false);
 		}
 		return true;
 	}
-	if (down && !im->reading->len && !im->current_char && !im->segments &&
+	if (down && !im_kana_composing(im) && !im->current_char &&
 	    (im->content_hint & ZWP_TEXT_INPUT_V3_CONTENT_HINT_MULTILINE) &&
 	    ((key == KEY_DOWN && im->have_surrounding && !im->cursor_stale &&
 	      im->edit.cursor == im->edit.text->len) ||
@@ -1265,7 +1392,7 @@ static bool im_editing_key(struct bsh_input_method *im, uint32_t key, bool down)
 		im_commit(im);
 		return true;
 	}
-	if (down && key == KEY_NUMERIC_POUND && !im->reading->len && !im->current_char &&
+	if (down && key == KEY_NUMERIC_POUND && !im_kana_composing(im) && !im->current_char &&
 	    (im->next_state & IM_FLAG_NUMERIC)) {
 		im_prediction_cancel(im);
 		im_commit_text(im, "#");
@@ -1284,77 +1411,82 @@ static bool im_editing_key(struct bsh_input_method *im, uint32_t key, bool down)
 	return false;
 }
 
+static struct im_pointer *im_pointer_new(void)
+{
+	return g_new0(struct im_pointer, 1);
+}
+
 static gboolean vp_move_handler(gpointer user_data)
 {
 	BshShell *shell = bsh_shell_get_default();
-	struct bsh_input_method *im = user_data;
+	struct im_pointer *pointer = user_data;
 
-	if (!im->virtual_pointer)
+	if (!pointer->virtual_pointer)
 		return G_SOURCE_REMOVE;
 
-	zwlr_virtual_pointer_v1_motion(im->virtual_pointer,
-				       im->move_timestamp,
-				       im->move_x * 1000,
-				       im->move_y * 1000);
-	zwlr_virtual_pointer_v1_frame(im->virtual_pointer);
+	zwlr_virtual_pointer_v1_motion(pointer->virtual_pointer,
+				       pointer->move_timestamp,
+				       pointer->move_x * 1000,
+				       pointer->move_y * 1000);
+	zwlr_virtual_pointer_v1_frame(pointer->virtual_pointer);
 	wl_display_flush(shell->disp);
-	im->move_timestamp += 50;
+	pointer->move_timestamp += 50;
 
 	return G_SOURCE_CONTINUE;
 }
 
-static void vp_move_reschedule(struct bsh_input_method *im)
+static void vp_move_reschedule(struct im_pointer *pointer)
 {
-	if (!im->move_x && !im->move_y && im->move_timeout) {
-		g_source_remove(im->move_timeout);
-		im->move_timeout = 0;
-	} else if (!im->move_timeout && (im->move_x || im->move_y)) {
-		im->move_timeout = g_timeout_add(50, vp_move_handler, im);
+	if (!pointer->move_x && !pointer->move_y && pointer->move_timeout) {
+		g_source_remove(pointer->move_timeout);
+		pointer->move_timeout = 0;
+	} else if (!pointer->move_timeout && (pointer->move_x || pointer->move_y)) {
+		pointer->move_timeout = g_timeout_add(50, vp_move_handler, pointer);
 	}
 }
 
-static void vp_move_x(struct bsh_input_method *im, uint32_t time, int d)
+static void vp_move_x(struct im_pointer *pointer, uint32_t time, int d)
 {
-	im->move_x = d;
-	im->move_timestamp = time;
-	vp_move_reschedule(im);
+	pointer->move_x = d;
+	pointer->move_timestamp = time;
+	vp_move_reschedule(pointer);
 }
 
-static void vp_move_y(struct bsh_input_method *im, uint32_t time, int d)
+static void vp_move_y(struct im_pointer *pointer, uint32_t time, int d)
 {
-	im->move_y = d;
-	im->move_timestamp = time;
-	vp_move_reschedule(im);
+	pointer->move_y = d;
+	pointer->move_timestamp = time;
+	vp_move_reschedule(pointer);
 }
 
-static void vp_button(struct bsh_input_method *im, uint32_t time, uint32_t code, int pressed)
+static void vp_button(struct im_pointer *pointer, uint32_t time, uint32_t code, int pressed)
 {
 	BshShell *shell = bsh_shell_get_default();
 
-	if (!im->virtual_pointer)
+	if (!pointer->virtual_pointer)
 		return;
 
-	zwlr_virtual_pointer_v1_button(im->virtual_pointer,
+	zwlr_virtual_pointer_v1_button(pointer->virtual_pointer,
 				       time, code, pressed
 				       ? WL_POINTER_BUTTON_STATE_PRESSED
 				       : WL_POINTER_BUTTON_STATE_RELEASED);
-	zwlr_virtual_pointer_v1_frame(im->virtual_pointer);
+	zwlr_virtual_pointer_v1_frame(pointer->virtual_pointer);
 	wl_display_flush(shell->disp);
 }
 
-static void vp_enable(struct bsh_input_method *im)
+static void vp_enable(struct im_pointer *pointer)
 {
 	BshWayland *wl = bsh_wayland_get_default();
-	if (im->virtual_pointer)
+	if (pointer->virtual_pointer)
 		return;
-	im->virtual_pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(
+	pointer->virtual_pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(
 			bsh_wayland_get_zwlr_virtual_pointer_manager_v1(wl),
 			bsh_wayland_get_wl_seat(wl));
 }
 
-static void vp_disable(struct bsh_input_method *im)
+static void vp_disable(struct im_pointer *pointer)
 {
-	g_clear_pointer(&im->virtual_pointer, zwlr_virtual_pointer_v1_destroy);
+	g_clear_pointer(&pointer->virtual_pointer, zwlr_virtual_pointer_v1_destroy);
 }
 
 static void im_go_home(gpointer data)
@@ -1386,19 +1518,25 @@ static void im_end_app(gpointer data)
 	homescreen_show(shell->homescreen);
 }
 
+static struct im_menus *im_menus_new(void)
+{
+	return g_new0(struct im_menus, 1);
+}
+
 /* Menu keys are consumed by the input grab; text focus stays with the client. */
 /* microMIDP: the dialog a short press of the power (end) key opens over a running
  * Java app. See micromidp_ctl.c; the choices drive micromidp over its control FIFO. */
 static int im_mm_render(void *param, void *data)
 {
 	struct bsh_input_method *im = data;
-	bWindow *wnd = im->mm_window;
+	struct im_menus *m = im->menus;
+	bWindow *wnd = m->mm_window;
 	/* The digits choose directly; the end key again also ends the app. */
 	const char *items[] = { "1 終了", "2 中断", "3 キャンセル" };
 	cairo_set_source_rgb(wnd->renderer, .08, .08, .08);
 	cairo_paint(wnd->renderer);
 	for (int i = 0; i < 3; i++) {
-		if (im->mm_choice == i) {
+		if (m->mm_choice == i) {
 			cairo_set_source_rgb(wnd->renderer, .2, .35, .65);
 			cairo_rectangle(wnd->renderer, 0, i * 32, wnd->width, 32);
 			cairo_fill(wnd->renderer);
@@ -1412,7 +1550,7 @@ static int im_mm_render(void *param, void *data)
 static void im_mm_ready(gpointer data)
 {
 	struct bsh_input_method *im = data;
-	im->mm_ready = true;
+	im->menus->mm_ready = true;
 }
 
 static void im_mm_suspended(gpointer data)
@@ -1422,23 +1560,25 @@ static void im_mm_suspended(gpointer data)
 
 static void im_mm_close(struct bsh_input_method *im)
 {
-	im->mm_ready = false;
-	g_clear_pointer(&im->mm_window, bDestroyWindow);
+	struct im_menus *m = im->menus;
+	m->mm_ready = false;
+	g_clear_pointer(&m->mm_window, bDestroyWindow);
 }
 
 static void im_mm_open(struct bsh_input_method *im)
 {
-	im->mm_choice = 2;
-	im->mm_ready = false;
-	im->mm_window = bCreateLayerWindow("bananui micromidp", NULL, 0, 96,
+	struct im_menus *m = im->menus;
+	m->mm_choice = 2;
+	m->mm_ready = false;
+	m->mm_window = bCreateLayerWindow("bananui micromidp", NULL, 0, 96,
 		ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, 0, 0, 0, 0,
 		ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
 		ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
 		ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT, 0, 0);
-	if (!im->mm_window)
+	if (!m->mm_window)
 		return;
-	bRegisterEventHandler(&im->mm_window->redraw, im_mm_render, im);
-	bRequestFrame(im->mm_window);
+	bRegisterEventHandler(&m->mm_window->redraw, im_mm_render, im);
+	bRequestFrame(m->mm_window);
 	mmctl_dialog_start(im_mm_ready, im);
 }
 
@@ -1452,7 +1592,7 @@ static void im_mm_cancel(struct bsh_input_method *im)
  * the VM itself); suspending waits until micromidp has stopped for the dialog. */
 static void im_mm_choose(struct bsh_input_method *im, int choice)
 {
-	if (choice == 1 && !im->mm_ready)
+	if (choice == 1 && !im->menus->mm_ready)
 		return;
 	im_mm_close(im);
 	/* Ending or suspending the Java app goes to the standby: a JAR opened from
@@ -1470,17 +1610,18 @@ static void im_mm_choose(struct bsh_input_method *im, int choice)
 /* While the dialog is up every key but power belongs to it. */
 static bool im_mm_key(struct bsh_input_method *im, uint32_t key, bool down)
 {
+	struct im_menus *m = im->menus;
 	if (!down)
 		return true;
 	if (key == KEY_UP || key == KEY_DOWN) {
-		im->mm_choice = (im->mm_choice + (key == KEY_DOWN ? 1 : 2)) % 3;
-		bRequestFrame(im->mm_window);
+		m->mm_choice = (m->mm_choice + (key == KEY_DOWN ? 1 : 2)) % 3;
+		bRequestFrame(m->mm_window);
 	} else if (key == KEY_BACKSPACE || key == KEY_ESC) {
 		im_mm_cancel(im);
 	} else if (key >= KEY_1 && key <= KEY_3) {
 		im_mm_choose(im, key - KEY_1);
-	} else if (key == KEY_ENTER && im->mm_ready) {
-		im_mm_choose(im, im->mm_choice);
+	} else if (key == KEY_ENTER && m->mm_ready) {
+		im_mm_choose(im, m->mm_choice);
 	}
 	return true;
 }
@@ -1490,7 +1631,7 @@ static bool im_shortcut_is(struct bsh_input_method *im, uint32_t key, const char
 {
 	int i = key >= KEY_F5 && key <= KEY_F7 ? (int)(key - KEY_F5) : key == KEY_CAMERA ? 3 :
 		key == KEY_F3 ? 4 : key == KEY_F4 ? 6 : -1;
-	return i >= 0 && !g_strcmp0(im->shortcuts[i], action);
+	return i >= 0 && !g_strcmp0(im->shortcuts->shortcuts[i], action);
 }
 
 /* Task switcher: the running apps, numbered, most recently used first. The
@@ -1499,23 +1640,24 @@ static bool im_shortcut_is(struct bsh_input_method *im, uint32_t key, const char
 static int im_switch_render(void *param, void *data)
 {
 	struct bsh_input_method *im = data;
-	bWindow *wnd = im->switch_window;
-	guint n = im->switch_names->len;
+	struct im_menus *m = im->menus;
+	bWindow *wnd = m->switch_window;
+	guint n = m->switch_names->len;
 	cairo_set_source_rgb(wnd->renderer, .08, .08, .08);
 	cairo_paint(wnd->renderer);
 	cairo_set_source_rgb(wnd->renderer, .7, .7, .7);
 	im_candidate_draw_text(wnd, n ? "アプリ切替" : "起動中のアプリはありません", 4, 16, NULL);
-	int first = im->switch_choice >= SWITCH_ROWS ? im->switch_choice - SWITCH_ROWS + 1 : 0;
+	int first = m->switch_choice >= SWITCH_ROWS ? m->switch_choice - SWITCH_ROWS + 1 : 0;
 	for (int i = first; i < (int)n && i < first + SWITCH_ROWS; i++) {
 		int y = (i - first + 1) * 32;
-		if (im->switch_choice == i) {
+		if (m->switch_choice == i) {
 			cairo_set_source_rgb(wnd->renderer, .2, .35, .65);
 			cairo_rectangle(wnd->renderer, 0, y, wnd->width, 32);
 			cairo_fill(wnd->renderer);
 		}
 		g_autofree char *label = i < 9 ?
-			g_strdup_printf("%d %s", i + 1, (char *)g_ptr_array_index(im->switch_names, i)) :
-			g_strdup_printf("  %s", (char *)g_ptr_array_index(im->switch_names, i));
+			g_strdup_printf("%d %s", i + 1, (char *)g_ptr_array_index(m->switch_names, i)) :
+			g_strdup_printf("  %s", (char *)g_ptr_array_index(m->switch_names, i));
 		cairo_set_source_rgb(wnd->renderer, 1, 1, 1);
 		im_candidate_draw_text(wnd, label, y + 4, 16, NULL);
 	}
@@ -1524,49 +1666,51 @@ static int im_switch_render(void *param, void *data)
 
 static void im_switch_close(struct bsh_input_method *im)
 {
-	if (im->switch_timer) {
-		g_source_remove(im->switch_timer);
-		im->switch_timer = 0;
+	struct im_menus *m = im->menus;
+	if (m->switch_timer) {
+		g_source_remove(m->switch_timer);
+		m->switch_timer = 0;
 	}
-	g_clear_pointer(&im->switch_window, bDestroyWindow);
-	g_clear_pointer(&im->switch_names, g_ptr_array_unref);
+	g_clear_pointer(&m->switch_window, bDestroyWindow);
+	g_clear_pointer(&m->switch_names, g_ptr_array_unref);
 }
 
 static gboolean im_switch_timeout(gpointer data)
 {
 	struct bsh_input_method *im = data;
-	im->switch_timer = 0;
+	im->menus->switch_timer = 0;
 	im_switch_close(im);
 	return G_SOURCE_REMOVE;
 }
 
 static void im_switch_open(struct bsh_input_method *im)
 {
+	struct im_menus *m = im->menus;
 	BshShell *shell = bsh_shell_get_default();
-	im->switch_names = window_manager_switcher_names(shell->window_manager);
-	guint rows = MAX(1, MIN(im->switch_names->len, SWITCH_ROWS)) + 1;
+	m->switch_names = window_manager_switcher_names(shell->window_manager);
+	guint rows = MAX(1, MIN(m->switch_names->len, SWITCH_ROWS)) + 1;
 	/* The first entry is the app in front: start on the one behind it. */
-	im->switch_choice = im->switch_names->len > 1 &&
+	m->switch_choice = m->switch_names->len > 1 &&
 		!homescreen_visible(shell->homescreen) ? 1 : 0;
-	im->switch_window = bCreateLayerWindow("bananui switcher", NULL, 0, rows * 32,
+	m->switch_window = bCreateLayerWindow("bananui switcher", NULL, 0, rows * 32,
 		ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, 0, 0, 0, 0,
 		ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
 		ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
 		ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT, 0, 0);
-	if (!im->switch_window) {
-		g_clear_pointer(&im->switch_names, g_ptr_array_unref);
+	if (!m->switch_window) {
+		g_clear_pointer(&m->switch_names, g_ptr_array_unref);
 		return;
 	}
-	bRegisterEventHandler(&im->switch_window->redraw, im_switch_render, im);
-	bRequestFrame(im->switch_window);
-	if (!im->switch_names->len)
-		im->switch_timer = g_timeout_add(1500, im_switch_timeout, im);
+	bRegisterEventHandler(&m->switch_window->redraw, im_switch_render, im);
+	bRequestFrame(m->switch_window);
+	if (!m->switch_names->len)
+		m->switch_timer = g_timeout_add(1500, im_switch_timeout, im);
 }
 
 static void im_switch_choose(struct bsh_input_method *im, int choice)
 {
 	BshShell *shell = bsh_shell_get_default();
-	if (choice < 0 || choice >= (int)im->switch_names->len)
+	if (choice < 0 || choice >= (int)im->menus->switch_names->len)
 		return;
 	im_switch_close(im);
 	bsh_app_launch_cancel();
@@ -1577,19 +1721,20 @@ static void im_switch_choose(struct bsh_input_method *im, int choice)
 
 static bool im_switch_key(struct bsh_input_method *im, uint32_t key, bool down)
 {
-	guint n = im->switch_names->len;
+	struct im_menus *m = im->menus;
+	guint n = m->switch_names->len;
 	if (!down)
 		return true;
 	if (n && (key == KEY_DOWN || im_shortcut_is(im, key, "switcher"))) {
-		im->switch_choice = (im->switch_choice + 1) % n;
-		bRequestFrame(im->switch_window);
+		m->switch_choice = (m->switch_choice + 1) % n;
+		bRequestFrame(m->switch_window);
 	} else if (n && key == KEY_UP) {
-		im->switch_choice = (im->switch_choice + n - 1) % n;
-		bRequestFrame(im->switch_window);
+		m->switch_choice = (m->switch_choice + n - 1) % n;
+		bRequestFrame(m->switch_window);
 	} else if (key >= KEY_1 && key <= KEY_9) {
 		im_switch_choose(im, key - KEY_1);
 	} else if (key == KEY_ENTER) {
-		im_switch_choose(im, im->switch_choice);
+		im_switch_choose(im, m->switch_choice);
 	} else if (key == KEY_BACKSPACE || key == KEY_ESC) {
 		im_switch_close(im);
 	}
@@ -1603,20 +1748,21 @@ static const char *const manner_labels[] = { "通常", "マナー", "サイレ�
 static int im_manner_render(void *param, void *data)
 {
 	struct bsh_input_method *im = data;
-	bWindow *wnd = im->manner_window;
+	struct im_menus *m = im->menus;
+	bWindow *wnd = m->manner_window;
 	cairo_set_source_rgb(wnd->renderer, .08, .08, .08);
 	cairo_paint(wnd->renderer);
 	cairo_set_source_rgb(wnd->renderer, .7, .7, .7);
 	im_candidate_draw_text(wnd, "マナーモード", 4, 16, NULL);
 	for (int i = 0; i < 3; i++) {
 		int y = (i + 1) * 32;
-		if (im->manner_choice == i) {
+		if (m->manner_choice == i) {
 			cairo_set_source_rgb(wnd->renderer, .2, .35, .65);
 			cairo_rectangle(wnd->renderer, 0, y, wnd->width, 32);
 			cairo_fill(wnd->renderer);
 		}
 		g_autofree char *label = g_strdup_printf("%d %s%s", i + 1, manner_labels[i],
-			i == im->manner_current ? "　✓" : "");
+			i == m->manner_current ? "　✓" : "");
 		cairo_set_source_rgb(wnd->renderer, 1, 1, 1);
 		im_candidate_draw_text(wnd, label, y + 4, 16, NULL);
 	}
@@ -1626,40 +1772,42 @@ static int im_manner_render(void *param, void *data)
 static void im_manner_got(GObject *source, GAsyncResult *result, gpointer data)
 {
 	struct bsh_input_method *im = data;
+	struct im_menus *m = im->menus;
 	g_autoptr(GVariant) reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, NULL);
 	g_autoptr(GVariant) value = NULL;
-	if (!reply || !im->manner_window) return;
+	if (!reply || !m->manner_window) return;
 	g_variant_get(reply, "(v)", &value);
 	if (!g_variant_is_of_type(value, G_VARIANT_TYPE_STRING)) return;
 	for (int i = 0; i < 3; i++)
 		if (g_str_equal(g_variant_get_string(value, NULL), manner_values[i]))
-			im->manner_current = im->manner_choice = i;
-	bRequestFrame(im->manner_window);
+			m->manner_current = m->manner_choice = i;
+	bRequestFrame(m->manner_window);
 }
 
 static void im_manner_open(struct bsh_input_method *im)
 {
+	struct im_menus *m = im->menus;
 	GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
-	if (im->manner_window) {
+	if (m->manner_window) {
 		/* The side key again moves down, like the switcher key. */
-		im->manner_choice = (im->manner_choice + 1) % 3;
-		bRequestFrame(im->manner_window);
+		m->manner_choice = (m->manner_choice + 1) % 3;
+		bRequestFrame(m->manner_window);
 		g_clear_object(&bus);
 		return;
 	}
-	im->manner_choice = 0;
-	im->manner_current = -1;
-	im->manner_window = bCreateLayerWindow("bananui manner", NULL, 0, 128,
+	m->manner_choice = 0;
+	m->manner_current = -1;
+	m->manner_window = bCreateLayerWindow("bananui manner", NULL, 0, 128,
 		ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, 0, 0, 0, 0,
 		ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
 		ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
 		ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT, 0, 0);
-	if (!im->manner_window) {
+	if (!m->manner_window) {
 		g_clear_object(&bus);
 		return;
 	}
-	bRegisterEventHandler(&im->manner_window->redraw, im_manner_render, im);
-	bRequestFrame(im->manner_window);
+	bRegisterEventHandler(&m->manner_window->redraw, im_manner_render, im);
+	bRequestFrame(m->manner_window);
 	if (bus) {
 		g_dbus_connection_call(bus, "org.sigxcpu.Feedback", "/org/sigxcpu/Feedback",
 			"org.freedesktop.DBus.Properties", "Get",
@@ -1671,7 +1819,7 @@ static void im_manner_open(struct bsh_input_method *im)
 
 static void im_manner_choose(struct bsh_input_method *im, int choice)
 {
-	g_clear_pointer(&im->manner_window, bDestroyWindow);
+	g_clear_pointer(&im->menus->manner_window, bDestroyWindow);
 	if (choice < 0 || choice > 2) return;
 	GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
 	if (!bus) return;
@@ -1687,18 +1835,19 @@ static void im_manner_choose(struct bsh_input_method *im, int choice)
 
 static bool im_manner_key(struct bsh_input_method *im, uint32_t key, bool down)
 {
+	struct im_menus *m = im->menus;
 	if (!down)
 		return true;
 	if (key == KEY_DOWN || key == KEY_CAMERA) {
-		im->manner_choice = (im->manner_choice + 1) % 3;
-		bRequestFrame(im->manner_window);
+		m->manner_choice = (m->manner_choice + 1) % 3;
+		bRequestFrame(m->manner_window);
 	} else if (key == KEY_UP) {
-		im->manner_choice = (im->manner_choice + 2) % 3;
-		bRequestFrame(im->manner_window);
+		m->manner_choice = (m->manner_choice + 2) % 3;
+		bRequestFrame(m->manner_window);
 	} else if (key >= KEY_1 && key <= KEY_3) {
 		im_manner_choose(im, key - KEY_1);
 	} else if (key == KEY_ENTER) {
-		im_manner_choose(im, im->manner_choice);
+		im_manner_choose(im, m->manner_choice);
 	} else if (key == KEY_BACKSPACE || key == KEY_ESC) {
 		im_manner_choose(im, -1);
 	}
@@ -1708,12 +1857,13 @@ static bool im_manner_key(struct bsh_input_method *im, uint32_t key, bool down)
 static int im_power_render(void *param, void *data)
 {
 	struct bsh_input_method *im = data;
-	bWindow *wnd = im->power_window;
+	struct im_menus *m = im->menus;
+	bWindow *wnd = m->power_window;
 	const char *items[] = { "電源を切る", "再起動", "キャンセル" };
 	cairo_set_source_rgb(wnd->renderer, .08, .08, .08);
 	cairo_paint(wnd->renderer);
 	for (int i = 0; i < 3; i++) {
-		if (im->power_choice == i) {
+		if (m->power_choice == i) {
 			cairo_set_source_rgb(wnd->renderer, .2, .35, .65);
 			cairo_rectangle(wnd->renderer, 0, i * 32, wnd->width, 32);
 			cairo_fill(wnd->renderer);
@@ -1727,45 +1877,47 @@ static int im_power_render(void *param, void *data)
 static gboolean im_power_show(gpointer data)
 {
 	struct bsh_input_method *im = data;
-	im->power_timer = 0;
-	im->power_long = true;
-	im->power_choice = 2;
-	if (im->mm_window)
+	struct im_menus *m = im->menus;
+	m->power_timer = 0;
+	m->power_long = true;
+	m->power_choice = 2;
+	if (m->mm_window)
 		im_mm_cancel(im);
-	if (!im->power_window)
-		im->power_window = bCreateLayerWindow("bananui power", NULL, 0, 96,
+	if (!m->power_window)
+		m->power_window = bCreateLayerWindow("bananui power", NULL, 0, 96,
 			ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, 0, 0, 0, 0,
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT, 0, 0);
-	if (im->power_window) {
-		bRegisterEventHandler(&im->power_window->redraw, im_power_render, im);
-		bRequestFrame(im->power_window);
+	if (m->power_window) {
+		bRegisterEventHandler(&m->power_window->redraw, im_power_render, im);
+		bRequestFrame(m->power_window);
 	}
 	return G_SOURCE_REMOVE;
 }
 
 static bool im_power_key(struct bsh_input_method *im, uint32_t key, bool down)
 {
+	struct im_menus *m = im->menus;
 	if (key == KEY_POWER) {
-		if (down && !im->power_down) {
-			im->power_down = true;
-			im->power_long = false;
-			im->power_timer = g_timeout_add(1500, im_power_show, im);
-		} else if (!down && im->power_down) {
-			im->power_down = false;
-			if (im->power_timer) {
-				g_source_remove(im->power_timer);
-				im->power_timer = 0;
+		if (down && !m->power_down) {
+			m->power_down = true;
+			m->power_long = false;
+			m->power_timer = g_timeout_add(1500, im_power_show, im);
+		} else if (!down && m->power_down) {
+			m->power_down = false;
+			if (m->power_timer) {
+				g_source_remove(m->power_timer);
+				m->power_timer = 0;
 			}
-			if (!im->power_long) {
-				if (im->switch_window)
+			if (!m->power_long) {
+				if (m->switch_window)
 					im_switch_close(im);
-				else if (im->power_window)
-					g_clear_pointer(&im->power_window, bDestroyWindow);
-				else if (im->manner_window)
+				else if (m->power_window)
+					g_clear_pointer(&m->power_window, bDestroyWindow);
+				else if (m->manner_window)
 					im_manner_choose(im, -1);
-				else if (im->mm_window)
+				else if (m->mm_window)
 					im_mm_choose(im, 0); /* end key twice: end the app */
 				else if (bsh_cellular_manager_has_calls(bsh_cellular_manager_get_default()))
 					bsh_cellular_manager_hangup_calls(bsh_cellular_manager_get_default());
@@ -1780,25 +1932,25 @@ static bool im_power_key(struct bsh_input_method *im, uint32_t key, bool down)
 		}
 		return true;
 	}
-	if (im->mm_window)
+	if (m->mm_window)
 		return im_mm_key(im, key, down);
-	if (im->manner_window)
+	if (m->manner_window)
 		return im_manner_key(im, key, down);
-	if (im->switch_window)
+	if (m->switch_window)
 		return im_switch_key(im, key, down);
-	if (!im->power_window)
+	if (!m->power_window)
 		return false;
 	if (!down)
 		return true;
 	if (key == KEY_UP || key == KEY_DOWN) {
-		im->power_choice = (im->power_choice + (key == KEY_DOWN ? 1 : 2)) % 3;
-		bRequestFrame(im->power_window);
+		m->power_choice = (m->power_choice + (key == KEY_DOWN ? 1 : 2)) % 3;
+		bRequestFrame(m->power_window);
 	} else if (key == KEY_ENTER || key == KEY_BACKSPACE || key == KEY_ESC) {
-		if (key == KEY_ENTER && im->power_choice < 2) {
-			const char *request = im->power_choice ? "reboot\n" : "poweroff\n";
+		if (key == KEY_ENTER && m->power_choice < 2) {
+			const char *request = m->power_choice ? "reboot\n" : "poweroff\n";
 			bsh_power_request(request);
 		}
-		g_clear_pointer(&im->power_window, bDestroyWindow);
+		g_clear_pointer(&m->power_window, bDestroyWindow);
 	}
 	return true;
 }
@@ -1916,13 +2068,19 @@ static bool im_symbols_key(struct bsh_input_method *im, uint32_t key, bool down)
 	return true;
 }
 
+static struct im_shortcuts *im_shortcuts_new(void)
+{
+	return g_new0(struct im_shortcuts, 1);
+}
+
 static void im_load_shortcuts(struct bsh_input_method *im)
 {
+	struct im_shortcuts *s = im->shortcuts;
 	g_autofree char *user = g_build_filename(g_get_user_config_dir(), "bananui", "shell.ini", NULL);
 	const char *paths[] = { user, "/etc/bananui/shell.ini" };
 	GKeyFile *file = g_key_file_new();
-	for (int j = 0; j < SHORTCUTS; j++) g_clear_pointer(&im->shortcuts[j], g_free);
-	im->shortcuts[0] = g_strdup("home");
+	for (int j = 0; j < SHORTCUTS; j++) g_clear_pointer(&s->shortcuts[j], g_free);
+	s->shortcuts[0] = g_strdup("home");
 	for (guint i = 0; i < G_N_ELEMENTS(paths); i++) {
 		if (!g_key_file_load_from_file(file, paths[i], G_KEY_FILE_NONE, NULL)) continue;
 		static const char *const names[SHORTCUTS] = { "user1", "user2", "user3", "side",
@@ -1942,7 +2100,7 @@ static void im_load_shortcuts(struct bsh_input_method *im)
 				g_str_equal(value, "record") || g_str_equal(value, "touchpad") ||
 				(g_str_has_prefix(value, "launch:") && value[7]) ||
 				(g_str_has_prefix(value, "toast:") && value[6]))
-				{ g_free(im->shortcuts[j]); im->shortcuts[j] = value; }
+				{ g_free(s->shortcuts[j]); s->shortcuts[j] = value; }
 			else {
 				g_warning("Invalid shortcut %s", key);
 				g_free(value);
@@ -1989,11 +2147,12 @@ static bool im_hold_slots(uint32_t key, int *short_i, int *long_i);
 static gboolean im_hold_fired(gpointer data)
 {
 	struct bsh_input_method *im = data;
-	im->hold_timer = 0;
-	im->hold_long = true;
+	struct im_shortcuts *s = im->shortcuts;
+	s->hold_timer = 0;
+	s->hold_long = true;
 	int short_i, long_i;
-	if (im_hold_slots(im->hold_key, &short_i, &long_i))
-		im_run_shortcut(im, im->shortcuts[long_i]);
+	if (im_hold_slots(s->hold_key, &short_i, &long_i))
+		im_run_shortcut(im, s->shortcuts[long_i]);
 	return G_SOURCE_REMOVE;
 }
 
@@ -2017,41 +2176,43 @@ static bool im_hold_slots(uint32_t key, int *short_i, int *long_i)
  * Engraved F1-F3 with fN-long set work the same way everywhere. */
 static bool im_hold_key(struct bsh_input_method *im, uint32_t key, bool down)
 {
+	struct im_shortcuts *s = im->shortcuts;
 	int i, long_i;
 	if (!im_hold_slots(key, &i, &long_i)) return false;
 	if (down) {
-		if (im->hold_key) return im->hold_key == key; /* autorepeat */
+		if (s->hold_key) return s->hold_key == key; /* autorepeat */
 		bool engraved = key >= KEY_F5;
 		if (!engraved && !homescreen_is_active(bsh_shell_get_default()->homescreen)) return false;
 		im_load_shortcuts(im);
-		if (engraved ? !im->shortcuts[long_i] : !im->shortcuts[i] && !im->shortcuts[long_i])
+		if (engraved ? !s->shortcuts[long_i] : !s->shortcuts[i] && !s->shortcuts[long_i])
 			return false;
-		im->hold_key = key;
-		im->hold_long = false;
-		im->hold_timer = g_timeout_add(600, im_hold_fired, im);
+		s->hold_key = key;
+		s->hold_long = false;
+		s->hold_timer = g_timeout_add(600, im_hold_fired, im);
 		return true;
 	}
-	if (im->hold_key != key) return false;
-	im->hold_key = 0;
-	if (im->hold_timer) {
-		g_source_remove(im->hold_timer);
-		im->hold_timer = 0;
+	if (s->hold_key != key) return false;
+	s->hold_key = 0;
+	if (s->hold_timer) {
+		g_source_remove(s->hold_timer);
+		s->hold_timer = 0;
 	}
-	if (!im->hold_long) im_run_shortcut(im, im->shortcuts[i]);
+	if (!s->hold_long) im_run_shortcut(im, s->shortcuts[i]);
 	return true;
 }
 
 static bool im_shortcut_key(struct bsh_input_method *im, uint32_t key, bool down)
 {
+	struct im_shortcuts *s = im->shortcuts;
 	const char *action;
 	if (im_hold_key(im, key, down)) return true;
 	if (key != KEY_CAMERA && (key < KEY_F5 || key > KEY_F7)) return false;
 	if (down) im_load_shortcuts(im);
 	/* Engraved F1-F3 send KEY_F5-F7; the side (manner) key sends KEY_CAMERA. */
 	if (key >= KEY_F5 && key <= KEY_F7)
-		action = im->shortcuts[key - KEY_F5];
+		action = s->shortcuts[key - KEY_F5];
 	else if (key == KEY_CAMERA)
-		action = im->shortcuts[3];
+		action = s->shortcuts[3];
 	else
 		return false;
 	if (key == KEY_CAMERA && !homescreen_is_active(bsh_shell_get_default()->homescreen) &&
@@ -2205,33 +2366,33 @@ static int im_handle_key(struct bsh_input_method *im, uint32_t time,
 		} else if (*action == 'X') {
 			action++;
 			if (*action == '-')
-				vp_move_x(im, time, -1);
+				vp_move_x(im->pointer, time, -1);
 			else if (*action == '+')
-				vp_move_x(im, time, 1);
+				vp_move_x(im->pointer, time, 1);
 			else if (*action == '0')
-				vp_move_x(im, time, 0);
+				vp_move_x(im->pointer, time, 0);
 			else
 				g_warning("Invalid operator Y%c", *action);
 		} else if (*action == 'Y') {
 			action++;
 			if (*action == '-')
-				vp_move_y(im, time, -1);
+				vp_move_y(im->pointer, time, -1);
 			else if (*action == '+')
-				vp_move_y(im, time, 1);
+				vp_move_y(im->pointer, time, 1);
 			else if (*action == '0')
-				vp_move_y(im, time, 0);
+				vp_move_y(im->pointer, time, 0);
 			else
 				g_warning("Invalid operator Y%c", *action);
 		} else if (*action == 'M') {
 			action++;
 			if (action[0] == 'l' && action[1] == '0')
-				vp_button(im, time, BTN_LEFT, 0);
+				vp_button(im->pointer, time, BTN_LEFT, 0);
 			else if (action[0] == 'l' && action[1] == '1')
-				vp_button(im, time, BTN_LEFT, 1);
+				vp_button(im->pointer, time, BTN_LEFT, 1);
 			else if (action[0] == 'r' && action[1] == '0')
-				vp_button(im, time, BTN_RIGHT, 0);
+				vp_button(im->pointer, time, BTN_RIGHT, 0);
 			else if (action[0] == 'r' && action[1] == '1')
-				vp_button(im, time, BTN_RIGHT, 1);
+				vp_button(im->pointer, time, BTN_RIGHT, 1);
 			else
 				g_warning("Invalid operator M%c%c",
 				          action[0], action[1]);
@@ -2244,7 +2405,7 @@ static int im_handle_key(struct bsh_input_method *im, uint32_t time,
 	return 0;
 }
 
-static const char *get_mode_string(struct bsh_input_method *im)
+static const char *im_mode_string(struct bsh_input_method *im)
 {
 	if (im->next_state & IM_FLAG_DISABLED)
 		return "--";
@@ -2429,19 +2590,7 @@ static bool im_mode_key(struct bsh_input_method *im, uint32_t key, bool down)
 		return true;
 	}
 	if (key != KEY_F3 && key != KEY_F4) return false;
-	if (im->candidates && im->candidates->len) {
-		if (down) {
-			im->candidate_cursor = im_page_move(im->candidate_cursor, im->candidates->len, 3, key == KEY_F4);
-			if (im->segments && im->segment < im->segments->len) {
-				struct im_candidate *c = g_ptr_array_index(im->candidates, im->candidate_cursor);
-				im->selected[im->segment] = c->anthy_index;
-				g_free(g_ptr_array_index(im->segments, im->segment));
-				g_ptr_array_index(im->segments, im->segment) = g_strdup(c->text);
-			} else if (im->reading->len) im->prediction_active = true;
-			im_kana_update(im);
-		}
-		return true;
-	}
+	if (im_kana_page_key(im, key == KEY_F4, down)) return true;
 	if (key == KEY_F4) return false;
 	if (down) {
 		im_kana_commit(im);
@@ -2479,7 +2628,7 @@ static void keyboard_handle_key(void *data,
 		kana = action_key & KANA_KEY;
 		ret = action_key & RELEASE_KEY;
 		action_key &= ~(KANA_KEY | RELEASE_KEY);
-		if (input_dialog_ime_key(action_key, false, im->current_char || im->reading->len))
+		if (input_dialog_ime_key(action_key, false, im->current_char || im_kana_composing(im)))
 			ret = true;
 		else if (action_key == KEY_BACKSPACE && ret)
 			ret |= im_editing_key(im, action_key, false);
@@ -2499,14 +2648,14 @@ static void keyboard_handle_key(void *data,
 			im_commit_pending(im);
 			im_commit(im);
 		}
-		kana = input_dialog_ime_key(action_key, down, im->current_char || im->reading->len) ||
+		kana = input_dialog_ime_key(action_key, down, im->current_char || im_kana_composing(im)) ||
 			im_power_key(im, action_key, down) ||
 			im_symbols_key(im, action_key, down) ||
 			im_mode_key(im, action_key, down) ||
 			im_shortcut_key(im, action_key, down) ||
 			im_editing_key(im, action_key, down) ||
 			im_back_pending(im, action_key, down) ||
-			(down && action_key == KEY_NUMERIC_POUND && im->reading->len &&
+			(down && action_key == KEY_NUMERIC_POUND && im_kana_composing(im) &&
 			 im_handle_kana_key(im, action_key, down)) ||
 			(down && im_handle_post_key(im, key, action_key)) ||
 			im_handle_kana_key(im, action_key, down);
@@ -2520,12 +2669,12 @@ static void keyboard_handle_key(void *data,
 	if(old_flags != im->next_state){
 		g_debug("key updated state");
 		if(im->next_state & IM_FLAG_VIRTUAL_POINTER)
-			vp_enable(im);
+			vp_enable(im->pointer);
 		else
-			vp_disable(im);
+			vp_disable(im->pointer);
 		if(im->next_state & IM_FLAG_EDITING){
 			set_top_panel_input_method_status(shell->top_panel,
-					get_mode_string(im));
+					im_mode_string(im));
 		}
 	}
 	if(ret) return;
@@ -2541,7 +2690,7 @@ static void keyboard_handle_key(void *data,
 	/* Some clients do not report cursor-only motion. Track horizontal moves
 	 * until their next surrounding-text update, without changing client text. */
 	if (down && (im->next_state & IM_FLAG_EDITING) && im->have_surrounding &&
-	    !im->reading->len && !im->current_char) {
+	    !im_kana_composing(im) && !im->current_char) {
 		if (action_key == KEY_LEFT && im->edit.cursor)
 			im->edit.cursor = g_utf8_prev_char(im->edit.text->str + im->edit.cursor) - im->edit.text->str;
 		else if (action_key == KEY_RIGHT && im->edit.cursor < im->edit.text->len)
@@ -2588,15 +2737,14 @@ static void handle_activate(void *data, struct zwp_input_method_v2 *input_method
 	im_clear_cancel(im);
 	im_text_edit_focus(&im->edit);
 	im->have_surrounding = false;
-	im->delete_by_key = false;
-	im_delete_check_stop(im);
+	im_clear_focus(im);
 	im->content_hint = 0;
 	im->mode_initialized = false;
 	im_kana_reset(im);
 	im->current_char = im->current_chars = NULL;
 	im->current_state = 0;
 	im->next_state = IM_FLAG_EDITING | IM_FLAG_AUTOCAPITALIZE;
-	set_top_panel_input_method_status(shell->top_panel, get_mode_string(im));
+	set_top_panel_input_method_status(shell->top_panel, im_mode_string(im));
 }
 
 static void im_deactivated(struct bsh_input_method *im)
@@ -2649,18 +2797,7 @@ static void handle_surrounding_text(void *data,
 		return;
 	}
 	im->have_surrounding = true;
-	if (im->delete_check) {
-		/* The first report after a deletion: unchanged means it was ignored. */
-		bool ignored = cursor == im->delete_check_cursor && !strcmp(text, im->delete_check);
-		guint chars = im->delete_check_chars;
-		bool after = im->delete_check_after;
-		im_delete_check_stop(im);
-		if (ignored) {
-			g_message("delete_surrounding_text ignored; Clear sends BackSpace in this field");
-			im->delete_by_key = true;
-			for (guint i = 0; i < chars; i++) im_send_delete_key(im, after);
-		}
-	}
+	im_clear_surrounding(im, text, cursor);
 	im->cursor_stale = false;
 	im_text_edit_surrounding(&im->edit, text, cursor);
 	if(!(im->next_state & IM_FLAG_PENDING_AFFECTS_CASE))
@@ -2690,7 +2827,7 @@ static void handle_surrounding_text(void *data,
 			}
 		}
 		set_top_panel_input_method_status(shell->top_panel,
-				get_mode_string(im));
+				im_mode_string(im));
 	}
 }
 
@@ -2731,8 +2868,8 @@ static void handle_content_type(void *data,
 			im->next_state = (im->next_state & ~(IM_FLAG_AUTOCAPITALIZE |
 				IM_FLAG_UPPERCASE | IM_FLAG_KATAKANA)) | IM_FLAG_HIRAGANA;
 	}
-	set_top_panel_input_method_status(bsh_shell_get_default()->top_panel, get_mode_string(im));
-	g_debug("Content type: 0x%03x %u, mode %s", hint, purpose, get_mode_string(im));
+	set_top_panel_input_method_status(bsh_shell_get_default()->top_panel, im_mode_string(im));
+	g_debug("Content type: 0x%03x %u, mode %s", hint, purpose, im_mode_string(im));
 }
 
 static void handle_done(void *data, struct zwp_input_method_v2 *input_method)
@@ -2767,8 +2904,11 @@ struct bsh_input_method *create_input_method(void)
 	struct bsh_input_method *im = g_new0(struct bsh_input_method, 1);
 
 	im_text_edit_init(&im->edit);
-	im->reading = g_string_new(NULL);
-	im->kana_taps = g_array_new(FALSE, FALSE, sizeof(struct im_kana_tap));
+	im->kana = im_kana_new();
+	im->clear = im_clear_new();
+	im->pointer = im_pointer_new();
+	im->menus = im_menus_new();
+	im->shortcuts = im_shortcuts_new();
 	im->pressed_keys = g_hash_table_new(g_direct_hash, g_direct_equal);
 	im->forwarded_keys = g_hash_table_new(g_direct_hash, g_direct_equal);
 	im->xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
