@@ -20,7 +20,6 @@
 #include <glib.h>
 #include <gio/gio.h>
 #include <linux/input-event-codes.h>
-#include "app_launch.h"
 #include "cellular_manager.h"
 #include "homescreen.h"
 #include "im_shortcuts.h"
@@ -39,6 +38,7 @@ enum { MENU_MM, MENU_MANNER, MENU_SWITCHER, MENU_POWER, MENUS };
 struct im_menus {
 	BshListMenu *open[MENUS];
 	bool mm_ready;			/* micromidp has stopped for its dialog */
+	GArray *switch_ids;
 	guint switch_timer;		/* closes the empty switcher */
 	guint power_timer;
 	bool power_down, power_long;
@@ -51,6 +51,8 @@ struct im_menus *im_menus_new(void)
 
 static void close_menu(struct bsh_input_method *im, int which)
 {
+	if (which == MENU_SWITCHER)
+		g_clear_pointer(&im->menus->switch_ids, g_array_unref);
 	g_clear_pointer(&im->menus->open[which], bsh_list_menu_close);
 }
 
@@ -103,12 +105,12 @@ static void im_switch_choose(int choice, gpointer data)
 {
 	struct bsh_input_method *im = data;
 	BshShell *shell = bsh_shell_get_default();
+	guint64 id = choice < 0 ? 0 : g_array_index(im->menus->switch_ids, guint64, choice);
 	g_clear_handle_id(&im->menus->switch_timer, g_source_remove);
 	close_menu(im, MENU_SWITCHER);
 	if (choice < 0)
 		return;
-	bsh_app_launch_cancel();
-	if (window_manager_switch_to(shell->window_manager, choice) &&
+	if (window_manager_switch_to(shell->window_manager, id) &&
 	    homescreen_visible(shell->homescreen))
 		homescreen_hide(shell->homescreen);
 }
@@ -124,14 +126,18 @@ static gboolean im_switch_timeout(gpointer data)
 void im_switch_open(struct bsh_input_method *im)
 {
 	BshShell *shell = bsh_shell_get_default();
-	g_autoptr(GPtrArray) names = window_manager_switcher_names(shell->window_manager);
+	g_autoptr(GArray) ids = g_array_new(FALSE, FALSE, sizeof(guint64));
+	g_autoptr(GPtrArray) names = window_manager_switcher_names(shell->window_manager, ids);
 	/* The first entry is the app in front: start on the one behind it. */
 	int initial = names->len > 1 && !homescreen_visible(shell->homescreen) ? 1 : 0;
 	im->menus->open[MENU_SWITCHER] = bsh_list_menu_open(
 		names->len ? "アプリ切替" : "起動中のアプリはありません",
 		(const char *const *)names->pdata, names->len, initial, TRUE, im_switch_choose, im);
-	if (im->menus->open[MENU_SWITCHER] && !names->len)
-		im->menus->switch_timer = g_timeout_add(1500, im_switch_timeout, im);
+	if (im->menus->open[MENU_SWITCHER]) {
+		im->menus->switch_ids = g_steal_pointer(&ids);
+		if (!names->len)
+			im->menus->switch_timer = g_timeout_add(1500, im_switch_timeout, im);
+	}
 }
 
 /* Manner mode chooser (the side key): feedbackd profiles, as the settings app names them */

@@ -32,7 +32,10 @@
 /* The data folder: content opened from it ends with it on the end key. */
 #define FILE_MANAGER_APP_ID "org.bananui.Files"
 
+static guint64 next_toplevel_id;
+
 struct wm_toplevel {
+	guint64 id;
 	struct bsh_window_manager *wm;
 	struct zwlr_foreign_toplevel_handle_v1 *handle;
 	char *app_id, *title;
@@ -223,6 +226,7 @@ static void handle_toplevel(void *data,
 	struct wm_toplevel *toplevel = g_malloc0(sizeof(struct wm_toplevel));
 	g_debug("Got toplevel");
 	toplevel->wm = wm;
+	toplevel->id = ++next_toplevel_id;
 	toplevel->handle = handle;
 	wm->toplevels = toplevel->link =
 		g_list_prepend(wm->toplevels, toplevel);
@@ -403,34 +407,13 @@ void window_manager_close_all(struct bsh_window_manager *wm, const char *keep_ap
 	}
 }
 
-GPtrArray *window_manager_running_apps(struct bsh_window_manager *wm)
-{
-	GPtrArray *names = g_ptr_array_new_with_free_func(g_free);
-
-	for (GList *tl = wm->toplevels; tl; tl = tl->next) {
-		struct wm_toplevel *toplevel = tl->data;
-		g_autoptr(GDesktopAppInfo) info = NULL;
-		const char *name;
-
-		if (!toplevel->mapped || !toplevel->app_id || toplevel->closing)
-			continue;
-		info = bsh_get_desktop_app_info_for_app_id(toplevel->app_id);
-		name = info ? g_app_info_get_display_name(G_APP_INFO(info)) : toplevel->app_id;
-		if (g_str_equal(toplevel->app_id, MMCTL_APP_ID) && mmctl_is_suspended())
-			g_ptr_array_add(names, g_strdup_printf("%s（中断中）", name));
-		else
-			g_ptr_array_add(names, g_strdup(name));
-	}
-	return names;
-}
-
 /* The task switcher: the mapped apps, most recently used first, and their names. */
 static gboolean switchable(struct wm_toplevel *toplevel)
 {
 	return toplevel->mapped && toplevel->app_id && !toplevel->closing;
 }
 
-GPtrArray *window_manager_switcher_names(struct bsh_window_manager *wm)
+static GPtrArray *running_app_names(struct bsh_window_manager *wm, GArray *ids)
 {
 	GPtrArray *names = g_ptr_array_new_with_free_func(g_free);
 
@@ -441,6 +424,8 @@ GPtrArray *window_manager_switcher_names(struct bsh_window_manager *wm)
 
 		if (!switchable(toplevel))
 			continue;
+		if (ids)
+			g_array_append_val(ids, toplevel->id);
 		info = bsh_get_desktop_app_info_for_app_id(toplevel->app_id);
 		name = info ? g_app_info_get_display_name(G_APP_INFO(info)) : toplevel->app_id;
 		if (g_str_equal(toplevel->app_id, MMCTL_APP_ID) && mmctl_is_suspended())
@@ -451,18 +436,26 @@ GPtrArray *window_manager_switcher_names(struct bsh_window_manager *wm)
 	return names;
 }
 
-/* Raise the index'th entry of window_manager_switcher_names(). */
-gboolean window_manager_switch_to(struct bsh_window_manager *wm, guint index)
+GPtrArray *window_manager_running_apps(struct bsh_window_manager *wm)
 {
-	BshWayland *wl = bsh_wayland_get_default();
+	return running_app_names(wm, NULL);
+}
 
+GPtrArray *window_manager_switcher_names(struct bsh_window_manager *wm, GArray *ids)
+{
+	return running_app_names(wm, ids);
+}
+
+gboolean window_manager_switch_to(struct bsh_window_manager *wm, guint64 id)
+{
 	for (GList *tl = wm->toplevels; tl; tl = tl->next) {
 		struct wm_toplevel *toplevel = tl->data;
 
-		if (!switchable(toplevel) || index--)
+		if (!switchable(toplevel) || toplevel->id != id)
 			continue;
+		bsh_app_launch_cancel();
 		zwlr_foreign_toplevel_handle_v1_activate(toplevel->handle,
-				bsh_wayland_get_wl_seat(wl));
+				bsh_wayland_get_wl_seat(bsh_wayland_get_default()));
 		/* Most recently used first, as the list is shown. */
 		wm->toplevels = g_list_remove_link(wm->toplevels, toplevel->link);
 		wm->toplevels = g_list_concat(toplevel->link, wm->toplevels);

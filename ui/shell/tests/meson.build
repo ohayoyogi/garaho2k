@@ -94,3 +94,9 @@ test('key-router', key_router_test)
 list_menu_test = executable('test-list-menu', 'test-list-menu.c', '../src/list_menu.c', wl_proto_sources,
   include_directories: include_directories('../src', '../protocols'), dependencies: shell_deps)
 test('list-menu', list_menu_test)
+
+system_menus_test = executable('test-system-menus', 'test-system-menus.c',
+  '../src/system_menus.c', '../src/list_menu.c', '../src/key_router.c',
+  '../src/im_shortcuts.c', '../src/window_manager.c', wl_proto_sources, enums, generated_dbus_sources,
+  include_directories: include_directories('../src', '../src/dbus', '../protocols'), dependencies: shell_deps)
+test('system-menus', system_menus_test)

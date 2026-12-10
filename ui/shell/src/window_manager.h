@@ -35,9 +35,10 @@ void window_manager_close_all(struct bsh_window_manager *wm, const char *keep_ap
 /* The apps that still have a window, for the home screen: "名前" per window, with
  * "（中断中）" for a suspended micromidp. Free with g_ptr_array_unref. */
 GPtrArray *window_manager_running_apps(struct bsh_window_manager *wm);
-/* Task switcher (F3): the apps' names in switching order, and raising one of them. */
-GPtrArray *window_manager_switcher_names(struct bsh_window_manager *wm);
-gboolean window_manager_switch_to(struct bsh_window_manager *wm, guint index);
+/* Task switcher (F3): names in switching order, with matching guint64 IDs appended to ids. */
+GPtrArray *window_manager_switcher_names(struct bsh_window_manager *wm, GArray *ids);
+/* Cancel any pending launch and raise the window if the ID is still live. */
+gboolean window_manager_switch_to(struct bsh_window_manager *wm, guint64 id);
 struct bsh_window_manager *create_window_manager(void);
 gboolean window_manager_app_active(struct bsh_window_manager *wm, const char *desktop_id);
 /* microMIDP: whether the activated (focused) toplevel has this app_id. */
