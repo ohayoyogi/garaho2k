@@ -48,7 +48,7 @@ lib-dir=/absolute/path/to/runtime/lib
 
 `[app:名前]` のグループは、その名前（一覧に出る MIDlet-Name）のアプリだけ `screen` と `scale` を変えます。書かなかった項目は `[runtime]` の値を使います。
 
-`executable` と `lib-dir` は必須の絶対パスです。`data-dir` と `cache-dir` を省略すると、それぞれ `$XDG_DATA_HOME/bananui-utils/j2me` と `$XDG_CACHE_HOME/bananui-utils/j2me` を使います。ランタイムの画面表示には Wayland を使い、`launcher` がなければ Bananui の画面と同じ `org.bananui.J2ME` app ID で起動します。
+`executable` と `lib-dir` は必須の絶対パスです。`data-dir` と `cache-dir` の通常の保存先は、それぞれ `$XDG_DATA_HOME/bananui-utils/j2me` と `$XDG_CACHE_HOME/bananui-utils/j2me` です。XDG の変数が未設定なら、それぞれ `$HOME/.local/share` と `$HOME/.cache` を基準にします。設定を省略した項目に対応する旧ディレクトリ（`/tmp/mmdata`、`/tmp/mmcache`）があり、実行ユーザーが所有している場合は、互換性のためそちらを優先します。ランタイムの画面表示には Wayland を使い、`launcher` がなければ Bananui の画面と同じ `org.bananui.J2ME` app ID で起動します。
 
 物理キーを操作する場合は、実行環境に合う`keymap`を指定してください。現在のmicromidpは未指定時に空の割当てになるため、画面が出てもキーで操作できません。PCでの確認にはruntime側の`targets/linuxdev/keymaps/pc-keyboard.keymap`を使います（Escapeが終話）。KYF31用には同ディレクトリの`kyf31.keymap`がありますが、今回変更版の実機入力は未検証です。
 

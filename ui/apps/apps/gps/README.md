@@ -18,11 +18,11 @@ meson install -C build
 既定の prefix は `/usr/local` です。実行ファイル２個、デスクトップファイル、
 `/etc/dbus-1/system.d/de.abscue.obp.Location.conf` を設置します。
 バスのポリシー反映後、起動スクリプトから root で次を起動してください。
-自動起動用ユニットや D-Bus activation は設置しません。
+Meson によるインストールでは自動起動用ユニットや D-Bus activation は設置しません。Debian パッケージには systemd ユニットが含まれます。
 
 ```sh
-mkdir -p /run/bananui
-/usr/local/bin/bananui-locd --nmea-fifo=/run/bananui/location.nmea
+install -d -m 0755 /run/bananui-sys
+BANANUI_SYS_DIR=/run/bananui-sys /usr/local/bin/bananui-locd
 ```
 
 UI は `XDG_RUNTIME_DIR=/run/bananui /usr/local/bin/bananui-gps`。
@@ -34,7 +34,7 @@ UI は `XDG_RUNTIME_DIR=/run/bananui /usr/local/bin/bananui-gps`。
 ## D-Bus
 
 システムバスのサービス名・インターフェースは `de.abscue.obp.Location`、
-オブジェクトは `/de/abscue/obp/Location` です。既定では root のみ許可します。
+オブジェクトは `/de/abscue/obp/Location` です。サービスの所有は root に許可し、呼び出しは root と一般ユーザーの `bananui` に許可します。
 
 `Start()` は呼び出し元の一意なバス名に参照を１個追加します。
 `Stop()` は同じ利用者の参照を１個減らします（０個なら何もしません）。
