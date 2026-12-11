@@ -5,6 +5,11 @@ set -eu
 R=$UI_ROOT
 SYS=$R$UI_SYS_DIR
 LOG=$R$UI_LOG_DIR
+if [ "$UI_MODEM_BACKEND" = mm ] && [ ! -x "$R/usr/sbin/ModemManager" ]; then
+	echo 'kyf31-bananui: ModemManager missing; using wroomd' > /dev/kmsg
+	UI_MODEM_BACKEND=wroomd
+fi
+export BANANUI_MODEM_BACKEND="$UI_MODEM_BACKEND"
 ui_runtime
 [ -x "$R/usr/local/libexec/bananui-shell" ] || exit 1
 for d in proc sys dev dev/pts; do
@@ -38,8 +43,9 @@ fi
 store=$R/var/lib/bananui
 mkdir -p "$store"
 if [ ! -L "$store" ] && store_uid=$(stat -c %u "$store") && [ "$store_uid" != "$UI_UID" ]; then
+	# Keep the SMS route backup private to root across UI session changes.
 	# Do not follow symlinks or change regular files linked outside the store.
-	find "$store" -xdev -mindepth 1 ! \( -type f -links +1 \) -exec chown -h "$UI_UID:$UI_GID" {} +
+	find "$store" -xdev -mindepth 1 -path "$store/modem" -prune -o ! \( -type f -links +1 \) -exec chown -h "$UI_UID:$UI_GID" {} +
 	# Mark the switch complete only after the children have been processed.
 	chown -h "$UI_UID:$UI_GID" "$store"
 fi
@@ -90,6 +96,12 @@ fi
 power_fifo=$SYS/power-request
 session_pid=/run/kyf31-ui-session.pid
 ui_fifo "$power_fifo"
+# The shim holds the existing FIFO open across UI retries.
+login1_fifo=$SYS/login1-control
+if [ ! -p "$login1_fifo" ] || [ -L "$login1_fifo" ] ||
+   ! pidof bananui-login1-shim > /dev/null; then
+	ui_fifo "$login1_fifo"
+fi
 
 # Read one byte at a time so NUL cannot hide the length or look like a newline.
 # After 128 bytes (more than any valid request), discard through the next newline.
@@ -289,11 +301,86 @@ if [ -n "$d" ]; then
 fi
 # SIM, network state and SMS for the shell (de.abscue.obp.Wroomd). It owns the modem's
 # QMUX port, waiting for kyf31-modem to map it; nothing else may use /dev/wwan0qmi0.
-if [ -x "$R/usr/local/bin/wroomd" ] && ! pidof wroomd > /dev/null; then
+start_wroomd() {
 	[ ! -f "$LOG/wroomd.log" ] || mv -f "$LOG/wroomd.log" "$LOG/wroomd.log.1"
 	# Its settings (WROOMD_*=..., e.g. the data port and APN) are in /etc/default/wroomd.
 	setsid chroot "$R" /usr/bin/env $(grep -s '^WROOMD_[A-Z_]*=[^ ]*$' "$R/etc/default/wroomd") \
 		/usr/local/bin/wroomd > "$LOG/wroomd.log" 2>&1 &
+}
+wait_modem() {
+	for i in $(seq 1 60); do
+		[ -e /dev/wwan0qmi0 ] && [ -f /run/kyf31-modem-ready ] && return 0
+		sleep 1
+	done
+	echo 'kyf31-bananui: timed out waiting for modem setup' > /dev/kmsg
+	return 1
+}
+wms_qmi() {
+	# The modem setup uses the proxy in MM mode, including at first boot.
+	[ "$UI_MODEM_BACKEND" != mm ] || set -- -p "$@"
+	LC_ALL=C timeout 20 chroot "$R" /usr/bin/qmicli -d /dev/wwan0qmi0 "$@"
+}
+start_mm() {
+	if ! pidof ModemManager > /dev/null; then
+		wait_modem || return 1
+		# The packaged rules are read by the UI root's udevd.
+		for subsystem in wwan net rpmsg; do
+			set -- --action=add --subsystem-match="$subsystem"
+			[ "$subsystem" != net ] || set -- "$@" --sysname-match=wwan0
+			chroot "$R" /usr/bin/udevadm trigger "$@"
+		done
+		chroot "$R" /usr/bin/udevadm settle --timeout=10
+		if ! pidof bananui-login1-shim > /dev/null; then
+			[ ! -f "$LOG/login1-shim.log" ] || mv -f "$LOG/login1-shim.log" "$LOG/login1-shim.log.1"
+			setsid chroot "$R" /usr/local/sbin/bananui-login1-shim "$UI_SYS_DIR/login1-control" \
+				> "$LOG/login1-shim.log" 2>&1 &
+		fi
+		# Starting the process is insufficient: MM must see the bus name.
+		for i in $(seq 1 10); do
+			owner=$(timeout 2 chroot "$R" /usr/bin/gdbus call --system \
+				--dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+				--method org.freedesktop.DBus.NameHasOwner org.freedesktop.login1) || owner=
+			[ "$owner" != '(true,)' ] || break
+			sleep 1
+		done
+		[ "$owner" = '(true,)' ] || {
+			echo 'kyf31-bananui: login1 shim did not claim its bus name' > /dev/kmsg
+			return 1
+		}
+		if ! wms_routes save; then
+			echo 'kyf31-bananui: could not save original SMS routes' > /dev/kmsg
+			return 1
+		fi
+		[ ! -f "$LOG/ModemManager.log" ] || mv -f "$LOG/ModemManager.log" "$LOG/ModemManager.log.1"
+		setsid chroot "$R" /usr/sbin/ModemManager --log-level=INFO --test-quick-suspend-resume \
+			> "$LOG/ModemManager.log" 2>&1 &
+	fi
+	if ! pidof bananui-mm-net > /dev/null; then
+		setsid chroot "$R" /usr/local/sbin/bananui-mm-net >> "$LOG/bananui-mm-net.log" 2>&1 &
+	fi
+}
+if [ "$UI_MODEM_BACKEND" = mm ]; then
+	(
+		mkdir /run/kyf31-modem-start.lock 2>/dev/null || exit 0
+		trap 'rmdir /run/kyf31-modem-start.lock' EXIT
+		. /bin/kyf31-wms-routes
+		start_mm
+	) >> "$LOG/mm-start.log" 2>&1 &
+elif [ -x "$R/usr/local/bin/wroomd" ] && ! pidof wroomd > /dev/null; then
+	if [ -f "$store/modem/wms-routes.wroomd" ] && [ -f "$store/modem/routes-changed" ]; then
+		(
+			mkdir /run/kyf31-modem-start.lock 2>/dev/null || exit 0
+			trap 'rmdir /run/kyf31-modem-start.lock' EXIT
+			. /bin/kyf31-wms-routes
+			# wroomd starts anyway: without the routes it still has calls and data.
+			if ! wait_modem || ! wms_routes restore; then
+				echo 'kyf31-bananui: could not restore original SMS routes' > /dev/kmsg
+			fi
+			start_wroomd
+		) >> "$LOG/mm-start.log" 2>&1 &
+	else
+		start_wroomd
+	fi
 fi
 # Call history (contacts-app): records calls from wroomd's call objects on the system bus.
 d=$(daemon_path calllogd)

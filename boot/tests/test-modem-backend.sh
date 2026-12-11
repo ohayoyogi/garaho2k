@@ -1,0 +1,67 @@
+#!/bin/sh
+# Exercise the backend cache without changing the session cache.
+set -eu
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export KYF31_UI_ROOT=$tmp/ui
+mkdir -p "$KYF31_UI_ROOT/etc/bananui"
+config=$KYF31_UI_ROOT/etc/bananui/shell.ini
+sed -e "s|/run/kyf31-session|$tmp/session-cache|g" \
+	-e "s|/run/kyf31-modem-backend|$tmp/backend-cache|g" \
+	"$here/../initramfs/kyf31-session" > "$tmp/session"
+
+# Emulate ownership independently of the test runner's uid.
+owner=0
+stat() {
+	case $2:$3 in
+	%u:*/etc/bananui/shell.ini) echo "$owner" ;;
+	*) command stat "$@" ;;
+	esac
+}
+
+. "$tmp/session"
+test "$UI_MODEM_BACKEND" = wroomd
+printf ' [modem]\r\n backend = mm \r\n[other]\nbackend=wroomd\n' > "$config"
+. "$tmp/session"
+test "$UI_MODEM_BACKEND" = wroomd
+rm "$tmp/backend-cache"
+. "$tmp/session"
+test "$UI_MODEM_BACKEND" = mm
+
+for backend in wroomd unknown mm=extra; do
+	printf '[modem]\nbackend=mm\n[modem]\nbackend=%s\n' "$backend" > "$config"
+	rm "$tmp/backend-cache"
+	. "$tmp/session"
+	test "$UI_MODEM_BACKEND" = wroomd
+done
+
+printf '[modem]\nbackend=mm\n' > "$config"
+owner=1100
+rm "$tmp/backend-cache"
+. "$tmp/session"
+test "$UI_MODEM_BACKEND" = wroomd
+owner=0
+mv "$config" "$tmp/elsewhere"
+ln -s "$tmp/elsewhere" "$config"
+rm "$tmp/backend-cache"
+. "$tmp/session"
+test "$UI_MODEM_BACKEND" = wroomd
+test "$(cat "$tmp/session-cache")" = 'root phoc'
+
+# Check the value inherited by daemons when MM is present or absent.
+sed -n '/^if .*UI_MODEM_BACKEND.*ModemManager/,/^export BANANUI_MODEM_BACKEND/p' \
+	"$here/../initramfs/kyf31-bananui" |
+	sed "s|/dev/kmsg|$tmp/kmsg|g" > "$tmp/export-backend"
+R=$KYF31_UI_ROOT
+UI_MODEM_BACKEND=mm
+. "$tmp/export-backend"
+sh -ec 'test "$BANANUI_MODEM_BACKEND" = wroomd'
+test -s "$tmp/kmsg"
+mkdir -p "$R/usr/sbin"
+touch "$R/usr/sbin/ModemManager"
+chmod +x "$R/usr/sbin/ModemManager"
+UI_MODEM_BACKEND=mm
+. "$tmp/export-backend"
+sh -ec 'test "$BANANUI_MODEM_BACKEND" = mm'
+echo "Modem backend selection, independent cache and daemon environment passed"

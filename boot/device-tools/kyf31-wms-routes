@@ -1,0 +1,61 @@
+# Sourced by the UI supervisor. Keep qmicli's original output for recovery,
+# and compare route tuples so a different device prefix or order is harmless.
+wms_route_options() {
+	awk '
+		/ Got [0-9]+ SMS routes:$/ { expected=$(NF-2) }
+		/^[[:space:]]*Message Type:/ { type=$NF }
+		/^[[:space:]]*Message Class:/ { class=$NF }
+		/^[[:space:]]*Storage Type:/ { storage=$NF }
+		/^[[:space:]]*Receipt Action:/ {
+			action=$NF
+			if (type !~ /^[a-z0-9-]+$/ || class !~ /^[a-z0-9-]+$/ ||
+			    storage !~ /^[a-z0-9-]+$/ || action !~ /^[a-z0-9-]+$/)
+				exit 1
+			print "type=" type ",class=" class ",storage=" storage ",receipt-action=" action
+			count++
+			type=class=storage=""
+		}
+		END { if (!count || count != expected) exit 1 }
+	'
+}
+
+wms_routes() (
+	action=$1
+	# The session owns the parent store in user mode. Pin the directory as
+	# our working directory, then check that it is the private directory.
+	dir=$R/var/lib/bananui/modem
+	umask 077
+	[ ! -L "$dir" ] || exit 1
+	[ "$action" != save ] || mkdir "$dir" 2>/dev/null || [ -d "$dir" ] || exit 1
+	cd "$dir" || exit 1
+	[ "$(pwd -P)" = "$(busybox realpath "$R/var/lib")/bananui/modem" ] &&
+		[ "$(stat -c '%u:%a' .)" = 0:700 ] || exit 1
+	backup=wms-routes.wroomd
+	marker=routes-changed
+	for file in "$backup" "$marker"; do
+		[ ! -L "$file" ] || exit 1
+		[ ! -e "$file" ] ||
+			{ [ -f "$file" ] && [ "$(stat -c '%u:%a:%h' "$file")" = 0:600:1 ]; } || exit 1
+	done
+	if [ "$action" = save ]; then
+		if [ ! -f "$backup" ]; then
+			[ ! -e "$marker" ] || exit 1
+			route_tmp=$(mktemp .routes.XXXXXX) || exit 1
+			trap 'rm -f "$route_tmp"' EXIT
+			wms_qmi --wms-get-routes > "$route_tmp" &&
+				wms_route_options < "$route_tmp" > /dev/null &&
+				mv "$route_tmp" "$backup" || exit 1
+		fi
+		# Publish before launching MM so a failed boot cannot lose the rollback.
+		: > "$marker" && sync
+	else
+		[ -f "$marker" ] || exit 0
+		expected=$(wms_route_options < "$backup") || exit 1
+		options=$(printf '%s\n' "$expected" | busybox paste -sd , -) || exit 1
+		wms_qmi --device-open-sync --wms-set-routes="$options" > /dev/null || exit 1
+		routes=$(wms_qmi --wms-get-routes) || exit 1
+		actual=$(printf '%s\n' "$routes" | wms_route_options) || exit 1
+		[ "$(printf '%s\n' "$expected" | sort)" = "$(printf '%s\n' "$actual" | sort)" ] &&
+			rm -f "$marker"
+	fi
+)

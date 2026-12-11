@@ -73,3 +73,27 @@ rootfs/compare-rootfs.sh t            # 実機の記録（docs/rootfs）と比�
   rootfs を置く空きが無い。入れ替えるときは、上の「端末ごとのデータ」を移す手順と合わせて作る。
 - ビルド用のパッケージを除いた、実機用だけの rootfs（`packages-build.txt`）。除くと、
   それらが依存で入れていた共有ライブラリが足りなくなるので、先に名前で並べる必要がある。
+
+### ModemManager を使う場合
+
+既定のモデムバックエンドは wroomd。ModemManager を使う場合は
+`rootfs/mk-modemmanager.sh` で armhf のパッケージを作り、対象の trixie
+ルートで次の 2 つを同時にインストールする。
+
+```sh
+apt install ./modemmanager_1.24.2-2+kyf31.1_armhf.deb ./libmm-glib0_1.24.2-2+kyf31.1_armhf.deb
+```
+
+`scripts/build-ui.sh` と `scripts/install-rootfs.sh` で shim とネットワーク
+ヘルパーを入れる。後者は D-Bus のサービス定義も配置し、起動順序をブート
+スクリプトに任せる。システムの `/etc/bananui/shell.ini` に以下を追加して
+再起動すると、有効になる。
+
+```ini
+[modem]
+backend=mm
+```
+
+wroomd に戻すには `backend=wroomd` に変更して再起動する。起動時に元の
+SMS 経路を復元・照合してから wroomd が起動する。モデムが変更を書き込める
+ように、復元後は再起動や電源オフまで約 3 分待つ。

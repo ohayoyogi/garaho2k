@@ -25,6 +25,31 @@ ui_read_session() {
 	' "$UI_ROOT/etc/bananui/shell.ini" 2>/dev/null
 }
 
+ui_read_modem_backend() {
+	local config=$UI_ROOT/etc/bananui/shell.ini
+	# Only the system administrator may choose which root daemon starts.
+	[ ! -L "$config" ] && [ -f "$config" ] &&
+		[ "$(stat -c %u "$config" 2>/dev/null)" = 0 ] || return 1
+	awk '
+		{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
+		/^\[/ { modem = ($0 == "[modem]"); next }
+		modem && /^backend[[:space:]]*=/ {
+			backend=$0; sub(/^[^=]*=[[:space:]]*/, "", backend)
+		}
+		END { print (backend == "mm" ? "mm" : "wroomd") }
+	' "$config"
+}
+
+ui_modem_backend_file=/run/kyf31-modem-backend
+if [ ! -e "$ui_modem_backend_file" ]; then
+	ui_backend=$(ui_read_modem_backend) || ui_backend=wroomd
+	ui_backend_tmp=$(mktemp /run/kyf31-modem-backend.XXXXXX)
+	printf '%s\n' "$ui_backend" > "$ui_backend_tmp"
+	ln "$ui_backend_tmp" "$ui_modem_backend_file" 2>/dev/null || true
+	rm -f "$ui_backend_tmp"
+fi
+read -r UI_MODEM_BACKEND < "$ui_modem_backend_file"
+
 ui_select() {
 	selection=$1
 	reason=

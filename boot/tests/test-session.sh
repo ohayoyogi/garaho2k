@@ -7,7 +7,7 @@ trap 'rm -rf "$tmp"' EXIT
 export KYF31_UI_ROOT=$tmp/ui
 mkdir -p "$KYF31_UI_ROOT/etc/bananui" "$KYF31_UI_ROOT/home/bananui" \
 	"$KYF31_UI_ROOT/usr/bin" "$KYF31_UI_ROOT/usr/sbin" "$KYF31_UI_ROOT/usr/local/sbin"
-sed -e "s|/run/kyf31-session|$tmp/cache|g" -e "s|/dev/kmsg|$tmp/kmsg|g" \
+sed -e "s|/run/kyf31-session|$tmp/cache|g" -e "s|/run/kyf31-modem-backend|$tmp/backend-cache|g" -e "s|/dev/kmsg|$tmp/kmsg|g" \
 	"$here/../initramfs/kyf31-session" > "$tmp/session"
 # The sandbox maps a single UID, so emulate only the ownership checks.
 stat() {
