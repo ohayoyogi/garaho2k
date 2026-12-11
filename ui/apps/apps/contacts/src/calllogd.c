@@ -11,6 +11,7 @@ typedef struct { CallRecord record; gint64 active; gboolean answered, committed;
 static GHashTable *calls;
 static GQueue pending = G_QUEUE_INIT;
 static GMainLoop *loop;
+static char *mm_bus_id;
 static gint64 boot_seconds(void)
 {
     struct timespec ts; clock_gettime(CLOCK_BOOTTIME, &ts); return ts.tv_sec;
@@ -20,7 +21,7 @@ static void tracked_free(Tracked *t)
     if (t->proxy) g_signal_handlers_disconnect_by_data(t->proxy, t);
     g_clear_object(&t->proxy);
     g_clear_object(&t->voice);
-    g_free(t->record.id); g_free(t->record.number); g_free(t->record.direction); g_free(t);
+    g_free(t->record.mm_key); g_free(t->record.id); g_free(t->record.number); g_free(t->record.direction); g_free(t);
 }
 static void flush(void)
 {
@@ -77,6 +78,7 @@ static gboolean commit(Tracked *t)
     CallRecord *r = g_new0(CallRecord, 1);
     r->id = g_strdup(t->record.id); r->number = g_strdup(t->record.number);
     r->direction = g_strdup(g_str_equal(t->record.direction, "incoming") && !t->answered ? "missed" : t->record.direction);
+    r->mm_key = g_strdup(t->record.mm_key);
     r->started = t->record.started; r->duration = t->answered ? MAX(0, boot_seconds() - t->active) : 0;
     t->committed = TRUE;
     g_queue_push_tail(&pending, r); flush();
@@ -116,7 +118,7 @@ static void call_state(GDBusProxy *proxy, const char *owner, const char *signal,
     flush();
     if (state == MM_CALL_TERMINATED) commit(t);
 }
-static void track_mm(GDBusProxy *voice, const char *path, gboolean existing)
+static void track_mm(GDBusProxy *voice, const char *path)
 {
     if (g_hash_table_contains(calls, path)) return;
     g_autofree char *owner = g_dbus_proxy_get_name_owner(voice);
@@ -127,16 +129,15 @@ static void track_mm(GDBusProxy *voice, const char *path, gboolean existing)
     g_autoptr(GVariant) state = call ? g_dbus_proxy_get_cached_property(call, "State") : NULL;
     if (!state) return;
     Tracked *t = track(path);
+    /* The bus ID scopes unique owners across bus restarts, which can reuse them. */
+    g_autofree char *identity = g_strdup_printf("%s %s %s", mm_bus_id, owner, path);
+    t->record.mm_key = g_compute_checksum_for_string(G_CHECKSUM_SHA256, identity, -1);
     t->proxy = g_object_ref(call);
     t->voice = g_object_ref(voice);
     g_signal_connect(call, "g-signal", G_CALLBACK(call_state), t);
     gint value = g_variant_get_int32(state);
     observe_mm(t, value);
-    /* A terminated call left over at startup may already be in history. */
-    if (value == MM_CALL_TERMINATED) {
-        if (existing) t->committed = TRUE;
-        else commit(t);
-    }
+    if (value == MM_CALL_TERMINATED) commit(t);
 }
 static void mm_voice_signal(GDBusObjectManagerClient *manager, GDBusObjectProxy *object, GDBusProxy *proxy,
                             const char *owner, const char *signal, GVariant *params, gpointer data)
@@ -145,7 +146,7 @@ static void mm_voice_signal(GDBusObjectManagerClient *manager, GDBusObjectProxy 
     const char *path;
     if (g_str_equal(signal, "CallAdded")) {
         g_variant_get(params, "(&o)", &path);
-        track_mm(proxy, path, FALSE);
+        track_mm(proxy, path);
     } else if (g_str_equal(signal, "CallDeleted")) {
         g_variant_get(params, "(&o)", &path);
         Tracked *t = g_hash_table_lookup(calls, path);
@@ -166,7 +167,7 @@ static void mm_interface_added(GDBusObjectManager *manager, GDBusObject *object,
     GVariantIter iter;
     const char *path;
     g_variant_iter_init(&iter, paths);
-    while (g_variant_iter_next(&iter, "&o", &path)) track_mm(voice, path, TRUE);
+    while (g_variant_iter_next(&iter, "&o", &path)) track_mm(voice, path);
 }
 static void mm_object_added(GDBusObjectManager *manager, GDBusObject *object, gpointer data)
 {
@@ -207,7 +208,18 @@ int main(int argc, char **argv)
         argc == 2 ? G_BUS_TYPE_SESSION : G_BUS_TYPE_SYSTEM,
         G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START, mm ? MM : SERVICE, mm ? MM_ROOT : ROOT, NULL, NULL, NULL, NULL, &error);
     if (!manager) { g_printerr("通話サービスの監視を開始できません\n"); g_clear_error(&error); close(lock); return 1; }
+    g_autofree char *bus_id = NULL;
     if (mm) {
+        GDBusConnection *conn = g_dbus_object_manager_client_get_connection(G_DBUS_OBJECT_MANAGER_CLIENT(manager));
+        g_autoptr(GVariant) reply = g_dbus_connection_call_sync(conn, "org.freedesktop.DBus",
+            "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetId", NULL, G_VARIANT_TYPE("(s)"),
+            G_DBUS_CALL_FLAGS_NONE, 5000, NULL, NULL);
+        if (!reply) {
+            g_printerr("通話サービスのバスを識別できません\n");
+            g_object_unref(manager); g_hash_table_unref(calls); g_main_loop_unref(loop); close(lock); return 1;
+        }
+        g_variant_get(reply, "(s)", &bus_id);
+        mm_bus_id = bus_id;
         g_signal_connect(manager, "object-added", G_CALLBACK(mm_object_added), NULL);
         g_signal_connect(manager, "interface-added", G_CALLBACK(mm_interface_added), NULL);
         g_signal_connect(manager, "object-removed", G_CALLBACK(mm_object_removed), NULL);

@@ -110,16 +110,24 @@ static void test_mm(GDBusConnection *bus, const char *program)
     mm_state(incoming, MM_CALL_ACTIVE, 3);
     mm_state(incoming, MM_CALL_TERMINATED, 4);
     expect(1, 0, 1, 0);
+    /* Leave the recorded call in Voice.Calls across a daemon restart. */
+    g_subprocess_send_signal(daemon, SIGTERM);
+    g_assert_true(g_subprocess_wait_check(daemon, NULL, &error));
+    g_assert_no_error(error);
+    g_clear_object(&daemon);
+    daemon = g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error, program, "--session-bus", NULL);
+    g_assert_no_error(error);
+    wait_call_snapshot(2);
     mm_remove(voice, incoming);
 
     FakeMmCall *missed = mm_add(bus, voice, MM_ROOT "/Call/2", MM_DIRECTION_INCOMING, 3);
-    wait_call_snapshot(2);
+    wait_call_snapshot(3);
     mm_state(missed, MM_CALL_TERMINATED, 4);
     expect(2, 0, 1, 1);
     mm_remove(voice, missed);
 
     FakeMmCall *outgoing = mm_add(bus, voice, MM_ROOT "/Call/3", MM_DIRECTION_OUTGOING, 1);
-    wait_call_snapshot(3);
+    wait_call_snapshot(4);
     mm_state(outgoing, MM_CALL_ACTIVE, 3);
     pump(1400);
     /* Deletion still commits the call if there was no TERMINATED signal. */
@@ -128,6 +136,19 @@ static void test_mm(GDBusConnection *bus, const char *program)
     g_subprocess_send_signal(daemon, SIGTERM);
     g_assert_true(g_subprocess_wait_check(daemon, NULL, &error));
     g_assert_no_error(error);
+    /* A call that ends while the daemon is down is recorded on recovery. */
+    FakeMmCall *offline = mm_add(bus, voice, MM_ROOT "/Call/4", MM_DIRECTION_INCOMING, 3);
+    mm_state(offline, MM_CALL_TERMINATED, 4);
+    g_clear_object(&daemon);
+    daemon = g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error, program, "--session-bus", NULL);
+    g_assert_no_error(error);
+    wait_call_snapshot(5);
+    expect(4, 1, 1, 2);
+    mm_remove(voice, offline);
+    g_subprocess_send_signal(daemon, SIGTERM);
+    g_assert_true(g_subprocess_wait_check(daemon, NULL, &error));
+    g_assert_no_error(error);
+    expect(4, 1, 1, 2);
     g_dbus_connection_remove_filter(bus, filter);
     g_object_unref(voice);
 }

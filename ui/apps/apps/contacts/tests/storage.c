@@ -90,6 +90,31 @@ static void history(void)
     g_assert_true(history_delete(b.id, &e)); list = history_load(&e); g_assert_cmpuint(list->len, ==, 1); g_ptr_array_unref(list);
     g_assert_true(history_delete(NULL, &e)); list = history_load(&e); g_assert_cmpuint(list->len, ==, 0); g_ptr_array_unref(list);
 }
+static void mm_history(void)
+{
+    clean(); GError *e = NULL;
+    g_autofree char *first = g_uuid_string_random();
+    g_autofree char *second = g_uuid_string_random();
+    CallRecord r = {.id = first, .number = "090-0000-0001", .direction = "missed",
+                    .started = 1, .mm_key = "first-owner-call"};
+    g_assert_true(history_append(&r, &e));
+    r.id = second;
+    g_assert_true(history_append(&r, &e));
+    g_autoptr(GPtrArray) list = history_load(&e);
+    g_assert_no_error(e); g_assert_cmpuint(list->len, ==, 1);
+    g_assert_cmpstr(((CallRecord *)g_ptr_array_index(list, 0))->id, ==, first);
+    /* Clearing visible history must not bring back a call still listed by MM. */
+    g_assert_true(history_delete(NULL, &e));
+    g_assert_true(history_append(&r, &e));
+    g_clear_pointer(&list, g_ptr_array_unref);
+    list = history_load(&e);
+    g_assert_no_error(e); g_assert_cmpuint(list->len, ==, 0);
+    r.mm_key = "next-owner-call";
+    g_assert_true(history_append(&r, &e));
+    g_clear_pointer(&list, g_ptr_array_unref);
+    list = history_load(&e);
+    g_assert_no_error(e); g_assert_cmpuint(list->len, ==, 1);
+}
 static void concurrent(void)
 {
     clean(); pid_t children[4];
@@ -110,5 +135,6 @@ int main(int argc, char **argv)
     g_test_init(&argc, &argv, NULL); dir = g_dir_make_tmp("contacts-tests-XXXXXX", NULL); g_setenv("BANANUI_CONTACTS_DIR", dir, TRUE);
     g_test_add_func("/storage/roundtrip", roundtrip); g_test_add_func("/storage/atomic", atomic); g_test_add_func("/storage/corrupt", corrupt);
     g_test_add_func("/storage/sorting", sorting); g_test_add_func("/storage/matching", matching); g_test_add_func("/storage/history", history); g_test_add_func("/storage/concurrent", concurrent);
+    g_test_add_func("/storage/mm-history", mm_history);
     int result = g_test_run(); clean(); g_rmdir(dir); g_free(dir); return result;
 }

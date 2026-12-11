@@ -9,6 +9,7 @@ typedef struct {
 typedef struct {
     char *id, *number, *direction;
     gint64 started, duration;
+    char *mm_key;
 } CallRecord;
 const char *store_dir(void);
 Contact *contact_new(void);

@@ -82,7 +82,7 @@ void contact_free(Contact *c)
     for (int i = 0; i < 3; i++) g_free(c->number[i]);
     g_free(c);
 }
-void record_free(CallRecord *r) { g_free(r->id); g_free(r->number); g_free(r->direction); g_free(r); }
+void record_free(CallRecord *r) { g_free(r->mm_key); g_free(r->id); g_free(r->number); g_free(r->direction); g_free(r); }
 char *number_normalize(const char *number)
 {
     GString *s = g_string_new("");
@@ -203,10 +203,8 @@ static gint newest(gconstpointer a, gconstpointer b)
     if (x->started != y->started) return x->started > y->started ? -1 : 1;
     return strcmp(y->id, x->id);
 }
-GPtrArray *history_load(GError **error)
+static GPtrArray *history_parse(GKeyFile *f, GError **error)
 {
-    g_autoptr(GKeyFile) f = load_file("call-history.ini", error);
-    if (!f) return NULL;
     GPtrArray *list = g_ptr_array_new_with_free_func((GDestroyNotify)record_free);
     g_auto(GStrv) groups = g_key_file_get_groups(f, NULL);
     gboolean ok = TRUE;
@@ -226,9 +224,16 @@ GPtrArray *history_load(GError **error)
     if (!ok) { invalid(error); g_ptr_array_unref(list); return NULL; }
     g_ptr_array_sort(list, newest); return list;
 }
-static gboolean history_save(GPtrArray *list, GError **error)
+GPtrArray *history_load(GError **error)
+{
+    g_autoptr(GKeyFile) f = load_file("call-history.ini", error);
+    return f ? history_parse(f, error) : NULL;
+}
+static gboolean history_save(GKeyFile *previous, GPtrArray *list, GError **error)
 {
     g_autoptr(GKeyFile) f = g_key_file_new();
+    g_autofree char *keys = g_key_file_get_value(previous, "形式", "mm-recorded", NULL);
+    if (keys) g_key_file_set_value(f, "形式", "mm-recorded", keys);
     for (guint i = 0; i < list->len; i++) {
         CallRecord *r = g_ptr_array_index(list, i); const char *g = r->id;
         g_key_file_set_string(f, g, "number", r->number); g_key_file_set_string(f, g, "direction", r->direction);
@@ -236,14 +241,33 @@ static gboolean history_save(GPtrArray *list, GError **error)
     }
     return save_file(f, "call-history.ini", error);
 }
+static gboolean remember_mm_call(GKeyFile *f, const char *key)
+{
+    gsize count = 0;
+    g_auto(GStrv) keys = g_key_file_get_string_list(f, "形式", "mm-recorded", &count, NULL);
+    if (keys && g_strv_contains((const char *const *)keys, key)) return FALSE;
+    /* Keep the marker in the atomic history write, even if the user clears history. */
+    const char *recent[256];
+    gsize keep = MIN(count, G_N_ELEMENTS(recent) - 1);
+    for (gsize i = 0; i < keep; i++) recent[i] = keys[count - keep + i];
+    recent[keep] = key;
+    g_key_file_set_string_list(f, "形式", "mm-recorded", recent, keep + 1);
+    return TRUE;
+}
 static gboolean history_change(CallRecord *record, const char *id, GError **error)
 {
     int fd = store_lock("call-history.lock", FALSE, error); if (fd < 0) return FALSE;
-    GPtrArray *list = history_load(error);
+    g_autoptr(GKeyFile) f = load_file("call-history.ini", error);
+    GPtrArray *list = f ? history_parse(f, error) : NULL;
     gboolean ok = list != NULL;
     if (list) {
         gboolean added = FALSE;
         if (record) {
+            if (record->mm_key && !remember_mm_call(f, record->mm_key)) {
+                g_ptr_array_unref(list);
+                close(fd);
+                return TRUE;
+            }
             gboolean exists = FALSE;
             for (guint i = 0; i < list->len; i++) if (g_str_equal(((CallRecord *)g_ptr_array_index(list, i))->id, record->id)) exists = TRUE;
             if (!exists) { g_ptr_array_add(list, record); added = TRUE; }
@@ -253,7 +277,7 @@ static gboolean history_change(CallRecord *record, const char *id, GError **erro
                 if (!id || g_str_equal(id, r->id)) g_ptr_array_remove_index(list, i - 1);
             }
         }
-        ok = history_save(list, error);
+        ok = history_save(f, list, error);
         if (added) g_ptr_array_steal_index(list, list->len - 1);
         g_ptr_array_unref(list);
     }
