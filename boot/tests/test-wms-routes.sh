@@ -93,4 +93,33 @@ rm "$store/routes-changed"
 rmdir "$store"
 ln -s "$tmp" "$store"
 if wms_routes save; then exit 1; fi
-echo "SMS routes saved once, verified on restoration, and rejected on failure"
+
+# Card status as qmicli prints it; the values follow the start-up race seen on the phone.
+card() {
+	printf '%s\n' "[/dev/wwan0qmi0] Successfully got card status" "Provisioning applications:" \
+		"	Primary GW:   $1" "	Primary 1X:   session doesn't exist" "Slot [1]:" \
+		"	Card state: '$2'" "	UPIN state: 'not-initialized'" "	Application [1]:" \
+		"		Application type:  'usim (2)'" "		Application state: '$3'"
+}
+card "slot '1', application '1'" present ready | uim_card_ready
+card "slot '1', application '1'" present pin1-or-upin-pin-required | uim_card_ready
+card "slot '1', application '1'" present puk1-or-upin-puk-required | uim_card_ready
+if card "session doesn't exist" present ready | uim_card_ready; then exit 1; fi
+if card "slot '1', application '1'" present detected | uim_card_ready; then exit 1; fi
+if card "slot '1', application '1'" absent ready | uim_card_ready; then exit 1; fi
+if printf '' | uim_card_ready; then exit 1; fi
+
+modem() {
+	printf '%s\n' "modem.generic.state                              : $1" \
+		"modem.generic.state-failed-reason                : $2"
+}
+modem failed sim-missing | mm_sim_state
+for state in registered locked enabling disabled; do
+	rc=0; modem "$state" -- | mm_sim_state || rc=$?; test "$rc" = 1
+done
+rc=0; modem failed unknown | mm_sim_state || rc=$?; test "$rc" = 1
+for state in initializing unknown; do
+	rc=0; modem "$state" -- | mm_sim_state || rc=$?; test "$rc" = 2
+done
+rc=0; printf '' | mm_sim_state || rc=$?; test "$rc" = 2
+echo "SMS routes saved once, verified on restoration, and rejected on failure; SIM readiness parsed"

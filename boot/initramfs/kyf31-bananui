@@ -323,6 +323,32 @@ wms_qmi() {
 	[ "$UI_MODEM_BACKEND" != mm ] || set -- -p "$@"
 	LC_ALL=C timeout 20 chroot "$R" /usr/bin/qmicli -d /dev/wwan0qmi0 "$@"
 }
+wait_uim() {
+	end=$(($(date +%s) + 30))
+	while [ "$(date +%s)" -lt "$end" ]; do
+		status=$(wms_qmi --uim-get-card-status 2> /dev/null) &&
+			printf '%s\n' "$status" | uim_card_ready && return 0
+		sleep 1
+	done
+	echo 'kyf31-bananui: SIM not ready after 30 s; starting ModemManager anyway' > /dev/kmsg
+}
+launch_mm() {
+	setsid chroot "$R" /usr/sbin/ModemManager --log-level=INFO --test-quick-suspend-resume \
+		>> "$LOG/ModemManager.log" 2>&1 &
+	mm_pid=$!
+}
+# Exit 0 when MM gave up on the SIM within about five minutes of starting.
+mm_failed_sim() {
+	for i in $(seq 1 30); do
+		sleep 10
+		kill -0 "$mm_pid" 2> /dev/null || return 1
+		status=$(timeout 10 chroot "$R" /usr/bin/mmcli -m any -K 2> /dev/null) || continue
+		rc=0
+		printf '%s\n' "$status" | mm_sim_state || rc=$?
+		[ "$rc" = 2 ] || return "$rc"
+	done
+	return 1
+}
 start_mm() {
 	mm_pid=
 	if ! pidof ModemManager > /dev/null; then
@@ -355,13 +381,20 @@ start_mm() {
 			echo 'kyf31-bananui: could not save original SMS routes' > /dev/kmsg
 			return 1
 		fi
+		wait_uim
 		[ ! -f "$LOG/ModemManager.log" ] || mv -f "$LOG/ModemManager.log" "$LOG/ModemManager.log.1"
-		setsid chroot "$R" /usr/sbin/ModemManager --log-level=INFO --test-quick-suspend-resume \
-			> "$LOG/ModemManager.log" 2>&1 &
-		mm_pid=$!
+		launch_mm
 	fi
 	if ! pidof bananui-mm-net > /dev/null; then
 		setsid chroot "$R" /usr/local/sbin/bananui-mm-net >> "$LOG/bananui-mm-net.log" 2>&1 &
+	fi
+	# Safety net: the UIM can still drop out after the wait above. Retry once.
+	if [ -n "$mm_pid" ] && mm_failed_sim; then
+		echo 'kyf31-bananui: ModemManager failed with sim-missing; restarting it once' > /dev/kmsg
+		kill "$mm_pid" 2> /dev/null || :
+		wait "$mm_pid" || :
+		wait_uim
+		launch_mm
 	fi
 	if [ -n "$mm_pid" ]; then
 		status=0

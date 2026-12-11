@@ -1,4 +1,5 @@
-# Sourced by the UI supervisor. Keep qmicli's original output for recovery,
+# Sourced by the UI supervisor: QMI checks around starting ModemManager.
+# Keep qmicli's original output for recovery,
 # and compare route tuples so a different device prefix or order is harmless.
 wms_route_options() {
 	awk '
@@ -66,3 +67,32 @@ wms_routes() (
 		[ "$(printf '%s\n' "$actual" | sort)" = "$sorted" ]
 	fi
 )
+
+# qmicli --uim-get-card-status on stdin. MM's SIM checks need the primary GW session
+# and a card application that is ready or waiting for PIN/PUK; right after the modem
+# comes up the UIM can still lack both, and MM then gives up with sim-missing.
+uim_card_ready() {
+	awk '
+		/^[[:space:]]*Primary GW:/ { gw = ($0 !~ /session doesn.t exist/) }
+		/^[[:space:]]*Card state:/ { card = ($0 ~ /\047present\047/) }
+		/^[[:space:]]*Application state:/ {
+			if ($0 ~ /\047(ready|pin1-or-upin-pin-required|puk1-or-upin-puk-required)\047/)
+				app = 1
+		}
+		END { exit !(gw && card && app) }
+	'
+}
+
+# mmcli -m any -K on stdin. Exit 0 for "failed, sim-missing", 1 when the modem got past
+# the SIM checks, 2 while it is still starting (or not there yet).
+mm_sim_state() {
+	awk -F '[[:space:]]*:[[:space:]]*' '
+		$1 == "modem.generic.state" { state = $2 }
+		$1 == "modem.generic.state-failed-reason" { reason = $2 }
+		END {
+			if (state == "failed" && reason == "sim-missing") exit 0
+			if (state == "" || state == "--" || state == "unknown" || state == "initializing") exit 2
+			exit 1
+		}
+	'
+}
