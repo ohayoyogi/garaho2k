@@ -323,27 +323,6 @@ wms_qmi() {
 	[ "$UI_MODEM_BACKEND" != mm ] || set -- -p "$@"
 	LC_ALL=C timeout 20 chroot "$R" /usr/bin/qmicli -d /dev/wwan0qmi0 "$@"
 }
-# Exit 3 when there is no usable card: MM then starts at once (emergency calls, the
-# state shown in the UI) and is not restarted for sim-missing.
-uim_status() {
-	status=$(wms_qmi --uim-get-card-status 2> /dev/null) || return 1
-	printf '%s\n' "$status" | uim_card_ready
-}
-wait_uim() {
-	end=$(($(date +%s) + 30))
-	while [ "$(date +%s)" -lt "$end" ]; do
-		rc=0
-		uim_status || rc=$?
-		case $rc in
-		0) return 0 ;;
-		3)
-			echo 'kyf31-bananui: no SIM card (absent or card error); starting ModemManager' > /dev/kmsg
-			return 3 ;;
-		esac
-		sleep 1
-	done
-	echo 'kyf31-bananui: SIM not ready after 30 s; starting ModemManager anyway' > /dev/kmsg
-}
 launch_mm() {
 	setsid chroot "$R" /usr/sbin/ModemManager --log-level=INFO --test-quick-suspend-resume \
 		>> "$LOG/ModemManager.log" 2>&1 &
@@ -393,7 +372,12 @@ start_mm() {
 			echo 'kyf31-bananui: could not save original SMS routes' > /dev/kmsg
 			return 1
 		fi
-		wait_uim || :
+		# Without a SIM, MM starts up to 30 s later; emergency calls wait for it too.
+		if wait_uim 45 30; then :; elif [ $? = 3 ]; then
+			uim_log 'starting ModemManager without a SIM card'
+		else
+			uim_log 'starting ModemManager anyway'
+		fi
 		[ ! -f "$LOG/ModemManager.log" ] || mv -f "$LOG/ModemManager.log" "$LOG/ModemManager.log.1"
 		launch_mm
 	fi
@@ -402,15 +386,17 @@ start_mm() {
 	fi
 	# Safety net: the UIM can still drop out after the wait above. Retry once.
 	if [ -n "$mm_pid" ] && mm_failed_sim; then
+		# The card may still be coming up: watch it rather than trust one answer.
+		uim_log 'ModemManager failed with sim-missing; checking the card'
 		rc=0
-		uim_status || rc=$?
+		wait_uim 120 60 || rc=$?
 		if [ "$rc" = 3 ]; then
-			echo 'kyf31-bananui: ModemManager failed with sim-missing; no SIM card, not restarting' > /dev/kmsg
+			uim_kmsg 'ModemManager failed with sim-missing; no SIM card, not restarting'
 		else
-			echo 'kyf31-bananui: ModemManager failed with sim-missing; restarting it once' > /dev/kmsg
+			uim_kmsg 'ModemManager failed with sim-missing; restarting it once'
+			uim_log 'restarting ModemManager once'
 			kill "$mm_pid" 2> /dev/null || :
 			wait "$mm_pid" || :
-			wait_uim || :
 			launch_mm
 		fi
 	fi

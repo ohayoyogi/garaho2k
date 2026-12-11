@@ -133,4 +133,50 @@ for state in initializing unknown; do
 	rc=0; modem "$state" -- | mm_sim_state || rc=$?; test "$rc" = 2
 done
 rc=0; printf '' | mm_sim_state || rc=$?; test "$rc" = 2
-echo "SMS routes saved once, verified on restoration, and rejected on failure; SIM readiness parsed"
+
+# wait_uim on a fake clock: the card looks absent while the modem starts, then present.
+clock=0
+uim_now() { echo "$clock"; }
+uim_pause() { clock=$((clock + 1)); }
+uim_kmsg() { echo "$*" >> "$tmp/kmsg"; }
+# Card status by time: absent until $present_at, detected until $ready_at, then ready.
+wms_qmi() {
+	if [ "$clock" -lt "$present_at" ]; then
+		absent "$absent_state"
+	elif [ "$clock" -lt "$ready_at" ]; then
+		card "slot '1', application '1'" present detected
+	else
+		card "slot '1', application '1'" present ready
+	fi
+	# Identifiers must not reach the log.
+	echo "		ICCID: 0000000000000000000"
+}
+run_wait() {
+	: > "$tmp/kmsg"
+	clock=0 present_at=$1 ready_at=$2 absent_state=$3
+	rc=0
+	wait_uim "$4" "$5" > "$tmp/uim.log" || rc=$?
+}
+# Absent, then error, for 12 s at start-up, then ready: no early "no SIM card".
+run_wait 12 15 absent 45 30; test "$rc" = 0
+test "$clock" = 15
+test ! -s "$tmp/kmsg"
+grep -q "rc=3: Primary GW: session doesn't exist; Card state: 'absent'" "$tmp/uim.log"
+grep -q "rc=1: Primary GW: slot '1', application '1'; Card state: 'present'; Application state: 'detected'" "$tmp/uim.log"
+grep -q 'SIM ready after 15 s' "$tmp/uim.log"
+test "$(grep -c 'card status' "$tmp/uim.log")" = 3
+if grep -q ICCID "$tmp/uim.log"; then exit 1; fi
+run_wait 12 15 error 45 30; test "$rc" = 0
+# No SIM: absent for the whole window gives up after 30 s.
+run_wait 999 999 absent 45 30; test "$rc" = 3
+test "$clock" = 30
+grep -q 'no SIM card (absent or card error for 30 s)' "$tmp/kmsg"
+# Present but never ready: start MM anyway at the limit.
+run_wait 5 999 absent 45 30; test "$rc" = 1
+test "$clock" = 45
+grep -q 'SIM not ready after 45 s' "$tmp/kmsg"
+# The check after sim-missing tolerates 44 s of absent (seen on the phone) and restarts.
+run_wait 44 46 absent 120 60; test "$rc" = 0
+run_wait 999 999 absent 120 60; test "$rc" = 3
+test "$clock" = 60
+echo "SMS routes saved once, verified on restoration, and rejected on failure; SIM readiness parsed and awaited"

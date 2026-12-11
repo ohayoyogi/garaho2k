@@ -92,6 +92,77 @@ uim_card_ready() {
 	'
 }
 
+# The lines of qmicli --uim-get-card-status that the decision uses, on one line.
+# They hold no identifiers (no ICCID, IMSI or AID).
+uim_card_summary() {
+	awk '
+		/^[[:space:]]*(Primary GW|Card state|Application state):/ {
+			sub(/^[[:space:]]*/, ""); gsub(/[[:space:]]+/, " "); out = out (out ? "; " : "") $0
+		}
+		END { print out ? out : "no card status lines" }
+	'
+}
+
+# Overridden by the tests.
+uim_now() { date +%s; }
+uim_pause() { sleep 1; }
+uim_kmsg() { echo "kyf31-bananui: $*" > /dev/kmsg; }
+uim_log() {
+	up=$(cut -d ' ' -f 1 /proc/uptime 2> /dev/null) || up=?
+	printf '%s (uptime %s) %s\n' "$(date +%H:%M:%S)" "$up" "$*"
+}
+
+# One card status poll through wms_qmi; same exit codes as uim_card_ready. Logs the
+# summary when it changes, so the log shows how the card came up.
+uim_status() {
+	if status=$(wms_qmi --uim-get-card-status 2> /dev/null); then
+		rc=0
+		printf '%s\n' "$status" | uim_card_ready || rc=$?
+		summary="rc=$rc: $(printf '%s\n' "$status" | uim_card_summary)"
+	else
+		rc=1
+		summary='qmicli --uim-get-card-status failed'
+	fi
+	[ "$summary" = "${uim_last:-}" ] || uim_log "card status $summary"
+	uim_last=$summary
+	return "$rc"
+}
+
+# wait_uim LIMIT ABSENT: poll the card once a second. Exit 0 when it is ready; 3 when
+# it has looked absent (or in error) for ABSENT seconds in a row; 1 after LIMIT
+# seconds otherwise. Right after start-up the modem reports absent or error for a
+# while even with a SIM inserted, so one such answer decides nothing.
+wait_uim() {
+	limit=$1 absent_for=$2
+	start=$(uim_now) absent_since=
+	uim_last=
+	while :; do
+		now=$(uim_now)
+		rc=0
+		uim_status || rc=$?
+		case $rc in
+		0)
+			uim_log "SIM ready after $((now - start)) s"
+			return 0 ;;
+		3)
+			[ -n "$absent_since" ] || absent_since=$now
+			if [ $((now - absent_since)) -ge "$absent_for" ]; then
+				uim_log "no SIM card: absent or card error for $absent_for s"
+				uim_kmsg "no SIM card (absent or card error for $absent_for s)"
+				return 3
+			fi ;;
+		*)
+			absent_since= ;;
+		esac
+		if [ $((now - start)) -ge "$limit" ]; then
+			uim_log "SIM not ready after $limit s"
+			uim_kmsg "SIM not ready after $limit s"
+			return 1
+		fi
+		uim_pause
+	done
+}
+
 # mmcli -m any -K on stdin. Exit 0 for "failed, sim-missing", 1 when the modem got past
 # the SIM checks, 2 while it is still starting (or not there yet).
 mm_sim_state() {
