@@ -49,8 +49,10 @@ static FakeMmCall *mm_add(GDBusConnection *bus, FakeMmModemVoice *voice, const c
     g_assert_true(g_dbus_interface_skeleton_export(G_DBUS_INTERFACE_SKELETON(call), bus, path, NULL));
     const char *paths[] = { path, NULL };
     fake_mm_modem_voice_set_calls(voice, paths);
-    g_dbus_interface_skeleton_flush(G_DBUS_INTERFACE_SKELETON(voice));
-    fake_mm_modem_voice_emit_call_added(voice, path);
+    if (g_dbus_interface_skeleton_get_connection(G_DBUS_INTERFACE_SKELETON(voice))) {
+        g_dbus_interface_skeleton_flush(G_DBUS_INTERFACE_SKELETON(voice));
+        fake_mm_modem_voice_emit_call_added(voice, path);
+    }
     return call;
 }
 static void mm_state(FakeMmCall *call, gint state, guint reason)
@@ -96,7 +98,7 @@ static void wait_call_snapshot(gint count)
 }
 static void test_mm(GDBusConnection *bus, const char *program)
 {
-    g_autoptr(FakeMmObjectSkeleton) modem = fake_mm_object_skeleton_new(MM_ROOT "/Modem/9");
+    g_autoptr(FakeMmObjectSkeleton) modem = fake_mm_object_skeleton_new(MM_ROOT "/Modem/0");
     FakeMmModemVoice *voice = fake_mm_modem_voice_skeleton_new();
     fake_mm_object_skeleton_set_modem_voice(modem, voice);
     g_dbus_object_manager_server_export(server, G_DBUS_OBJECT_SKELETON(modem));
@@ -145,10 +147,34 @@ static void test_mm(GDBusConnection *bus, const char *program)
     wait_call_snapshot(5);
     expect(4, 1, 1, 2);
     mm_remove(voice, offline);
+    FakeMmCall *dropped = mm_add(bus, voice, MM_ROOT "/Call/5", MM_DIRECTION_INCOMING, MM_CALL_ACTIVE);
+    wait_call_snapshot(6);
+    g_dbus_object_manager_server_unexport(server, MM_ROOT "/Modem/0");
+    g_dbus_interface_skeleton_unexport(G_DBUS_INTERFACE_SKELETON(dropped));
+    g_object_unref(dropped);
+    expect(5, 1, 2, 2);
+
+    g_autoptr(FakeMmObjectSkeleton) replacement = fake_mm_object_skeleton_new(MM_ROOT "/Modem/1");
+    g_object_unref(voice);
+    voice = fake_mm_modem_voice_skeleton_new();
+    fake_mm_object_skeleton_set_modem_voice(replacement, voice);
+    /* The first call is already listed when Voice appears. */
+    FakeMmCall *listed = mm_add(bus, voice, MM_ROOT "/Call/6", MM_DIRECTION_INCOMING, MM_CALL_ACTIVE);
+    g_dbus_object_manager_server_export(server, G_DBUS_OBJECT_SKELETON(replacement));
+    wait_call_snapshot(7);
+    mm_state(listed, MM_CALL_TERMINATED, 4);
+    expect(6, 1, 3, 2);
+    mm_remove(voice, listed);
+
+    FakeMmCall *arrived = mm_add(bus, voice, MM_ROOT "/Call/7", MM_DIRECTION_INCOMING, 3);
+    wait_call_snapshot(8);
+    mm_state(arrived, MM_CALL_TERMINATED, 4);
+    expect(7, 1, 3, 3);
+    mm_remove(voice, arrived);
     g_subprocess_send_signal(daemon, SIGTERM);
     g_assert_true(g_subprocess_wait_check(daemon, NULL, &error));
     g_assert_no_error(error);
-    expect(4, 1, 1, 2);
+    expect(7, 1, 3, 3);
     g_dbus_connection_remove_filter(bus, filter);
     g_object_unref(voice);
 }

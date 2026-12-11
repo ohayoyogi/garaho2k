@@ -139,6 +139,12 @@ static void track_mm(GDBusProxy *voice, const char *path)
     observe_mm(t, value);
     if (value == MM_CALL_TERMINATED) commit(t);
 }
+static void finish_mm(Tracked *t)
+{
+    g_autoptr(GVariant) state = g_dbus_proxy_get_cached_property(t->proxy, "State");
+    observe_mm(t, state ? g_variant_get_int32(state) : 0);
+    commit(t);
+}
 static void mm_voice_signal(GDBusObjectManagerClient *manager, GDBusObjectProxy *object, GDBusProxy *proxy,
                             const char *owner, const char *signal, GVariant *params, gpointer data)
 {
@@ -150,10 +156,8 @@ static void mm_voice_signal(GDBusObjectManagerClient *manager, GDBusObjectProxy 
     } else if (g_str_equal(signal, "CallDeleted")) {
         g_variant_get(params, "(&o)", &path);
         Tracked *t = g_hash_table_lookup(calls, path);
-        if (t) {
-            g_autoptr(GVariant) state = g_dbus_proxy_get_cached_property(t->proxy, "State");
-            observe_mm(t, state ? g_variant_get_int32(state) : 0);
-            commit(t);
+        if (t && t->voice == proxy) {
+            finish_mm(t);
             g_hash_table_remove(calls, path);
         }
     }
@@ -174,18 +178,25 @@ static void mm_object_added(GDBusObjectManager *manager, GDBusObject *object, gp
     g_autoptr(GDBusInterface) voice = g_dbus_object_get_interface(object, MM_VOICE);
     if (voice) mm_interface_added(manager, object, voice, NULL);
 }
-static void mm_interface_removed(GDBusObjectManager *manager, GDBusObject *object, GDBusInterface *iface, gpointer data)
+static void mm_object_removed(GDBusObjectManager *manager, GDBusObject *object, gpointer data)
 {
+    const char *path = g_dbus_object_get_object_path(object);
+    g_autofree char *owner = g_dbus_object_manager_client_get_name_owner(G_DBUS_OBJECT_MANAGER_CLIENT(manager));
     GHashTableIter iter;
     gpointer value;
     g_hash_table_iter_init(&iter, calls);
-    while (g_hash_table_iter_next(&iter, NULL, &value))
-        if (G_DBUS_INTERFACE(((Tracked *)value)->voice) == iface) g_hash_table_iter_remove(&iter);
+    while (g_hash_table_iter_next(&iter, NULL, &value)) {
+        Tracked *t = value;
+        if (!g_str_equal(g_dbus_proxy_get_object_path(t->voice), path)) continue;
+        /* A modem removed by a live MM ends its calls even without CallDeleted. */
+        if (owner) finish_mm(t);
+        g_hash_table_iter_remove(&iter);
+    }
 }
-static void mm_object_removed(GDBusObjectManager *manager, GDBusObject *object, gpointer data)
+static void mm_interface_removed(GDBusObjectManager *manager, GDBusObject *object, GDBusInterface *iface, gpointer data)
 {
-    g_autoptr(GDBusInterface) voice = g_dbus_object_get_interface(object, MM_VOICE);
-    if (voice) mm_interface_removed(manager, object, voice, NULL);
+    if (g_str_equal(g_dbus_proxy_get_interface_name(G_DBUS_PROXY(iface)), MM_VOICE))
+        mm_object_removed(manager, object, data);
 }
 static void mm_owner_changed(GDBusObjectManagerClient *manager, GParamSpec *spec, gpointer data)
 {
