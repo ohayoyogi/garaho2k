@@ -83,6 +83,9 @@ The script captures home, SMS, incoming call, active call and data screens. It
 uses `bananui-smsd` when installed. The generic `tools/headless/shot.sh` also starts
 the installed MM mock when `BANANUI_MODEM_BACKEND=mm` is set.
 
+Set `SHOT_ALLOW_ROOT=1` for `tests/shot.sh` in a chroot where phoc cannot allocate
+buffers as a normal user.
+
 ## bananui-emu-modem
 
 A wroomd-compatible fake modem in C with GLib/GDBus. It owns de.abscue.obp.Wroomd on the bus

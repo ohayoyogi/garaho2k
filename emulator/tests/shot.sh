@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-[ "$(id -u)" -ne 0 ] || { echo '一般ユーザーで実行してください。' >&2; exit 1; }
+[ "$(id -u)" -ne 0 ] || [ "${SHOT_ALLOW_ROOT:-}" = 1 ] || { echo '一般ユーザーで実行してください。' >&2; exit 1; }
 modem=$1; ctl=$2; out=$3
 base=${SHOT_RUNTIME_DIR:?SHOT_RUNTIME_DIRを設定してください}
 mkdir -p -m 700 "$base" "$out"
