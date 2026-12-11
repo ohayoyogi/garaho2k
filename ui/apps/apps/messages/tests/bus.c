@@ -58,6 +58,7 @@ static void demo(void)
 }
 #define MODEM MM_ROOT "/Modem/9"
 #define SMS_PATH MM_ROOT "/SMS/1"
+static gint64 received_at;
 static gboolean listed(FakeMmModemMessaging *messaging, GDBusMethodInvocation *inv, gpointer data)
 {
     fake_mm_modem_messaging_complete_list(messaging, inv, fake_mm_modem_messaging_get_messages(messaging));
@@ -68,6 +69,7 @@ static gboolean deleted(FakeMmModemMessaging *messaging, GDBusMethodInvocation *
     FakeMmSms *sms = data;
     g_assert_cmpstr(path, ==, SMS_PATH);
     g_assert_cmpuint(fake_mm_sms_get_state(sms), ==, MM_SMS_RECEIVED);
+    g_assert_cmpint(g_get_monotonic_time() - received_at, >=, 2 * G_TIME_SPAN_SECOND);
     g_autoptr(GPtrArray) list = messages();
     g_assert_nonnull(list);
     g_assert_cmpuint(list->len, ==, calls + 1);
@@ -137,13 +139,17 @@ static void test_mm(const char *program, const char *dir)
     g_assert_cmpuint(calls, ==, 0);
     fake_mm_sms_set_text(sms, "前後");
     fake_mm_sms_set_state(sms, MM_SMS_RECEIVED);
+    received_at = g_get_monotonic_time();
     g_dbus_interface_skeleton_flush(G_DBUS_INTERFACE_SKELETON(sms));
+    wait_count(1);
     wait_deletes(1);
     stop_daemon(daemon);
 
     /* Startup List finds a complete message without a new Added signal. */
     mm_sms(messaging, sms, MM_SMS_RECEIVED, "起動前");
+    received_at = g_get_monotonic_time();
     daemon = start_daemon(program);
+    wait_count(2);
     wait_deletes(2);
 
     g_autofree char *path = g_build_filename(dir, "sms.ini", NULL);

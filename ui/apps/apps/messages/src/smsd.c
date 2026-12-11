@@ -37,6 +37,7 @@ static void message(GDBusConnection *conn, const char *sender, const char *path,
 typedef struct {
     GDBusProxy *sms, *messaging;
     gboolean stored;
+    guint delete_delay;
 } Incoming;
 
 static GHashTable *incoming;
@@ -70,6 +71,7 @@ static void sms_wake(gboolean on)
 static gboolean retry_delete(gpointer data);
 static void incoming_free(Incoming *item)
 {
+    if (item->delete_delay) g_source_remove(item->delete_delay);
     g_signal_handlers_disconnect_by_data(item->sms, item);
     g_object_unref(item->sms);
     g_object_unref(item->messaging);
@@ -92,6 +94,13 @@ static gboolean delete_sms(Incoming *item)
     }
     return FALSE;
 }
+static gboolean delete_after_delay(gpointer data)
+{
+    Incoming *item = data;
+    item->delete_delay = 0;
+    if (delete_sms(item)) forget_sms(g_dbus_proxy_get_object_path(item->sms));
+    return G_SOURCE_REMOVE;
+}
 static gboolean retry_delete(gpointer data)
 {
     delete_retry = 0;
@@ -100,7 +109,7 @@ static gboolean retry_delete(gpointer data)
     g_hash_table_iter_init(&iter, incoming);
     while (g_hash_table_iter_next(&iter, NULL, &value)) {
         Incoming *item = value;
-        if (item->stored && delete_sms(item)) g_hash_table_iter_remove(&iter);
+        if (item->stored && !item->delete_delay && delete_sms(item)) g_hash_table_iter_remove(&iter);
     }
     if (!g_hash_table_size(incoming)) sms_wake(FALSE);
     return G_SOURCE_REMOVE;
@@ -122,11 +131,14 @@ static void receive_mm(GDBusProxy *sms, GVariant *changes, const char *const *in
     const char *stamp = g_variant_get_string(time, NULL);
     g_autoptr(GDateTime) datetime = g_date_time_new_from_iso8601(stamp, NULL);
     g_autofree char *display_time = datetime ? g_date_time_format(datetime, "%Y-%m-%d %H:%M:%S%:z") : NULL;
+    /* A late multipart fragment can arrive after the initial wake lock expired. */
+    sms_wake(TRUE);
     item->stored = sms_receive_mm(g_dbus_proxy_get_object_path(item->messaging),
         g_variant_get_string(number, NULL), g_variant_get_string(body, NULL),
         display_time ? display_time : stamp, NULL);
     save_result(item->stored, NULL);
-    if (item->stored && delete_sms(item)) forget_sms(g_dbus_proxy_get_object_path(sms));
+    /* The shell needs time to read the message from its own proxy. */
+    if (item->stored) item->delete_delay = g_timeout_add(2000, delete_after_delay, item);
 }
 static void track_sms(GDBusProxy *messaging, const char *path, gboolean received)
 {
