@@ -158,7 +158,7 @@ run_wait() {
 	wait_uim "$4" "$5" > "$tmp/uim.log" || rc=$?
 }
 # Absent, then error, for 12 s at start-up, then ready: no early "no SIM card".
-run_wait 12 15 absent 45 30; test "$rc" = 0
+run_wait 12 15 absent 90 60; test "$rc" = 0
 test "$clock" = 15
 test ! -s "$tmp/kmsg"
 grep -q "rc=3: Primary GW: session doesn't exist; Card state: 'absent'" "$tmp/uim.log"
@@ -166,15 +166,22 @@ grep -q "rc=1: Primary GW: slot '1', application '1'; Card state: 'present'; App
 grep -q 'SIM ready after 15 s' "$tmp/uim.log"
 test "$(grep -c 'card status' "$tmp/uim.log")" = 3
 if grep -q ICCID "$tmp/uim.log"; then exit 1; fi
-run_wait 12 15 error 45 30; test "$rc" = 0
-# No SIM: absent for the whole window gives up after 30 s.
-run_wait 999 999 absent 45 30; test "$rc" = 3
+run_wait 12 15 error 90 60; test "$rc" = 0
+# As measured on the phone: absent for 30 s, then present and ready at once.
+run_wait 30 30 absent 90 60; test "$rc" = 0
 test "$clock" = 30
-grep -q 'no SIM card (absent or card error for 30 s)' "$tmp/kmsg"
+test ! -s "$tmp/kmsg"
+# Twice that still counts as a SIM coming up.
+run_wait 59 62 absent 90 60; test "$rc" = 0
+test ! -s "$tmp/kmsg"
+# No SIM: absent for the whole window gives up after 60 s.
+run_wait 999 999 absent 90 60; test "$rc" = 3
+test "$clock" = 60
+grep -q 'no SIM card (absent or card error for 60 s)' "$tmp/kmsg"
 # Present but never ready: start MM anyway at the limit.
-run_wait 5 999 absent 45 30; test "$rc" = 1
-test "$clock" = 45
-grep -q 'SIM not ready after 45 s' "$tmp/kmsg"
+run_wait 5 999 absent 90 60; test "$rc" = 1
+test "$clock" = 90
+grep -q 'SIM not ready after 90 s' "$tmp/kmsg"
 # The check after sim-missing tolerates 44 s of absent (seen on the phone) and restarts.
 run_wait 44 46 absent 120 60; test "$rc" = 0
 run_wait 999 999 absent 120 60; test "$rc" = 3

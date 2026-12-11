@@ -372,8 +372,9 @@ start_mm() {
 			echo 'kyf31-bananui: could not save original SMS routes' > /dev/kmsg
 			return 1
 		fi
-		# Without a SIM, MM starts up to 30 s later; emergency calls wait for it too.
-		if wait_uim 45 30; then :; elif [ $? = 3 ]; then
+		# The phone reports absent for about 30 s after start-up with a SIM inserted.
+		# Without a SIM, MM starts 60 s later; emergency calls wait for it too.
+		if wait_uim 90 60; then :; elif [ $? = 3 ]; then
 			uim_log 'starting ModemManager without a SIM card'
 		else
 			uim_log 'starting ModemManager anyway'
