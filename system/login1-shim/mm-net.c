@@ -36,6 +36,7 @@ typedef struct {
     char **settings;
     guint retry_id;
     guint retry_delay;
+    gboolean idle_pending;
 } HookAttempt;
 
 static void attempt_free(gpointer data)
@@ -56,6 +57,7 @@ static void idle(const char *path)
         g_source_remove(attempt->retry_id);
         attempt->retry_id = 0;
     }
+    attempt->idle_pending = TRUE;
     if (run_hook(path, NULL))
         g_hash_table_remove(attempts, path);
 }
@@ -117,8 +119,8 @@ static void update(GDBusProxy *bearer)
     char *settings[] = { (char *)ifname, cidr, (char *)gateway,
                          (char *)(is_ipv4(dns) ? dns : ""), NULL };
     HookAttempt *attempt = g_hash_table_lookup(attempts, path);
-    if (attempt && !g_strv_equal((const char * const *)attempt->settings,
-                                 (const char * const *)settings)) {
+    if (attempt && (attempt->idle_pending ||
+        !g_strv_equal((const char * const *)attempt->settings, (const char * const *)settings))) {
         if (strcmp(attempt->settings[0], ifname))
             idle(path);
         attempt = NULL;
@@ -150,7 +152,7 @@ static void bearer_changed(GDBusProxy *bearer, GVariant *changed,
 
 static void sync_bearers(GDBusObjectManager *manager)
 {
-    g_autoptr(GHashTable) paths = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    g_autoptr(GHashTable) paths = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
     GList *objects = g_dbus_object_manager_get_objects(manager);
 
     /* MM exports bearers separately, so their lifetime follows Modem.Bearers. */
@@ -158,22 +160,24 @@ static void sync_bearers(GDBusObjectManager *manager)
         g_autoptr(GDBusInterface) modem = g_dbus_object_get_interface(item->data, MODEM);
         if (!modem)
             continue;
+        g_autofree char *owner = g_dbus_proxy_get_name_owner(G_DBUS_PROXY(modem));
         g_autoptr(GVariant) list = g_dbus_proxy_get_cached_property(G_DBUS_PROXY(modem), "Bearers");
-        if (!list)
+        if (!owner || !list)
             continue;
         GVariantIter iter;
         const char *path;
         g_variant_iter_init(&iter, list);
         while (g_variant_iter_next(&iter, "&o", &path))
-            g_hash_table_add(paths, g_strdup(path));
+            g_hash_table_replace(paths, g_strdup(path), g_strdup(owner));
     }
     g_list_free_full(objects, g_object_unref);
 
     GHashTableIter iter;
-    gpointer key;
+    gpointer key, value;
     g_hash_table_iter_init(&iter, bearers);
-    while (g_hash_table_iter_next(&iter, &key, NULL)) {
-        if (!g_hash_table_contains(paths, key)) {
+    while (g_hash_table_iter_next(&iter, &key, &value)) {
+        const char *owner = g_hash_table_lookup(paths, key);
+        if (g_strcmp0(owner, g_dbus_proxy_get_name(value)) != 0) {
             idle(key);
             g_hash_table_remove(dhcp, key);
             g_hash_table_iter_remove(&iter);
@@ -183,12 +187,13 @@ static void sync_bearers(GDBusObjectManager *manager)
     GDBusConnection *connection = g_dbus_object_manager_client_get_connection(
         G_DBUS_OBJECT_MANAGER_CLIENT(manager));
     g_hash_table_iter_init(&iter, paths);
-    while (g_hash_table_iter_next(&iter, &key, NULL)) {
+    while (g_hash_table_iter_next(&iter, &key, &value)) {
         if (g_hash_table_contains(bearers, key))
             continue;
         g_autoptr(GError) error = NULL;
+        /* A restart can reuse a bearer path before the old proxy is dropped. */
         GDBusProxy *bearer = g_dbus_proxy_new_sync(connection, G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START,
-                                                  NULL, MM_NAME, key, BEARER, NULL, &error);
+                                                  NULL, value, key, BEARER, NULL, &error);
         if (!bearer) {
             g_warning("cannot watch bearer: %s", error->message);
             continue;

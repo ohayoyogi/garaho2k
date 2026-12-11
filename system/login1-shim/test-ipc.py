@@ -15,7 +15,7 @@ MANAGER = LOGIN + ".Manager"
 MM = "org.freedesktop.ModemManager1"
 ROOT = "/org/freedesktop/ModemManager1"
 MODEM = MM + ".Modem"
-MODEM_PATH = ROOT + "/Modem/3"
+MODEM_PATH = ROOT + "/Modem/0"
 BEARER = MM + ".Bearer"
 OBJECTS = DBUS + ".ObjectManager"
 PROPERTIES = DBUS + ".Properties"
@@ -209,7 +209,7 @@ def mm_net(binary, tmp, bus, children):
     bus.register_object(ROOT, manager.interfaces[0], managed, None, None)
     modem_id = bus.register_object(MODEM_PATH, modem.interfaces[0], None,
                                    lambda *args: modem_values[args[-1]], None)
-    bus.register_object(PATH, bearer.interfaces[0], None, bearer_property, None)
+    bearer_id = bus.register_object(PATH, bearer.interfaces[0], None, bearer_property, None)
     bus.call_sync(DBUS, "/org/freedesktop/DBus", DBUS, "RequestName", V("(su)", (MM, 4)),
                   None, Gio.DBusCallFlags.NONE, 1000)
     children.append(subprocess.Popen([binary, hook], env=dict(os.environ, HOOK_EVENTS=str(events))))
@@ -246,8 +246,27 @@ def mm_net(binary, tmp, bus, children):
     changed(MODEM_PATH, MODEM, modem_values, "Bearers", V("ao", [PATH]))
     expect(retried + [updated, idle, updated, idle, updated])
     bus.unregister_object(modem_id)
+    bus.unregister_object(bearer_id)
     signal(ROOT, OBJECTS, "InterfacesRemoved", "(oas)", (MODEM_PATH, [MODEM]))
-    expect(retried + [updated, idle, updated, idle, updated, idle])
+    before_swap = retried + [updated, idle, updated, idle, updated, idle]
+    expect(before_swap)
+
+    replacement = ROOT + "/Modem/1"
+    new_bearer = ROOT + "/Bearer/8"
+    values["Connected"] = V("b", False)
+    modem_values["Bearers"] = V("ao", [new_bearer])
+    bus.register_object(replacement, modem.interfaces[0], None,
+                        lambda *args: modem_values[args[-1]], None)
+    bus.register_object(new_bearer, bearer.interfaces[0], None, bearer_property, None)
+    fetched.clear()
+    signal(ROOT, OBJECTS, "InterfacesAdded", "(oa{sa{sv}})", (replacement, {MODEM: modem_values}))
+    wait_for(lambda: set(fetched) == set(values))
+    changed(new_bearer, BEARER, values, "Connected", V("b", True))
+    new_active = updated.replace(PATH, new_bearer)
+    expect(before_swap + [new_active])
+    changed(new_bearer, BEARER, values, "Interface", V("s", "wwan0"))
+    changed(new_bearer, BEARER, values, "Connected", V("b", False))
+    expect(before_swap + [new_active, new_bearer + "|idle||||"])
 
 
 def main():
