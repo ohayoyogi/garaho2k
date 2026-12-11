@@ -30,10 +30,44 @@ static GSList *inhibitors; /* read ends (GINT_TO_POINTER) */
 static guint wait_id;
 static gint64 sleep_started;
 static gboolean asleep;
+static const char *log_path;
+static gchar *log_previous;
+static guint64 log_limit = 256 * 1024;
 
 #ifndef INHIBITOR_TIMEOUT_MS
 #define INHIBITOR_TIMEOUT_MS 10000
 #endif
+
+static gboolean open_log(void)
+{
+    int fd = open(log_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0666);
+    if (fd < 0)
+        return FALSE;
+    gboolean ok = dup2(fd, STDOUT_FILENO) >= 0 && dup2(fd, STDERR_FILENO) >= 0;
+    int saved_errno = errno;
+    if (fd > STDERR_FILENO)
+        close(fd);
+    errno = saved_errno;
+    return ok;
+}
+
+static gboolean rotate_log(gpointer data)
+{
+    (void)data;
+    struct stat st;
+    if (fstat(STDOUT_FILENO, &st) < 0 || (guint64)st.st_size < log_limit)
+        return G_SOURCE_CONTINUE;
+
+    if (rename(log_path, log_previous) == 0) {
+        if (open_log())
+            return G_SOURCE_CONTINUE;
+        /* Keep using the current file if creating its replacement failed. */
+        rename(log_previous, log_path);
+    }
+    /* Both descriptors are in append mode, so truncation needs no seek. */
+    ftruncate(STDOUT_FILENO, 0);
+    return G_SOURCE_CONTINUE;
+}
 
 static void logf_(const char *fmt, ...) G_GNUC_PRINTF(1, 2);
 static void logf_(const char *fmt, ...)
@@ -47,6 +81,8 @@ static void logf_(const char *fmt, ...)
     va_end(ap);
     printf("%s %s\n", t, m);
     fflush(stdout);
+    if (log_path)
+        rotate_log(NULL);
     g_free(t);
     g_free(m);
 }
@@ -144,6 +180,7 @@ static gboolean fifo_in(gint fd, GIOCondition cond, gpointer data)
     static gboolean invalid, warned;
     char buf[256];
     ssize_t n = read(fd, buf, sizeof buf);
+    gboolean sleeping = asleep;
 
     (void)cond; (void)data;
     if (n < 0 && errno != EAGAIN && errno != EINTR) {
@@ -153,11 +190,9 @@ static gboolean fifo_in(gint fd, GIOCondition cond, gpointer data)
     for (ssize_t i = 0; i < n; i++) {
         if (buf[i] == '\n') {
             if (!invalid && len == 5 && !memcmp(line, "sleep", len)) {
-                if (!asleep)
-                    emit(TRUE);
+                sleeping = TRUE;
             } else if (!invalid && len == 4 && !memcmp(line, "wake", len)) {
-                if (asleep)
-                    emit(FALSE);
+                sleeping = FALSE;
             } else if (!warned) {
                 /* Once: the writer may repeat it, and the log is on the small /data. */
                 logf_("invalid control command");
@@ -172,13 +207,29 @@ static gboolean fifo_in(gint fd, GIOCondition cond, gpointer data)
                 line[len++] = buf[i];
         }
     }
+    /* The last valid command in a read is the state the client wants now. */
+    if (sleeping != asleep)
+        emit(sleeping);
     return G_SOURCE_CONTINUE;
 }
 
 int main(int argc, char **argv)
 {
-    if (argc != 2) {
-        fprintf(stderr, "usage: %s CONTROL_FIFO\n", argv[0]);
+    if (argc == 4 && strcmp(argv[2], "--log") == 0) {
+        log_path = argv[3];
+        log_previous = g_strconcat(log_path, ".1", NULL);
+        const char *limit = g_getenv("LOGIN1_SHIM_LOG_LIMIT");
+        guint64 bytes;
+        if (limit && g_ascii_string_to_unsigned(limit, 10, 1, log_limit, &bytes, NULL))
+            log_limit = bytes;
+        if (!open_log()) {
+            fprintf(stderr, "open log: %s\n", g_strerror(errno));
+            return 1;
+        }
+        /* Checked on each log line only: a timer would wake the idle phone. GLib's own
+         * rare warnings on stderr are counted at the next line. */
+    } else if (argc != 2) {
+        fprintf(stderr, "usage: %s CONTROL_FIFO [--log FILE]\n", argv[0]);
         return 2;
     }
     /* Keep the FIFO open across writers and reject replacement files. */

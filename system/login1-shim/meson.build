@@ -15,4 +15,5 @@ install_data('org.freedesktop.ModemManager1.service',
 python = find_program('/usr/bin/python3', 'python3')
 test('login1-fifo', python, args: files('test-ipc.py') + ['fifo', shim])
 test('login1-inhibitors', python, args: files('test-ipc.py') + ['login1', test_shim])
+test('login1-rotation', python, args: files('test-ipc.py') + ['login1-rotation', test_shim])
 test('mm-net', python, args: files('test-ipc.py') + ['mm-net', net])

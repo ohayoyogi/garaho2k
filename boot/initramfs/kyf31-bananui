@@ -337,7 +337,7 @@ start_mm() {
 		if ! pidof bananui-login1-shim > /dev/null; then
 			[ ! -f "$LOG/login1-shim.log" ] || mv -f "$LOG/login1-shim.log" "$LOG/login1-shim.log.1"
 			setsid chroot "$R" /usr/local/sbin/bananui-login1-shim "$UI_SYS_DIR/login1-control" \
-				> "$LOG/login1-shim.log" 2>&1 &
+				--log "$UI_LOG_DIR/login1-shim.log" &
 		fi
 		# Starting the process is insufficient: MM must see the bus name.
 		for i in $(seq 1 10); do

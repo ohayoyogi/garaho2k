@@ -99,7 +99,9 @@ def login1(binary, tmp, bus, children):
     os.close(fd)
 
     fd = inhibit()
-    write(b"sleep\nwake\n")
+    write(b"sleep\nwake\nsleep\n")
+    wait_for(lambda: signals == [True, False, True, False, True])
+    write(b"wake\n")
     wait_for(lambda: signals == [True, False] * 3)
     os.close(fd)
 
@@ -122,6 +124,46 @@ def login1(binary, tmp, bus, children):
     wait_for(lambda: log.read_text().count("slept (ready") == 2)
     write(b"wake\n")
     wait_for(lambda: signals == [True, False] * 3 + [True, True, False])
+
+
+def login1_rotation(binary, tmp, bus, children):
+    fifo = tmp / "fifo"
+    os.mkfifo(fifo)
+    log = tmp / "shim.log"
+    previous = tmp / "shim.log.1"
+    limit = 256
+    old_content = "x" * limit
+    log.write_text(old_content)
+    previous.write_text("older generation")
+    children.append(subprocess.Popen([binary, fifo, "--log", log],
+                                     env=dict(os.environ, LOGIN1_SHIM_LOG_LIMIT=str(limit))))
+    wait_for(lambda: owned(bus, LOGIN) and previous.stat().st_size >= limit)
+    assert previous.read_text().startswith(old_content)
+    assert "login1 shim ready" in previous.read_text()
+
+    fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+    try:
+        asleep = False
+
+        def transition(check):
+            nonlocal asleep
+            os.write(fd, b"wake\n" if asleep else b"sleep\n")
+            asleep = not asleep
+            wait_for(check)
+
+        transition(lambda: log.exists() and "slept (no inhibitors)" in log.read_text())
+        assert "PrepareForSleep" not in previous.read_text()
+
+        # A directory at the backup path forces rename to fail.
+        previous.unlink()
+        previous.mkdir()
+        with log.open("a") as output:
+            output.write("x" * (limit - log.stat().st_size - 1))
+        transition(lambda: log.stat().st_size == 0)
+        assert previous.is_dir()
+        transition(lambda: "slept (no inhibitors)" in log.read_text())
+    finally:
+        os.close(fd)
 
 
 def mm_net(binary, tmp, bus, children):
@@ -236,7 +278,8 @@ def main():
             from gi.repository import Gio, GLib
             V = GLib.Variant
             bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
-            (login1 if test == "login1" else mm_net)(binary, tmp, bus, children)
+            {"login1": login1, "login1-rotation": login1_rotation,
+             "mm-net": mm_net}[test](binary, tmp, bus, children)
         finally:
             for child in reversed(children):
                 child.terminate()
