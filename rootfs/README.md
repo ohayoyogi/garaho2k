@@ -86,14 +86,18 @@ apt install ./modemmanager_1.24.2-2+kyf31.1_armhf.deb ./libmm-glib0_1.24.2-2+kyf
 
 `scripts/build-ui.sh` と `scripts/install-rootfs.sh` で shim とネットワーク
 ヘルパーを入れる。後者は D-Bus のサービス定義も配置し、起動順序をブート
-スクリプトに任せる。システムの `/etc/bananui/shell.ini` に以下を追加して
-再起動すると、有効になる。
+スクリプトに任せる。ビルド成果物がそろっていれば 3 ファイルまとめて
+配置する。システムの `/etc/bananui/shell.ini` に以下を追加して
+再起動すると、有効になる。MM 本体・shim・ネットワークヘルパーのうち
+実行できないものがあれば、wroomd で起動する。
 
 ```ini
 [modem]
 backend=mm
 ```
 
-wroomd に戻すには `backend=wroomd` に変更して再起動する。起動時に元の
-SMS 経路を復元・照合してから wroomd が起動する。モデムが変更を書き込める
-ように、復元後は再起動や電源オフまで約 3 分待つ。
+wroomd に戻すには `backend=wroomd` に変更して再起動する。元の SMS 経路の
+バックアップと復元マーカーは root 専用（0700）の `/var/lib/bananui-modem`
+に置く。wroomd の起動前に現在の経路を照合し、一致すればマーカーを削除する。
+不一致なら復元・照合し、マーカーを残して次回起動時にも確認する。モデムが
+変更を書き込めるように、復元後は再起動や電源オフまで約 3 分待つ。

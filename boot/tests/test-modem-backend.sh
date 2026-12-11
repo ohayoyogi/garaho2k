@@ -50,7 +50,7 @@ test "$UI_MODEM_BACKEND" = wroomd
 test "$(cat "$tmp/session-cache")" = 'root phoc'
 
 # Check the value inherited by daemons when MM is present or absent.
-sed -n '/^if .*UI_MODEM_BACKEND.*ModemManager/,/^export BANANUI_MODEM_BACKEND/p' \
+sed -n '/^if \[ "\$UI_MODEM_BACKEND" = mm \]; then$/,/^export BANANUI_MODEM_BACKEND/{p;/^export/q;}' \
 	"$here/../initramfs/kyf31-bananui" |
 	sed "s|/dev/kmsg|$tmp/kmsg|g" > "$tmp/export-backend"
 R=$KYF31_UI_ROOT
@@ -58,9 +58,17 @@ UI_MODEM_BACKEND=mm
 . "$tmp/export-backend"
 sh -ec 'test "$BANANUI_MODEM_BACKEND" = wroomd'
 test -s "$tmp/kmsg"
-mkdir -p "$R/usr/sbin"
+mkdir -p "$R/usr/sbin" "$R/usr/local/sbin"
 touch "$R/usr/sbin/ModemManager"
 chmod +x "$R/usr/sbin/ModemManager"
+# MM alone is not enough: the shim and the bearer helper must be there too.
+UI_MODEM_BACKEND=mm
+. "$tmp/export-backend"
+sh -ec 'test "$BANANUI_MODEM_BACKEND" = wroomd'
+for helper in bananui-login1-shim bananui-mm-net; do
+	touch "$R/usr/local/sbin/$helper"
+	chmod +x "$R/usr/local/sbin/$helper"
+done
 UI_MODEM_BACKEND=mm
 . "$tmp/export-backend"
 sh -ec 'test "$BANANUI_MODEM_BACKEND" = mm'

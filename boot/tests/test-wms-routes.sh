@@ -5,8 +5,8 @@ here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 R=$tmp/root
-store=$R/var/lib/bananui/modem
-mkdir -p "$R/var/lib/bananui"
+store=$R/var/lib/bananui-modem
+mkdir -p "$R/var/lib"
 . "$here/../device-tools/kyf31-wms-routes"
 
 stat() {
@@ -53,6 +53,7 @@ wms_qmi() { fixture="$tmp" restore="$restore" "$tmp/qmicli" "$@"; }
 
 restore=fail
 wms_routes save
+test "$(stat -c %a "$store")" = 700
 test -f "$store/routes-changed"
 test "$(stat -c %a "$store/wms-routes.wroomd")" = 600
 cmp "$tmp/original" "$store/wms-routes.wroomd"
@@ -65,6 +66,18 @@ for restore in fail mismatch; do
 	test -f "$store/routes-changed"
 done
 restore=ok
+wms_routes restore
+test -f "$store/routes-changed"
+# An early reboot can lose the write, so this boot must try again.
+cp "$tmp/changed" "$tmp/current"
+restore=fail
+if wms_routes restore; then exit 1; fi
+test -f "$store/routes-changed"
+restore=ok
+wms_routes restore
+test -f "$store/routes-changed"
+# Once the modem keeps the routes, get-routes alone clears the marker.
+restore=fail
 wms_routes restore
 test ! -e "$store/routes-changed"
 cmp "$tmp/original" "$store/wms-routes.wroomd"

@@ -21,14 +21,13 @@ wms_route_options() {
 
 wms_routes() (
 	action=$1
-	# The session owns the parent store in user mode. Pin the directory as
-	# our working directory, then check that it is the private directory.
-	dir=$R/var/lib/bananui/modem
+	# Keep the backup outside the store owned by the UI user.
+	dir=$R/var/lib/bananui-modem
 	umask 077
 	[ ! -L "$dir" ] || exit 1
 	[ "$action" != save ] || mkdir "$dir" 2>/dev/null || [ -d "$dir" ] || exit 1
 	cd "$dir" || exit 1
-	[ "$(pwd -P)" = "$(busybox realpath "$R/var/lib")/bananui/modem" ] &&
+	[ "$(pwd -P)" = "$(busybox realpath "$R/var/lib")/bananui-modem" ] &&
 		[ "$(stat -c '%u:%a' .)" = 0:700 ] || exit 1
 	backup=wms-routes.wroomd
 	marker=routes-changed
@@ -51,11 +50,19 @@ wms_routes() (
 	else
 		[ -f "$marker" ] || exit 0
 		expected=$(wms_route_options < "$backup") || exit 1
+		sorted=$(printf '%s\n' "$expected" | sort) || exit 1
+		routes=$(wms_qmi --wms-get-routes) || exit 1
+		actual=$(printf '%s\n' "$routes" | wms_route_options) || exit 1
+		if [ "$(printf '%s\n' "$actual" | sort)" = "$sorted" ]; then
+			# A matching read before any write means the modem kept the routes.
+			rm -f "$marker"
+			exit
+		fi
 		options=$(printf '%s\n' "$expected" | busybox paste -sd , -) || exit 1
 		wms_qmi --device-open-sync --wms-set-routes="$options" > /dev/null || exit 1
 		routes=$(wms_qmi --wms-get-routes) || exit 1
 		actual=$(printf '%s\n' "$routes" | wms_route_options) || exit 1
-		[ "$(printf '%s\n' "$expected" | sort)" = "$(printf '%s\n' "$actual" | sort)" ] &&
-			rm -f "$marker"
+		# The modem takes time to persist writes. Check again on the next boot.
+		[ "$(printf '%s\n' "$actual" | sort)" = "$sorted" ]
 	fi
 )
