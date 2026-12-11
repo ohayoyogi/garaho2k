@@ -6,6 +6,9 @@ pub trait DeviceInfo {
     fn battery_percent(&self) -> Option<u8>;
     /// Signal strength in percent, if known.
     fn signal_percent(&self) -> Option<u8>;
+    fn network_name(&self) -> Option<String> {
+        None
+    }
     /// Vibrate `repeat` times: on for `on_ms`, then off for `off_ms`.
     fn vibrate(&mut self, on_ms: u32, off_ms: u32, repeat: u32) -> bool;
     fn stop_vibrate(&mut self);
@@ -70,6 +73,9 @@ impl DeviceInfo for Kyf31Device {
     }
     fn signal_percent(&self) -> Option<u8> {
         self.signal.as_ref()?.percent()
+    }
+    fn network_name(&self) -> Option<String> {
+        self.signal.as_ref()?.operator.lock().ok()?.clone()
     }
     fn vibrate(&mut self, on_ms: u32, off_ms: u32, repeat: u32) -> bool {
         match &self.vibrator {
@@ -170,13 +176,15 @@ pub fn signal_from_slots(slots: &[SlotState]) -> Option<u8> {
     })
 }
 
-/// Unknown (no wroomd, no SIM) is stored as -1.
+/// Unknown (no modem service or SIM) is stored as -1.
+#[cfg(feature = "dbus")]
 const SIGNAL_UNKNOWN: i32 = -1;
 
-/// Polls wroomd's signal strength on a worker thread; fscommand2 only reads the last
+/// Polls the modem on a worker thread; fscommand2 only reads the last
 /// value, so a slow or missing system bus never stalls an ActionScript frame.
 pub struct SignalMonitor {
     value: std::sync::Arc<std::sync::atomic::AtomicI32>,
+    operator: std::sync::Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl SignalMonitor {
@@ -185,6 +193,9 @@ impl SignalMonitor {
         use std::sync::atomic::Ordering;
         let value = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(SIGNAL_UNKNOWN));
         let shared = value.clone();
+        let operator = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let shared_operator = operator.clone();
+        let mm = std::env::var("BANANUI_MODEM_BACKEND").as_deref() == Ok("mm");
         std::thread::Builder::new()
             .name("signal".into())
             .spawn(move || {
@@ -192,14 +203,22 @@ impl SignalMonitor {
                     return;
                 };
                 loop {
-                    let slots = futures::executor::block_on(read_slots(&conn));
-                    let v = signal_from_slots(&slots).map_or(SIGNAL_UNKNOWN, i32::from);
+                    let signal = if mm {
+                        let snapshot = futures::executor::block_on(read_mm(&conn));
+                        let (signal, operator) = snapshot.unwrap_or_default();
+                        *shared_operator.lock().unwrap() = operator;
+                        signal
+                    } else {
+                        let slots = futures::executor::block_on(read_slots(&conn));
+                        signal_from_slots(&slots)
+                    };
+                    let v = signal.map_or(SIGNAL_UNKNOWN, i32::from);
                     shared.store(v, Ordering::Relaxed);
                     std::thread::sleep(std::time::Duration::from_secs(15));
                 }
             })
             .ok()?;
-        Some(Self { value })
+        Some(Self { value, operator })
     }
 
     #[cfg(not(feature = "dbus"))]
@@ -247,6 +266,65 @@ async fn read_slots(conn: &zbus::Connection) -> Vec<SlotState> {
     slots
 }
 
+#[cfg(feature = "dbus")]
+fn mm_registered(state: u32) -> bool {
+    // Home and roaming, including their SMS-only and CSFB variants.
+    matches!(state, 1 | 5..=7 | 9 | 10)
+}
+
+#[cfg(feature = "dbus")]
+async fn read_mm(conn: &zbus::Connection) -> Option<(Option<u8>, Option<String>)> {
+    let proxy = zbus::fdo::ObjectManagerProxy::builder(conn)
+        .destination("org.freedesktop.ModemManager1")
+        .path("/org/freedesktop/ModemManager1")
+        .build()
+        .await
+        .ok()?;
+    let objects = proxy.get_managed_objects().await.ok()?;
+    // The selected modem can be recreated with a different path between polls.
+    let mut objects: Vec<_> = objects.iter().collect();
+    objects.sort_unstable_by_key(|(path, _)| path.as_str());
+    for (_, interfaces) in objects {
+        let props = |interface| {
+            interfaces
+                .iter()
+                .find_map(|(name, props)| (name.as_str() == interface).then_some(props))
+        };
+        let Some(modem) = props("org.freedesktop.ModemManager1.Modem") else {
+            continue;
+        };
+        let Some(sim) = modem.get("Sim").and_then(|v| <&zbus::ObjectPath>::try_from(v).ok()) else {
+            continue;
+        };
+        if sim.as_str() == "/" {
+            continue;
+        }
+        let network = props("org.freedesktop.ModemManager1.Modem.Modem3gpp");
+        let state = network
+            .and_then(|p| p.get("RegistrationState"))
+            .and_then(|v| u32::try_from(v).ok());
+        let quality = modem
+            .get("SignalQuality")
+            .and_then(|v| <&zbus::Structure>::try_from(v).ok())
+            .and_then(|v| match v.fields() {
+                [zbus::Variant::U32(value), zbus::Variant::Bool(_)] => Some((*value).min(100) as u8),
+                _ => None,
+            });
+        let signal = match state {
+            Some(state) if mm_registered(state) => quality,
+            Some(_) => Some(0),
+            None => None,
+        };
+        let operator = network
+            .and_then(|p| p.get("OperatorName"))
+            .and_then(|v| <&str>::try_from(v).ok())
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned);
+        return Some((signal, operator));
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -283,6 +361,14 @@ mod tests {
         );
         assert_eq!(signal_from_slots(&[slot(true, 1, false, 44)]), Some(0));
         assert_eq!(signal_from_slots(&[slot(true, 1, true, 250)]), Some(100));
+    }
+
+    #[cfg(feature = "dbus")]
+    #[test]
+    fn mm_registration_distinguishes_service_from_search_and_emergency() {
+        for state in 0..=11 {
+            assert_eq!(mm_registered(state), [1, 5, 6, 7, 9, 10].contains(&state));
+        }
     }
 
     #[test]

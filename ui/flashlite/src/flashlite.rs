@@ -129,6 +129,11 @@ impl<D: DeviceInfo> Provider<D> {
                 Some(_) => num(4.0),
                 None => unsupported,
             },
+            "GetNetworkName" => dev
+                .network_name()
+                .as_deref()
+                .map(out)
+                .unwrap_or(unsupported),
             "GetDevice" => out(dev.device()),
             "GetPlatform" => out(dev.platform()),
             "GetLanguage" => out(dev.language()),
@@ -268,6 +273,7 @@ mod tests {
     #[derive(Default)]
     struct Fake {
         battery: Option<u8>,
+        operator: Option<String>,
         vibrations: Vec<(u32, u32, u32)>,
         stopped: u32,
     }
@@ -277,6 +283,9 @@ mod tests {
         }
         fn signal_percent(&self) -> Option<u8> {
             None
+        }
+        fn network_name(&self) -> Option<String> {
+            self.operator.clone()
         }
         fn vibrate(&mut self, on: u32, off: u32, repeat: u32) -> bool {
             self.vibrations.push((on, off, repeat));
@@ -388,6 +397,17 @@ mod tests {
         let d = p.device.lock().unwrap();
         assert_eq!(d.vibrations, vec![(300, 200, 2)]);
         assert_eq!(d.stopped, 1);
+    }
+
+    #[test]
+    fn network_name_uses_the_available_operator() {
+        let (p, _) = provider(Fake {
+            operator: Some("Test network".into()),
+            ..Default::default()
+        });
+        let result = p.on_fs_command2("GetNetworkName", &[Value::String("operator".into())]);
+        assert_eq!(result.value, Value::Number(0.0));
+        assert_eq!(result.variable_value, Some(Value::String("Test network".into())));
     }
 
     #[test]
