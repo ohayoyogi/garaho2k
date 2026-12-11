@@ -518,8 +518,12 @@ lid_sync (LidWatch *watch, gboolean initial)
   }
   gboolean closed = !!(state & (1UL << SW_LID));
   lid_closed = closed;
-  /* Snapshot at startup only. Unrelated SYN_REPORTs must not undo a wake
-   * from a key or incoming call while the switch still reports closed. */
+  /* Started with the lid closed: only let MM go quiet (login1 shim); the display
+   * keeps its startup behaviour. Opening the lid wakes the homescreen, which ends
+   * power save again. Unrelated SYN_REPORTs must not undo a wake while the lid
+   * stays closed, so the rest of the start is a snapshot only. */
+  if (initial && closed && bsh_cellular_manager_uses_mm ())
+    bsh_cellular_manager_set_power_save (bsh_cellular_manager_get_default (), TRUE);
   if (!initial && (watch->pending || closed != watch->closed)) {
     if (closed) {
       bsh_shell_sleep (watch->shell);

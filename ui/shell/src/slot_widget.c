@@ -194,6 +194,7 @@ bsh_slot_widget_dispose (GObject *object)
   if (self->wnd)
     bUnregisterEventHandler (&self->wnd->keydown, pin_input_key_cb, self);
 
+  g_clear_object (&self->slot);
   G_OBJECT_CLASS (bsh_slot_widget_parent_class)->dispose (object);
 }
 
@@ -266,6 +267,13 @@ properties_changed_cb (WroomdDBusWroomdSlot *slot,
 
 
 static void
+mm_slot_notify (WroomdDBusWroomdSlot *slot, GParamSpec *pspec, BshSlotWidget *self)
+{
+  properties_changed_cb (slot, NULL, NULL, self);
+}
+
+
+static void
 bsh_slot_widget_set_property (GObject *object,
                               guint property_id,
                               const GValue *value,
@@ -276,11 +284,15 @@ bsh_slot_widget_set_property (GObject *object,
   switch (property_id) {
   case BSH_SLOT_WIDGET_PROP_SLOT:
     g_set_object (&self->slot, g_value_get_object (value));
-    g_signal_connect_object (self->slot,
-                             "g-properties-changed",
-                             G_CALLBACK(properties_changed_cb),
-                             self,
-                             G_CONNECT_DEFAULT);
+    if (G_IS_DBUS_PROXY (self->slot))
+      g_signal_connect_object (self->slot,
+                               "g-properties-changed",
+                               G_CALLBACK(properties_changed_cb),
+                               self,
+                               G_CONNECT_DEFAULT);
+    else
+      g_signal_connect_object (self->slot, "notify",
+                               G_CALLBACK (mm_slot_notify), self, 0);
     break;
   case BSH_SLOT_WIDGET_PROP_FLAGS:
     self->flags = g_value_get_flags (value);
@@ -392,15 +404,16 @@ slot_unlocked_cb (WroomdDBusWroomdSlot *slot,
                   BshSlotWidget        *self)
 {
   g_autoptr(GError) error = NULL;
-  if (!wroomd_dbus_wroomd_slot_call_unlock_finish (slot, res, &error)) {
+  if (!bsh_cellular_manager_action_finish (G_OBJECT (slot), res, &error)) {
     g_warning ("Error unlocking slot: %s", error->message);
-    if (self->error) {
+    if (self->widget && self->error) {
       bSetText (self->error, "Failed to unlock!");
       g_signal_emit (G_OBJECT(self), signals[SIGNAL_UPDATED], 0);
     }
   } else {
     g_debug ("Successfully unlocked slot");
   }
+  g_object_unref (self);
 }
 
 
@@ -410,15 +423,16 @@ slot_activated_cb (WroomdDBusWroomdSlot *slot,
                    BshSlotWidget        *self)
 {
   g_autoptr(GError) error = NULL;
-  if (!wroomd_dbus_wroomd_slot_call_activate_finish (slot, res, &error)) {
+  if (!bsh_cellular_manager_action_finish (G_OBJECT (slot), res, &error)) {
     g_warning ("Error activating slot: %s", error->message);
-    if (self->error) {
+    if (self->widget && self->error) {
       bSetText (self->error, "Failed to activate!");
       g_signal_emit (G_OBJECT(self), signals[SIGNAL_UPDATED], 0);
     }
   } else {
     g_debug ("Successfully activated slot");
   }
+  g_object_unref (self);
 }
 
 
@@ -428,15 +442,16 @@ slot_deactivated_cb (WroomdDBusWroomdSlot *slot,
                      BshSlotWidget        *self)
 {
   g_autoptr(GError) error = NULL;
-  if (!wroomd_dbus_wroomd_slot_call_deactivate_finish (slot, res, &error)) {
+  if (!bsh_cellular_manager_action_finish (G_OBJECT (slot), res, &error)) {
     g_warning ("Error deactivating slot: %s", error->message);
-    if (self->error) {
+    if (self->widget && self->error) {
       bSetText (self->error, "Failed to deactivate!");
       g_signal_emit (G_OBJECT(self), signals[SIGNAL_UPDATED], 0);
     }
   } else {
     g_debug ("Successfully deactivated slot");
   }
+  g_object_unref (self);
 }
 
 
@@ -470,26 +485,25 @@ box_skright_cb (void *param, void *data)
                          &puk_retries);
     if (verified)
       g_warning ("PIN is verified but still locked");
-    wroomd_dbus_wroomd_slot_call_unlock (
+    bsh_cellular_manager_unlock (
       self->slot,
       code_name,
       self->pin,
-      NULL,
       (GAsyncReadyCallback) slot_unlocked_cb,
-      self);
+      g_object_ref (self));
     g_free (code_name);
   } else if (wroomd_dbus_wroomd_slot_get_priority (self->slot) == 0) {
-    wroomd_dbus_wroomd_slot_call_activate (
+    bsh_cellular_manager_set_slot_active (
       self->slot,
-      NULL,
+      TRUE,
       (GAsyncReadyCallback) slot_activated_cb,
-      self);
+      g_object_ref (self));
   } else {
-    wroomd_dbus_wroomd_slot_call_deactivate (
+    bsh_cellular_manager_set_slot_active (
       self->slot,
-      NULL,
+      FALSE,
       (GAsyncReadyCallback) slot_deactivated_cb,
-      self);
+      g_object_ref (self));
   }
 
   return 1;

@@ -18,6 +18,7 @@
 
 #define G_LOG_DOMAIN "bsh-dialer"
 
+#include "cellular_manager.h"
 #include "dialer.h"
 
 #include <bananui/bananui.h>
@@ -216,7 +217,7 @@ call_dialed_cb (WroomdDBusWroomdSlot *slot,
                 char                 *number)
 {
   g_autoptr(GError) error = NULL;
-  if (!wroomd_dbus_wroomd_slot_call_dial_finish (slot, res, &error)) {
+  if (!bsh_cellular_manager_action_finish (G_OBJECT (slot), res, &error)) {
     g_warning ("Error dialing call: %s", error->message);
   }
 }
@@ -226,11 +227,9 @@ static void
 place_call_with_slot (BshSlotDialog *dlg, WroomdDBusWroomdSlot *slot, void *data)
 {
   char *number = data;
-  wroomd_dbus_wroomd_slot_call_dial (slot,
-                                     number,
-                                     NULL,
-                                     (GAsyncReadyCallback) call_dialed_cb,
-                                     number);
+  bsh_cellular_manager_dial (slot, number,
+                            (GAsyncReadyCallback) call_dialed_cb, NULL);
+  g_free (number);
 }
 
 

@@ -40,4 +40,15 @@ gboolean            bsh_cellular_manager_get_data_active (BshCellularManager *se
 gboolean            bsh_cellular_manager_set_airplane_mode (BshCellularManager *self,
                                                             gboolean            on);
 
+gboolean bsh_cellular_manager_uses_mm (void);
+gboolean bsh_cellular_manager_action_finish (GObject *source, GAsyncResult *result, GError **error);
+void bsh_cellular_manager_call_action (WroomdDBusWroomdCall *call, gboolean accept,
+                                      GAsyncReadyCallback callback, gpointer data);
+void bsh_cellular_manager_dial (WroomdDBusWroomdSlot *slot, const char *number,
+                               GAsyncReadyCallback callback, gpointer data);
+void bsh_cellular_manager_unlock (WroomdDBusWroomdSlot *slot, const char *kind, const char *pin,
+                                 GAsyncReadyCallback callback, gpointer data);
+void bsh_cellular_manager_set_slot_active (WroomdDBusWroomdSlot *slot, gboolean active,
+                                          GAsyncReadyCallback callback, gpointer data);
+
 G_END_DECLS
