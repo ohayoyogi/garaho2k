@@ -12,7 +12,9 @@
 #   so MM goes quiet (--test-quick-suspend-resume) while the screen is off.
 # - plugins: generic and qcom-soc only; the KYF31's modem is the SoC's (QRTR + BAM-DMUX).
 # - patches/modemmanager/*.patch are added to debian/patches: the bearer stops asking for
-#   WDS dormancy reports, which it never uses and which wake the host during a data call.
+#   WDS dormancy reports, which it never uses and which wake the host during a data call;
+#   upstream's fix for manager calls (mmcli -G, --scan-modems) failing with "Cancelled"
+#   after the first quick suspend.
 # - tests are not run (nocheck, also as a build profile): under qemu they take long and need a bus.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -45,10 +47,11 @@ cp "$root/org.freedesktop.ModemManager1.conf" debian/kyf31-ModemManager1.conf
 printf '\nexecute_after_dh_install:\n\t[ ! -d debian/modemmanager ] || install -m 0644 debian/kyf31-ModemManager1.conf %s\n' \
 	'debian/modemmanager/usr/share/dbus-1/system.d/org.freedesktop.ModemManager1.conf' >> debian/rules
 
-DEBEMAIL=noreply@localhost DEBFULLNAME=KYF31 dch -v 1.24.2-2+kyf31.2 --distribution trixie \
-	--force-distribution 'KYF31: backport to trixie; no polkit or journal; generic and qcom-soc plugins only; D-Bus access for root and the bananui group; no WDS dormancy reports.'
+DEBEMAIL=noreply@localhost DEBFULLNAME=KYF31 dch -v 1.24.2-2+kyf31.3 --distribution trixie \
+	--force-distribution 'KYF31: backport to trixie; no polkit or journal; generic and qcom-soc plugins only; D-Bus access for root and the bananui group; no WDS dormancy reports; auth after suspend fix from upstream.'
 # Apply the series now and check that our patch is in, rather than trusting the build to do it.
 dpkg-source --before-build .
 grep -q 'Skip unused dormancy reports' src/mm-bearer-qmi.c
+grep -q 'MM_BASE_MANAGER_CLEANUP_EXIT' src/main.c
 DEB_BUILD_OPTIONS=nocheck dpkg-buildpackage -B -uc -us -Pnocheck,nodoc
 cp ../*.deb "$out/"

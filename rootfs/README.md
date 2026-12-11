@@ -81,7 +81,7 @@ rootfs/compare-rootfs.sh t            # 実機の記録（docs/rootfs）と比�
 ルートで次の 2 つを同時にインストールする。
 
 ```sh
-apt install ./modemmanager_1.24.2-2+kyf31.2_armhf.deb ./libmm-glib0_1.24.2-2+kyf31.2_armhf.deb
+apt install ./modemmanager_1.24.2-2+kyf31.3_armhf.deb ./libmm-glib0_1.24.2-2+kyf31.3_armhf.deb
 ```
 
 `scripts/build-ui.sh` と `scripts/install-rootfs.sh` で shim とネットワーク
