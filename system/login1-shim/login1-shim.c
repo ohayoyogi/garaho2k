@@ -66,6 +66,8 @@ static gboolean inhibitor_hup(gint fd, GIOCondition cond, gpointer data)
     return G_SOURCE_REMOVE;
 }
 
+static void emit(gboolean sleeping);
+
 static void method_call(GDBusConnection *c, const gchar *sender, const gchar *path,
                         const gchar *iface, const gchar *method, GVariant *params,
                         GDBusMethodInvocation *inv, gpointer data)
@@ -96,6 +98,9 @@ static void method_call(GDBusConnection *c, const gchar *sender, const gchar *pa
     }
     g_dbus_method_invocation_return_value_with_unix_fd_list(inv, g_variant_new("(h)", 0), fds);
     g_object_unref(fds);
+    /* A client starting after the sleep signal still needs to quiesce. */
+    if (track && asleep)
+        emit(TRUE);
 }
 
 static const GDBusInterfaceVTable vtable = { method_call, NULL, NULL, { 0 } };
@@ -110,8 +115,6 @@ static gboolean wait_timeout(gpointer data)
 
 static void emit(gboolean sleeping)
 {
-    if (asleep == sleeping)
-        return;
     if (!sleeping && wait_id) {
         g_source_remove(wait_id);
         wait_id = 0;
@@ -126,7 +129,7 @@ static void emit(gboolean sleeping)
     }
     asleep = sleeping;
     logf_("PrepareForSleep(%s)", sleeping ? "true" : "false");
-    if (sleeping) {
+    if (sleeping && !wait_id) {
         sleep_started = g_get_monotonic_time();
         wait_id = inhibitors ? g_timeout_add(INHIBITOR_TIMEOUT_MS, wait_timeout, NULL) : 0;
         if (!wait_id)
@@ -149,11 +152,13 @@ static gboolean fifo_in(gint fd, GIOCondition cond, gpointer data)
     }
     for (ssize_t i = 0; i < n; i++) {
         if (buf[i] == '\n') {
-            if (!invalid && len == 5 && !memcmp(line, "sleep", len))
-                emit(TRUE);
-            else if (!invalid && len == 4 && !memcmp(line, "wake", len))
-                emit(FALSE);
-            else if (!warned) {
+            if (!invalid && len == 5 && !memcmp(line, "sleep", len)) {
+                if (!asleep)
+                    emit(TRUE);
+            } else if (!invalid && len == 4 && !memcmp(line, "wake", len)) {
+                if (asleep)
+                    emit(FALSE);
+            } else if (!warned) {
                 /* Once: the writer may repeat it, and the log is on the small /data. */
                 logf_("invalid control command");
                 warned = TRUE;

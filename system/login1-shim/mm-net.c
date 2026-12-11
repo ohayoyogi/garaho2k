@@ -9,7 +9,7 @@
 enum { IP_METHOD_STATIC = 2, IP_METHOD_DHCP = 3 };
 
 static GHashTable *bearers;
-static GHashTable *active;
+static GHashTable *attempts;
 static GHashTable *dhcp;
 static const char *hook = "/usr/local/libexec/kyf31-wroomd-net";
 
@@ -32,10 +32,43 @@ static gboolean run_hook(const char *path, char **settings)
     return FALSE;
 }
 
+typedef struct {
+    char **settings;
+    guint retry_id;
+    guint retry_delay;
+} HookAttempt;
+
+static void attempt_free(gpointer data)
+{
+    HookAttempt *attempt = data;
+    if (attempt->retry_id)
+        g_source_remove(attempt->retry_id);
+    g_strfreev(attempt->settings);
+    g_free(attempt);
+}
+
 static void idle(const char *path)
 {
-    if (g_hash_table_contains(active, path) && run_hook(path, NULL))
-        g_hash_table_remove(active, path);
+    HookAttempt *attempt = g_hash_table_lookup(attempts, path);
+    if (!attempt)
+        return;
+    if (attempt->retry_id) {
+        g_source_remove(attempt->retry_id);
+        attempt->retry_id = 0;
+    }
+    if (run_hook(path, NULL))
+        g_hash_table_remove(attempts, path);
+}
+
+static void update(GDBusProxy *bearer);
+
+static gboolean retry_hook(gpointer data)
+{
+    GDBusProxy *bearer = data;
+    HookAttempt *attempt = g_hash_table_lookup(attempts, g_dbus_proxy_get_object_path(bearer));
+    attempt->retry_id = 0;
+    update(bearer);
+    return G_SOURCE_REMOVE;
 }
 
 static gboolean is_ipv4(const char *value)
@@ -83,13 +116,29 @@ static void update(GDBusProxy *bearer)
     g_autofree char *cidr = g_strdup_printf("%s/%u", address, prefix);
     char *settings[] = { (char *)ifname, cidr, (char *)gateway,
                          (char *)(is_ipv4(dns) ? dns : ""), NULL };
-    char **previous = g_hash_table_lookup(active, path);
-    if (previous && g_strv_equal((const char * const *)previous, (const char * const *)settings))
-        return;
-    if (previous && strcmp(previous[0], ifname))
-        idle(path);
-    if (run_hook(path, settings))
-        g_hash_table_replace(active, g_strdup(path), g_strdupv(settings));
+    HookAttempt *attempt = g_hash_table_lookup(attempts, path);
+    if (attempt && !g_strv_equal((const char * const *)attempt->settings,
+                                 (const char * const *)settings)) {
+        if (strcmp(attempt->settings[0], ifname))
+            idle(path);
+        attempt = NULL;
+    }
+    if (attempt) {
+        /* Unrelated property changes must not bypass the retry timer. */
+        if (attempt->retry_id || !attempt->retry_delay)
+            return;
+    } else {
+        attempt = g_new0(HookAttempt, 1);
+        attempt->settings = g_strdupv(settings);
+        g_hash_table_replace(attempts, g_strdup(path), attempt);
+    }
+
+    if (run_hook(path, settings)) {
+        attempt->retry_delay = 0;
+    } else {
+        attempt->retry_delay = attempt->retry_delay ? MIN(attempt->retry_delay * 2, 60) : 2;
+        attempt->retry_id = g_timeout_add(attempt->retry_delay * 1000, retry_hook, bearer);
+    }
 }
 
 static void bearer_changed(GDBusProxy *bearer, GVariant *changed,
@@ -193,7 +242,7 @@ int main(int argc, char **argv)
     }
 
     bearers = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_object_unref);
-    active = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)g_strfreev);
+    attempts = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, attempt_free);
     dhcp = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     g_signal_connect(manager, "object-added", G_CALLBACK(object_changed), NULL);
     g_signal_connect(manager, "object-removed", G_CALLBACK(object_changed), NULL);

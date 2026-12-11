@@ -114,12 +114,24 @@ def login1(binary, tmp, bus, children):
     assert contents.count("slept (ready") == 1
     assert contents.count("slept (timeout") == 1
 
+    # A client taking an inhibitor after sleep must get its own notification.
+    fd = inhibit()
+    wait_for(lambda: signals == [True, False] * 3 + [True, True])
+    assert log.read_text().count("slept (") == 3
+    os.close(fd)
+    wait_for(lambda: log.read_text().count("slept (ready") == 2)
+    write(b"wake\n")
+    wait_for(lambda: signals == [True, False] * 3 + [True, True, False])
+
 
 def mm_net(binary, tmp, bus, children):
     events = tmp / "events"
     hook = tmp / "hook"
-    hook.write_text('#!/bin/sh\nprintf "%s|%s|%s|%s|%s|%s\\n" "$1" "$IPV4_STATE" '
-                    '"$IPV4_INTERFACE" "$IPV4_ADDRESS" "$IPV4_GATEWAY" "$IPV4_DNS" >> "$HOOK_EVENTS"\n')
+    hook.write_text('#!/bin/sh\n'
+                    '[ -e "$HOOK_EVENTS" ] || first=yes\n'
+                    'printf "%s|%s|%s|%s|%s|%s\\n" "$1" "$IPV4_STATE" '
+                    '"$IPV4_INTERFACE" "$IPV4_ADDRESS" "$IPV4_GATEWAY" "$IPV4_DNS" >> "$HOOK_EVENTS"\n'
+                    '[ "${first:-}" != yes ]\n')
     hook.chmod(0o700)
     config = {
         "method": V("u", 2), "address": V("s", "192.0.2.2"),
@@ -177,20 +189,23 @@ def mm_net(binary, tmp, bus, children):
 
     changed(PATH, BEARER, values, "Connected", V("b", True))
     expect([active])
+    # The unchanged bearer must be retried without any new property signal.
+    expect([active, active])
+    retried = [active, active]
     config["dns1"] = V("s", "192.0.2.4")
     changed(PATH, BEARER, values, "Ip4Config", V("a{sv}", config))
-    expect([active, updated])
+    expect(retried + [updated])
     changed(PATH, BEARER, values, "Connected", V("b", False))
-    expect([active, updated, idle])
+    expect(retried + [updated, idle])
     changed(PATH, BEARER, values, "Connected", V("b", True))
-    expect([active, updated, idle, updated])
+    expect(retried + [updated, idle, updated])
     changed(MODEM_PATH, MODEM, modem_values, "Bearers", V("ao", []))
-    expect([active, updated, idle, updated, idle])
+    expect(retried + [updated, idle, updated, idle])
     changed(MODEM_PATH, MODEM, modem_values, "Bearers", V("ao", [PATH]))
-    expect([active, updated, idle, updated, idle, updated])
+    expect(retried + [updated, idle, updated, idle, updated])
     bus.unregister_object(modem_id)
     signal(ROOT, OBJECTS, "InterfacesRemoved", "(oas)", (MODEM_PATH, [MODEM]))
-    expect([active, updated, idle, updated, idle, updated, idle])
+    expect(retried + [updated, idle, updated, idle, updated, idle])
 
 
 def main():

@@ -23,8 +23,9 @@ if [ "${IPV4_STATE:-}" = active ] && [ -n "${IPV4_INTERFACE:-}" ] && [ -n "${IPV
 		ip addr add "$IPV4_ADDRESS" dev "$ifc" || { log "cannot add $IPV4_ADDRESS to $ifc"; exit 1; }
 		log "$ifc $IPV4_ADDRESS (DNS ${IPV4_DNS:-none}) for $net"
 	fi
-	ip route replace default dev "$ifc" metric 1000
+	# Record ownership even if adding the route fails so idle can clean up.
 	printf '%s\n%s\n' "$net" "${IPV4_DNS:-}" > "$(own "$ifc")"
+	ip route replace default dev "$ifc" metric 1000 || { log "cannot set default route for $ifc"; exit 1; }
 	# Without Wi-Fi, names are resolved through the mobile network's DNS server; Wi-Fi's
 	# DHCP client writes resolv.conf again when it gets a lease.
 	if [ -n "${IPV4_DNS:-}" ] && ! ip -4 -o addr show dev wlan0 2>/dev/null | grep -q inet; then
