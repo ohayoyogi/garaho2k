@@ -1,6 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "service.h"
 
+#define MM "org.freedesktop.ModemManager1"
+#define MM_ROOT "/org/freedesktop/ModemManager1"
+#define MM_VOICE MM ".Modem.Voice"
+#define MM_CALL MM ".Call"
+
+enum { MM_DIALING = 1, MM_RINGING_OUT = 2, MM_ACTIVE = 4, MM_TERMINATED = 7, MM_OUTGOING = 2 };
+
 static const char xml[] =
 "<node><interface name='de.abscue.obp.CallAudio'>"
 "<method name='SetOutput'><arg name='output' type='s' direction='in'/></method>"
@@ -17,6 +24,8 @@ struct Service {
     GDBusObjectManager *manager;
     GCancellable *cancel;
     Audio *audio;
+    GHashTable *mm_calls;
+    char *mm_owner;
     guint registration, owner, idle, retry, manager_retry;
     guint delay, manager_delay;
     gboolean desired, active, unavailable, stopping, manager_failed, have_calls;
@@ -27,6 +36,7 @@ struct Service {
     gpointer failed_data;
 };
 static void reconcile(Service *s);
+static void queue_reconcile(Service *s);
 static void create_manager(Service *s);
 static void unref(Service *s)
 {
@@ -34,6 +44,8 @@ static void unref(Service *s)
     g_clear_object(&s->manager);
     g_clear_object(&s->cancel);
     g_clear_object(&s->bus);
+    g_clear_pointer(&s->mm_calls, g_hash_table_unref);
+    g_free(s->mm_owner);
     g_free(s->output);
     g_free(s);
 }
@@ -97,14 +109,93 @@ gboolean service_audio_lost(gpointer data)
     if (!s->stopping) audio_failed(s, "音声カードとの接続が切れました");
     return G_SOURCE_REMOVE;
 }
+static void mm_call_changed(GDBusProxy *call, GVariant *changed, const char *const *invalidated, gpointer data)
+{ queue_reconcile(data); }
+typedef struct {
+    Service *service;
+    char *path, *owner;
+} MmCallRequest;
+static void mm_call_ready(GObject *source, GAsyncResult *result, gpointer data)
+{
+    MmCallRequest *request = data;
+    Service *s = request->service;
+    g_autoptr(GDBusProxy) proxy = g_dbus_proxy_new_finish(result, NULL);
+    if (!s->stopping && g_strcmp0(s->mm_owner, request->owner) == 0 &&
+        g_hash_table_contains(s->mm_calls, request->path)) {
+        if (proxy) {
+            g_signal_connect(proxy, "g-properties-changed", G_CALLBACK(mm_call_changed), s);
+            g_hash_table_replace(s->mm_calls, g_strdup(request->path), g_steal_pointer(&proxy));
+            queue_reconcile(s);
+        } else g_hash_table_remove(s->mm_calls, request->path);
+    }
+    g_free(request->path); g_free(request->owner); g_free(request); unref(s);
+}
+static void mm_call_free(gpointer proxy)
+{ if (proxy) g_object_unref(proxy); }
+static GDBusProxy *mm_call(Service *s, const char *path)
+{
+    gpointer proxy;
+    if (g_hash_table_lookup_extended(s->mm_calls, path, NULL, &proxy)) return proxy;
+    g_hash_table_insert(s->mm_calls, g_strdup(path), NULL);
+    MmCallRequest *request = g_new0(MmCallRequest, 1);
+    s->refs++;
+    request->service = s;
+    request->path = g_strdup(path);
+    request->owner = g_strdup(s->mm_owner);
+    g_dbus_proxy_new(s->bus, G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START, NULL,
+        request->owner, path, MM_CALL, s->cancel, mm_call_ready, request);
+    return NULL;
+}
+static gboolean mm_carries_audio(Service *s, GList *objects)
+{
+    gboolean result = FALSE;
+    g_autoptr(GHashTable) present = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    for (GList *l = objects; l; l = l->next) {
+        g_autoptr(GDBusInterface) voice = g_dbus_object_get_interface(l->data, MM_VOICE);
+        if (!voice) continue;
+        g_autoptr(GVariant) paths = g_dbus_proxy_get_cached_property(G_DBUS_PROXY(voice), "Calls");
+        if (!paths) continue;
+        GVariantIter iter;
+        const char *path;
+        g_variant_iter_init(&iter, paths);
+        while (g_variant_iter_next(&iter, "&o", &path)) {
+            g_hash_table_add(present, g_strdup(path));
+            GDBusProxy *call = mm_call(s, path);
+            if (!call) { s->have_calls = TRUE; continue; }
+            g_autoptr(GVariant) state = g_dbus_proxy_get_cached_property(call, "State");
+            g_autoptr(GVariant) direction = g_dbus_proxy_get_cached_property(call, "Direction");
+            if (!state) continue;
+            gint value = g_variant_get_int32(state);
+            if (value != MM_TERMINATED) s->have_calls = TRUE;
+            if (value == MM_ACTIVE || (direction && g_variant_get_int32(direction) == MM_OUTGOING &&
+                (value == MM_DIALING || value == MM_RINGING_OUT))) result = TRUE;
+        }
+    }
+    /* MM retains terminated calls. A modem restart can also reuse a call path. */
+    GHashTableIter iter;
+    gpointer key;
+    g_hash_table_iter_init(&iter, s->mm_calls);
+    while (g_hash_table_iter_next(&iter, &key, NULL))
+        if (!g_hash_table_contains(present, key)) g_hash_table_iter_remove(&iter);
+    return result;
+}
 static gboolean carries_audio(Service *s)
 {
     s->have_calls = FALSE;
     if (!s->manager) return FALSE;
     g_autofree char *owner = g_dbus_object_manager_client_get_name_owner(G_DBUS_OBJECT_MANAGER_CLIENT(s->manager));
+    if (s->mm_calls && g_strcmp0(owner, s->mm_owner) != 0) {
+        g_hash_table_remove_all(s->mm_calls);
+        g_free(s->mm_owner); s->mm_owner = g_strdup(owner);
+    }
     if (!owner) return FALSE;
     gboolean result = FALSE;
     GList *objects = g_dbus_object_manager_get_objects(s->manager);
+    if (s->mm_calls) {
+        result = mm_carries_audio(s, objects);
+        g_list_free_full(objects, g_object_unref);
+        return result;
+    }
     for (GList *l = objects; l; l = l->next) {
         g_autoptr(GDBusInterface) iface = g_dbus_object_get_interface(l->data, CALL_IFACE);
         if (!iface) continue;
@@ -171,7 +262,11 @@ static void interface_changed(GDBusObjectManager *manager, GDBusObject *object, 
 { queue_reconcile(data); }
 static void properties_changed(GDBusObjectManagerClient *manager, GDBusObjectProxy *object,
                                 GDBusProxy *iface, GVariant *values, const char *const *invalidated, gpointer data)
-{ if (g_str_equal(g_dbus_proxy_get_interface_name(iface), CALL_IFACE)) queue_reconcile(data); }
+{
+    Service *s = data;
+    if (g_str_equal(g_dbus_proxy_get_interface_name(iface), s->mm_calls ? MM_VOICE : CALL_IFACE))
+        queue_reconcile(s);
+}
 static void owner_changed(GObject *object, GParamSpec *pspec, gpointer data)
 {
     /* This also covers daemon replacement, for which only object-removed may
@@ -216,7 +311,7 @@ static void create_manager(Service *s)
 {
     s->refs++;
     g_dbus_object_manager_client_new(s->bus, G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START,
-        WROOMD_NAME, WROOMD_PATH, NULL, NULL, NULL, s->cancel, manager_ready, s);
+        s->mm_calls ? MM : WROOMD_NAME, s->mm_calls ? MM_ROOT : WROOMD_PATH, NULL, NULL, NULL, s->cancel, manager_ready, s);
 }
 static void name_acquired(GDBusConnection *bus, const char *name, gpointer data)
 { create_manager(data); }
@@ -287,6 +382,8 @@ Service *service_new(GDBusConnection *bus, AudioBackend *backend, GSourceFunc fa
     s->bus = g_object_ref(bus);
     s->cancel = g_cancellable_new();
     s->audio = audio_new(backend);
+    if (g_strcmp0(g_getenv("BANANUI_MODEM_BACKEND"), "mm") == 0)
+        s->mm_calls = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, mm_call_free);
     s->output = g_strdup("earpiece");
     s->volume = 10;
     s->delay = s->manager_delay = 1;
