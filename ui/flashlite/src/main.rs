@@ -1,5 +1,6 @@
 #[cfg(feature = "alsa")]
 mod audio;
+mod flashvars;
 mod readback;
 mod wallpaper;
 #[cfg(feature = "wayland")]
@@ -25,6 +26,7 @@ fn main() -> Result<()> {
     let (mut display, mut frames, mut dump, mut scale, mut path) =
         ("wayland".to_string(), None, None, 1u32, None);
     let mut stats = false;
+    let mut flashvars = None;
     let mut wallpaper_path: Option<PathBuf> = None;
     let mut wallpaper_size: Option<(u32, u32)> = None;
     let mut wallpaper_fps = 12u32;
@@ -55,6 +57,9 @@ fn main() -> Result<()> {
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--flashvars" => {
+                flashvars = Some(args.next().context("--flashvars の値がありません")?);
+            }
             "--legacy-encoding" => {
                 legacy_sjis = match args
                     .next()
@@ -134,7 +139,7 @@ fn main() -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "使い方: flashlite-player [--display wayland|none] [--scale 1|2] [--profile auto|fl11|fl21|fl30|none] [--audio none|alsa[:DEVICE]] [--quality low|medium|high] [--renderer gl|cpu] [--resolution auto|native|stage] [--legacy-encoding sjis|cp1252] [--stats] [--frames N --dump DIR] FILE.swf"
+                    "使い方: flashlite-player [--display wayland|none] [--scale 1|2] [--profile auto|fl11|fl21|fl30|none] [--audio none|alsa[:DEVICE]] [--quality low|medium|high] [--renderer gl|cpu] [--resolution auto|native|stage] [--legacy-encoding sjis|cp1252] [--stats] [--frames N --dump DIR] [--flashvars STRING] FILE.swf"
                 );
                 return Ok(());
             }
@@ -183,7 +188,10 @@ fn main() -> Result<()> {
     }
     let locked_quality = quality;
     let start = Instant::now();
-    let movie = movie_from_path(&path, None).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    let mut movie = movie_from_path(&path, None).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    if let Some(vars) = flashvars {
+        movie.append_parameters(flashvars::parse(&vars));
+    }
     let fps = movie.frame_rate().to_f64();
     let swf_version = movie.version();
     #[cfg_attr(not(feature = "wayland"), allow(unused_variables))]
