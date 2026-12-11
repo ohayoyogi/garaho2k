@@ -1,0 +1,14 @@
+<node>
+  <interface name="org.freedesktop.ModemManager1.Modem.Voice">
+    <property name="Calls" type="ao" access="read"/>
+    <signal name="CallAdded"><arg type="o"/></signal>
+    <signal name="CallDeleted"><arg type="o"/></signal>
+  </interface>
+  <interface name="org.freedesktop.ModemManager1.Call">
+    <property name="State" type="i" access="read"/>
+    <property name="StateReason" type="i" access="read"/>
+    <property name="Direction" type="i" access="read"/>
+    <property name="Number" type="s" access="read"/>
+    <signal name="StateChanged"><arg type="i"/><arg type="i"/><arg type="u"/></signal>
+  </interface>
+</node>
