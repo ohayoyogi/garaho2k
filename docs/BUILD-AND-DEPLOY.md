@@ -173,5 +173,8 @@ root に切り戻すときも UI と関連デーモンを停止し、同じ root
 
 - モデム・WCNSS・Venus・GPU ファームウェア（実機の `modem` / `system` パーティションから読み込み専用で利用）
 - 端末固有の EFS / 較正領域（`modemst1/2`, `fsg`, `fsc`, `persist`, `cdt`）および純正 eMMC ダンプ
-- Wi-Fi 設定（`/data/local/kyf31/wpa_supplicant.conf`）および SSH 鍵
+- Wi-Fi 設定（`/data/local/kyf31/wifi/wpa_supplicant.conf`）および SSH 鍵
+  - `kyf31-net` は root 所有の `wifi/`（0700）を chroot 内の `/var/lib/kyf31-wifi` に bind mount します。設定の保存時に、wpa_supplicant は同じディレクトリ内の一時ファイルを rename します。
+  - 新しい設定が無い場合は、旧設定 `/data/local/kyf31/wpa_supplicant.conf` を一度コピーします。旧設定はそのまま残ります。どちらも無ければ、制御ソケットと `update_config=1` を指定した初期設定を作ります。
+  - 一般ユーザーの設定アプリは [sysd の Wi-Fi リクエスト](../system/sysd/README.md)を使います。
 - 第三者の SWF / JAR / KJX コンテンツ、外部音色データ、純正バイナリ由来のカメラ調整テーブル
