@@ -11,6 +11,7 @@ typedef struct {
   char *home;              /* start page; "keypad:start" by default */
   char *search_url;        /* "%s" is replaced by the escaped query */
   char *user_agent;        /* empty: built-in mobile user agent */
+  char *flash_player;      /* executable for downloaded SWFs */
   guint viewport_width;    /* CSS px the page lays out at; 0 = widget width */
   guint minimum_font_size; /* CSS px, 0 = off */
   gboolean load_images;

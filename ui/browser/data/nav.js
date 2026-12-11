@@ -141,6 +141,14 @@ var KbNav = (function () {
     return none;
   };
 
+  N.flashUrl = function (type, classid, urls) {
+    const mime = (type || '').split(';', 1)[0].trim().toLowerCase();
+    const flash = mime === 'application/x-shockwave-flash' || mime === 'application/futuresplash' ||
+      (classid || '').trim().toLowerCase() === 'clsid:d27cdb6e-ae6d-11cf-96b8-444553540000';
+    return urls.find(url => url && (url.protocol === 'http:' || url.protocol === 'https:') &&
+      (flash || /\.swf$/i.test(url.pathname)));
+  };
+
   if (typeof document === 'undefined')
     return N; // unit tests: no DOM
 
@@ -155,10 +163,82 @@ var KbNav = (function () {
 
   let current = null;     // highlighted element
   let lastSent = null;    // last editing state sent to the browser
+  const flashEmbeds = new WeakSet();
+  const flashButtons = new WeakMap();
 
   function post(msg) {
     try { window.webkit.messageHandlers.kb.postMessage(msg); } catch (e) { /* no browser */ }
   }
+
+  function flashParams(el) {
+    const params = new Map();
+    for (const child of el.children) {
+      if (child.localName !== 'param') continue;
+      const name = (child.getAttribute('name') || '').toLowerCase();
+      if (!params.has(name)) params.set(name, child.getAttribute('value'));
+    }
+    return params;
+  }
+
+  function embeddedFlashUrl(el, params) {
+    const urls = [el.getAttribute('src'), el.getAttribute('data'), params.get('movie'), params.get('src')];
+    return N.flashUrl(el.getAttribute('type'), el.getAttribute('classid'), urls.map(value => {
+      if (!value || !value.trim()) return null;
+      try { return new URL(value, document.baseURI); } catch (e) { return null; }
+    }));
+  }
+
+  function replaceFlash(el) {
+    if (!el.isConnected || flashEmbeds.has(el)) return;
+    // An <embed> inside a replaced <object> is usually its fallback.
+    for (let parent = el.parentElement?.closest('object'); parent; parent = parent.parentElement?.closest('object')) {
+      if (flashEmbeds.has(parent)) return;
+    }
+    if (!embeddedFlashUrl(el, flashParams(el))) return;
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'kb-flash-play';
+    button.textContent = '▶ Flash を再生';
+    const width = parseFloat(el.getAttribute('width') || el.style.width);
+    const height = parseFloat(el.getAttribute('height') || el.style.height);
+    button.style.width = Math.max(96, Math.min(320, width || 160)) + 'px';
+    button.style.minHeight = `min(${Math.max(44, Math.min(240, height || 44))}px, 50vh)`;
+
+    const play = () => {
+      if (!el.isConnected) return;
+      const params = flashParams(el);
+      const url = embeddedFlashUrl(el, params);
+      const flashvars = params.get('flashvars') ?? el.getAttribute('flashvars') ?? '';
+      if (url) post({ type: 'flash', url: url.href, flashvars, page: document.URL });
+    };
+    // Native clicks are trusted. The browser's link/pointer modes call play
+    // directly via activate(), so page scripts cannot trigger it with click().
+    button.addEventListener('click', event => { if (event.isTrusted) play(); });
+    flashButtons.set(button, play);
+    flashEmbeds.add(el);
+    el.before(button);
+    el.style.setProperty('display', 'none', 'important');
+  }
+
+  function scanFlash(node) {
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      if (node.matches('embed, object')) replaceFlash(node);
+      // A parser or script may add the URL's <param> after its <object>.
+      if (node.localName === 'param' && node.parentElement?.localName === 'object')
+        replaceFlash(node.parentElement);
+    }
+    for (const el of node.querySelectorAll('embed, object')) replaceFlash(el);
+  }
+
+  new MutationObserver(records => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (node.nodeType === Node.ELEMENT_NODE) scanFlash(node);
+      }
+    }
+  }).observe(document, { childList: true, subtree: true });
+  scanFlash(document);
 
   function isTextField(el) {
     if (!el) return false;
@@ -300,6 +380,11 @@ var KbNav = (function () {
 
   function activate(el, x, y) {
     if (!el) return false;
+    const playFlash = flashButtons.get(el);
+    if (playFlash) {
+      playFlash();
+      return true;
+    }
     if (el.tagName === 'SELECT') {
       post({
         type: 'select',
@@ -348,8 +433,7 @@ var KbNav = (function () {
     const target = el.closest(FOCUSABLE) || el;
     if (target.tagName === 'SELECT' || isTextField(target)) return activate(target);
     if (current) { current.removeAttribute(ATTR); current = null; }
-    click(target, x, y);
-    return true;
+    return activate(target, x, y);
   };
   N.hoverAt = function (x, y) {
     const el = document.elementFromPoint(x, y);

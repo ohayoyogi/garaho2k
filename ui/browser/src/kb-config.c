@@ -16,6 +16,7 @@ kb_config_new_default (void)
   c->home = g_strdup ("keypad:start");
   c->search_url = g_strdup ("https://html.duckduckgo.com/html/?q=%s");
   c->user_agent = g_strdup ("");
+  c->flash_player = g_strdup ("flashlite-run");
   c->viewport_width = 320;
   c->minimum_font_size = 0;
   c->load_images = TRUE;
@@ -44,6 +45,7 @@ kb_config_free (KbConfig *c)
   g_free (c->home);
   g_free (c->search_url);
   g_free (c->user_agent);
+  g_free (c->flash_player);
   kb_keymap_free (c->keymap);
   g_free (c);
 }
@@ -119,6 +121,7 @@ kb_config_merge_keyfile (KbConfig *c, GKeyFile *kf, GString *w)
   get_str (kf, G_GENERAL, "home", &c->home);
   get_str (kf, G_GENERAL, "search-url", &c->search_url);
   get_str (kf, G_GENERAL, "user-agent", &c->user_agent);
+  get_str (kf, G_GENERAL, "flash_player", &c->flash_player);
   get_uint (kf, G_GENERAL, "viewport-width", &c->viewport_width, 4096, w);
   get_uint (kf, G_GENERAL, "minimum-font-size", &c->minimum_font_size, 72, w);
   get_bool (kf, G_GENERAL, "load-images", &c->load_images, w);

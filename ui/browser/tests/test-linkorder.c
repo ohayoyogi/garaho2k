@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Runs the pure link-order logic of data/nav.js in JavaScriptCore (no DOM)
- * against the cases in tests/linkorder-cases.js. */
+/* Runs the pure logic of data/nav.js in JavaScriptCore (no DOM). */
 #include <jsc/jsc.h>
 
 static char *
@@ -14,14 +13,15 @@ load (const char *path)
 }
 
 static void
-test_cases (void)
+test_cases (gconstpointer data)
 {
+  const char *cases_path = data;
   g_autoptr (JSCContext) ctx = jsc_context_new ();
   g_autofree char *nav = load (NAV_JS);
-  g_autofree char *cases = load (CASES_JS);
+  g_autofree char *cases = load (cases_path);
   g_autoptr (JSCValue) r1 = NULL;
   g_autoptr (JSCValue) res = NULL;
-  g_autoptr (JSCException) ex = NULL;
+  JSCException *ex;
   g_autofree char *out = NULL;
 
   r1 = jsc_context_evaluate_with_source_uri (ctx, nav, -1, NAV_JS, 1);
@@ -29,8 +29,7 @@ test_cases (void)
   if (ex)
     g_error ("nav.js: %s", jsc_exception_report (ex));
   /* "var KbNav" is a global of the script */
-  res = jsc_context_evaluate_with_source_uri (ctx, cases, -1, CASES_JS, 1);
-  g_clear_object (&ex);
+  res = jsc_context_evaluate_with_source_uri (ctx, cases, -1, cases_path, 1);
   ex = jsc_context_get_exception (ctx);
   if (ex)
     g_error ("cases: %s", jsc_exception_report (ex));
@@ -44,6 +43,7 @@ int
 main (int argc, char **argv)
 {
   g_test_init (&argc, &argv, NULL);
-  g_test_add_func ("/linkorder/cases", test_cases);
+  g_test_add_data_func ("/linkorder/cases", CASES_JS, test_cases);
+  g_test_add_data_func ("/flash/detection", FLASH_CASES_JS, test_cases);
   return g_test_run ();
 }

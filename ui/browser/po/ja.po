@@ -196,6 +196,20 @@ msgstr "ダウンロードに失敗しました: %s"
 msgid "Download started"
 msgstr "ダウンロードを開始しました"
 
+#: src/kb-window.c
+msgid "Invalid Flash playback request"
+msgstr "Flash の再生要求が無効です"
+
+#: src/kb-window.c
+#, c-format
+msgid "Could not create Flash download directory: %s"
+msgstr "Flash の保存先を作成できませんでした: %s"
+
+#: src/kb-window.c
+#, c-format
+msgid "Could not start Flash player: %s"
+msgstr "Flash プレーヤーを起動できませんでした: %s"
+
 #: src/kb-window.c:1224 src/kb-window.c:2118
 msgid "Address or search"
 msgstr "アドレス・検索"
