@@ -1,7 +1,7 @@
 # bananui emulator
 
 Run the bananui feature-phone UI (phoc + bananui-shell + apps) in a window on an ordinary
-Linux desktop, for people without the phone. A fake modem stands in for wroomd, and the
+Linux desktop, for people without the phone. A fake modem stands in for wroomd or ModemManager, and the
 battery and backlight are fake too; nothing touches the host's radios, modem or power.
 
 ## Running
@@ -14,7 +14,11 @@ bananui-emu --two-windows   # nested screen and keypad in separate windows
 bananui-emu --no-keypad     # nested screen only
 bananui-emu --scale 1       # change the phone UI scale
 bananui-emu --headless      # no window, for scripted screenshots (grim -o HEADLESS-1)
+bananui-emu --modem-backend mm
 ```
+
+The default backend is wroomd. The MM option exports `BANANUI_MODEM_BACKEND=mm`
+for the entire session, including apps. You can also set that variable before launch.
 
 Settings, messages and contacts are kept in `~/.local/share/bananui-emu`
 (`BANANUI_EMU_HOME` to change). The device profile is `emulator.ini`.
@@ -52,6 +56,32 @@ bananui-emu-modem-ctl roam on
 bananui-emu-modem-ctl sim absent
 bananui-emu-modem-ctl data on
 ```
+
+For an MM session, also export `BANANUI_MODEM_BACKEND=mm` in the terminal that
+runs the control commands. This enables multipart SMS, registration and SIM lock events.
+
+```sh
+bananui-emu-modem-ctl sms-multipart 090-0000-0001 '連結テスト'
+bananui-emu-modem-ctl registration off  # on to restore service
+bananui-emu-modem-ctl sim locked        # sim puk for the PUK prompt
+bananui-emu-modem-ctl sim present       # restore an unlocked SIM
+```
+
+The multipart SMS emits `Added` in the RECEIVING state and publishes the assembled
+text about two seconds later. The fake SIM accepts nonempty codes for the selected
+lock type. A call remains in TERMINATED until the client deletes it. Data changes
+the Bearer properties with a documentation-only IPv4 address. No traffic is sent.
+
+Run the headless capture script from this directory after installing the MM mock and shell.
+
+```sh
+BANANUI_MODEM_BACKEND=mm SHOT_RUNTIME_DIR=/tmp/emu-shot \
+    tests/shot.sh "$(command -v bananui-emu-modem-mm)" "$PWD/bananui-emu-modem-ctl" /tmp/emu-frames
+```
+
+The script captures home, SMS, incoming call, active call and data screens. It
+uses `bananui-smsd` when installed. The generic `tools/headless/shot.sh` also starts
+the installed MM mock when `BANANUI_MODEM_BACKEND=mm` is set.
 
 ## bananui-emu-modem
 

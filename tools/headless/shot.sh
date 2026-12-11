@@ -1,7 +1,7 @@
 #!/bin/sh
 # Inside the trixie rootfs (tools/scripts/trixie_chroot.sh): start a headless compositor
 # with the bananui shell, optionally type keys, and save screenshots.
-#   [SHOT_COMPOSITOR=labwc] [SHOT_SCALE=2] [APP=command] shot.sh OUT_PREFIX [KEYS...]
+#   [BANANUI_MODEM_BACKEND=mm] [SHOT_COMPOSITOR=labwc] [SHOT_SCALE=2] [APP=command] shot.sh OUT_PREFIX [KEYS...]
 # Each KEYS argument is a wtype argument list (e.g. "-k Down"); a screenshot is taken
 # after the shell has settled and after each one, as OUT_PREFIX-N.png. APP, if set, is
 # started once the shell is up (e.g. APP=foot for a text field to type into).
@@ -32,6 +32,21 @@ here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ulimit -c 0
 out=$1; shift
 app_pid=
+p=
+modem_pid=
+cleanup() {
+    for pid in "$app_pid" "$p" "$modem_pid"; do
+        [ -n "$pid" ] || continue
+        kill -TERM "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    done
+}
+trap cleanup EXIT INT TERM
+if [ "${BANANUI_MODEM_BACKEND:-}" = mm ]; then
+    export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
+    bananui-emu-modem-mm > "$out-modem.log" 2>&1 & modem_pid=$!
+    gdbus wait --system --timeout 5 org.freedesktop.ModemManager1
+fi
 (
     if [ "$SHOT_COMPOSITOR" = labwc ]; then
         exec labwc -C "$SHOT_COMPOSITOR_CONFIG" -S "$LABWC_SESSION_COMMAND"
@@ -39,15 +54,6 @@ app_pid=
     exec "$SHOT_COMPOSITOR" -C "$SHOT_COMPOSITOR_CONFIG" -E /usr/local/libexec/bananui-shell
 ) > "$SHOT_COMPOSITOR_LOG" 2>&1 &
 p=$!
-cleanup() {
-    if [ -n "$app_pid" ]; then
-        kill -TERM "$app_pid" 2>/dev/null || true
-        wait "$app_pid" 2>/dev/null || true
-    fi
-    kill "$p" 2>/dev/null || true
-    wait "$p" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
 sleep ${SETTLE:-25}
 export WAYLAND_DISPLAY=wayland-0
 if [ -n "${APP:-}" ]; then
