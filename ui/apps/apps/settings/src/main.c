@@ -7,6 +7,7 @@
 #include "preview.h"
 #include "manner.h"
 #include "plugins.h"
+#include "wifi.h"
 #include <glob.h>
 #include <gio/gdesktopappinfo.h>
 #include <glib-unix.h>
@@ -30,7 +31,7 @@
 #define MM_ROOT "/org/freedesktop/ModemManager1"
 enum { MM_DISCONNECTING = 9, MM_CONNECTING = 10, MM_CONNECTED = 11 };
 
-enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO, SLEEP_LID, SLEEP_IDLE, SCALE, CELLULAR, APN, MANNER, PLUGIN, PLUGIN_CHOICE, STANDBY, INPUT };
+enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO, SLEEP_LID, SLEEP_IDLE, SCALE, CELLULAR, APN, MANNER, PLUGIN, PLUGIN_CHOICE, STANDBY, INPUT, WIFI_SEARCH, WIFI_STORED, WIFI_CONFIRM, WIFI_PASSWORD };
 static struct {
     AudioPreview preview;
     bWindow *wnd;
@@ -46,6 +47,14 @@ static struct {
     gboolean feedback_loading, feedback_setting;
     bCard *editor;          /* the APN page: one single-line input */
     bInputWidget *input;
+    bCard *wifi_editor;
+    bInputWidget *wifi_input;
+    WifiReply wifi_current, wifi_list;
+    WifiEntry wifi_target;
+    enum Page wifi_previous;
+    int wifi_previous_selected;
+    guint wifi_generation, wifi_timer, wifi_current_timer;
+    gboolean wifi_pending, wifi_reading_current, wifi_removing;
 } app;
 static const int times[] = {15, 30, 60, 120, 0};
 /* System sleep (suspend-to-idle): seconds after closing, and after the display goes off */
@@ -395,27 +404,54 @@ static int input_mode(void)
     g_autofree char *v = string(app.shell, "input", "default");
     return g_str_equal(g_strstrip(v), "alphabet");
 }
-static void wifi_rows(void)
+static char *wifi_ipv4(void)
 {
     const char *iface = env_path("BANANUI_WIFI_IFACE", "wlan0");
-    g_autofree char *base = g_build_filename("/sys/class/net", iface, NULL);
-    g_autofree char *state = read_value(base, "operstate");
-    row("接続状態　%s", g_str_equal(state, "up") ? "接続中" : g_str_equal(state, "down") ? "未接続" : "不明");
     struct ifaddrs *addresses = NULL;
-    gboolean found = FALSE;
+    char addr[INET_ADDRSTRLEN] = "";
     if (getifaddrs(&addresses) == 0) {
-        for (struct ifaddrs *a = addresses; a; a = a->ifa_next) {
-            if (a->ifa_addr && a->ifa_addr->sa_family == AF_INET && g_str_equal(a->ifa_name, iface)) {
-                char addr[INET_ADDRSTRLEN];
-                if (inet_ntop(AF_INET, &((struct sockaddr_in *)a->ifa_addr)->sin_addr, addr, sizeof addr)) {
-                    row("IPv4　%s", addr); found = TRUE;
-                }
-            }
-        }
+        for (struct ifaddrs *a = addresses; a; a = a->ifa_next)
+            if (a->ifa_addr && a->ifa_addr->sa_family == AF_INET && g_str_equal(a->ifa_name, iface) &&
+                inet_ntop(AF_INET, &((struct sockaddr_in *)a->ifa_addr)->sin_addr, addr, sizeof addr))
+                break;
         freeifaddrs(addresses);
     }
-    if (!found) row("IPv4　未取得");
-    row("ネットワーク名　取得できません");
+    return g_strdup(*addr ? addr : "未取得");
+}
+
+static void wifi_rows(void)
+{
+    switch (app.page) {
+    case WIFI:
+        if (wifi_available()) {
+            row("ネットワークを探す");
+            row("保存した接続先");
+        }
+        break;
+    case WIFI_SEARCH:
+    case WIFI_STORED:
+        if (app.wifi_pending)
+            row("%s", app.page == WIFI_SEARCH ? "探しています…" : "読み込み中…");
+        else if (!app.wifi_list.count)
+            row("%s", app.wifi_list.result != WIFI_OK ? "一覧を取得できません" :
+                app.page == WIFI_SEARCH ? "見つかりませんでした" : "保存した接続先はありません");
+        for (guint i = 0; i < app.wifi_list.count; i++) {
+            const WifiEntry *entry = &app.wifi_list.rows[i];
+            g_autofree char *name = wifi_ssid_label(entry->ssid);
+            if (app.page == WIFI_SEARCH)
+                row("%s・%s  %s", entry->security == WIFI_OPEN ? "開" : "鍵",
+                    wifi_signal_label(entry->signal), name);
+            else
+                row("%s%s", entry->current ? "✓  " : "", name);
+        }
+        break;
+    case WIFI_CONFIRM:
+        row("いいえ");
+        row("はい");
+        break;
+    default:
+        break;
+    }
 }
 typedef struct { const char *id, *title; enum Page page; PluginPage *plugin; } HomePage;
 typedef struct { PluginPage *page; int selected; } PluginFrame;
@@ -556,7 +592,10 @@ static void refresh(void)
         for (guint i = 0; i < app.apps->len; i++) row("%s", g_app_info_get_display_name(g_ptr_array_index(app.apps, i)));
         break;
     case BATTERY: battery_rows(TRUE); break;
-    case WIFI: wifi_rows(); break;
+    case WIFI: case WIFI_SEARCH: case WIFI_STORED: case WIFI_CONFIRM:
+        wifi_rows(); break;
+    case WIFI_PASSWORD:
+        break;
     case CELLULAR: cellular_rows(); break;
     case APN: break;
     case INFO: {
@@ -669,16 +708,200 @@ static void feedback_set(int index)
         g_variant_new("(ssv)", "org.sigxcpu.Feedback", "Profile", g_variant_new_string(manner_value(index))),
         NULL, G_DBUS_CALL_FLAGS_NONE, 2000, NULL, feedback_set_done, NULL);
 }
+typedef struct {
+    WifiAction action;
+    WifiEntry entry;
+    guint generation;
+    char key[64];
+} WifiRequest;
+
+static void wifi_request_free(gpointer data)
+{
+    WifiRequest *request = data;
+    explicit_bzero(request->key, sizeof request->key);
+    g_free(request);
+}
+
+static void wifi_worker(GTask *task, gpointer source, gpointer data, GCancellable *cancel)
+{
+    WifiRequest *request = data;
+    WifiReply *reply = g_new(WifiReply, 1);
+    wifi_execute(request->action, &request->entry, request->key[0] ? request->key : NULL, reply);
+    explicit_bzero(request->key, sizeof request->key);
+    g_task_return_pointer(task, reply, g_free);
+}
+
+static void wifi_start(WifiAction action, const WifiEntry *entry, const char *key);
+
+static gboolean wifi_scan_ready(gpointer data)
+{
+    app.wifi_timer = 0;
+    wifi_start(WIFI_RESULTS, NULL, NULL);
+    return G_SOURCE_REMOVE;
+}
+
+static void wifi_done(GObject *source, GAsyncResult *result, gpointer data)
+{
+    const WifiRequest *request = g_task_get_task_data(G_TASK(result));
+    g_autofree WifiReply *reply = g_task_propagate_pointer(G_TASK(result), NULL);
+    if (request->action == WIFI_CURRENT) {
+        app.wifi_reading_current = FALSE;
+        app.wifi_current = *reply;
+        if (app.page == WIFI) refresh();
+        return;
+    }
+    if (request->generation != app.wifi_generation) return;
+
+    if (request->action == WIFI_SCAN && reply->result != WIFI_FAILED) {
+        app.wifi_timer = g_timeout_add(3000, wifi_scan_ready, NULL);
+        return;
+    }
+    app.wifi_pending = FALSE;
+    if (request->action == WIFI_ADD || request->action == WIFI_REMOVE) {
+        if (reply->result == WIFI_OK)
+            message(request->action == WIFI_ADD ? "接続設定を保存しました" : "削除しました");
+        else
+            message(reply->result == WIFI_BUSY ? "処理中です。もう一度お試しください" :
+                    request->action == WIFI_ADD ? "接続設定を保存できません" : "削除できません");
+        wifi_start(WIFI_CURRENT, NULL, NULL);
+    } else {
+        app.wifi_list = *reply;
+    }
+    refresh();
+}
+
+static void wifi_start(WifiAction action, const WifiEntry *entry, const char *key)
+{
+    if (action == WIFI_CURRENT) {
+        if (app.wifi_reading_current || !wifi_available()) return;
+        app.wifi_reading_current = TRUE;
+    } else {
+        app.wifi_pending = TRUE;
+    }
+    WifiRequest *request = g_new0(WifiRequest, 1);
+    request->action = action;
+    request->generation = app.wifi_generation;
+    if (entry) request->entry = *entry;
+    if (key) g_strlcpy(request->key, key, sizeof request->key);
+    g_autoptr(GTask) task = g_task_new(NULL, NULL, wifi_done, NULL);
+    g_task_set_task_data(task, request, wifi_request_free);
+    g_task_run_in_thread(task, wifi_worker);
+}
+
+static gboolean wifi_refresh_current(gpointer data)
+{
+    wifi_start(WIFI_CURRENT, NULL, NULL);
+    return G_SOURCE_CONTINUE;
+}
+
+static void wifi_enter(void)
+{
+    if (!wifi_available()) return;
+    app.wifi_current_timer = g_timeout_add(3000, wifi_refresh_current, NULL);
+    wifi_start(WIFI_CURRENT, NULL, NULL);
+}
+
+static void wifi_open_list(enum Page page)
+{
+    g_clear_handle_id(&app.wifi_current_timer, g_source_remove);
+    app.page = page;
+    app.selected = 0;
+    memset(&app.wifi_list, 0, sizeof app.wifi_list);
+    message("");
+    wifi_start(page == WIFI_SEARCH ? WIFI_SCAN : WIFI_SAVED, NULL, NULL);
+    refresh();
+}
+
+static void wifi_close_password(void)
+{
+    bUnfocusCard(app.wnd, app.wifi_editor);
+    bSetInputText(app.wifi_input, "");
+}
+
+static void wifi_mutation(WifiAction action, const char *key)
+{
+    if (app.page == WIFI_PASSWORD) wifi_close_password();
+    app.page = WIFI;
+    app.selected = action == WIFI_REMOVE ? 1 : 0;
+    message(action == WIFI_REMOVE ? "削除しています…" : "接続を設定しています…");
+    wifi_start(action, &app.wifi_target, key);
+    wifi_enter();
+    refresh();
+}
+
+static void wifi_select(void)
+{
+    if (app.wifi_pending || (guint)app.selected >= app.wifi_list.count) return;
+    app.wifi_target = app.wifi_list.rows[app.selected];
+    app.wifi_previous = app.page;
+    app.wifi_previous_selected = app.selected;
+    app.wifi_removing = app.page == WIFI_STORED;
+    if (app.wifi_removing || app.wifi_target.security == WIFI_OPEN) {
+        app.page = WIFI_CONFIRM;
+        app.selected = 0;
+        message("");
+    } else if (app.wifi_target.security == WIFI_PSK || app.wifi_target.security == WIFI_SAE) {
+        if (!app.wifi_input) {
+            app.wifi_input = bCreateInputWidget("input", B_INPUT_MODE_PASSWORD, B_INPUT_FLAG_NONE);
+            if (!app.wifi_input) { message("入力欄を作れません"); return; }
+            app.wifi_editor = bCreateCard("bananui settings wifi password");
+            bAddBox(app.wifi_editor->box, app.wifi_input->box);
+            bTranslateCard(app.wifi_editor, 0, 86, 0);
+        }
+        app.page = WIFI_PASSWORD;
+        message("");
+        bFocusCard(app.wnd, app.wifi_editor);
+        bFocusBox(app.wnd, app.wifi_editor, app.wifi_input->box);
+    } else message("このネットワークには対応していません");
+    refresh();
+}
+
+static int wifi_password_key(const bKeyEvent *event)
+{
+    xkb_keysym_t sym = event->sym;
+    if (event->is_repeat && sym == XKB_KEY_Return) return 0;
+    /* As in the APN editor: Return edits again, the left soft key saves. */
+    if (!app.wifi_input->active && sym == XKB_KEY_Return) {
+        bFocusBox(app.wnd, app.wifi_editor, app.wifi_input->box);
+    } else if (!app.wifi_input->active && (sym == BANANUI_KEY_SoftLeft || sym == XKB_KEY_F1)) {
+        g_autofree char *key = bGetInputText(app.wifi_input);
+        if (wifi_key_valid(key)) wifi_mutation(WIFI_ADD, key);
+        else {
+            message("パスワードは半角の印字可能な文字で8〜63文字です");
+            bFocusBox(app.wnd, app.wifi_editor, app.wifi_input->box);
+        }
+        explicit_bzero(key, strlen(key));
+    } else if (sym == XKB_KEY_Escape || sym == BANANUI_KEY_SoftRight || sym == XKB_KEY_F2 ||
+               (!app.wifi_input->active && sym == BANANUI_KEY_Back)) {
+        wifi_close_password();
+        app.page = app.wifi_previous;
+        app.selected = app.wifi_previous_selected;
+        message("");
+        refresh();
+    } else return 1;
+    bRequestFrame(app.wnd);
+    return 0;
+}
+
 static void open_page(enum Page page)
 {
+    if (app.page == WIFI) g_clear_handle_id(&app.wifi_current_timer, g_source_remove);
     app.page = page; app.selected = 0; message(""); refresh();
     if (page == MANNER) feedback_update();
+    if (page == WIFI) wifi_enter();
 }
 static int keydown(void *param, void *data)
 {
     bKeyEvent *event = param;
     xkb_keysym_t sym = event->sym;
     if (sym == BANANUI_KEY_EndCall) { g_main_loop_quit(app.loop); return 0; }
+    if (app.page == WIFI_PASSWORD) return wifi_password_key(event);
+    if (app.page == WIFI && app.wifi_pending) return 0;
+    if ((app.page == WIFI || app.page == WIFI_SEARCH || app.page == WIFI_STORED ||
+         app.page == WIFI_CONFIRM) &&
+        (sym == BANANUI_KEY_SoftRight || sym == XKB_KEY_F2)) sym = BANANUI_KEY_Back;
+    if ((app.page == WIFI || app.page == WIFI_SEARCH || app.page == WIFI_STORED ||
+         app.page == WIFI_CONFIRM) && event->is_repeat && sym == XKB_KEY_Return) return 0;
     if (app.page == APN) {
         if (event->is_repeat && sym == XKB_KEY_Return) return 0;
         if (!app.input->active && sym == XKB_KEY_Return) {
@@ -694,6 +917,15 @@ static int keydown(void *param, void *data)
     }
     if (sym == BANANUI_KEY_Back || sym == XKB_KEY_Escape) {
         if (app.page == HOME) g_main_loop_quit(app.loop);
+        else if (app.page == WIFI_SEARCH || app.page == WIFI_STORED) {
+            if (app.wifi_timer) g_clear_handle_id(&app.wifi_timer, g_source_remove);
+            app.wifi_generation++;
+            app.wifi_pending = FALSE;
+            open_page(WIFI);
+        } else if (app.page == WIFI_CONFIRM) {
+            open_page(app.wifi_previous);
+            app.selected = app.wifi_previous_selected;
+        }
         else if (app.page == ACTIONS) { open_page(KEYS); app.selected = app.key; }
         else if (app.page == BRIGHTNESS || app.page == SCALE || app.page == DIM || app.page == BLANK) { int n = app.page == SCALE ? 1 : app.page == DIM ? 2 : app.page == BLANK ? 3 : 0; open_page(DISPLAY); app.selected = n; }
         else if (app.page == SLEEP_LID || app.page == SLEEP_IDLE) { int n = app.page == SLEEP_IDLE ? 4 : 5; open_page(DISPLAY); app.selected = n; }
@@ -706,6 +938,15 @@ static int keydown(void *param, void *data)
         int n = app.selected;
         if (app.page == HOME && sym == XKB_KEY_Return) {
             HomePage *h=g_ptr_array_index(app.home_pages,n); app.parent_selected = n; app.plugin=h->plugin; open_page(h->plugin ? PLUGIN : h->page);
+        } else if (app.page == WIFI && sym == XKB_KEY_Return) {
+            if (wifi_available()) wifi_open_list(n == 0 ? WIFI_SEARCH : WIFI_STORED);
+        } else if ((app.page == WIFI_SEARCH || app.page == WIFI_STORED) && sym == XKB_KEY_Return) {
+            wifi_select();
+        } else if (app.page == WIFI_CONFIRM && sym == XKB_KEY_Return) {
+            if (n == 0) {
+                open_page(app.wifi_previous);
+                app.selected = app.wifi_previous_selected;
+            } else wifi_mutation(app.wifi_removing ? WIFI_REMOVE : WIFI_ADD, NULL);
         } else if (app.page == DISPLAY && sym == XKB_KEY_Return) {
             static const enum Page pages[] = {BRIGHTNESS, SCALE, DIM, BLANK, SLEEP_IDLE, SLEEP_LID};
             open_page(pages[n]);
@@ -803,8 +1044,75 @@ static int keydown(void *param, void *data)
     bRequestFrame(app.wnd);
     return 0;
 }
+static int wifi_render(void)
+{
+    gboolean password = app.page == WIFI_PASSWORD;
+    gboolean confirm = app.page == WIFI_CONFIRM;
+    const char *title = app.page == WIFI ? "無線ＬＡＮ" : app.page == WIFI_SEARCH ? "ネットワークを探す" :
+                        app.page == WIFI_STORED ? "保存した接続先" :
+                        password ? "パスワード" : app.wifi_removing ? "削除しますか？" : "接続しますか？";
+    gboolean bar = bSetSystemSoftkeys(app.wnd, password && !app.wifi_input->active ? "保存" : "",
+                                    password || confirm ? "取消" : "戻る", "", "");
+    const char *help = !password || bar ? "" : app.wifi_input->active ?
+        "決定：確定／入力終了　右：取消" : "左：保存  決定：再編集\n右：取消";
+    double top = 48, bottom = ui_background(app.wnd, title, help);
+    cairo_t *cr = app.wnd->renderer;
+    int width = app.wnd->width - 20;
+
+    if (app.status && *app.status) {
+        bottom -= ui_text_height(cr, app.status, width, 12, FALSE) + 6;
+        cairo_set_source_rgb(cr, .65, .86, .9);
+        ui_text(cr, app.status, 10, bottom + 2, width, 12);
+    }
+    cairo_set_source_rgb(cr, .94, .97, 1);
+    if (password || confirm) {
+        g_autofree char *name = wifi_ssid_label(app.wifi_target.ssid);
+        ui_line(cr, name, 10, top, width, 14);
+        top += 32;
+    }
+    if (password) {
+        ui_text(cr, "半角8〜63文字\n＃：入力モード切替", 10, 145, width, 13);
+        bRenderCard(app.wnd, app.wifi_editor);
+        return 1;
+    }
+    if (app.page == WIFI) {
+        const WifiReply *info = &app.wifi_current;
+        const char *state = wifi_state_label(info->state);
+        if (!wifi_available()) {
+            const char *iface = env_path("BANANUI_WIFI_IFACE", "wlan0");
+            g_autofree char *base = g_build_filename("/sys/class/net", iface, NULL);
+            g_autofree char *oper = read_value(base, "operstate");
+            state = !strcmp(oper, "up") ? "接続中" : !strcmp(oper, "down") ? "切断" : "取得できません";
+        }
+        g_autofree char *name = wifi_ssid_label(info->current.ssid);
+        g_autofree char *ip = wifi_ipv4();
+        g_autofree char *status = g_strdup_printf("状態  %s", state);
+        g_autofree char *ssid = g_strdup_printf("SSID  %s", name);
+        g_autofree char *signal = !strcmp(info->state, "COMPLETED") ?
+            g_strdup_printf("電波  %s (%d dBm)", wifi_signal_label(info->current.signal), info->current.signal) :
+            g_strdup("電波  未取得");
+        g_autofree char *ipv4 = g_strdup_printf("IPv4  %s", ip);
+        const char *fields[] = { status, ssid, signal, ipv4 };
+        for (guint i = 0; i < G_N_ELEMENTS(fields); i++, top += 24)
+            ui_line(cr, fields[i], 10, top, width, 14);
+        top += 8;
+        if (!wifi_available()) {
+            ui_text(cr, "この構成では変更できません", 10, top, width, 14);
+            return 1;
+        }
+    }
+    int selected = app.selected;
+    if (app.wifi_pending ||
+        ((app.page == WIFI_SEARCH || app.page == WIFI_STORED) && !app.wifi_list.count))
+        selected = -1;
+    ui_list(app.wnd, app.rows, selected, top, bottom);
+    return 1;
+}
+
 static int render(void *param, void *data)
 {
+    if (app.page == WIFI || app.page == WIFI_SEARCH || app.page == WIFI_STORED ||
+        app.page == WIFI_CONFIRM || app.page == WIFI_PASSWORD) return wifi_render();
     static const char *const titles[] = {"設定", "画面とスリープ", "明るさ", "暗くするまで", "消灯するまで", "音量", "キー割り当て", "割り当てる動作", "電池", "無線ＬＡＮ", "端末情報", "閉じたらスリープ", "消灯後にスリープ", "表示サイズ", "モバイルデータ", "APN", "マナーモード", "", "", "待受画面", "文字入力"};
     gboolean system_bar = bSetSystemSoftkeys(app.wnd, app.page == APN && !app.input->active ? "保存" : "", app.page == APN ? "取消" : "", "", "");
     if (app.page == APN) {
@@ -906,6 +1214,13 @@ int main(int argc, char **argv)
             G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START, MM, MM_ROOT,
             NULL, NULL, NULL, NULL, mm_ready, NULL);
     open_page(HOME); g_main_loop_run(app.loop);
+    g_clear_handle_id(&app.wifi_current_timer, g_source_remove);
+    if (app.wifi_timer) g_source_remove(app.wifi_timer);
+    if (app.page == WIFI_PASSWORD) wifi_close_password();
+    if (app.wifi_editor) {
+        bDestroyCard(app.wifi_editor);
+        g_free(app.wifi_editor);
+    }
     preview_cancel(&app.preview); g_free(app.preview.executable);
     g_clear_object(&app.modems);
     g_source_remove(timer); g_clear_object(&app.feedback); bDestroyWindow(app.wnd);
