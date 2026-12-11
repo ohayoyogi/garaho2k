@@ -25,6 +25,7 @@ libswscale-dev
 libumockdev-dev
 libwayland-egl-backend-dev
 libwebkitgtk-6.0-dev
+python3-gi
 python3-mako
 python3-yaml
 systemd-dev
