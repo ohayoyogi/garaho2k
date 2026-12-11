@@ -89,7 +89,11 @@ static bool save_apn(int dir, const char *value)
 		}
 	}
 
-	/* Never open or remove a pre-existing temporary name. */
+	/* Recover from an interrupted save only where other users cannot change the name. */
+	struct stat directory;
+	if (fstat(dir, &directory) == 0 && directory.st_uid == 0 &&
+	    !(directory.st_mode & (S_IWGRP | S_IWOTH)))
+		unlinkat(dir, "wroomd.tmp", 0);
 	fd = openat(dir, "wroomd.tmp", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
 	bool ok = false;
 	if (fd >= 0) {

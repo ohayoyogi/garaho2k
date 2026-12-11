@@ -4,3 +4,9 @@ add_project_arguments('-D_FILE_OFFSET_BITS=64', '-D_TIME_BITS=64', language: 'c'
 sysd = executable('bananui-sysd', 'sysd.c', 'operations.c', 'apn.c',
   install: true, install_dir: get_option('sbindir'))
 test('sysd', find_program('python3'), args: files('test-sysd.py') + [sysd], timeout: 45)
+# The fixture needs uid 0 over its scratch directory: a user namespace gives it
+# without root. Skipped (77) where user namespaces are not available.
+test_apn = executable('test-apn', 'test-apn.c', 'apn.c', 'operations.c')
+test('apn', find_program('sh'), args: ['-c',
+  'unshare -Ur true 2>/dev/null || exit 77; d=$(mktemp -d) || exit 1; ' +
+  'unshare -Ur "$1" "$d"; rc=$?; rm -rf "$d"; exit $rc', 'sh', test_apn])

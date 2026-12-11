@@ -148,6 +148,8 @@ class Sysd(unittest.TestCase):
                     b"\nWROOMD_DEFAULT_APN=last.example\nLAST=value")
         defaults = self.put("etc/default/wroomd", original)
         defaults.chmod(0o640)
+        # A writable directory must keep refusing a pre-existing temporary name.
+        defaults.parent.chmod(0o775)
         before = defaults.stat()
         sentinel = self.put("sentinel", b"unchanged")
         temporary = defaults.with_suffix(".tmp")
