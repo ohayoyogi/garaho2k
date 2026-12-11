@@ -36,7 +36,8 @@ static void message(GDBusConnection *conn, const char *sender, const char *path,
 }
 typedef struct {
     GDBusProxy *sms, *messaging;
-    gboolean stored;
+    gboolean ready_to_delete;
+    gsize binary_size;
     guint delete_delay;
 } Incoming;
 
@@ -87,9 +88,14 @@ static gboolean delete_sms(Incoming *item)
     g_autoptr(GVariant) reply = g_dbus_connection_call_sync(g_dbus_proxy_get_connection(item->sms),
         g_dbus_proxy_get_name(item->sms), g_dbus_proxy_get_object_path(item->messaging), MM_MESSAGING,
         "Delete", g_variant_new("(o)", path), G_VARIANT_TYPE_UNIT, G_DBUS_CALL_FLAGS_NO_AUTO_START, 5000, NULL, NULL);
-    if (reply) return TRUE;
+    if (reply) {
+        if (item->binary_size)
+            g_printerr("Deleted non-text SMS %s (%" G_GSIZE_FORMAT " bytes)\n",
+                strrchr(path, '/') + 1, item->binary_size);
+        return TRUE;
+    }
     if (!delete_retry) {
-        g_printerr("モデムから保存済みメッセージを削除できません。再試行します\n");
+        g_printerr("モデムからメッセージを削除できません。再試行します\n");
         delete_retry = g_timeout_add_seconds(5, retry_delete, NULL);
     }
     return FALSE;
@@ -109,22 +115,29 @@ static gboolean retry_delete(gpointer data)
     g_hash_table_iter_init(&iter, incoming);
     while (g_hash_table_iter_next(&iter, NULL, &value)) {
         Incoming *item = value;
-        if (item->stored && !item->delete_delay && delete_sms(item)) g_hash_table_iter_remove(&iter);
+        if (item->ready_to_delete && !item->delete_delay && delete_sms(item)) g_hash_table_iter_remove(&iter);
     }
     if (!g_hash_table_size(incoming)) sms_wake(FALSE);
     return G_SOURCE_REMOVE;
 }
 static void receive_mm(GDBusProxy *sms, GVariant *changes, const char *const *invalidated, Incoming *item)
 {
-    if (failed || item->stored) return;
+    if (failed || item->ready_to_delete) return;
     g_autoptr(GVariant) state = g_dbus_proxy_get_cached_property(sms, "State");
     if (!state || g_variant_get_uint32(state) != MM_SMS_RECEIVED) return;
+    g_autoptr(GVariant) data = g_dbus_proxy_get_cached_property(sms, "Data");
+    item->binary_size = data ? g_variant_n_children(data) : 0;
+    if (item->binary_size) {
+        /* The text store cannot preserve binary payloads. */
+        sms_wake(TRUE);
+        item->ready_to_delete = TRUE;
+        if (delete_sms(item)) forget_sms(g_dbus_proxy_get_object_path(sms));
+        return;
+    }
     g_autoptr(GVariant) number = g_dbus_proxy_get_cached_property(sms, "Number");
     g_autoptr(GVariant) body = g_dbus_proxy_get_cached_property(sms, "Text");
     g_autoptr(GVariant) time = g_dbus_proxy_get_cached_property(sms, "Timestamp");
-    g_autoptr(GVariant) data = g_dbus_proxy_get_cached_property(sms, "Data");
-    /* The text store cannot preserve binary payloads. Keep those on the modem. */
-    if (!number || !body || !time || (data && g_variant_n_children(data))) {
+    if (!number || !body || !time) {
         forget_sms(g_dbus_proxy_get_object_path(sms));
         return;
     }
@@ -133,12 +146,12 @@ static void receive_mm(GDBusProxy *sms, GVariant *changes, const char *const *in
     g_autofree char *display_time = datetime ? g_date_time_format(datetime, "%Y-%m-%d %H:%M:%S%:z") : NULL;
     /* A late multipart fragment can arrive after the initial wake lock expired. */
     sms_wake(TRUE);
-    item->stored = sms_receive_mm(g_dbus_proxy_get_object_path(item->messaging),
+    item->ready_to_delete = sms_receive_mm(g_dbus_proxy_get_object_path(item->messaging),
         g_variant_get_string(number, NULL), g_variant_get_string(body, NULL),
         display_time ? display_time : stamp, NULL);
-    save_result(item->stored, NULL);
+    save_result(item->ready_to_delete, NULL);
     /* The shell needs time to read the message from its own proxy. */
-    if (item->stored) item->delete_delay = g_timeout_add(2000, delete_after_delay, item);
+    if (item->ready_to_delete) item->delete_delay = g_timeout_add(2000, delete_after_delay, item);
 }
 static void track_sms(GDBusProxy *messaging, const char *path, gboolean received)
 {

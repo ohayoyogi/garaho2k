@@ -320,8 +320,14 @@ mm_child_changed (GDBusProxy *proxy, GVariant *changed, GStrv invalidated,
   else if (mm_uint (proxy, "State") == 3) { /* MM_SMS_STATE_RECEIVED */
     g_autoptr(GVariant) number = mm_property (proxy, "Number", "s");
     g_autoptr(GVariant) text = mm_property (proxy, "Text", "s");
+    g_autoptr(GVariant) data = mm_property (proxy, "Data", "ay");
     g_autoptr(GVariant) part = g_variant_ref_sink (g_variant_new ("(qyy)", 0, 1, 1));
 
+    /* smsd deletes non-text messages without storing them: nothing to show. */
+    if (data && g_variant_n_children (data)) {
+      g_hash_table_remove (self->mm_children, path);
+      return;
+    }
     message_received_cb (NULL, number ? g_variant_get_string (number, NULL) : "",
                          text ? g_variant_get_string (text, NULL) : "", NULL, part, self);
     g_hash_table_remove (self->mm_children, path);

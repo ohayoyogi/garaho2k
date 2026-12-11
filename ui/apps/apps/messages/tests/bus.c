@@ -69,19 +69,24 @@ static gboolean deleted(FakeMmModemMessaging *messaging, GDBusMethodInvocation *
     FakeMmSms *sms = data;
     g_assert_cmpstr(path, ==, SMS_PATH);
     g_assert_cmpuint(fake_mm_sms_get_state(sms), ==, MM_SMS_RECEIVED);
-    g_assert_cmpint(g_get_monotonic_time() - received_at, >=, 2 * G_TIME_SPAN_SECOND);
     g_autoptr(GPtrArray) list = messages();
     g_assert_nonnull(list);
-    g_assert_cmpuint(list->len, ==, calls + 1);
-    gboolean found = FALSE;
-    for (guint i = 0; i < list->len; i++) {
-        Sms *stored = g_ptr_array_index(list, i);
-        if (g_str_equal(stored->text, fake_mm_sms_get_text(sms))) {
-            g_assert_cmpstr(stored->time, ==, "2026-11-15 09:30:00+09:00");
-            found = TRUE;
+    gboolean binary = g_variant_n_children(fake_mm_sms_get_data(sms)) != 0;
+    if (binary) {
+        g_assert_cmpuint(list->len, ==, calls);
+    } else {
+        g_assert_cmpint(g_get_monotonic_time() - received_at, >=, 2 * G_TIME_SPAN_SECOND);
+        g_assert_cmpuint(list->len, ==, calls + 1);
+        gboolean found = FALSE;
+        for (guint i = 0; i < list->len; i++) {
+            Sms *stored = g_ptr_array_index(list, i);
+            if (g_str_equal(stored->text, fake_mm_sms_get_text(sms))) {
+                g_assert_cmpstr(stored->time, ==, "2026-11-15 09:30:00+09:00");
+                found = TRUE;
+            }
         }
+        g_assert_true(found);
     }
-    g_assert_true(found);
     calls++;
     const char *empty[] = { NULL };
     fake_mm_modem_messaging_set_messages(messaging, empty);
@@ -152,6 +157,29 @@ static void test_mm(const char *program, const char *dir)
     wait_count(2);
     wait_deletes(2);
 
+    stop_daemon(daemon);
+
+    /* A Data-only message is deleted without adding an empty text record. */
+    daemon = g_subprocess_new(G_SUBPROCESS_FLAGS_STDERR_PIPE, NULL, program, "--session-bus", NULL);
+    g_assert_nonnull(daemon);
+    wait_daemon(TRUE);
+    mm_sms(messaging, sms, MM_SMS_RECEIVED, "");
+    const guint8 payload[] = { 0, 1, 2 };
+    fake_mm_sms_set_data(sms, g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE,
+        payload, G_N_ELEMENTS(payload), sizeof payload[0]));
+    fake_mm_modem_messaging_emit_added(messaging, SMS_PATH, TRUE);
+    wait_deletes(3);
+    wait_count(2);
+    g_subprocess_send_signal(daemon, SIGTERM);
+    g_autofree char *log = NULL;
+    g_assert_true(g_subprocess_communicate_utf8(daemon, NULL, NULL, NULL, &log, NULL));
+    g_assert_true(g_subprocess_get_successful(daemon));
+    g_assert_cmpstr(log, ==, "Deleted non-text SMS 1 (3 bytes)\n");
+    g_assert_null(strstr(log, fake_mm_sms_get_number(sms)));
+    g_object_unref(daemon);
+    wait_daemon(FALSE);
+
+    daemon = start_daemon(program);
     g_autofree char *path = g_build_filename(dir, "sms.ini", NULL);
     g_assert_true(g_file_set_contents(path, "broken", -1, NULL));
     mm_sms(messaging, sms, MM_SMS_RECEIVED, "保存失敗");
@@ -159,7 +187,7 @@ static void test_mm(const char *program, const char *dir)
     wait_daemon(FALSE);
     g_assert_true(g_subprocess_wait(daemon, NULL, NULL));
     g_assert_cmpint(g_subprocess_get_exit_status(daemon), ==, 1);
-    g_assert_cmpuint(calls, ==, 2);
+    g_assert_cmpuint(calls, ==, 3);
     g_assert_nonnull(g_dbus_interface_skeleton_get_object_path(G_DBUS_INTERFACE_SKELETON(sms)));
     g_object_unref(daemon);
     g_dbus_interface_skeleton_unexport(G_DBUS_INTERFACE_SKELETON(sms));
