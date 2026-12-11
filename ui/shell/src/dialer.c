@@ -236,7 +236,13 @@ place_call_with_slot (BshSlotDialog *dlg, WroomdDBusWroomdSlot *slot, void *data
 static void
 place_call (struct wl_output *output, const char *number)
 {
-  bsh_slot_select (output, place_call_with_slot, g_strdup(number));
+  BshCellularManager *cm = bsh_cellular_manager_get_default ();
+  WroomdDBusWroomdSlot *slot = bsh_cellular_manager_get_emergency_slot (cm, number);
+
+  if (slot)
+    bsh_cellular_manager_dial (slot, number, (GAsyncReadyCallback) call_dialed_cb, NULL);
+  else
+    bsh_slot_select (output, place_call_with_slot, g_strdup (number));
 }
 
 

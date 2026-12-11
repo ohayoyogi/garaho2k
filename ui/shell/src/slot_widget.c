@@ -612,13 +612,7 @@ bsh_slot_widget_is_unlocked (BshSlotWidget *self)
 gboolean
 bsh_slot_widget_is_selectable (BshSlotWidget *self)
 {
-  if (!wroomd_dbus_wroomd_slot_get_card_present (self->slot))
-    return FALSE;
-
-  if (wroomd_dbus_wroomd_slot_get_priority (self->slot) == 0)
-    return FALSE;
-
-  return bsh_slot_widget_is_unlocked (self);
+  return bsh_cellular_slot_is_selectable (self->slot);
 }
 
 

@@ -36,6 +36,7 @@ static const char xml[] =
   "</interface>"
   "<interface name='" MODEM "'>"
   "<property name='State' type='i' access='read'/>"
+  "<property name='StateFailedReason' type='u' access='read'/>"
   "<property name='PowerState' type='u' access='read'/>"
   "<property name='Sim' type='o' access='read'/>"
   "<property name='UnlockRequired' type='u' access='read'/>"
@@ -52,6 +53,8 @@ static const char xml[] =
   "</interface>"
   "<interface name='" VOICE "'>"
   "<property name='Calls' type='ao' access='read'/>"
+  "<property name='EmergencyOnly' type='b' access='read'/>"
+  "<method name='CreateCall'><arg type='a{sv}' direction='in'/><arg type='o' direction='out'/></method>"
   "<method name='DeleteCall'><arg type='o' direction='in'/></method>"
   "<signal name='CallAdded'><arg type='o'/></signal>"
   "<signal name='CallDeleted'><arg type='o'/></signal>"
@@ -68,6 +71,7 @@ static const char xml[] =
   "<property name='Direction' type='i' access='read'/>"
   "<property name='Number' type='s' access='read'/>"
   "<method name='Accept'/>"
+  "<method name='Start'/>"
   "<signal name='StateChanged'><arg type='i'/><arg type='i'/><arg type='u'/></signal>"
   "</interface>"
   "<interface name='" BEARER "'>"
@@ -80,12 +84,16 @@ static const char *const modem_interfaces[] = { MODEM, GPP, VOICE, SIMPLE, NULL 
 typedef struct {
   GDBusConnection *bus;
   GDBusNodeInfo *info;
-  const char *path, *apn;
+  const char *path, *apn, *sim_path;
+  const char *create_path, *connect_path;
+  char *dialed_number;
   guint modem_ids[4], call_id;
   int state, call_state;
   gboolean listed_bearer, connected, deleted, accepted, checked_apn, delay_connect;
   guint lock, power, enable_count, low_count, disconnect_count;
-  GDBusMethodInvocation *pending_connect;
+  guint start_count;
+  gboolean outgoing, delay_create;
+  GDBusMethodInvocation *pending_connect, *pending_create;
   gint64 terminated_at;
 } Mock;
 
@@ -167,28 +175,32 @@ get_property (GDBusConnection *bus, const char *sender, const char *path, const 
 
   if (!strcmp (property, "State"))
     return g_variant_new_int32 (!strcmp (interface, CALL) ? mock->call_state : mock->state);
-  if (!strcmp (property, "Sim")) return g_variant_new_object_path (SIM_PATH);
+  if (!strcmp (property, "StateFailedReason")) return g_variant_new_uint32 (mock->state == -1 ? 2 : 0);
+  if (!strcmp (property, "EmergencyOnly")) return g_variant_new_boolean (mock->state <= 2);
+  if (!strcmp (property, "Sim")) return g_variant_new_object_path (mock->sim_path);
   if (!strcmp (property, "UnlockRequired")) return g_variant_new_uint32 (mock->lock);
   if (!strcmp (property, "PowerState")) return g_variant_new_uint32 (mock->power);
   if (!strcmp (property, "UnlockRetries")) return g_variant_new_parsed ("{uint32 2: uint32 3}");
-  if (!strcmp (property, "SignalQuality")) return g_variant_new ("(ub)", 67u, TRUE);
+  if (!strcmp (property, "SignalQuality")) return g_variant_new ("(ub)", mock->state == -1 ? 0u : 67u, TRUE);
   if (!strcmp (property, "AccessTechnologies")) return g_variant_new_uint32 (1u << 14);
   if (!strcmp (property, "RegistrationState")) return g_variant_new_uint32 (mock->state >= 8 ? 5 : 0);
   if (!strcmp (property, "OperatorName")) return g_variant_new_string ("Test operator");
   if (!strcmp (property, "Calls")) return g_variant_new_objv (calls, -1);
   if (!strcmp (property, "Bearers")) return g_variant_new_objv (bearers, -1);
   if (!strcmp (property, "Connected")) return g_variant_new_boolean (mock->connected);
-  if (!strcmp (property, "Direction")) return g_variant_new_int32 (1);
-  if (!strcmp (property, "Number")) return g_variant_new_string ("090-0000-0001");
+  if (!strcmp (property, "Direction")) return g_variant_new_int32 (mock->outgoing ? 2 : 1);
+  if (!strcmp (property, "Number")) return g_variant_new_string (mock->outgoing ? mock->dialed_number : "090-0000-0001");
   g_assert_not_reached ();
 }
 
 static GVariant *
-modem_properties (Mock *mock)
+modem_properties (Mock *mock, gboolean new_data_interfaces)
 {
   GVariantBuilder interfaces;
   g_variant_builder_init (&interfaces, G_VARIANT_TYPE ("a{sa{sv}}"));
   for (guint i = 0; modem_interfaces[i]; i++) {
+    if (!mock->modem_ids[i] || (new_data_interfaces && i != 1 && i != 3))
+      continue;
     const char *name = modem_interfaces[i];
     GDBusInterfaceInfo *iface = g_dbus_node_info_lookup_interface (mock->info, name);
     GVariantBuilder props;
@@ -233,6 +245,8 @@ call_state (Mock *mock, int state, guint reason)
   changed (mock, CALL_PATH, CALL, "State");
 }
 
+static guint register_interface (Mock *mock, const char *path, const char *interface);
+
 static void
 method_call (GDBusConnection *bus, const char *sender, const char *path, const char *interface,
              const char *method, GVariant *args, GDBusMethodInvocation *invocation, gpointer data)
@@ -243,14 +257,37 @@ method_call (GDBusConnection *bus, const char *sender, const char *path, const c
   if (!strcmp (method, "GetManagedObjects")) {
     GVariantBuilder objects;
     g_variant_builder_init (&objects, G_VARIANT_TYPE ("a{oa{sa{sv}}}"));
-    g_variant_builder_add (&objects, "{o@a{sa{sv}}}", mock->path, modem_properties (mock));
+    g_variant_builder_add (&objects, "{o@a{sa{sv}}}", mock->path, modem_properties (mock, FALSE));
     reply = g_variant_new ("(a{oa{sa{sv}}})", &objects);
   } else if (!strcmp (method, "SendPin")) {
     mock->lock = 1;
     mock->state = 3;
     changed (mock, mock->path, MODEM, "UnlockRequired");
     changed (mock, mock->path, MODEM, "State");
-    changed (mock, mock->path, GPP, "RegistrationState");
+    mock->modem_ids[1] = register_interface (mock, mock->path, GPP);
+    mock->modem_ids[3] = register_interface (mock, mock->path, SIMPLE);
+    emit (mock, ROOT, MANAGER, "InterfacesAdded",
+          g_variant_new ("(o@a{sa{sv}})", mock->path, modem_properties (mock, TRUE)));
+  } else if (!strcmp (method, "CreateCall")) {
+    g_autoptr(GVariant) props = g_variant_get_child_value (args, 0);
+    g_clear_pointer (&mock->dialed_number, g_free);
+    g_assert_true (g_variant_lookup (props, "number", "s", &mock->dialed_number));
+    mock->create_path = mock->path;
+    g_assert_cmpstr (path, ==, mock->path);
+    if (mock->delay_create) {
+      mock->pending_create = invocation;
+      return;
+    }
+    g_assert_cmpuint (mock->call_id, ==, 0);
+    mock->outgoing = TRUE;
+    mock->call_state = 0;
+    mock->call_id = register_interface (mock, CALL_PATH, CALL);
+    changed (mock, mock->path, VOICE, "Calls");
+    emit (mock, mock->path, VOICE, "CallAdded", g_variant_new ("(o)", CALL_PATH));
+    reply = g_variant_new ("(o)", CALL_PATH);
+  } else if (!strcmp (method, "Start")) {
+    mock->start_count++;
+    call_state (mock, 1, 1);
   } else if (!strcmp (method, "Accept")) {
     mock->accepted = TRUE;
     call_state (mock, 4, 3);
@@ -274,6 +311,8 @@ method_call (GDBusConnection *bus, const char *sender, const char *path, const c
     g_assert_true (g_variant_lookup (props, "ip-type", "u", &family));
     g_assert_cmpuint (family, ==, 1);
     mock->checked_apn = TRUE;
+    mock->connect_path = mock->path;
+    g_assert_cmpstr (path, ==, mock->path);
     if (mock->delay_connect) {
       g_assert_null (mock->pending_connect);
       mock->pending_connect = invocation;
@@ -308,7 +347,8 @@ method_call (GDBusConnection *bus, const char *sender, const char *path, const c
       mock->state = 3;
     }
     changed (mock, mock->path, MODEM, "State");
-    changed (mock, mock->path, GPP, "RegistrationState");
+    if (mock->modem_ids[1])
+      changed (mock, mock->path, GPP, "RegistrationState");
   } else if (!strcmp (method, "SetPowerState")) {
     guint power;
     g_variant_get (args, "(u)", &power);
@@ -342,7 +382,8 @@ register_modem (Mock *mock, const char *path)
 {
   mock->path = path;
   for (guint i = 0; modem_interfaces[i]; i++)
-    mock->modem_ids[i] = register_interface (mock, path, modem_interfaces[i]);
+    if (mock->state >= 3 || i == 0 || i == 2)
+      mock->modem_ids[i] = register_interface (mock, path, modem_interfaces[i]);
 }
 
 #define WAIT_FOR(condition) G_STMT_START { \
@@ -353,6 +394,38 @@ register_modem (Mock *mock, const char *path)
   } \
   g_assert_true (condition); \
 } G_STMT_END
+
+
+static void
+action_failed (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr(GError) error = NULL;
+  g_assert_false (bsh_cellular_manager_action_finish (source, result, &error));
+  g_assert_nonnull (error);
+  *(gboolean *) data = TRUE;
+}
+
+static void
+test_emergency_dial (BshCellularManager *cm, Mock *mock, WroomdDBusWroomdSlot *slot,
+                     const char *number)
+{
+  guint starts = mock->start_count;
+  gboolean dialed = FALSE;
+  g_assert_true (bsh_cellular_manager_get_emergency_slot (cm, number) == slot);
+  g_assert_null (bsh_cellular_manager_get_emergency_slot (cm, "090-0000-0001"));
+  g_assert_null (bsh_cellular_manager_get_emergency_slot (cm, "1100"));
+  g_assert_null (bsh_cellular_manager_get_emergency_slot (cm, "000"));
+  bsh_cellular_manager_dial (slot, number, action_done, &dialed);
+  WAIT_FOR (dialed);
+  g_assert_cmpstr (mock->create_path, ==, mock->path);
+  g_assert_cmpstr (mock->dialed_number, ==, number);
+  g_assert_cmpuint (mock->start_count, ==, starts + 1);
+  WAIT_FOR (displayed_call && !g_strcmp0 (wroomd_dbus_wroomd_call_get_state (displayed_call),
+                                         "initializing"));
+  g_assert_cmpstr (wroomd_dbus_wroomd_call_get_direction (displayed_call), ==, "outgoing");
+  g_assert_true (bsh_cellular_manager_has_calls (cm));
+  g_assert_true (wake_lock);
+}
 
 static void
 test_modem (void)
@@ -383,11 +456,11 @@ test_modem (void)
   g_autofree char *apn = g_uuid_string_random ();
   g_assert_true (bsh_shell_ini_set ("cellular", "apn", apn, &error));
   g_assert_no_error (error);
-  Mock mock = { .bus = bus, .info = info, .apn = apn, .lock = 2, .state = 2, .power = 3 };
+  Mock mock = { .bus = bus, .info = info, .apn = apn, .sim_path = SIM_PATH, .lock = 2, .state = 2, .power = 3 };
   register_interface (&mock, ROOT, MANAGER);
-  register_interface (&mock, SIM_PATH, SIM);
-  register_interface (&mock, BEARER_PATH, BEARER);
-  register_modem (&mock, ROOT "/Modem/5");
+  guint sim_id = register_interface (&mock, SIM_PATH, SIM);
+  guint bearer_id = register_interface (&mock, BEARER_PATH, BEARER);
+  register_modem (&mock, ROOT "/Modem/0");
 
   BshCellularManager *cm = bsh_cellular_manager_get_default ();
   WAIT_FOR (bsh_cellular_manager_is_modem_locked (cm));
@@ -396,6 +469,12 @@ test_modem (void)
   WroomdDBusWroomdSlot *slot = g_ptr_array_index (slots, 0);
   g_assert_true (wroomd_dbus_wroomd_slot_get_card_present (slot));
   g_assert_cmpstr (wroomd_dbus_wroomd_slot_get_lock (slot), ==, "pin");
+  test_emergency_dial (cm, &mock, slot, "112");
+  mock.terminated_at = g_get_monotonic_time ();
+  call_state (&mock, 7, 4);
+  WAIT_FOR (mock.deleted);
+  mock.deleted = FALSE;
+  mock.outgoing = FALSE;
   g_assert_true (bsh_cellular_manager_set_airplane_mode (cm, TRUE));
   WAIT_FOR (mock.low_count == 1);
   g_assert_cmpuint (mock.enable_count, ==, 1);
@@ -407,6 +486,7 @@ test_modem (void)
   WAIT_FOR (unlocked);
   WAIT_FOR (!bsh_cellular_manager_is_modem_locked (cm));
   WAIT_FOR (!g_strcmp0 (wroomd_dbus_wroomd_slot_get_network_state (slot), "registered"));
+  g_assert_null (bsh_cellular_manager_get_emergency_slot (cm, "112"));
   g_assert_true (wroomd_dbus_wroomd_slot_get_roaming (slot));
   g_assert_cmpuint (wroomd_dbus_wroomd_slot_get_signal (slot), ==, 67);
   g_assert_cmpstr (wroomd_dbus_wroomd_slot_get_network_technology (slot), ==, "lte");
@@ -471,18 +551,96 @@ test_modem (void)
   g_assert_cmpuint (mock.power, ==, 3);
   g_assert_cmpint (mock.state, ==, 8);
 
-  for (guint i = 0; modem_interfaces[i]; i++)
+  /* Keep a call and data active while replacing the modem. */
+  mock.call_id = register_interface (&mock, CALL_PATH, CALL);
+  mock.call_state = 3;
+  changed (&mock, mock.path, VOICE, "Calls");
+  WAIT_FOR (bsh_cellular_manager_has_calls (cm));
+  WroomdDBusWroomdCall *old_call = g_object_ref (displayed_call);
+  g_assert_true (bsh_shell_ini_set ("cellular", "data", "true", &error));
+  g_assert_no_error (error);
+  WAIT_FOR (bsh_cellular_manager_get_data_active (cm));
+
+  gboolean dial_failed = FALSE;
+  mock.delay_create = TRUE;
+  WroomdDBusWroomdSlot *old_slot = g_object_ref (slot);
+  bsh_cellular_manager_dial (old_slot, "090-0000-0001", action_failed, &dial_failed);
+  WAIT_FOR (mock.pending_create != NULL);
+
+  g_assert_true (g_dbus_connection_unregister_object (bus, mock.call_id));
+  mock.call_id = 0;
+  g_assert_true (g_dbus_connection_unregister_object (bus, sim_id));
+  g_assert_true (g_dbus_connection_unregister_object (bus, bearer_id));
+  for (guint i = 0; modem_interfaces[i]; i++) {
     g_assert_true (g_dbus_connection_unregister_object (bus, mock.modem_ids[i]));
+    mock.modem_ids[i] = 0;
+  }
   emit (&mock, ROOT, MANAGER, "InterfacesRemoved",
         g_variant_new ("(o^as)", mock.path, modem_interfaces));
   GHashTable *model_slots = NULL;
   g_object_get (cm, "slots", &model_slots, NULL);
   WAIT_FOR (g_hash_table_size (model_slots) == 0);
-  register_modem (&mock, ROOT "/Modem/12");
+  g_assert_null (bsh_cellular_manager_get_emergency_slot (cm, "110"));
+  g_assert_false (bsh_cellular_manager_has_calls (cm));
+  g_assert_false (wake_lock);
+  WAIT_FOR (dial_failed);
+  mock.delay_create = FALSE;
+  mock.sim_path = "/";
+  mock.state = -1;
+  mock.lock = 0;
+  mock.listed_bearer = FALSE;
+  mock.connected = FALSE;
+  register_modem (&mock, ROOT "/Modem/1");
   emit (&mock, ROOT, MANAGER, "InterfacesAdded",
-        g_variant_new ("(o@a{sa{sv}})", mock.path, modem_properties (&mock)));
+        g_variant_new ("(o@a{sa{sv}})", mock.path, modem_properties (&mock, FALSE)));
   WAIT_FOR (g_hash_table_size (model_slots) == 1);
   g_hash_table_unref (model_slots);
+  g_clear_pointer (&slots, g_ptr_array_unref);
+  slots = bsh_cellular_manager_get_sim_slots (cm);
+  slot = g_ptr_array_index (slots, 0);
+  g_assert_true (slot != old_slot);
+  g_assert_false (wroomd_dbus_wroomd_slot_get_card_present (slot));
+  g_assert_false (bsh_cellular_manager_is_modem_locked (cm));
+  g_assert_cmpstr (wroomd_dbus_wroomd_slot_get_network_state (slot), ==, "unknown");
+  g_assert_cmpstr (wroomd_dbus_wroomd_slot_get_network_operator (slot), ==, "");
+  g_assert_cmpuint (wroomd_dbus_wroomd_slot_get_signal (slot), ==, 0);
+  WAIT_FOR (!bsh_cellular_manager_get_data_active (cm));
+
+  gboolean stale_slot = FALSE;
+  bsh_cellular_manager_dial (old_slot, "090-0000-0001", action_failed, &stale_slot);
+  WAIT_FOR (stale_slot);
+
+  test_emergency_dial (cm, &mock, slot, "110");
+  gboolean stale_call = FALSE;
+  bsh_cellular_manager_call_action (old_call, TRUE, action_failed, &stale_call);
+  WAIT_FOR (stale_call);
+  /* Even a successful late reply pointing to a live call must not start it. */
+  g_dbus_method_invocation_return_value (g_steal_pointer (&mock.pending_create),
+                                        g_variant_new ("(o)", CALL_PATH));
+
+  mock.sim_path = ROOT "/SIM/1";
+  mock.lock = 1;
+  mock.state = 8;
+  register_interface (&mock, mock.sim_path, SIM);
+  register_interface (&mock, BEARER_PATH, BEARER);
+  mock.modem_ids[1] = register_interface (&mock, mock.path, GPP);
+  mock.modem_ids[3] = register_interface (&mock, mock.path, SIMPLE);
+  emit (&mock, ROOT, MANAGER, "InterfacesAdded",
+        g_variant_new ("(o@a{sa{sv}})", mock.path, modem_properties (&mock, TRUE)));
+  changed (&mock, mock.path, MODEM, "Sim");
+  changed (&mock, mock.path, MODEM, "State");
+  changed (&mock, mock.path, MODEM, "UnlockRequired");
+  changed (&mock, mock.path, MODEM, "SignalQuality");
+  WAIT_FOR (bsh_cellular_manager_get_data_active (cm));
+  g_assert_cmpstr (mock.connect_path, ==, ROOT "/Modem/1");
+  g_assert_cmpstr (wroomd_dbus_wroomd_slot_get_network_state (slot), ==, "registered");
+  g_assert_cmpstr (wroomd_dbus_wroomd_slot_get_network_operator (slot), ==, "Test operator");
+  g_assert_cmpuint (wroomd_dbus_wroomd_slot_get_signal (slot), ==, 67);
+  g_assert_true (wroomd_dbus_wroomd_slot_get_card_present (slot));
+  g_assert_cmpuint (mock.start_count, ==, 2);
+  g_free (mock.dialed_number);
+  g_object_unref (old_slot);
+  g_object_unref (old_call);
   g_clear_object (&displayed_call);
   g_object_unref (cm);
   g_dbus_connection_close_sync (bus, NULL, NULL);

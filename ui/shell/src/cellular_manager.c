@@ -74,7 +74,7 @@ struct _BshCellularManager {
   gint64              power_save_retry_until;
   GDBusObject         *mm_modem;
   GHashTable          *mm_children;
-  GCancellable        *mm_radio_pending, *mm_data_pending;
+  GCancellable        *mm_radio_pending, *mm_data_pending, *mm_action_cancel;
   gboolean            mm_data_connecting;
 
   /* Airplane mode ([radio] airplane) and mobile data ([cellular] data, apn) */
@@ -449,6 +449,11 @@ mm_refresh (BshCellularManager *self)
   }
   if (modem != self->mm_modem) {
     g_set_object (&self->mm_modem, modem);
+    if (self->mm_action_cancel)
+      g_cancellable_cancel (self->mm_action_cancel);
+    g_clear_object (&self->mm_action_cancel);
+    if (modem)
+      self->mm_action_cancel = g_cancellable_new ();
     if (g_hash_table_size (self->calls)) {
       g_hash_table_remove_all (self->calls);
       update_call_wake_lock (self);
@@ -1491,6 +1496,9 @@ bsh_cellular_manager_dispose (GObject *object)
     }
     g_clear_pointer (&self->mm_children, g_hash_table_unref);
     g_clear_object (&self->mm_modem);
+    if (self->mm_action_cancel)
+      g_cancellable_cancel (self->mm_action_cancel);
+    g_clear_object (&self->mm_action_cancel);
     g_clear_object (&self->mm_radio_pending);
     g_clear_object (&self->mm_data_pending);
   }
@@ -1615,6 +1623,33 @@ bsh_cellular_manager_get_sim_slots (BshCellularManager *self)
   g_ptr_array_sort_with_data (slots, compare_slot_paths, self);
 
   return slots;
+}
+
+
+gboolean
+bsh_cellular_slot_is_selectable (WroomdDBusWroomdSlot *slot)
+{
+  return wroomd_dbus_wroomd_slot_get_card_present (slot) &&
+         wroomd_dbus_wroomd_slot_get_priority (slot) != 0 &&
+         g_strcmp0 (wroomd_dbus_wroomd_slot_get_lock (slot), "none") == 0;
+}
+
+
+WroomdDBusWroomdSlot *
+bsh_cellular_manager_get_emergency_slot (BshCellularManager *self, const char *number)
+{
+  static const char * const emergency[] = { "110", "118", "119", "112", "911", NULL };
+
+  if (!g_strv_contains (emergency, number))
+    return NULL;
+
+  /* Keep the normal selection flow whenever a usable SIM is available. */
+  g_autoptr(GPtrArray) slots = bsh_cellular_manager_get_sim_slots (self);
+  for (guint i = 0; i < slots->len; i++)
+    if (bsh_cellular_slot_is_selectable (g_ptr_array_index (slots, i)))
+      return NULL;
+
+  return slots->len ? g_ptr_array_index (slots, 0) : NULL;
 }
 
 
@@ -1800,6 +1835,11 @@ mm_start_call (GObject *source, GAsyncResult *result, gpointer data)
   const char *owner = g_task_get_task_data (task);
   const char *path;
 
+  /* A late CreateCall reply must not start a call after modem replacement. */
+  if (g_task_return_error_if_cancelled (task)) {
+    g_object_unref (task);
+    return;
+  }
   if (!reply) {
     g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_FAILED, "ModemManager CreateCall failed");
     g_object_unref (task);
@@ -1808,14 +1848,15 @@ mm_start_call (GObject *source, GAsyncResult *result, gpointer data)
   g_variant_get (reply, "(&o)", &path);
   g_dbus_connection_call (G_DBUS_CONNECTION (source), owner,
                           path, mm_call_iface, "Start", NULL, G_VARIANT_TYPE_UNIT,
-                          G_DBUS_CALL_FLAGS_NONE, -1, NULL, mm_action_done, task);
+                          G_DBUS_CALL_FLAGS_NONE, -1, g_task_get_cancellable (task), mm_action_done, task);
 }
 
 static void
 mm_action (GObject *model, GDBusProxy *modem, const char *path, const char *interface,
-           const char *method, GVariant *args, GAsyncReadyCallback callback, gpointer data)
+           const char *method, GVariant *args, GCancellable *cancel,
+           GAsyncReadyCallback callback, gpointer data)
 {
-  GTask *task = g_task_new (model, NULL, callback, data);
+  GTask *task = g_task_new (model, cancel, callback, data);
   gboolean dial = strcmp (method, "CreateCall") == 0;
 
   g_autofree char *owner = modem ? g_dbus_proxy_get_name_owner (modem) : NULL;
@@ -1831,7 +1872,7 @@ mm_action (GObject *model, GDBusProxy *modem, const char *path, const char *inte
     g_task_set_task_data (task, g_strdup (owner), g_free);
   g_dbus_connection_call (g_dbus_proxy_get_connection (modem), owner,
                           path, interface, method, args, dial ? G_VARIANT_TYPE ("(o)") : G_VARIANT_TYPE_UNIT,
-                          G_DBUS_CALL_FLAGS_NONE, -1, NULL, dial ? mm_start_call : mm_action_done, task);
+                          G_DBUS_CALL_FLAGS_NONE, -1, cancel, dial ? mm_start_call : mm_action_done, task);
 }
 
 void
@@ -1851,7 +1892,8 @@ bsh_cellular_manager_call_action (WroomdDBusWroomdCall *call, gboolean accept,
   GDBusProxy *proxy = child && child->proxy && !child->terminated &&
     g_object_get_data (G_OBJECT (child->proxy), "shell-call") == call ? child->proxy : NULL;
 
-  mm_action (G_OBJECT (call), proxy, path, mm_call_iface, method, NULL, callback, data);
+  mm_action (G_OBJECT (call), proxy, path, mm_call_iface, method, NULL, proxy ? child->cancel : NULL,
+             callback, data);
 }
 
 void
@@ -1872,7 +1914,7 @@ bsh_cellular_manager_dial (WroomdDBusWroomdSlot *slot, const char *number,
   g_variant_builder_add (&properties, "{sv}", "number", g_variant_new_string (number));
   mm_action (G_OBJECT (slot), voice, voice ? g_dbus_proxy_get_object_path (voice) : NULL,
              MM_NAME ".Modem.Voice", "CreateCall", g_variant_new ("(a{sv})", &properties),
-             callback, data);
+             self->mm_action_cancel, callback, data);
 }
 
 void
@@ -1892,7 +1934,8 @@ bsh_cellular_manager_unlock (WroomdDBusWroomdSlot *slot, const char *kind, const
   const char *path = sim ? g_variant_get_string (sim, NULL) : NULL;
 
   mm_action (G_OBJECT (slot), modem, g_strcmp0 (path, "/") == 0 ? NULL : path,
-             MM_NAME ".Sim", "SendPin", g_variant_new ("(s)", pin), callback, data);
+             MM_NAME ".Sim", "SendPin", g_variant_new ("(s)", pin),
+             self->mm_action_cancel, callback, data);
 }
 
 void
@@ -1911,5 +1954,6 @@ bsh_cellular_manager_set_slot_active (WroomdDBusWroomdSlot *slot, gboolean activ
       (!active || !bsh_cellular_manager_get_airplane_mode (self)))
     modem = mm_modem_interface (self, MM_NAME ".Modem");
   mm_action (G_OBJECT (slot), modem, modem ? g_dbus_proxy_get_object_path (modem) : NULL,
-             MM_NAME ".Modem", "Enable", g_variant_new ("(b)", active), callback, data);
+             MM_NAME ".Modem", "Enable", g_variant_new ("(b)", active),
+             self->mm_action_cancel, callback, data);
 }
