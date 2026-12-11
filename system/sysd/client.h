@@ -10,6 +10,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#define SYSD_REQUEST_MAX 256
 #define SYSD_REPLY_MAX 128
 #define SYSD_SHORT_TIMEOUT 120
 
@@ -37,6 +38,10 @@ static inline int sysd_connect(void)
 static inline int sysd_send(int fd, const char *request)
 {
 	size_t len = strlen(request);
+	if (len > SYSD_REQUEST_MAX) {
+		errno = EMSGSIZE;
+		return -1;
+	}
 	ssize_t n = send(fd, request, len, MSG_NOSIGNAL);
 	if (n == (ssize_t)len) return 0;
 	if (n >= 0) errno = EIO;
@@ -59,10 +64,8 @@ static inline int sysd_recv(int fd, char reply[SYSD_REPLY_MAX + 1])
 	return 0;
 }
 
-static inline int sysd_exchange(int fd, const char *request, char reply[SYSD_REPLY_MAX + 1],
-	int timeout_ms)
+static inline int sysd_wait_reply(int fd, char reply[SYSD_REPLY_MAX + 1], int timeout_ms)
 {
-	if (sysd_send(fd, request) < 0) return -1;
 	struct pollfd p = { .fd = fd, .events = POLLIN };
 	int n = poll(&p, 1, timeout_ms);
 	if (n <= 0) {
@@ -70,4 +73,11 @@ static inline int sysd_exchange(int fd, const char *request, char reply[SYSD_REP
 		return -1;
 	}
 	return sysd_recv(fd, reply);
+}
+
+static inline int sysd_exchange(int fd, const char *request, char reply[SYSD_REPLY_MAX + 1],
+	int timeout_ms)
+{
+	if (sysd_send(fd, request) < 0) return -1;
+	return sysd_wait_reply(fd, reply, timeout_ms);
 }
