@@ -106,8 +106,19 @@ card "slot '1', application '1'" present pin1-or-upin-pin-required | uim_card_re
 card "slot '1', application '1'" present puk1-or-upin-puk-required | uim_card_ready
 if card "session doesn't exist" present ready | uim_card_ready; then exit 1; fi
 if card "slot '1', application '1'" present detected | uim_card_ready; then exit 1; fi
-if card "slot '1', application '1'" absent ready | uim_card_ready; then exit 1; fi
-if printf '' | uim_card_ready; then exit 1; fi
+card_rc() { rc=0; card "$@" | uim_card_ready || rc=$?; echo "$rc"; }
+test "$(card_rc "session doesn't exist" present detected)" = 1
+# No SIM: qmicli prints the slot with no application at all.
+absent() {
+	printf '%s\n' "[/dev/wwan0qmi0] Successfully got card status" "Provisioning applications:" \
+		"	Primary GW:   session doesn't exist" "	Primary 1X:   session doesn't exist" \
+		"Slot [1]:" "	Card state: '$1'" "	UPIN state: 'not-initialized'" \
+		"		UPIN retries: '0'" "		UPUK retries: '0'"
+}
+for state in absent error; do
+	rc=0; absent "$state" | uim_card_ready || rc=$?; test "$rc" = 3
+done
+rc=0; printf '' | uim_card_ready || rc=$?; test "$rc" = 1
 
 modem() {
 	printf '%s\n' "modem.generic.state                              : $1" \

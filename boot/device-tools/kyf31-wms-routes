@@ -71,15 +71,24 @@ wms_routes() (
 # qmicli --uim-get-card-status on stdin. MM's SIM checks need the primary GW session
 # and a card application that is ready or waiting for PIN/PUK; right after the modem
 # comes up the UIM can still lack both, and MM then gives up with sim-missing.
+# Exit 0 when ready, 3 when no slot holds a usable card (absent or card error),
+# 1 otherwise (still starting, or output not understood).
 uim_card_ready() {
 	awk '
 		/^[[:space:]]*Primary GW:/ { gw = ($0 !~ /session doesn.t exist/) }
-		/^[[:space:]]*Card state:/ { card = ($0 ~ /\047present\047/) }
+		/^[[:space:]]*Card state:/ {
+			if ($0 ~ /\047present\047/) card = 1
+			else if ($0 ~ /\047(absent|error)\047/) missing = 1
+		}
 		/^[[:space:]]*Application state:/ {
 			if ($0 ~ /\047(ready|pin1-or-upin-pin-required|puk1-or-upin-puk-required)\047/)
 				app = 1
 		}
-		END { exit !(gw && card && app) }
+		END {
+			if (gw && card && app) exit 0
+			if (missing && !card) exit 3
+			exit 1
+		}
 	'
 }
 
