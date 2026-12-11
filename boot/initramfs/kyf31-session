@@ -1,20 +1,32 @@
-# Sourced by the initramfs services. Cache only the validated seat selection, so a
-# change to the system INI cannot split a running boot between two UIDs.
+# Sourced by the initramfs services. Cache the validated user and seat together
+# with the requested compositor, so all services and UI retries agree for this boot.
 UI_ROOT=${KYF31_UI_ROOT:-/data/local/trixie}
 UI_SYS_DIR=/run/bananui-sys
 UI_LOG_DIR=/var/log/bananui
 
-ui_select() {
-	selection=$(awk '
-		/^[[:space:]]*\[/ { session = ($0 ~ /^[[:space:]]*\[session\][[:space:]]*\r?$/) }
-		session && /^[[:space:]]*(user|seat)[[:space:]]*=/ {
-			key=$0; sub(/=.*/, "", key); gsub(/[[:space:]]/, "", key)
-			val=$0; sub(/^[^=]*=[[:space:]]*/, "", val); sub(/[[:space:]]*$/, "", val)
-			if (key == "user") user=val; else seat=val
+ui_read_session() {
+	awk '
+		{
+			sub(/^[[:space:]]+/, "")
+			sub(/[[:space:]]+$/, "")
 		}
-		END { if (user == "bananui") print (seat == "noop" ? "noop" : "seatd") }
-	' "$UI_ROOT/etc/bananui/shell.ini" 2>/dev/null) || return 0
-	[ -n "$selection" ] || return 0
+		/^\[/ { session = ($0 == "[session]"); next }
+		session && /^(user|seat|compositor)[[:space:]]*=/ {
+			key=$0; sub(/[[:space:]]*=.*/, "", key)
+			val=$0; sub(/^[^=]*=[[:space:]]*/, "", val)
+			# Like GKeyFile, repeated groups merge and the last key wins.
+			values[key]=val
+		}
+		END {
+			print (values["user"] == "bananui" ? "bananui" : "root"),
+			      (values["seat"] == "noop" ? "noop" : "seatd"),
+			      (values["compositor"] == "labwc" ? "labwc" : "phoc")
+		}
+	' "$UI_ROOT/etc/bananui/shell.ini" 2>/dev/null
+}
+
+ui_select() {
+	selection=$1
 	reason=
 	if [ -L "$UI_ROOT/etc/bananui/shell.ini" ] ||
 	   [ "$(stat -c %u "$UI_ROOT/etc/bananui/shell.ini")" != 0 ]; then
@@ -50,13 +62,21 @@ ui_session_file=/run/kyf31-session
 if [ ! -e "$ui_session_file" ]; then
 	# init calls us before starting the workers. Publish atomically even if
 	# two manually started services happen to call us at the same time.
-	ui_selection=$(ui_select)
+	ui_settings=$(ui_read_session) || ui_settings='root seatd phoc'
+	read -r ui_user ui_seat ui_compositor <<EOF
+$ui_settings
+EOF
+	ui_selection=root
+	if [ "$ui_user" = bananui ]; then
+		ui_selection=$(ui_select "$ui_seat")
+	fi
 	ui_session_tmp=$(mktemp /run/kyf31-session.XXXXXX)
-	printf '%s\n' "${ui_selection:-root}" > "$ui_session_tmp"
+	printf '%s %s\n' "${ui_selection:-root}" "$ui_compositor" > "$ui_session_tmp"
 	ln "$ui_session_tmp" "$ui_session_file" 2>/dev/null || true
 	rm -f "$ui_session_tmp"
 fi
-UI_SEAT=$(cat "$ui_session_file")
+read -r UI_SEAT UI_COMPOSITOR < "$ui_session_file"
+UI_COMPOSITOR=${UI_COMPOSITOR:-phoc}
 case "$UI_SEAT" in
 seatd|noop)
 	UI_USER=bananui UI_UID=1100 UI_GID=1100 UI_HOME=/home/bananui UI_GROUPS=audio

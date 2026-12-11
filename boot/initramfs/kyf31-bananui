@@ -78,14 +78,7 @@ fi
 compositor=phoc
 labwc_config=/usr/local/share/bananui/labwc
 labwc_fallback=
-if awk -F= '
-	/^\[/ { session = ($0 ~ /^\[session\][[:space:]]*$/) }
-	session && $1 ~ /^[[:space:]]*compositor[[:space:]]*$/ {
-		value = $2
-		gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
-	}
-	END { exit (value != "labwc") }
-' "$R/etc/bananui/shell.ini" 2>/dev/null; then
+if [ "$UI_COMPOSITOR" = labwc ]; then
 	if [ -x "$R/usr/bin/labwc" ] && [ -x "$R/usr/bin/wlr-randr" ] &&
 	   [ -r "$R$labwc_config/rc.xml" ] && [ -x "$R$labwc_config/start.sh" ]; then
 		compositor=labwc

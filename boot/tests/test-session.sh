@@ -27,21 +27,88 @@ done
 
 . "$tmp/session"
 test "$UI_USER:$UI_UID:$UI_GID:$UI_HOME:$UI_SEAT" = root:0:0:/root:noop
-printf '[session]\nuser=bananui\n' > "$config"
+printf '[session]\nuser=bananui\ncompositor=labwc\n' > "$config"
 . "$tmp/session"
-test "$UI_USER" = root
+test "$UI_USER:$UI_COMPOSITOR" = root:phoc
 rm "$tmp/cache"
 . "$tmp/session"
 test "$UI_USER:$UI_UID:$UI_GID:$UI_HOME:$UI_GROUPS:$UI_SEAT" = bananui:1100:1100:/home/bananui:audio:seatd
-printf 'seat=noop\n' >> "$config"
+test "$UI_COMPOSITOR" = labwc
+printf 'seat=noop\ncompositor=phoc\n' >> "$config"
 . "$tmp/session"
-test "$UI_SEAT" = seatd
+test "$UI_SEAT:$UI_COMPOSITOR" = seatd:labwc
 rm "$tmp/cache" "$KYF31_UI_ROOT/usr/sbin/seatd"
 . "$tmp/session"
-test "$UI_GROUPS:$UI_SEAT" = audio,video,input:noop
+test "$UI_GROUPS:$UI_SEAT:$UI_COMPOSITOR" = audio,video,input:noop:phoc
 rm "$tmp/cache"
-printf '[session]\nuser=bananui\n' > "$config"
+printf '[session]\nuser=bananui\ncompositor=labwc\n' > "$config"
 . "$tmp/session"
-test "$UI_USER" = root
+test "$UI_USER:$UI_COMPOSITOR" = root:labwc
 test -s "$tmp/kmsg"
+touch "$KYF31_UI_ROOT/usr/sbin/seatd"
+chmod +x "$KYF31_UI_ROOT/usr/sbin/seatd"
+
+check_selection() {
+	rm -f "$tmp/cache"
+	. "$tmp/session"
+	actual=$UI_USER:$UI_SEAT:$UI_COMPOSITOR
+	if [ "$actual" != "$1" ]; then
+		cat "$config" >&2
+		echo "Expected $1, got $actual" >&2
+		exit 1
+	fi
+}
+
+# Cover every permutation and subset, with conflicting keys in another section.
+for order in 'user seat compositor' 'user compositor seat' 'seat user compositor' \
+	     'seat compositor user' 'compositor user seat' 'compositor seat user'; do
+	for user in '' bananui; do
+		for seat in '' noop; do
+			for compositor in '' labwc; do
+				{
+					printf '[session]\r\n  # user=root\r\n  ; seat=seatd\r\n'
+					for key in $order; do
+						case $key in
+						user) value=$user ;;
+						seat) value=$seat ;;
+						compositor) value=$compositor ;;
+						esac
+						[ -z "$value" ] || printf '  %s \t=  %s \r\n' "$key" "$value"
+					done
+					printf '[other]\r\nuser=root\r\nseat=seatd\r\ncompositor=phoc\r\n'
+				} > "$config"
+				expected_seat=${seat:-seatd}
+				[ -n "$user" ] || expected_seat=noop
+				check_selection "${user:-root}:$expected_seat:${compositor:-phoc}"
+			done
+		done
+	done
+done
+
+cat > "$config" <<'EOF'
+[session]
+user=root
+user=bananui
+seat=seatd
+seat=noop
+compositor=phoc
+compositor=labwc
+EOF
+check_selection bananui:noop:labwc
+
+cat >> "$config" <<'EOF'
+[other]
+user=root
+compositor=phoc
+[session]
+compositor=phoc
+EOF
+check_selection bananui:noop:phoc
+
+printf '[session]\nuser=unknown\nseat=noop\ncompositor=labwc\n' > "$config"
+check_selection root:noop:labwc
+printf '[session]\nuser=bananui\nseat=unknown\ncompositor=labwc\n' > "$config"
+check_selection bananui:seatd:labwc
+printf '[session]\nuser=bananui\nseat=noop\ncompositor=labwc=extra\n' > "$config"
+check_selection bananui:noop:phoc
 echo "Session selection, cache and fallback passed"
