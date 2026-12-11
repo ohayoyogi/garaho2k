@@ -131,3 +131,24 @@ ui_fifo() {
 		chgrp "$UI_GID" "$1" &&
 		{ [ "$UI_UID" = 0 ] || chmod 0620 "$1"; }
 }
+
+# Xwayland (labwc) binds its sockets in /tmp/.X11-unix, which a root session
+# may have left root-owned 0755 in the UI rootfs's persistent /tmp: a user
+# compositor then cannot start. Make it the usual root-owned 1777 directory.
+# /tmp is sticky, so the user cannot replace a root-owned entry; anything else
+# under that name (the user's, a symlink, a file) is renamed aside by root, and
+# only a verified root-owned directory is chmodded, never through a link.
+ui_x11_dir() {
+	x11=$1/tmp/.X11-unix
+	for try in 1 2 3; do
+		if [ ! -L "$x11" ] && [ -d "$x11" ] && [ "$(stat -c %u "$x11")" = 0 ]; then
+			chmod 1777 "$x11"
+			return
+		fi
+		if [ -e "$x11" ] || [ -L "$x11" ]; then
+			mv -f "$x11" "$x11.stale.$$.$try" 2>/dev/null || return 1
+		fi
+		mkdir -m 1777 "$x11" 2>/dev/null || :
+	done
+	return 1
+}

@@ -472,11 +472,15 @@ if [ ! -e "$SYS/log-started" ]; then
 	: > "$log"
 	: > "$SYS/log-started"
 fi
+if [ "$UI_UID" != 0 ] && [ "$compositor" = labwc ]; then
+	ui_x11_dir "$R" || echo "kyf31-bananui: cannot prepare /tmp/.X11-unix" >&2
+fi
 # Stream in bounded chunks so a noisy compositor cannot fill userdata.
 # Oversized lines are truncated; each log file is at most 1 MiB.
 run_session() {
 	if [ "$compositor" = labwc ]; then
-		# Exported, so that they pass through unshare, setpriv and chroot.
+		# Inherit these through the namespace and credential changes so
+		# start.sh can configure the output before launching the shell.
 		export BANANUI_LABWC_OUTPUT=DSI-1 BANANUI_LABWC_SCALE=$scale \
 			LABWC_HIDE_CURSOR_AT_START=1
 		set -- /usr/bin/dbus-run-session -- /usr/bin/labwc \
