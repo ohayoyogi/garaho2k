@@ -48,6 +48,8 @@ static const char mm_sms_iface[] = MM_NAME ".Sms";
 /* The single SIM uses the existing session service's configuration key. */
 #define MM_SLOT_PATH "/de/abscue/obp/Wroomd/qrtr/0"
 
+enum { MM_POWER_LOW = 2, MM_POWER_ON = 3 };
+enum { MM_SIM_PIN = 2, MM_SIM_PUK = 4 };
 enum { MM_LOCKED = 2, MM_DISABLED = 3, MM_ENABLED = 6, MM_TERMINATED = 7 };
 
 enum {
@@ -73,6 +75,7 @@ struct _BshCellularManager {
   GDBusObject         *mm_modem;
   GHashTable          *mm_children;
   GCancellable        *mm_radio_pending, *mm_data_pending;
+  gboolean            mm_data_connecting;
 
   /* Airplane mode ([radio] airplane) and mobile data ([cellular] data, apn) */
   GHashTable         *networks;            /* path -> WroomdDBusWroomdNetwork */
@@ -196,8 +199,8 @@ mm_update_slot (BshCellularManager *self, GDBusProxy *modem, WroomdDBusWroomdSlo
 
     g_variant_iter_init (&iter, retries);
     while (g_variant_iter_next (&iter, "{uu}", &kind, &remaining)) {
-      if (kind == 2) pin = remaining;
-      if (kind == 4) puk = remaining;
+      if (kind == MM_SIM_PIN) pin = remaining;
+      if (kind == MM_SIM_PUK) puk = remaining;
     }
   }
   if (quality)
@@ -208,8 +211,8 @@ mm_update_slot (BshCellularManager *self, GDBusProxy *modem, WroomdDBusWroomdSlo
   g_object_freeze_notify (G_OBJECT (slot));
   wroomd_dbus_wroomd_slot_set_card_present (slot,
     sim && strcmp (g_variant_get_string (sim, NULL), "/") != 0);
-  wroomd_dbus_wroomd_slot_set_lock (slot, lock < 2 ? "none" :
-                                  lock == 2 ? "pin" : lock == 4 ? "puk" : "locked");
+  wroomd_dbus_wroomd_slot_set_lock (slot, lock == MM_SIM_PIN ? "pin" :
+                                  lock == MM_SIM_PUK ? "puk" : "none");
   wroomd_dbus_wroomd_slot_set_codes (slot, g_variant_builder_end (&codes));
   int state = mm_int (modem, "State");
   wroomd_dbus_wroomd_slot_set_priority (slot, state == MM_LOCKED || state >= MM_ENABLED);
@@ -915,21 +918,41 @@ mm_default_apn (void)
   return g_steal_pointer (&apn);
 }
 
+typedef enum { MM_RADIO_DISABLE, MM_RADIO_LOW, MM_RADIO_ENABLE } MmRadioStep;
+
 static void
 mm_radio_done (GObject *source, GAsyncResult *result, gpointer data)
 {
   g_autoptr(GTask) task = data;
   BshCellularManager *self = g_task_get_source_object (task);
+  MmRadioStep step = GPOINTER_TO_INT (g_task_get_task_data (task));
   g_autoptr(GVariant) reply = g_dbus_proxy_call_finish (G_DBUS_PROXY (source), result, NULL);
 
   if (self->mm_radio_pending != g_task_get_cancellable (task))
     return;
+  if (reply && step == MM_RADIO_DISABLE)
+    self->radio_applied = -1;
+  if (reply && step == MM_RADIO_DISABLE &&
+      bsh_shell_ini_get_boolean ("radio", "airplane", FALSE)) {
+    /* Disabling leaves the radio powered until LOW is requested separately. */
+    g_task_set_task_data (task, GINT_TO_POINTER (MM_RADIO_LOW), NULL);
+    g_dbus_proxy_call (G_DBUS_PROXY (source), "SetPowerState", g_variant_new ("(u)", MM_POWER_LOW),
+                       G_DBUS_CALL_FLAGS_NONE, 90000, self->mm_radio_pending, mm_radio_done,
+                       g_steal_pointer (&task));
+    return;
+  }
   g_clear_object (&self->mm_radio_pending);
   if (reply) {
-    self->radio_applied = GPOINTER_TO_INT (g_task_get_task_data (task));
-    schedule_reconcile (self, 0);
+    GDBusProxy *modem = G_DBUS_PROXY (source);
+    guint power = mm_uint (modem, "PowerState");
+    gboolean airplane = bsh_shell_ini_get_boolean ("radio", "airplane", FALSE);
+
+    /* Wait for a property update or the retry timer if power has yet to settle. */
+    if (airplane != (step != MM_RADIO_ENABLE) ||
+        power == (airplane ? MM_POWER_LOW : MM_POWER_ON))
+      schedule_reconcile (self, 0);
   } else {
-    g_warning ("ModemManager Enable failed");
+    g_warning ("ModemManager %s failed", step == MM_RADIO_LOW ? "SetPowerState" : "Enable");
     if (geteuid () != 0)
       airplane_warning ("モバイル通信の電波を切り替えられませんでした");
   }
@@ -962,6 +985,7 @@ mm_set_data (BshCellularManager *self, GDBusProxy *simple, gboolean start, const
   GVariant *args;
   const char *method;
 
+  self->mm_data_connecting = start;
   self->mm_data_pending = g_cancellable_new ();
   GTask *task = g_task_new (self, self->mm_data_pending, NULL, NULL);
   g_task_set_task_data (task, GINT_TO_POINTER (start), NULL);
@@ -998,6 +1022,7 @@ mm_reconcile (BshCellularManager *self, gboolean airplane, gboolean want, const 
   void *value;
   gboolean connected = FALSE, loading_bearer = FALSE;
   int state = mm_int (modem, "State");
+  guint power = mm_uint (modem, "PowerState");
 
   g_hash_table_iter_init (&iter, self->mm_children);
   while (g_hash_table_iter_next (&iter, NULL, &value)) {
@@ -1015,17 +1040,31 @@ mm_reconcile (BshCellularManager *self, gboolean airplane, gboolean want, const 
   if (!modem)
     return;
 
-  /* Enable changes the radio state and restores registration on exit from airplane mode. */
-  if (self->radio_applied != !airplane && !self->mm_radio_pending && state >= MM_DISABLED) {
-    if ((airplane && state == MM_DISABLED) || (!airplane && state >= MM_ENABLED))
-      self->radio_applied = !airplane;
-    else if (state == MM_DISABLED || state >= MM_ENABLED) {
-      self->mm_radio_pending = g_cancellable_new ();
-      GTask *task = g_task_new (self, self->mm_radio_pending, NULL, NULL);
-      g_task_set_task_data (task, GINT_TO_POINTER (!airplane), NULL);
-      g_dbus_proxy_call (modem, "Enable", g_variant_new ("(b)", !airplane),
-                         G_DBUS_CALL_FLAGS_NONE, 90000, self->mm_radio_pending, mm_radio_done, task);
-    }
+  if (simple && !want && self->mm_data_pending && self->mm_data_connecting) {
+    /* Disconnect cancels the server-side attempt. Replacing the request's
+     * cancellable makes its eventual Connect completion stale. */
+    g_clear_object (&self->mm_data_pending);
+    mm_set_data (self, simple, FALSE, NULL);
+  }
+
+  /* Remember a successful enable across manual slot deactivation. */
+  if (power == MM_POWER_LOW)
+    self->radio_applied = FALSE;
+  else if (power != MM_POWER_ON)
+    self->radio_applied = -1;
+  else if (state >= MM_ENABLED)
+    self->radio_applied = TRUE;
+  else if (self->radio_applied == FALSE)
+    self->radio_applied = -1;
+  /* MM allows disabling and requesting LOW while locked. Enabling powers
+   * the radio back up, but must wait for the SIM to be unlocked. */
+  if (self->radio_applied != !airplane && !self->mm_radio_pending &&
+      ((airplane && state == MM_LOCKED) || state == MM_DISABLED || state >= MM_ENABLED)) {
+    self->mm_radio_pending = g_cancellable_new ();
+    GTask *task = g_task_new (self, self->mm_radio_pending, NULL, NULL);
+    g_task_set_task_data (task, GINT_TO_POINTER (airplane ? MM_RADIO_DISABLE : MM_RADIO_ENABLE), NULL);
+    g_dbus_proxy_call (modem, "Enable", g_variant_new ("(b)", !airplane),
+                       G_DBUS_CALL_FLAGS_NONE, 90000, self->mm_radio_pending, mm_radio_done, task);
   }
 
   if (want && (!apn || !*apn))

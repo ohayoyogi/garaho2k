@@ -36,6 +36,7 @@ static const char xml[] =
   "</interface>"
   "<interface name='" MODEM "'>"
   "<property name='State' type='i' access='read'/>"
+  "<property name='PowerState' type='u' access='read'/>"
   "<property name='Sim' type='o' access='read'/>"
   "<property name='UnlockRequired' type='u' access='read'/>"
   "<property name='UnlockRetries' type='a{uu}' access='read'/>"
@@ -43,6 +44,7 @@ static const char xml[] =
   "<property name='AccessTechnologies' type='u' access='read'/>"
   "<property name='Bearers' type='ao' access='read'/>"
   "<method name='Enable'><arg type='b' direction='in'/></method>"
+  "<method name='SetPowerState'><arg type='u' direction='in'/></method>"
   "</interface>"
   "<interface name='" GPP "'>"
   "<property name='RegistrationState' type='u' access='read'/>"
@@ -81,8 +83,9 @@ typedef struct {
   const char *path, *apn;
   guint modem_ids[4], call_id;
   int state, call_state;
-  gboolean locked, listed_bearer, connected, deleted, accepted, checked_apn;
-  guint enable_count;
+  gboolean listed_bearer, connected, deleted, accepted, checked_apn, delay_connect;
+  guint lock, power, enable_count, low_count, disconnect_count;
+  GDBusMethodInvocation *pending_connect;
   gint64 terminated_at;
 } Mock;
 
@@ -165,7 +168,8 @@ get_property (GDBusConnection *bus, const char *sender, const char *path, const 
   if (!strcmp (property, "State"))
     return g_variant_new_int32 (!strcmp (interface, CALL) ? mock->call_state : mock->state);
   if (!strcmp (property, "Sim")) return g_variant_new_object_path (SIM_PATH);
-  if (!strcmp (property, "UnlockRequired")) return g_variant_new_uint32 (mock->locked ? 2 : 1);
+  if (!strcmp (property, "UnlockRequired")) return g_variant_new_uint32 (mock->lock);
+  if (!strcmp (property, "PowerState")) return g_variant_new_uint32 (mock->power);
   if (!strcmp (property, "UnlockRetries")) return g_variant_new_parsed ("{uint32 2: uint32 3}");
   if (!strcmp (property, "SignalQuality")) return g_variant_new ("(ub)", 67u, TRUE);
   if (!strcmp (property, "AccessTechnologies")) return g_variant_new_uint32 (1u << 14);
@@ -242,8 +246,8 @@ method_call (GDBusConnection *bus, const char *sender, const char *path, const c
     g_variant_builder_add (&objects, "{o@a{sa{sv}}}", mock->path, modem_properties (mock));
     reply = g_variant_new ("(a{oa{sa{sv}}})", &objects);
   } else if (!strcmp (method, "SendPin")) {
-    mock->locked = FALSE;
-    mock->state = 8;
+    mock->lock = 1;
+    mock->state = 3;
     changed (mock, mock->path, MODEM, "UnlockRequired");
     changed (mock, mock->path, MODEM, "State");
     changed (mock, mock->path, GPP, "RegistrationState");
@@ -270,6 +274,11 @@ method_call (GDBusConnection *bus, const char *sender, const char *path, const c
     g_assert_true (g_variant_lookup (props, "ip-type", "u", &family));
     g_assert_cmpuint (family, ==, 1);
     mock->checked_apn = TRUE;
+    if (mock->delay_connect) {
+      g_assert_null (mock->pending_connect);
+      mock->pending_connect = invocation;
+      return;
+    }
     mock->connected = TRUE;
     changed (mock, BEARER_PATH, BEARER, "Connected");
     if (!mock->listed_bearer) {
@@ -281,6 +290,7 @@ method_call (GDBusConnection *bus, const char *sender, const char *path, const c
     const char *bearer;
     g_variant_get (args, "(&o)", &bearer);
     g_assert_cmpstr (bearer, ==, "/");
+    mock->disconnect_count++;
     mock->connected = FALSE;
     /* Disconnect leaves the bearer in the list, so its own proxy must update. */
     changed (mock, BEARER_PATH, BEARER, "Connected");
@@ -288,9 +298,27 @@ method_call (GDBusConnection *bus, const char *sender, const char *path, const c
     gboolean on;
     g_variant_get (args, "(b)", &on);
     mock->enable_count++;
-    mock->state = on ? 8 : 3;
+    if (on) {
+      g_assert_cmpint (mock->state, ==, 3);
+      /* MM's enabling sequence powers up before registering. */
+      mock->power = 3;
+      changed (mock, mock->path, MODEM, "PowerState");
+      mock->state = 8;
+    } else if (mock->state != 2) {
+      mock->state = 3;
+    }
     changed (mock, mock->path, MODEM, "State");
     changed (mock, mock->path, GPP, "RegistrationState");
+  } else if (!strcmp (method, "SetPowerState")) {
+    guint power;
+    g_variant_get (args, "(u)", &power);
+    g_assert_cmpuint (power, ==, 2);
+    /* The shell must disable first. A locked modem remains locked after disabling. */
+    g_assert_true (mock->state == 3 || mock->state == 2);
+    g_assert_cmpuint (mock->power, ==, 3);
+    mock->low_count++;
+    mock->power = power;
+    changed (mock, mock->path, MODEM, "PowerState");
   } else {
     g_assert_not_reached ();
   }
@@ -355,7 +383,7 @@ test_modem (void)
   g_autofree char *apn = g_uuid_string_random ();
   g_assert_true (bsh_shell_ini_set ("cellular", "apn", apn, &error));
   g_assert_no_error (error);
-  Mock mock = { .bus = bus, .info = info, .apn = apn, .locked = TRUE, .state = 2 };
+  Mock mock = { .bus = bus, .info = info, .apn = apn, .lock = 2, .state = 2, .power = 3 };
   register_interface (&mock, ROOT, MANAGER);
   register_interface (&mock, SIM_PATH, SIM);
   register_interface (&mock, BEARER_PATH, BEARER);
@@ -368,6 +396,12 @@ test_modem (void)
   WroomdDBusWroomdSlot *slot = g_ptr_array_index (slots, 0);
   g_assert_true (wroomd_dbus_wroomd_slot_get_card_present (slot));
   g_assert_cmpstr (wroomd_dbus_wroomd_slot_get_lock (slot), ==, "pin");
+  g_assert_true (bsh_cellular_manager_set_airplane_mode (cm, TRUE));
+  WAIT_FOR (mock.low_count == 1);
+  g_assert_cmpuint (mock.enable_count, ==, 1);
+  g_assert_cmpuint (mock.power, ==, 2);
+  g_assert_cmpint (mock.state, ==, 2);
+  g_assert_true (bsh_cellular_manager_set_airplane_mode (cm, FALSE));
   gboolean unlocked = FALSE;
   bsh_cellular_manager_unlock (slot, "pin", "0000", action_done, &unlocked);
   WAIT_FOR (unlocked);
@@ -376,6 +410,18 @@ test_modem (void)
   g_assert_true (wroomd_dbus_wroomd_slot_get_roaming (slot));
   g_assert_cmpuint (wroomd_dbus_wroomd_slot_get_signal (slot), ==, 67);
   g_assert_cmpstr (wroomd_dbus_wroomd_slot_get_network_technology (slot), ==, "lte");
+
+  g_assert_cmpuint (mock.enable_count, ==, 2);
+  g_assert_cmpuint (mock.power, ==, 3);
+
+  const guint locks[] = { 4, 3, 4, 5, 4, 6, 1 };
+  for (guint i = 0; i < G_N_ELEMENTS (locks); i++) {
+    mock.lock = locks[i];
+    changed (&mock, mock.path, MODEM, "UnlockRequired");
+    const char *expected = mock.lock == 4 ? "puk" : "none";
+    WAIT_FOR (!g_strcmp0 (wroomd_dbus_wroomd_slot_get_lock (slot), expected));
+    g_assert_cmpint (bsh_cellular_manager_is_modem_locked (cm), ==, mock.lock == 4);
+  }
 
   mock.call_state = 3;
   mock.call_id = register_interface (&mock, CALL_PATH, CALL);
@@ -397,18 +443,32 @@ test_modem (void)
   g_assert_false (mock.deleted);
   WAIT_FOR (mock.deleted);
 
+  mock.delay_connect = TRUE;
   g_assert_true (bsh_shell_ini_set ("cellular", "data", "true", &error));
   g_assert_no_error (error);
+  WAIT_FOR (mock.pending_connect != NULL);
+  g_assert_true (bsh_shell_ini_set ("cellular", "data", "false", &error));
+  g_assert_no_error (error);
+  WAIT_FOR (mock.disconnect_count == 1);
+  /* Report the cancellation only after the user has asked to connect again. */
+  g_assert_true (bsh_shell_ini_set ("cellular", "data", "true", &error));
+  g_assert_no_error (error);
+  mock.delay_connect = FALSE;
   WAIT_FOR (bsh_cellular_manager_get_data_active (cm));
+  g_dbus_method_invocation_return_dbus_error (g_steal_pointer (&mock.pending_connect),
+    "org.freedesktop.ModemManager1.Error.Core.Cancelled", "Connection attempt cancelled");
   g_assert_true (mock.checked_apn);
   g_assert_true (bsh_cellular_manager_set_airplane_mode (cm, TRUE));
-  WAIT_FOR (mock.enable_count == 1 && !bsh_cellular_manager_get_data_active (cm));
+  WAIT_FOR (mock.low_count == 2 && !bsh_cellular_manager_get_data_active (cm));
   g_assert_true (bsh_cellular_manager_get_airplane_mode (cm));
+  g_assert_cmpuint (mock.enable_count, ==, 3);
+  g_assert_cmpuint (mock.power, ==, 2);
   g_assert_cmpint (mock.state, ==, 3);
   g_assert_true (bsh_shell_ini_set ("cellular", "data", "false", &error));
   g_assert_no_error (error);
   g_assert_true (bsh_cellular_manager_set_airplane_mode (cm, FALSE));
-  WAIT_FOR (mock.enable_count == 2);
+  WAIT_FOR (mock.enable_count == 4);
+  g_assert_cmpuint (mock.power, ==, 3);
   g_assert_cmpint (mock.state, ==, 8);
 
   for (guint i = 0; modem_interfaces[i]; i++)
