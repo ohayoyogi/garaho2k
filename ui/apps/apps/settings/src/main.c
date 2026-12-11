@@ -1,6 +1,7 @@
 #include "ui.h"
 #include <bananui/systemsoftkeys.h>
 #include "ini.h"
+#include "mm-radio.h"
 #include "audio.h"
 #include "../../sys-dir.h"
 #include "preview.h"
@@ -25,6 +26,10 @@
 #include <errno.h>
 #include <string.h>
 
+#define MM "org.freedesktop.ModemManager1"
+#define MM_ROOT "/org/freedesktop/ModemManager1"
+enum { MM_DISCONNECTING = 9, MM_CONNECTING = 10, MM_CONNECTED = 11 };
+
 enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO, SLEEP_LID, SLEEP_IDLE, SCALE, CELLULAR, APN, MANNER, PLUGIN, PLUGIN_CHOICE, STANDBY, INPUT };
 static struct {
     AudioPreview preview;
@@ -36,6 +41,8 @@ static struct {
     int selected, parent_selected, key;
     char *shell, *system_shell, *wroomd, *audio, *status, *home;
     GDBusProxy *feedback;
+    GDBusObjectManager *modems;
+    gboolean mm;
     gboolean feedback_loading, feedback_setting;
     bCard *editor;          /* the APN page: one single-line input */
     bInputWidget *input;
@@ -259,6 +266,31 @@ static char *string(const char *path, const char *group, const char *key)
     g_key_file_unref(file);
     return value ? g_strstrip(value) : g_strdup("");
 }
+static GDBusObject *mm_modem(void)
+{
+    if (!app.modems) return NULL;
+    GList *objects = g_dbus_object_manager_get_objects(app.modems);
+    GDBusObject *result = NULL;
+    for (GList *it = objects; it; it = it->next) {
+        g_autoptr(GDBusInterface) modem = g_dbus_object_get_interface(it->data, MM ".Modem");
+        if (!modem) continue;
+        g_autoptr(GVariant) sim = g_dbus_proxy_get_cached_property(G_DBUS_PROXY(modem), "Sim");
+        g_set_object(&result, G_DBUS_OBJECT(it->data));
+        if (sim && !g_str_equal(g_variant_get_string(sim, NULL), "/")) break;
+    }
+    g_list_free_full(objects, g_object_unref);
+    return result;
+}
+static GVariant *mm_property(GDBusObject *object, const char *interface, const char *name)
+{
+    g_autoptr(GDBusInterface) iface = object ? g_dbus_object_get_interface(object, interface) : NULL;
+    return iface ? g_dbus_proxy_get_cached_property(G_DBUS_PROXY(iface), name) : NULL;
+}
+static void mm_ready(GObject *source, GAsyncResult *result, gpointer data)
+{
+    app.modems = g_dbus_object_manager_client_new_for_bus_finish(result, NULL);
+    if (app.page == CELLULAR) refresh();
+}
 /* The daemon inherits its default APN at startup. Data/radio switches remain in
  * shell.ini and are reconciled live by the shell. */
 static void cellular_rows(void)
@@ -268,10 +300,33 @@ static void cellular_rows(void)
     g_autofree char *addr = ipv4_address("wwan0");
     row("モバイルデータ　%s%s", boolean(app.shell, "cellular", "data") ? "オン" : "オフ", airplane ? "（機内モード中）" : "");
     row("APN\n%s", !apn ? "設定を読み取れません" : *apn ? apn : "未設定");
-    row("接続状態　%s", addr ? "接続中" : "未接続");
+    g_autoptr(GDBusObject) modem = app.mm ? mm_modem() : NULL;
+    if (app.mm) {
+        g_autoptr(GVariant) state = mm_property(modem, MM ".Modem", "State");
+        /* MMModemState includes transitional states before the IP hook finishes. */
+        const char *status = "未接続";
+        if (!state) status = "取得できません";
+        else if (g_variant_get_int32(state) == MM_CONNECTED) status = "接続中";
+        else if (g_variant_get_int32(state) == MM_CONNECTING) status = "接続処理中";
+        else if (g_variant_get_int32(state) == MM_DISCONNECTING) status = "切断処理中";
+        row("接続状態　%s", status);
+    } else row("接続状態　%s", addr ? "接続中" : "未接続");
     row("IPv4　%s", addr ? addr : "未取得");
     row("機内モード　%s", airplane ? "オン" : "オフ");
-    row("APN の反映\n通信サービスの再起動後");
+    row("APN の反映\n%s", app.mm ? "次回データ接続時" : "通信サービスの再起動後");
+    if (app.mm) {
+        g_autoptr(GVariant) operator = mm_property(modem, MM ".Modem.Modem3gpp", "OperatorName");
+        g_autoptr(GVariant) technologies = mm_property(modem, MM ".Modem", "AccessTechnologies");
+        g_autoptr(GVariant) quality = mm_property(modem, MM ".Modem", "SignalQuality");
+        const char *name = operator ? g_variant_get_string(operator, NULL) : "";
+        row("通信事業者　%s", *name ? name : "不明");
+        row("通信方式　%s", mm_radio_technology(technologies ? g_variant_get_uint32(technologies) : 0));
+        if (quality) {
+            guint signal;
+            g_variant_get(quality, "(ub)", &signal, NULL);
+            row("電波強度　%u%%", MIN(signal, 100));
+        } else row("電波強度　不明");
+    }
     g_autofree char *override = string(app.shell, "cellular", "apn");
     if (*override) row("個別指定あり\nシェル側の APN が優先されます");
 }
@@ -304,7 +359,7 @@ static void apn_leave(gboolean keep)
             g_clear_error(&error);
             return;
         }
-        message("保存しました。通信サービスの再起動後に反映されます");
+        message(app.mm ? "保存しました。次回のデータ接続時に反映されます" : "保存しました。通信サービスの再起動後に反映されます");
     }
     bUnfocusCard(app.wnd, app.editor);
     app.page = CELLULAR; app.selected = 1;
@@ -688,8 +743,9 @@ static int keydown(void *param, void *data)
         else if (app.page == CELLULAR && sym == XKB_KEY_Return) {
             if (n == 0) {
                 gboolean on = !boolean(app.shell, "cellular", "data");
+                /* The shell owns the bearer and reconciles this preference in both modes. */
                 if (save(app.shell, "cellular", "data", on ? "true" : "false"))
-                    message(on ? (boolean(app.shell, "radio", "airplane") ? "機内モードを切ると接続します" : "接続を始めます") : "切断しました");
+                    message(on ? (boolean(app.shell, "radio", "airplane") ? "機内モードを切ると接続します" : "接続を始めます") : (app.mm ? "切断を始めます" : "切断しました"));
             } else if (n == 1) apn_edit();
             else if (n == 4) {
                 gboolean on = !boolean(app.shell, "radio", "airplane");
@@ -844,8 +900,14 @@ int main(int argc, char **argv)
     g_dbus_proxy_new_for_bus(G_BUS_TYPE_SESSION, G_DBUS_PROXY_FLAGS_NONE, NULL,
         "org.sigxcpu.Feedback", "/org/sigxcpu/Feedback", "org.sigxcpu.Feedback",
         NULL, feedback_ready, NULL);
+    app.mm = g_strcmp0(g_getenv("BANANUI_MODEM_BACKEND"), "mm") == 0;
+    if (app.mm)
+        g_dbus_object_manager_client_new_for_bus(G_BUS_TYPE_SYSTEM,
+            G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START, MM, MM_ROOT,
+            NULL, NULL, NULL, NULL, mm_ready, NULL);
     open_page(HOME); g_main_loop_run(app.loop);
     preview_cancel(&app.preview); g_free(app.preview.executable);
+    g_clear_object(&app.modems);
     g_source_remove(timer); g_clear_object(&app.feedback); bDestroyWindow(app.wnd);
     g_main_loop_unref(app.loop); g_ptr_array_unref(app.rows); g_ptr_array_unref(app.apps);
     g_ptr_array_unref(app.home_pages); g_ptr_array_unref(app.plugin_stack); g_ptr_array_unref(app.values); g_ptr_array_unref(app.labels); g_ptr_array_unref(app.plugins);
