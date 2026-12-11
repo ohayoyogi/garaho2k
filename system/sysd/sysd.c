@@ -21,8 +21,8 @@
 #define MAX_CLIENTS 16
 #define WIFI_TIMEOUT 1000
 
-enum lock { CALL, BATTERY, FEEDBACK, LOCK_COUNT };
-static const char *const lock_names[] = { "bananui-call", "bananui-low-battery", "feedbackd-vibra" };
+enum lock { CALL, BATTERY, FEEDBACK, SMS, LOCK_COUNT };
+static const char *const lock_names[] = { "bananui-call", "bananui-low-battery", "feedbackd-vibra", "bananui-sms" };
 static bool kernel_held[LOCK_COUNT];
 static volatile sig_atomic_t stopping;
 const char *root = "";
@@ -38,7 +38,7 @@ struct wifi {
 struct client {
 	int fd;
 	bool held[LOCK_COUNT];
-	int64_t feedback_until;
+	int64_t feedback_until, sms_until;
 	struct wifi wifi;
 	bool dhcp_waiting;
 };
@@ -88,7 +88,7 @@ static void close_client(struct client *c)
 	close(c->fd);
 	c->fd = -1;
 	clear_wifi(&c->wifi);
-	c->feedback_until = 0;
+	c->feedback_until = c->sms_until = 0;
 	c->dhcp_waiting = false;
 	for (enum lock lock = CALL; lock < LOCK_COUNT; lock++) {
 		c->held[lock] = false;
@@ -207,6 +207,20 @@ static const char *set_lock(struct client *c, enum lock lock, bool hold)
 	return "error wakelock";
 }
 
+static const char *set_sms(struct client *c, bool hold)
+{
+	if (hold) {
+		/* Refresh the kernel timeout even while another client holds the lock. */
+		if (!wake_write("bananui-sms 30000000000", true)) return "error wakelock";
+		kernel_held[SMS] = c->held[SMS] = true;
+		c->sms_until = now_ms() + 30000;
+		return "ok";
+	}
+	const char *result = set_lock(c, SMS, false);
+	if (!strcmp(result, "ok")) c->sms_until = 0;
+	return result;
+}
+
 static const char *set_feedback(struct client *c, const char *value)
 {
 	if (!*value || value[strspn(value, "0123456789")]) return "error invalid";
@@ -250,6 +264,8 @@ static const char *dispatch(struct client *c, const char *request)
 	if (!strcmp(request, "wakelock call off")) return set_lock(c, CALL, false);
 	if (!strcmp(request, "wakelock low-battery on")) return set_lock(c, BATTERY, true);
 	if (!strcmp(request, "wakelock low-battery off")) return set_lock(c, BATTERY, false);
+	if (!strcmp(request, "wakelock sms on")) return set_sms(c, true);
+	if (!strcmp(request, "wakelock sms off")) return set_sms(c, false);
 	if (!strncmp(request, "wakelock feedback ", 18)) return set_feedback(c, request + 18);
 	if (!strcmp(request, "touchpad 0")) return touchpad_set(false);
 	if (!strcmp(request, "touchpad 1")) return touchpad_set(true);
@@ -342,6 +358,7 @@ static void loop(int listener, uid_t uid)
 			fds[2 + 2*i] = (struct pollfd){ .fd = c->wifi.fd, .events = POLLIN };
 			if (c->wifi.deadline && c->wifi.deadline < deadline) deadline = c->wifi.deadline;
 			if (c->feedback_until && c->feedback_until < deadline) deadline = c->feedback_until;
+			if (c->sms_until && c->sms_until < deadline) deadline = c->sms_until;
 		}
 		if (poll(fds, 1 + 2 * MAX_CLIENTS, deadline > now ? deadline - now : 0) < 0) {
 			if (errno == EINTR) continue;
@@ -361,6 +378,11 @@ static void loop(int listener, uid_t uid)
 				c->feedback_until = 0;
 				c->held[FEEDBACK] = false;
 				sync_lock(FEEDBACK);
+			}
+			if (c->sms_until && now >= c->sms_until) {
+				c->sms_until = 0;
+				c->held[SMS] = false;
+				sync_lock(SMS);
 			}
 			if (c->wifi.deadline && now >= c->wifi.deadline) {
 				clear_wifi(&c->wifi);

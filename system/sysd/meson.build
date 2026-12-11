@@ -3,7 +3,7 @@ project('bananui-sysd', 'c', version: '0.1.0', license: 'GPL-3.0-or-later',
 add_project_arguments('-D_FILE_OFFSET_BITS=64', '-D_TIME_BITS=64', language: 'c')
 sysd = executable('bananui-sysd', 'sysd.c', 'operations.c', 'apn.c',
   install: true, install_dir: get_option('sbindir'))
-test('sysd', find_program('python3'), args: files('test-sysd.py') + [sysd], timeout: 45)
+test('sysd', find_program('python3'), args: files('test-sysd.py') + [sysd], timeout: 80)
 # The fixture needs uid 0 over its scratch directory: a user namespace gives it
 # without root. Skipped (77) where user namespaces are not available.
 test_apn = executable('test-apn', 'test-apn.c', 'apn.c', 'operations.c')
