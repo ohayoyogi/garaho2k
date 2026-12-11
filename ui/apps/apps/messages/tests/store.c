@@ -20,9 +20,24 @@ static void storage(void)
     out("two","pending");g_assert_true(sms_pending_unknown(&e));g_autoptr(GKeyFile) final=sms_load(&e);g_autofree char *unknown=g_key_file_get_string(final,"two","status",NULL);g_assert_cmpstr(unknown,==,"unknown");
     g_assert_true(sms_change("one",NULL,TRUE,&e));g_assert_true(sms_change(NULL,"+819000000002",TRUE,&e));g_assert_no_error(e);
     g_autoptr(GKeyFile) after=sms_load(&e);g_autoptr(GPtrArray) remaining=sms_list(after);g_assert_cmpuint(remaining->len,==,1);
+    // A stored SMS may be listed again under a different modem path after restart.
+    const char *when = "2026-11-15T10:00:00+09:00";
+    g_assert_true(sms_receive_mm("/test/modem/1","090-0000-0001","受信",when,&e));
+    g_assert_true(sms_receive_mm("/test/modem/2","090-0000-0001","受信",when,&e));
+    g_autoptr(GKeyFile) replayed=sms_load(&e);g_autoptr(GPtrArray) replay_list=sms_list(replayed);
+    g_assert_no_error(e);g_assert_cmpuint(replay_list->len,==,2);
+    for(guint i=0;i<replay_list->len;i++){
+        Sms *replay=g_ptr_array_index(replay_list,i);
+        if(g_str_equal(replay->direction,"received")){
+            g_assert_cmpstr(replay->slot,==,"/test/modem/1");
+            g_assert_true(sms_change(replay->id,NULL,TRUE,&e));
+        }
+    }
+    g_assert_no_error(e);
 }
 static void count(void)
 {
+    g_autofree char *address=sms_address("090-0000-0001");g_assert_cmpstr(address,==,"09000000001");
     SmsCount c=sms_count("hellohello");g_assert_true(c.gsm);g_assert_cmpuint(c.units,==,10);g_assert_cmpuint(c.parts,==,1);
     GString *s=g_string_new("");for(int i=0;i<135;i++)g_string_append(s,"あ");c=sms_count(s->str);g_assert_false(c.gsm);g_assert_cmpuint(c.parts,==,3);g_string_free(s,TRUE);
     c=sms_count("^{}\\[~]|€");g_assert_true(c.gsm);g_assert_cmpuint(c.units,==,18);g_assert_false(sms_count("😀").valid);

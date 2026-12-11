@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "../src/store.h"
+#include "../src/mm.h"
+#include "fake-mm.h"
 #include <glib-unix.h>
 #include <signal.h>
 #include <locale.h>
@@ -54,11 +56,129 @@ static void demo(void)
     g_assert_true(sms_receive(PATH,"090-0000-0003","届いたら返信してください。","2026-11-15 10:15:00+09:00",0,0,0,NULL));
     const char *contacts=g_getenv("BANANUI_CONTACTS_DIR");if(contacts){g_mkdir_with_parents(contacts,0700);g_autofree char *p=g_build_filename(contacts,"contacts.ini",NULL);g_assert_true(g_file_set_contents(p,"[形式]\n版=1\n[11111111-1111-4111-8111-111111111111]\nname=テスト連絡先\nnumber0=090-0000-0001\n",-1,NULL));}
 }
+#define MODEM MM_ROOT "/Modem/9"
+#define SMS_PATH MM_ROOT "/SMS/1"
+static gboolean listed(FakeMmModemMessaging *messaging, GDBusMethodInvocation *inv, gpointer data)
+{
+    fake_mm_modem_messaging_complete_list(messaging, inv, fake_mm_modem_messaging_get_messages(messaging));
+    return TRUE;
+}
+static gboolean deleted(FakeMmModemMessaging *messaging, GDBusMethodInvocation *inv, const char *path, gpointer data)
+{
+    FakeMmSms *sms = data;
+    g_assert_cmpstr(path, ==, SMS_PATH);
+    g_assert_cmpuint(fake_mm_sms_get_state(sms), ==, MM_SMS_RECEIVED);
+    g_autoptr(GPtrArray) list = messages();
+    g_assert_nonnull(list);
+    g_assert_cmpuint(list->len, ==, calls + 1);
+    gboolean found = FALSE;
+    for (guint i = 0; i < list->len; i++) {
+        Sms *stored = g_ptr_array_index(list, i);
+        if (g_str_equal(stored->text, fake_mm_sms_get_text(sms))) {
+            g_assert_cmpstr(stored->time, ==, "2026-11-15 09:30:00+09:00");
+            found = TRUE;
+        }
+    }
+    g_assert_true(found);
+    calls++;
+    const char *empty[] = { NULL };
+    fake_mm_modem_messaging_set_messages(messaging, empty);
+    g_dbus_interface_skeleton_unexport(G_DBUS_INTERFACE_SKELETON(sms));
+    fake_mm_modem_messaging_complete_delete(messaging, inv);
+    fake_mm_modem_messaging_emit_deleted(messaging, path);
+    return TRUE;
+}
+static void mm_sms(FakeMmModemMessaging *messaging, FakeMmSms *sms, guint state, const char *body)
+{
+    fake_mm_sms_set_data(sms, g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, NULL, 0, 1));
+    fake_mm_sms_set_number(sms, "090-0000-0001");
+    fake_mm_sms_set_timestamp(sms, "2026-11-15T09:30:00+09:00");
+    fake_mm_sms_set_text(sms, body);
+    fake_mm_sms_set_state(sms, state);
+    const char *paths[] = { SMS_PATH, NULL };
+    fake_mm_modem_messaging_set_messages(messaging, paths);
+    /* Messaging.List returns paths to Sms objects outside ObjectManager. */
+    g_assert_true(g_dbus_interface_skeleton_export(G_DBUS_INTERFACE_SKELETON(sms), bus, SMS_PATH, NULL));
+}
+static void wait_deletes(guint count)
+{
+    gint64 until = g_get_monotonic_time() + 10 * G_TIME_SPAN_SECOND;
+    while (calls < count && g_get_monotonic_time() < until) spin();
+    g_assert_cmpuint(calls, ==, count);
+}
+static void test_mm(const char *program, const char *dir)
+{
+    g_autoptr(GDBusObjectManagerServer) manager = g_dbus_object_manager_server_new(MM_ROOT);
+    g_dbus_object_manager_server_set_connection(manager, bus);
+    g_autoptr(FakeMmObjectSkeleton) modem = fake_mm_object_skeleton_new(MODEM);
+    FakeMmModemMessaging *messaging = fake_mm_modem_messaging_skeleton_new();
+    FakeMmSms *sms = fake_mm_sms_skeleton_new();
+    /* List needs a terminated vector even when the modem has no messages. */
+    const char *empty[] = { NULL };
+    fake_mm_modem_messaging_set_messages(messaging, empty);
+    g_signal_connect(messaging, "handle-list", G_CALLBACK(listed), NULL);
+    g_signal_connect(messaging, "handle-delete", G_CALLBACK(deleted), sms);
+    fake_mm_object_skeleton_set_modem_messaging(modem, messaging);
+    g_dbus_object_manager_server_export(manager, G_DBUS_OBJECT_SKELETON(modem));
+    g_autoptr(GVariant) owner = g_dbus_connection_call_sync(bus,"org.freedesktop.DBus","/org/freedesktop/DBus",
+        "org.freedesktop.DBus","RequestName",g_variant_new("(su)",MM,4),G_VARIANT_TYPE("(u)"),
+        G_DBUS_CALL_FLAGS_NONE,10000,NULL,NULL);
+    g_assert_nonnull(owner);
+    guint status;
+    g_variant_get(owner, "(u)", &status);
+    g_assert_cmpuint(status, ==, 1);
+
+    GSubprocess *daemon = start_daemon(program);
+    mm_sms(messaging, sms, MM_SMS_RECEIVING, "前");
+    fake_mm_modem_messaging_emit_added(messaging, SMS_PATH, TRUE);
+    for (guint i = 0; i < 25; i++) spin();
+    g_autoptr(GPtrArray) before = messages();
+    g_assert_cmpuint(before->len, ==, 0);
+    g_assert_cmpuint(calls, ==, 0);
+    fake_mm_sms_set_text(sms, "前後");
+    fake_mm_sms_set_state(sms, MM_SMS_RECEIVED);
+    g_dbus_interface_skeleton_flush(G_DBUS_INTERFACE_SKELETON(sms));
+    wait_deletes(1);
+    stop_daemon(daemon);
+
+    /* Startup List finds a complete message without a new Added signal. */
+    mm_sms(messaging, sms, MM_SMS_RECEIVED, "起動前");
+    daemon = start_daemon(program);
+    wait_deletes(2);
+
+    g_autofree char *path = g_build_filename(dir, "sms.ini", NULL);
+    g_assert_true(g_file_set_contents(path, "broken", -1, NULL));
+    mm_sms(messaging, sms, MM_SMS_RECEIVED, "保存失敗");
+    fake_mm_modem_messaging_emit_added(messaging, SMS_PATH, TRUE);
+    wait_daemon(FALSE);
+    g_assert_true(g_subprocess_wait(daemon, NULL, NULL));
+    g_assert_cmpint(g_subprocess_get_exit_status(daemon), ==, 1);
+    g_assert_cmpuint(calls, ==, 2);
+    g_assert_nonnull(g_dbus_interface_skeleton_get_object_path(G_DBUS_INTERFACE_SKELETON(sms)));
+    g_object_unref(daemon);
+    g_dbus_interface_skeleton_unexport(G_DBUS_INTERFACE_SKELETON(sms));
+    g_object_unref(sms);
+    g_object_unref(messaging);
+}
+static void cleanup(const char *dir)
+{
+    g_autoptr(GDir) d=g_dir_open(dir,0,NULL);const char *name;
+    while((name=g_dir_read_name(d))){g_autofree char *p=g_build_filename(dir,name,NULL);g_unlink(p);}
+    g_rmdir(dir);
+}
 int main(int argc,char **argv)
 {
     setlocale(LC_ALL, "");
-    gboolean is_demo=argc==2 && g_str_equal(argv[1],"--demo");g_assert_cmpint(argc,==,2);
+    gboolean is_demo=argc==2 && g_str_equal(argv[1],"--demo");
+    gboolean mm=argc==3 && g_str_equal(argv[2],"--mm");g_assert_true(mm || argc==2);
+    if (mm) g_setenv("BANANUI_MODEM_BACKEND","mm",TRUE);
+    else g_unsetenv("BANANUI_MODEM_BACKEND");
     GError *error=NULL;bus=g_bus_get_sync(G_BUS_TYPE_SESSION,NULL,&error);g_assert_no_error(error);
+    if(mm){
+        g_autofree char *dir=g_dir_make_tmp("sms-mm-bus-XXXXXX",NULL);
+        g_setenv("BANANUI_SMS_DIR",dir,TRUE);
+        test_mm(argv[1],dir);cleanup(dir);return 0;
+    }
     g_autoptr(GDBusNodeInfo) info=g_dbus_node_info_new_for_xml(xml,&error);g_assert_no_error(error);
     g_assert_cmpuint(g_dbus_connection_register_object(bus,ROOT,info->interfaces[0],&vtable,NULL,NULL,&error),>,0);g_assert_no_error(error);
     g_assert_cmpuint(g_dbus_connection_register_object(bus,PATH,info->interfaces[1],&vtable,NULL,NULL,&error),>,0);g_assert_no_error(error);own(TRUE);
@@ -77,6 +197,6 @@ int main(int argc,char **argv)
     for(;;){g_autoptr(GKeyFile) f=sms_load(NULL);g_autofree char *status=g_key_file_get_string(f,"pending","status",NULL);if(g_strcmp0(status,"unknown")==0)break;g_assert_cmpint(g_get_monotonic_time(),<,until);spin();}
     own(TRUE);emit("MessageReceived",g_variant_new("(sss(qyy))","090-0000-0001","復帰後","2026-11-15 10:30:00+09:00",0,0,0));wait_count(4);
     stop_daemon(daemon);daemon=start_daemon(argv[1]);g_autoptr(GPtrArray) list=messages();g_assert_cmpuint(list->len,==,4);stop_daemon(daemon);
-    g_autoptr(GDir) d=g_dir_open(dir,0,NULL);const char *name;while((name=g_dir_read_name(d))){g_autofree char *p=g_build_filename(dir,name,NULL);g_unlink(p);}g_rmdir(dir);
+    cleanup(dir);
     g_print("私有D-Bus：受信連結・重複抑止・送信失敗・切断復帰・保存継続を確認しました\n");return 0;
 }
