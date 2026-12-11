@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build ModemManager 1.24.2-2+kyf31.1 (patches/modemmanager) for armhf in a throwaway trixie
+# Build ModemManager 1.24.2-2+kyf31.2 (patches/modemmanager) for armhf in a throwaway trixie
 # chroot made by mmdebstrap, and copy the .deb files to OUT. The source package comes from
 # Debian's unstable (deb-src only; everything else, build dependencies included, is trixie's).
 # Runs as root on a host with mmdebstrap >= 1.3 and qemu-user binfmt for armhf. Takes over an

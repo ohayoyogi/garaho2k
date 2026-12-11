@@ -11,6 +11,8 @@
 # - systemd_suspend_resume stays on: login1-shim (system/login1-shim) stands in for logind,
 #   so MM goes quiet (--test-quick-suspend-resume) while the screen is off.
 # - plugins: generic and qcom-soc only; the KYF31's modem is the SoC's (QRTR + BAM-DMUX).
+# - patches/modemmanager/*.patch are added to debian/patches: the bearer stops asking for
+#   WDS dormancy reports, which it never uses and which wake the host during a data call.
 # - tests are not run (nocheck, also as a build profile): under qemu they take long and need a bus.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -34,11 +36,19 @@ sed -i "s|-Dpolkit=permissive|-Dpolkit=no -Dsystemd_journal=false -Dsystemd_susp
 sed -i '/^Package: modemmanager$/,/^Description:/{/^ *polkitd,$/d}' debian/control
 ! awk '/^Package: modemmanager$/,/^Description:/' debian/control | grep -q polkitd
 sed -i '\|^usr/share/polkit-1/$|d' debian/modemmanager.install
+mkdir -p debian/patches
+for patch in "$root"/*.patch; do
+	cp "$patch" debian/patches/
+	echo "${patch##*/}" >> debian/patches/series
+done
 cp "$root/org.freedesktop.ModemManager1.conf" debian/kyf31-ModemManager1.conf
 printf '\nexecute_after_dh_install:\n\t[ ! -d debian/modemmanager ] || install -m 0644 debian/kyf31-ModemManager1.conf %s\n' \
 	'debian/modemmanager/usr/share/dbus-1/system.d/org.freedesktop.ModemManager1.conf' >> debian/rules
 
-DEBEMAIL=noreply@localhost DEBFULLNAME=KYF31 dch -v 1.24.2-2+kyf31.1 --distribution trixie \
-	--force-distribution 'KYF31: backport to trixie; no polkit or journal; generic and qcom-soc plugins only; D-Bus access for root and the bananui group.'
+DEBEMAIL=noreply@localhost DEBFULLNAME=KYF31 dch -v 1.24.2-2+kyf31.2 --distribution trixie \
+	--force-distribution 'KYF31: backport to trixie; no polkit or journal; generic and qcom-soc plugins only; D-Bus access for root and the bananui group; no WDS dormancy reports.'
+# Apply the series now and check that our patch is in, rather than trusting the build to do it.
+dpkg-source --before-build .
+grep -q 'Skip unused dormancy reports' src/mm-bearer-qmi.c
 DEB_BUILD_OPTIONS=nocheck dpkg-buildpackage -B -uc -us -Pnocheck,nodoc
 cp ../*.deb "$out/"
