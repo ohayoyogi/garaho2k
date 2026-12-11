@@ -96,8 +96,14 @@ static void reconnect(void)
 	expect_request(peer, "wakelock call off");
 	answer(peer, "ok");
 	bsh_sysd_hold(BSH_SYSD_LOW_BATTERY, FALSE);
+	/* The last release closes the socket at once, with the reply to "call off"
+	 * still unread; Linux then reports ECONNRESET instead of end of file. */
 	char byte;
-	g_assert_cmpint(recv(peer, &byte, 1, MSG_DONTWAIT), ==, 0);
+	ssize_t n = recv(peer, &byte, 1, MSG_DONTWAIT);
+	if (n < 0)
+		g_assert_cmpint(errno, ==, ECONNRESET);
+	else
+		g_assert_cmpint(n, ==, 0);
 	close(peer);
 	close(listener);
 	g_unsetenv("BANANUI_SYS_DIR");
