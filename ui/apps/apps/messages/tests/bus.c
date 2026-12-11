@@ -56,7 +56,7 @@ static void demo(void)
     g_assert_true(sms_receive(PATH,"090-0000-0003","届いたら返信してください。","2026-11-15 10:15:00+09:00",0,0,0,NULL));
     const char *contacts=g_getenv("BANANUI_CONTACTS_DIR");if(contacts){g_mkdir_with_parents(contacts,0700);g_autofree char *p=g_build_filename(contacts,"contacts.ini",NULL);g_assert_true(g_file_set_contents(p,"[形式]\n版=1\n[11111111-1111-4111-8111-111111111111]\nname=テスト連絡先\nnumber0=090-0000-0001\n",-1,NULL));}
 }
-#define MODEM MM_ROOT "/Modem/9"
+#define MODEM MM_ROOT "/Modem/0"
 #define SMS_PATH MM_ROOT "/SMS/1"
 static gint64 received_at;
 static gboolean listed(FakeMmModemMessaging *messaging, GDBusMethodInvocation *inv, gpointer data)
@@ -157,6 +157,31 @@ static void test_mm(const char *program, const char *dir)
     wait_count(2);
     wait_deletes(2);
 
+    /* The modem vanishes while a multipart message is incomplete. */
+    mm_sms(messaging, sms, MM_SMS_RECEIVING, "未完");
+    fake_mm_modem_messaging_emit_added(messaging, SMS_PATH, TRUE);
+    for (guint i = 0; i < 25; i++) spin();
+    g_dbus_object_manager_server_unexport(manager, MODEM);
+    g_dbus_interface_skeleton_unexport(G_DBUS_INTERFACE_SKELETON(sms));
+
+    /* Reuse the SMS path and return it from the new modem's startup List. */
+    g_autoptr(FakeMmObjectSkeleton) replacement = fake_mm_object_skeleton_new(MM_ROOT "/Modem/1");
+    g_object_unref(messaging);
+    messaging = fake_mm_modem_messaging_skeleton_new();
+    g_signal_connect(messaging, "handle-list", G_CALLBACK(listed), NULL);
+    g_signal_connect(messaging, "handle-delete", G_CALLBACK(deleted), sms);
+    fake_mm_object_skeleton_set_modem_messaging(replacement, messaging);
+    mm_sms(messaging, sms, MM_SMS_RECEIVED, "交換後の一覧");
+    received_at = g_get_monotonic_time();
+    g_dbus_object_manager_server_export(manager, G_DBUS_OBJECT_SKELETON(replacement));
+    wait_deletes(3);
+
+    mm_sms(messaging, sms, MM_SMS_RECEIVED, "交換後の通知");
+    received_at = g_get_monotonic_time();
+    fake_mm_modem_messaging_emit_added(messaging, SMS_PATH, TRUE);
+    wait_deletes(4);
+    wait_count(4);
+
     stop_daemon(daemon);
 
     /* A Data-only message is deleted without adding an empty text record. */
@@ -168,8 +193,8 @@ static void test_mm(const char *program, const char *dir)
     fake_mm_sms_set_data(sms, g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE,
         payload, G_N_ELEMENTS(payload), sizeof payload[0]));
     fake_mm_modem_messaging_emit_added(messaging, SMS_PATH, TRUE);
-    wait_deletes(3);
-    wait_count(2);
+    wait_deletes(5);
+    wait_count(4);
     g_subprocess_send_signal(daemon, SIGTERM);
     g_autofree char *log = NULL;
     g_assert_true(g_subprocess_communicate_utf8(daemon, NULL, NULL, NULL, &log, NULL));
@@ -187,7 +212,7 @@ static void test_mm(const char *program, const char *dir)
     wait_daemon(FALSE);
     g_assert_true(g_subprocess_wait(daemon, NULL, NULL));
     g_assert_cmpint(g_subprocess_get_exit_status(daemon), ==, 1);
-    g_assert_cmpuint(calls, ==, 3);
+    g_assert_cmpuint(calls, ==, 5);
     g_assert_nonnull(g_dbus_interface_skeleton_get_object_path(G_DBUS_INTERFACE_SKELETON(sms)));
     g_object_unref(daemon);
     g_dbus_interface_skeleton_unexport(G_DBUS_INTERFACE_SKELETON(sms));

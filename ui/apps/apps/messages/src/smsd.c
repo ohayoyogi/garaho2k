@@ -78,9 +78,15 @@ static void incoming_free(Incoming *item)
     g_object_unref(item->messaging);
     g_free(item);
 }
+static void release_sms_wake_if_idle(void)
+{
+    if (g_hash_table_size(incoming)) return;
+    g_clear_handle_id(&delete_retry, g_source_remove);
+    sms_wake(FALSE);
+}
 static void forget_sms(const char *path)
 {
-    if (g_hash_table_remove(incoming, path) && !g_hash_table_size(incoming)) sms_wake(FALSE);
+    if (g_hash_table_remove(incoming, path)) release_sms_wake_if_idle();
 }
 static gboolean delete_sms(Incoming *item)
 {
@@ -117,7 +123,7 @@ static gboolean retry_delete(gpointer data)
         Incoming *item = value;
         if (item->ready_to_delete && !item->delete_delay && delete_sms(item)) g_hash_table_iter_remove(&iter);
     }
-    if (!g_hash_table_size(incoming)) sms_wake(FALSE);
+    release_sms_wake_if_idle();
     return G_SOURCE_REMOVE;
 }
 static void receive_mm(GDBusProxy *sms, GVariant *changes, const char *const *invalidated, Incoming *item)
@@ -208,19 +214,30 @@ static void mm_object_added(GDBusObjectManager *manager, GDBusObject *object, gp
     g_autoptr(GDBusInterface) iface = g_dbus_object_get_interface(object, MM_MESSAGING);
     if (iface) list_sms(G_DBUS_PROXY(iface));
 }
-static void mm_interface_removed(GDBusObjectManager *manager, GDBusObject *object, GDBusInterface *iface, gpointer data)
-{
-    GHashTableIter iter;
-    gpointer value;
-    g_hash_table_iter_init(&iter, incoming);
-    while (g_hash_table_iter_next(&iter, NULL, &value))
-        if (G_DBUS_INTERFACE(((Incoming *)value)->messaging) == iface) g_hash_table_iter_remove(&iter);
-    if (!g_hash_table_size(incoming)) sms_wake(FALSE);
-}
 static void mm_object_removed(GDBusObjectManager *manager, GDBusObject *object, gpointer data)
 {
-    g_autoptr(GDBusInterface) iface = g_dbus_object_get_interface(object, MM_MESSAGING);
-    if (iface) mm_interface_removed(manager, object, iface, NULL);
+    const char *path = g_dbus_object_get_object_path(object);
+    GHashTableIter iter;
+    gpointer value;
+    /* A disappearing modem may never emit Messaging.Deleted. */
+    g_hash_table_iter_init(&iter, incoming);
+    while (g_hash_table_iter_next(&iter, NULL, &value))
+        if (g_str_equal(g_dbus_proxy_get_object_path(((Incoming *)value)->messaging), path))
+            g_hash_table_iter_remove(&iter);
+    release_sms_wake_if_idle();
+}
+static void mm_interface_removed(GDBusObjectManager *manager, GDBusObject *object, GDBusInterface *iface, gpointer data)
+{
+    if (g_str_equal(g_dbus_proxy_get_interface_name(G_DBUS_PROXY(iface)), MM_MESSAGING))
+        mm_object_removed(manager, object, data);
+}
+static void mm_owner_changed(GDBusObjectManagerClient *manager, GParamSpec *spec, gpointer data)
+{
+    g_autofree char *owner = g_dbus_object_manager_client_get_name_owner(manager);
+    if (!owner) {
+        g_hash_table_remove_all(incoming);
+        release_sms_wake_if_idle();
+    }
 }
 static void mm_signal(GDBusObjectManagerClient *manager, GDBusObjectProxy *object, GDBusProxy *proxy,
                       const char *owner, const char *signal, GVariant *params, gpointer data)
@@ -233,7 +250,8 @@ static void mm_signal(GDBusObjectManagerClient *manager, GDBusObjectProxy *objec
         if (received) track_sms(proxy, path, TRUE);
     } else if (g_str_equal(signal, "Deleted")) {
         g_variant_get(params, "(&o)", &path);
-        forget_sms(path);
+        Incoming *item = g_hash_table_lookup(incoming, path);
+        if (item && item->messaging == proxy) forget_sms(path);
     }
 }
 static void owner_changed(GDBusConnection *conn,const char *sender,const char *path,const char *iface,const char *signal,GVariant *params,gpointer data)
@@ -273,6 +291,7 @@ int main(int argc,char **argv)
         g_signal_connect(manager, "interface-removed", G_CALLBACK(mm_interface_removed), NULL);
         g_signal_connect(manager, "object-added", G_CALLBACK(mm_object_added), NULL);
         g_signal_connect(manager, "object-removed", G_CALLBACK(mm_object_removed), NULL);
+        g_signal_connect(manager, "notify::name-owner", G_CALLBACK(mm_owner_changed), NULL);
         GList *objects = g_dbus_object_manager_get_objects(manager);
         for (GList *it = objects; it; it = it->next) mm_object_added(manager, it->data, NULL);
         g_list_free_full(objects, g_object_unref);
