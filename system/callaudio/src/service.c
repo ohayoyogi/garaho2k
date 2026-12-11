@@ -113,22 +113,24 @@ static void mm_call_changed(GDBusProxy *call, GVariant *changed, const char *con
 { queue_reconcile(data); }
 typedef struct {
     Service *service;
-    char *path, *owner;
+    char *path;
 } MmCallRequest;
 static void mm_call_ready(GObject *source, GAsyncResult *result, gpointer data)
 {
     MmCallRequest *request = data;
     Service *s = request->service;
     g_autoptr(GDBusProxy) proxy = g_dbus_proxy_new_finish(result, NULL);
-    if (!s->stopping && g_strcmp0(s->mm_owner, request->owner) == 0 &&
-        g_hash_table_contains(s->mm_calls, request->path)) {
+    gpointer key;
+    /* A pending GetAll may complete after this path has been reused. */
+    if (!s->stopping && g_hash_table_lookup_extended(s->mm_calls, request->path, &key, NULL) &&
+        key == request->path) {
         if (proxy) {
             g_signal_connect(proxy, "g-properties-changed", G_CALLBACK(mm_call_changed), s);
-            g_hash_table_replace(s->mm_calls, g_strdup(request->path), g_steal_pointer(&proxy));
+            g_hash_table_insert(s->mm_calls, g_ref_string_acquire(request->path), g_steal_pointer(&proxy));
             queue_reconcile(s);
         } else g_hash_table_remove(s->mm_calls, request->path);
     }
-    g_free(request->path); g_free(request->owner); g_free(request); unref(s);
+    g_ref_string_release(request->path); g_free(request); unref(s);
 }
 static void mm_call_free(gpointer proxy)
 { if (proxy) g_object_unref(proxy); }
@@ -136,14 +138,13 @@ static GDBusProxy *mm_call(Service *s, const char *path)
 {
     gpointer proxy;
     if (g_hash_table_lookup_extended(s->mm_calls, path, NULL, &proxy)) return proxy;
-    g_hash_table_insert(s->mm_calls, g_strdup(path), NULL);
     MmCallRequest *request = g_new0(MmCallRequest, 1);
     s->refs++;
     request->service = s;
-    request->path = g_strdup(path);
-    request->owner = g_strdup(s->mm_owner);
+    request->path = g_ref_string_new(path);
+    g_hash_table_insert(s->mm_calls, g_ref_string_acquire(request->path), NULL);
     g_dbus_proxy_new(s->bus, G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START, NULL,
-        request->owner, path, MM_CALL, s->cancel, mm_call_ready, request);
+        s->mm_owner, path, MM_CALL, s->cancel, mm_call_ready, request);
     return NULL;
 }
 static gboolean mm_carries_audio(Service *s, GList *objects)
@@ -260,6 +261,20 @@ static void object_changed(GDBusObjectManager *manager, GDBusObject *object, gpo
 { queue_reconcile(data); }
 static void interface_changed(GDBusObjectManager *manager, GDBusObject *object, GDBusInterface *iface, gpointer data)
 { queue_reconcile(data); }
+static void object_removed(GDBusObjectManager *manager, GDBusObject *object, gpointer data)
+{
+    Service *s = data;
+    /* Drop old call proxies before a replacement modem can reuse their paths. */
+    if (s->mm_calls && !s->stopping) reconcile(s);
+    else queue_reconcile(s);
+}
+static void interface_removed(GDBusObjectManager *manager, GDBusObject *object, GDBusInterface *iface, gpointer data)
+{
+    Service *s = data;
+    if (s->mm_calls && g_str_equal(g_dbus_proxy_get_interface_name(G_DBUS_PROXY(iface)), MM_VOICE))
+        object_removed(manager, object, data);
+    else queue_reconcile(s);
+}
 static void properties_changed(GDBusObjectManagerClient *manager, GDBusObjectProxy *object,
                                 GDBusProxy *iface, GVariant *values, const char *const *invalidated, gpointer data)
 {
@@ -299,9 +314,9 @@ static void manager_ready(GObject *source, GAsyncResult *result, gpointer data)
     s->manager_failed = FALSE;
     s->manager_delay = 1;
     g_signal_connect(manager, "object-added", G_CALLBACK(object_changed), s);
-    g_signal_connect(manager, "object-removed", G_CALLBACK(object_changed), s);
+    g_signal_connect(manager, "object-removed", G_CALLBACK(object_removed), s);
     g_signal_connect(manager, "interface-added", G_CALLBACK(interface_changed), s);
-    g_signal_connect(manager, "interface-removed", G_CALLBACK(interface_changed), s);
+    g_signal_connect(manager, "interface-removed", G_CALLBACK(interface_removed), s);
     g_signal_connect(manager, "interface-proxy-properties-changed", G_CALLBACK(properties_changed), s);
     g_signal_connect(manager, "notify::name-owner", G_CALLBACK(owner_changed), s);
     queue_reconcile(s);
@@ -383,7 +398,7 @@ Service *service_new(GDBusConnection *bus, AudioBackend *backend, GSourceFunc fa
     s->cancel = g_cancellable_new();
     s->audio = audio_new(backend);
     if (g_strcmp0(g_getenv("BANANUI_MODEM_BACKEND"), "mm") == 0)
-        s->mm_calls = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, mm_call_free);
+        s->mm_calls = g_hash_table_new_full(g_str_hash, g_str_equal, (GDestroyNotify)g_ref_string_release, mm_call_free);
     s->output = g_strdup("earpiece");
     s->volume = 10;
     s->delay = s->manager_delay = 1;

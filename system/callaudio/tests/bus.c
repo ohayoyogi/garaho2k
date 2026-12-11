@@ -9,7 +9,7 @@
 #define MM_ROOT "/org/freedesktop/ModemManager1"
 #define MM_VOICE MM ".Modem.Voice"
 #define MM_CALL MM ".Call"
-#define MM_MODEM MM_ROOT "/Modem/9"
+static const char *mm_modem = MM_ROOT "/Modem/0";
 
 static gboolean mm;
 typedef struct {
@@ -67,18 +67,22 @@ static GVariant *ifaces(Call *call)
     g_variant_builder_add(&b, "{s@a{sv}}", CALL_IFACE, props(call));
     return g_variant_builder_end(&b);
 }
+static GVariant *mm_voice_interfaces(void)
+{
+    GVariantBuilder interfaces, properties;
+    g_variant_builder_init(&interfaces, G_VARIANT_TYPE("a{sa{sv}}"));
+    g_variant_builder_init(&properties, G_VARIANT_TYPE_VARDICT);
+    g_variant_builder_add(&properties, "{sv}", "Calls", mm_paths());
+    g_variant_builder_add(&interfaces, "{sa{sv}}", MM_VOICE, &properties);
+    return g_variant_builder_end(&interfaces);
+}
 static void managed(GDBusConnection *conn, const char *sender, const char *path, const char *iface,
                      const char *name, GVariant *params, GDBusMethodInvocation *inv, gpointer data)
 {
     GVariantBuilder objects;
     g_variant_builder_init(&objects, G_VARIANT_TYPE("a{oa{sa{sv}}}"));
     if (mm) {
-        GVariantBuilder interfaces, properties;
-        g_variant_builder_init(&interfaces, G_VARIANT_TYPE("a{sa{sv}}"));
-        g_variant_builder_init(&properties, G_VARIANT_TYPE_VARDICT);
-        g_variant_builder_add(&properties, "{sv}", "Calls", mm_paths());
-        g_variant_builder_add(&interfaces, "{sa{sv}}", MM_VOICE, &properties);
-        g_variant_builder_add(&objects, "{oa{sa{sv}}}", MM_MODEM, &interfaces);
+        g_variant_builder_add(&objects, "{o@a{sa{sv}}}", mm_modem, mm_voice_interfaces());
     } else {
         for (guint i = 0; i < G_N_ELEMENTS(calls); i++)
             if (calls[i].present) g_variant_builder_add(&objects, "{o@a{sa{sv}}}", calls[i].path, ifaces(&calls[i]));
@@ -106,7 +110,7 @@ static void mm_calls_changed(void)
     GVariantBuilder changed;
     g_variant_builder_init(&changed, G_VARIANT_TYPE_VARDICT);
     g_variant_builder_add(&changed, "{sv}", "Calls", mm_paths());
-    emit(MM_MODEM, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+    emit(mm_modem, "org.freedesktop.DBus.Properties", "PropertiesChanged",
          g_variant_new("(sa{sv}@as)", MM_VOICE, &changed, g_variant_new_strv(NULL, 0)));
 }
 static void add(guint i, const char *direction, const char *state)
@@ -373,7 +377,7 @@ static void test_calls(void)
     remove_call(0); settle();
     g_print("私有D-Bus：発着信・拒否・複数通話と保留・消失復帰・音声障害・出力/消音/全音量を確認しました\n");
 }
-static void test_mm_calls(void)
+static void test_mm_calls(GDBusNodeInfo *info, const GDBusInterfaceVTable *vtable, guint *voice)
 {
     Fake f;
     fake_init(&f);
@@ -399,6 +403,37 @@ static void test_mm_calls(void)
     g_assert_cmpuint(f.opens, ==, opens);
     state(1, "ending"); wait_running(&f, FALSE);
     remove_call(1); settle();
+
+    add(0, "incoming", "active"); wait_running(&f, TRUE);
+    setting("SetOutput", g_variant_new("(s)", "speaker"));
+    const char *interfaces[] = { MM_VOICE, NULL };
+    g_dbus_connection_unregister_object(bus, *voice);
+    g_dbus_connection_unregister_object(bus, calls[0].registration);
+    calls[0].present = FALSE;
+    emit(MM_ROOT, "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved",
+         g_variant_new("(o^as)", mm_modem, interfaces));
+    wait_running(&f, FALSE);
+    assert_properties(FALSE, "earpiece", FALSE, 10);
+    fake_assert_restored(&f);
+
+    /* Reuse the call path with a different state on the replacement modem. */
+    mm_modem = MM_ROOT "/Modem/1";
+    calls[0].present = TRUE;
+    calls[0].state = "ringing";
+    calls[0].registration = g_dbus_connection_register_object(bus, calls[0].path, info->interfaces[2],
+                                                               vtable, &calls[0], NULL, NULL);
+    g_assert_cmpuint(calls[0].registration, >, 0);
+    *voice = g_dbus_connection_register_object(bus, mm_modem, info->interfaces[3], vtable, NULL, NULL, NULL);
+    g_assert_cmpuint(*voice, >, 0);
+    opens = f.opens;
+    emit(MM_ROOT, "org.freedesktop.DBus.ObjectManager", "InterfacesAdded",
+         g_variant_new("(o@a{sa{sv}})", mm_modem, mm_voice_interfaces()));
+    settle();
+    g_assert_cmpuint(f.opens, ==, opens);
+    state(0, "active"); wait_running(&f, TRUE);
+    settle();
+    g_assert_cmpuint(f.opens, ==, opens + 1);
+    state(0, "ending"); wait_running(&f, FALSE);
     service_free(service); settle(); fake_clear(&f);
 }
 static gboolean has_daemon(void)
@@ -460,7 +495,7 @@ int main(int argc, char **argv)
     g_assert_cmpuint(root, >, 0);
     guint voice = 0;
     if (mm) {
-        voice = g_dbus_connection_register_object(bus, MM_MODEM, info->interfaces[3], &call_vtable, NULL, NULL, &error);
+        voice = g_dbus_connection_register_object(bus, mm_modem, info->interfaces[3], &call_vtable, NULL, NULL, &error);
         g_assert_no_error(error);
         g_assert_cmpuint(voice, >, 0);
     }
@@ -471,7 +506,7 @@ int main(int argc, char **argv)
         g_assert_cmpuint(calls[i].registration, >, 0);
     }
     own(TRUE);
-    if (mm) test_mm_calls();
+    if (mm) test_mm_calls(info, &call_vtable, &voice);
     else { test_calls(); test_executable(argv[1]); }
     own(FALSE);
     for (guint i = 0; i < G_N_ELEMENTS(calls); i++) g_dbus_connection_unregister_object(bus, calls[i].registration);
