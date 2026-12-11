@@ -16,6 +16,7 @@
     <property name="UnlockRequired" type="u" access="read" />
     <property name="UnlockRetries" type="a{uu}" access="read" />
     <property name="State" type="i" access="read" />
+    <property name="StateFailedReason" type="u" access="read" />
     <property name="AccessTechnologies" type="u" access="read" />
     <property name="SignalQuality" type="(ub)" access="read" />
     <property name="OwnNumbers" type="as" access="read" />
@@ -49,6 +50,7 @@
     <signal name="CallDeleted">
       <arg name="path" type="o" />
     </signal>
+    <property name="EmergencyOnly" type="b" access="read" />
     <property name="Calls" type="ao" access="read" />
   </interface>
   <interface name="org.freedesktop.ModemManager1.Modem.Messaging">

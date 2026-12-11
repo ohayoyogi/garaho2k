@@ -67,6 +67,19 @@ bananui-emu-modem-ctl sim locked        # sim puk for the PUK prompt
 bananui-emu-modem-ctl sim present       # restore an unlocked SIM
 ```
 
+To reproduce a SIM hot swap in MM mode:
+
+```sh
+bananui-emu-modem-ctl modem-remove
+bananui-emu-modem-ctl modem-export absent
+bananui-emu-modem-ctl modem-remove
+bananui-emu-modem-ctl modem-export present
+```
+
+Each export uses the next modem index. Removal also drops its SIM, calls, SMS and
+bearer. The SIM-less modem exposes only Modem and Voice, with emergency-only
+calling. The `sim` commands still change SIM state in place on a normal modem.
+
 The multipart SMS emits `Added` in the RECEIVING state and publishes the assembled
 text about two seconds later. The fake SIM accepts nonempty codes for the selected
 lock type. A call remains in TERMINATED until the client deletes it. Data changes
@@ -116,5 +129,10 @@ meson compile -C _build
 meson test -C _build --print-errorlogs
 meson install -C _build
 ```
+
+The `private-bus-mm` test also runs installed clients when available. Run it as
+an unprivileged user with `phoc`, `grim` and `dbus-monitor` for the shell screen
+and notification checks. It uses temporary stores for `bananui-smsd` and
+`bananui-calllogd`, and runs `kyf31-callaudio` with an isolated ALSA configuration.
 
 MIT License (see LICENSE).

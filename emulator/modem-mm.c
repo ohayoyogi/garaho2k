@@ -5,9 +5,6 @@
 
 #define SERVICE "org.freedesktop.ModemManager1"
 #define ROOT "/org/freedesktop/ModemManager1"
-#define MODEM ROOT "/Modem/0"
-#define SIM ROOT "/SIM/0"
-#define BEARER ROOT "/Bearer/0"
 #define CALLS ROOT "/Call/"
 #define MESSAGES ROOT "/SMS/"
 #define CTRL ROOT "/Control"
@@ -16,6 +13,7 @@
 /* Values from ModemManager-enums.h, without a libmm-glib dependency. */
 enum { MODEM_FAILED = -1, MODEM_LOCKED = 2, MODEM_DISABLED, MODEM_ENABLED = 6,
        MODEM_REGISTERED = 8, MODEM_CONNECTED = 11 };
+enum { FAILED_NONE = 0, FAILED_SIM_MISSING = 2 };
 enum { POWER_OFF = 1, POWER_LOW, POWER_ON };
 enum { LOCK_UNKNOWN, LOCK_NONE, LOCK_PIN, LOCK_PUK = 4 };
 enum { REG_IDLE, REG_HOME, REG_ROAMING = 5 };
@@ -29,6 +27,8 @@ enum { PDU_DELIVER = 1, PDU_SUBMIT = 2, STORAGE_UNKNOWN = 0, STORAGE_SIM = 1 };
 static GDBusObjectManagerServer *manager;
 static GHashTable *plain_objects;
 static MockMmModem *modem;
+static char *modem_path, *sim_path, *bearer_path;
+static guint modem_id;
 static MockMmModemModem3gpp *gpp;
 static MockMmModemVoice *voice;
 static MockMmModemMessaging *messaging;
@@ -76,7 +76,7 @@ static char **paths(const char *prefix) {
 }
 
 static gboolean available(void) {
-    return present && enabled && power == POWER_ON && lock == LOCK_NONE && registered;
+    return modem && present && enabled && power == POWER_ON && lock == LOCK_NONE && registered;
 }
 
 static void call_state(MockMmCall *call, gint state, guint reason) {
@@ -107,8 +107,10 @@ static void registration(void) {
     else if (!online) state = MODEM_ENABLED;
     else state = bearer && mock_mm_bearer_get_connected(bearer) ? MODEM_CONNECTED : MODEM_REGISTERED;
     mock_mm_modem_set_state(modem, state);
+    mock_mm_modem_set_state_failed_reason(modem, present ? FAILED_NONE : FAILED_SIM_MISSING);
+    mock_mm_modem_voice_set_emergency_only(voice, !present);
     mock_mm_modem_set_power_state(modem, power);
-    mock_mm_modem_set_sim(modem, present ? SIM : "/");
+    mock_mm_modem_set_sim(modem, present ? sim_path : "/");
     mock_mm_modem_set_unlock_required(modem, present ? lock : LOCK_UNKNOWN);
     GVariantBuilder retries;
     g_variant_builder_init(&retries, G_VARIANT_TYPE("a{uu}"));
@@ -119,6 +121,7 @@ static void registration(void) {
     mock_mm_modem_set_unlock_retries(modem, g_variant_builder_end(&retries));
     mock_mm_modem_set_signal_quality(modem, g_variant_new("(ub)", online ? bars * 20 : 0, online));
     mock_mm_modem_set_access_technologies(modem, online ? ACCESS_LTE : 0);
+    if (!gpp) return;
     mock_mm_modem_modem3gpp_set_registration_state(gpp, online ? (roaming ? REG_ROAMING : REG_HOME) : REG_IDLE);
     mock_mm_modem_modem3gpp_set_operator_name(gpp, online ? OPERATOR : "");
     mock_mm_modem_modem3gpp_set_operator_code(gpp, online ? "00101" : "");
@@ -163,14 +166,15 @@ static gboolean send_puk(MockMmSim *sim, GDBusMethodInvocation *i, const char *p
 
 static void set_sim(gboolean inserted, guint new_lock) {
     if (inserted && !present) {
-        g_autoptr(MockMmSim) sim = mock_mm_sim_skeleton_new();
+        MockMmSim *sim = mock_mm_sim_skeleton_new();
         mock_mm_sim_set_active(sim, TRUE);
         mock_mm_sim_set_operator_name(sim, OPERATOR);
         g_signal_connect(sim, "handle-send-pin", G_CALLBACK(send_pin), NULL);
         g_signal_connect(sim, "handle-send-puk", G_CALLBACK(send_puk), NULL);
-        export_interface(SIM, sim);
+        export_interface(sim_path, sim);
+        g_object_unref(sim);
     } else if (!inserted && present) {
-        g_hash_table_remove(plain_objects, SIM);
+        g_hash_table_remove(plain_objects, sim_path);
     }
     present = inserted;
     lock = new_lock;
@@ -192,8 +196,8 @@ static void network(gboolean on) {
         mock_mm_bearer_set_ip4_config(bearer, g_variant_builder_end(&ip));
         mock_mm_bearer_set_interface(bearer, "emu-wwan");
         mock_mm_bearer_set_connected(bearer, TRUE);
-        export_interface(BEARER, bearer);
-        const char *list[] = { BEARER, NULL };
+        export_interface(bearer_path, bearer);
+        const char *list[] = { bearer_path, NULL };
         mock_mm_modem_set_bearers(modem, list);
     }
     if (bearer) mock_mm_bearer_set_connected(bearer, on);
@@ -204,13 +208,13 @@ static gboolean connect_data(MockMmModemSimple *s, GDBusMethodInvocation *i, GVa
     (void)properties; (void)data;
     if (!available()) return fail(i, "WrongState", "Network unavailable");
     network(TRUE);
-    mock_mm_modem_simple_complete_connect(s, i, BEARER);
+    mock_mm_modem_simple_complete_connect(s, i, bearer_path);
     return TRUE;
 }
 
 static gboolean disconnect_data(MockMmModemSimple *s, GDBusMethodInvocation *i, const char *path, gpointer data) {
     (void)data;
-    if (!g_str_equal(path, "/") && !(bearer && g_str_equal(path, BEARER))) {
+    if (!g_str_equal(path, "/") && !(bearer && g_str_equal(path, bearer_path))) {
         return fail(i, "NotFound", "Bearer not found");
     }
     network(FALSE);
@@ -253,7 +257,7 @@ static void update_calls(void) {
 }
 
 static char *new_call(const char *number, gint direction) {
-    if (current_call || !available() || !*number) return NULL;
+    if (current_call) return NULL;
     char *path = g_strdup_printf(CALLS "%u", ++call_id);
     current_call = mock_mm_call_skeleton_new();
     mock_mm_call_set_number(current_call, number);
@@ -275,6 +279,12 @@ static gboolean create_call(MockMmModemVoice *v, GDBusMethodInvocation *i, GVari
     if (!g_variant_lookup(properties, "number", "&s", &number) || !*number) {
         return fail(i, "InvalidArgs", "Number is required");
     }
+    /* MM allows only these numbers in emergency-only mode without a SIM. */
+    static const char *const emergency[] = { "112", "911", "000", "08", "110", "999", "118", "119", NULL };
+    if (!present && !g_strv_contains(emergency, number)) {
+        return fail(i, "Unauthorized", "Only emergency calls allowed");
+    }
+    if (present && !available()) return fail(i, "WrongState", "Call unavailable");
     g_autofree char *path = new_call(number, OUTGOING);
     if (!path) return fail(i, "WrongState", "Call unavailable");
     mock_mm_modem_voice_complete_create_call(v, i, path);
@@ -320,7 +330,7 @@ static void update_messages(void) {
 
 static char *new_sms(const char *number, const char *text, gboolean received, gboolean multipart) {
     char *path = g_strdup_printf(MESSAGES "%u", ++sms_id);
-    g_autoptr(MockMmSms) sms = mock_mm_sms_skeleton_new();
+    MockMmSms *sms = mock_mm_sms_skeleton_new();
     mock_mm_sms_set_state(sms, received ? (multipart ? SMS_RECEIVING : SMS_RECEIVED) : SMS_UNKNOWN);
     mock_mm_sms_set_pdu_type(sms, received ? PDU_DELIVER : PDU_SUBMIT);
     mock_mm_sms_set_number(sms, number);
@@ -341,6 +351,7 @@ static char *new_sms(const char *number, const char *text, gboolean received, gb
         g_object_set_data_full(G_OBJECT(sms), "assembled-text", g_strdup(text), g_free);
         g_timeout_add_full(G_PRIORITY_DEFAULT, 2000, finish_receive, g_object_ref(sms), g_object_unref);
     }
+    g_object_unref(sms);
     return path;
 }
 
@@ -372,6 +383,66 @@ static gboolean delete_sms(MockMmModemMessaging *m, GDBusMethodInvocation *i, co
     return TRUE;
 }
 
+static void remove_modem(void) {
+    /* Child objects only belong to this modem, including terminated calls. */
+    g_hash_table_remove_all(plain_objects);
+    g_dbus_object_manager_server_unexport(manager, modem_path);
+    g_clear_object(&current_call);
+    g_clear_object(&bearer);
+    g_clear_object(&messaging);
+    g_clear_object(&voice);
+    g_clear_object(&gpp);
+    g_clear_object(&modem);
+    g_clear_pointer(&modem_path, g_free);
+    g_clear_pointer(&sim_path, g_free);
+    g_clear_pointer(&bearer_path, g_free);
+    present = FALSE;
+}
+
+static void export_modem(gboolean with_sim) {
+    modem_path = g_strdup_printf(ROOT "/Modem/%u", modem_id);
+    sim_path = g_strdup_printf(ROOT "/SIM/%u", modem_id);
+    bearer_path = g_strdup_printf(ROOT "/Bearer/%u", modem_id++);
+    enabled = registered = TRUE;
+    roaming = FALSE;
+    power = POWER_ON;
+    bars = 4;
+    modem = mock_mm_modem_skeleton_new();
+    voice = mock_mm_modem_voice_skeleton_new();
+    mock_mm_modem_set_manufacturer(modem, "Bananui");
+    mock_mm_modem_set_revision(modem, "0.1.0");
+    /* Array properties start empty: generated code rejects a NULL list on export. */
+    static const char *const none[] = { NULL };
+    mock_mm_modem_set_bearers(modem, none);
+    mock_mm_modem_set_own_numbers(modem, none);
+    mock_mm_modem_voice_set_calls(voice, none);
+    g_signal_connect(modem, "handle-enable", G_CALLBACK(enable), NULL);
+    g_signal_connect(modem, "handle-set-power-state", G_CALLBACK(set_power), NULL);
+    g_signal_connect(voice, "handle-create-call", G_CALLBACK(create_call), NULL);
+    g_signal_connect(voice, "handle-delete-call", G_CALLBACK(delete_call), NULL);
+    g_autoptr(GDBusObjectSkeleton) obj = g_dbus_object_skeleton_new(modem_path);
+    g_dbus_object_skeleton_add_interface(obj, G_DBUS_INTERFACE_SKELETON(modem));
+    g_dbus_object_skeleton_add_interface(obj, G_DBUS_INTERFACE_SKELETON(voice));
+    if (with_sim) {
+        gpp = mock_mm_modem_modem3gpp_skeleton_new();
+        messaging = mock_mm_modem_messaging_skeleton_new();
+        MockMmModemSimple *simple = mock_mm_modem_simple_skeleton_new();
+        mock_mm_modem_messaging_set_messages(messaging, none);
+        g_signal_connect(messaging, "handle-list", G_CALLBACK(list_sms), NULL);
+        g_signal_connect(messaging, "handle-create", G_CALLBACK(create_sms), NULL);
+        g_signal_connect(messaging, "handle-delete", G_CALLBACK(delete_sms), NULL);
+        g_signal_connect(simple, "handle-connect", G_CALLBACK(connect_data), NULL);
+        g_signal_connect(simple, "handle-disconnect", G_CALLBACK(disconnect_data), NULL);
+        g_dbus_object_skeleton_add_interface(obj, G_DBUS_INTERFACE_SKELETON(gpp));
+        g_dbus_object_skeleton_add_interface(obj, G_DBUS_INTERFACE_SKELETON(messaging));
+        g_dbus_object_skeleton_add_interface(obj, G_DBUS_INTERFACE_SKELETON(simple));
+        g_object_unref(simple);
+    }
+    /* Populate the properties before announcing the replacement. */
+    set_sim(with_sim, LOCK_NONE);
+    g_dbus_object_manager_server_export(manager, obj);
+}
+
 static const char control_xml[] =
     "<node><interface name='org.freedesktop.ModemManager1.Emulator'>"
     "<method name='Execute'><arg type='s' direction='in'/><arg type='s' direction='in'/>"
@@ -384,9 +455,16 @@ static void control(GDBusConnection *c, const char *sender, const char *path, co
     g_variant_get(args, "(&s&s&s)", &cmd, &a, &b);
     gboolean on = g_str_equal(a, "on"), off = g_str_equal(a, "off");
     gboolean ok = TRUE;
-    if ((g_str_equal(cmd, "sms") || g_str_equal(cmd, "sms-multipart")) && *a && *b && available()) {
+    if (g_str_equal(cmd, "modem-remove") && modem) {
+        remove_modem();
+    } else if (g_str_equal(cmd, "modem-export") && !modem &&
+            (g_str_equal(a, "present") || g_str_equal(a, "absent"))) {
+        export_modem(g_str_equal(a, "present"));
+    } else if (!modem) {
+        ok = FALSE;
+    } else if ((g_str_equal(cmd, "sms") || g_str_equal(cmd, "sms-multipart")) && *a && *b && available()) {
         g_autofree char *sms_path = new_sms(a, b, TRUE, g_str_equal(cmd, "sms-multipart"));
-    } else if (g_str_equal(cmd, "call")) {
+    } else if (g_str_equal(cmd, "call") && *a && available()) {
         g_autofree char *call_path = new_call(a, INCOMING);
         ok = call_path != NULL;
     } else if (g_str_equal(cmd, "hangup") && current_call) {
@@ -400,15 +478,15 @@ static void control(GDBusConnection *c, const char *sender, const char *path, co
     } else if (g_str_equal(cmd, "registration") && (on || off)) {
         registered = on;
         registration();
-    } else if (g_str_equal(cmd, "sim") && g_str_equal(a, "absent")) {
+    } else if (g_str_equal(cmd, "sim") && gpp && g_str_equal(a, "absent")) {
         set_sim(FALSE, LOCK_NONE);
-    } else if (g_str_equal(cmd, "sim") && g_str_equal(a, "present")) {
+    } else if (g_str_equal(cmd, "sim") && gpp && g_str_equal(a, "present")) {
         set_sim(TRUE, LOCK_NONE);
-    } else if (g_str_equal(cmd, "sim") && g_str_equal(a, "locked")) {
+    } else if (g_str_equal(cmd, "sim") && gpp && g_str_equal(a, "locked")) {
         set_sim(TRUE, LOCK_PIN);
-    } else if (g_str_equal(cmd, "sim") && g_str_equal(a, "puk")) {
+    } else if (g_str_equal(cmd, "sim") && gpp && g_str_equal(a, "puk")) {
         set_sim(TRUE, LOCK_PUK);
-    } else if (g_str_equal(cmd, "data") && (off || (on && available()))) {
+    } else if (g_str_equal(cmd, "data") && gpp && (off || (on && available()))) {
         network(on);
     } else {
         ok = FALSE;
@@ -435,38 +513,8 @@ int main(void) {
 
     manager = g_dbus_object_manager_server_new(ROOT);
     plain_objects = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, unexport_interface);
-    modem = mock_mm_modem_skeleton_new();
-    gpp = mock_mm_modem_modem3gpp_skeleton_new();
-    voice = mock_mm_modem_voice_skeleton_new();
-    messaging = mock_mm_modem_messaging_skeleton_new();
-    g_autoptr(MockMmModemSimple) simple = mock_mm_modem_simple_skeleton_new();
-    mock_mm_modem_set_manufacturer(modem, "Bananui");
-    mock_mm_modem_set_revision(modem, "0.1.0");
-    /* Array properties start empty: generated code rejects a NULL list on export. */
-    static const char *const none[] = { NULL };
-    mock_mm_modem_set_bearers(modem, none);
-    mock_mm_modem_set_own_numbers(modem, none);
-    mock_mm_modem_voice_set_calls(voice, none);
-    mock_mm_modem_messaging_set_messages(messaging, none);
-    g_signal_connect(modem, "handle-enable", G_CALLBACK(enable), NULL);
-    g_signal_connect(modem, "handle-set-power-state", G_CALLBACK(set_power), NULL);
-    g_signal_connect(voice, "handle-create-call", G_CALLBACK(create_call), NULL);
-    g_signal_connect(voice, "handle-delete-call", G_CALLBACK(delete_call), NULL);
-    g_signal_connect(messaging, "handle-list", G_CALLBACK(list_sms), NULL);
-    g_signal_connect(messaging, "handle-create", G_CALLBACK(create_sms), NULL);
-    g_signal_connect(messaging, "handle-delete", G_CALLBACK(delete_sms), NULL);
-    g_signal_connect(simple, "handle-connect", G_CALLBACK(connect_data), NULL);
-    g_signal_connect(simple, "handle-disconnect", G_CALLBACK(disconnect_data), NULL);
-
-    g_autoptr(GDBusObjectSkeleton) obj = g_dbus_object_skeleton_new(MODEM);
-    g_dbus_object_skeleton_add_interface(obj, G_DBUS_INTERFACE_SKELETON(modem));
-    g_dbus_object_skeleton_add_interface(obj, G_DBUS_INTERFACE_SKELETON(gpp));
-    g_dbus_object_skeleton_add_interface(obj, G_DBUS_INTERFACE_SKELETON(voice));
-    g_dbus_object_skeleton_add_interface(obj, G_DBUS_INTERFACE_SKELETON(messaging));
-    g_dbus_object_skeleton_add_interface(obj, G_DBUS_INTERFACE_SKELETON(simple));
-    g_dbus_object_manager_server_export(manager, obj);
     g_dbus_object_manager_server_set_connection(manager, bus);
-    set_sim(TRUE, LOCK_NONE);
+    export_modem(TRUE);
 
     g_autoptr(GDBusNodeInfo) info = g_dbus_node_info_new_for_xml(control_xml, NULL);
     if (!g_dbus_connection_register_object(bus, CTRL, info->interfaces[0], &vtable, NULL, NULL, &error)) {
