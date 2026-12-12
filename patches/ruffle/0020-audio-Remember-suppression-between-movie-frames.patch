@@ -1,0 +1,91 @@
+From 36e031c2209affc4a762191aa7310b2ce8bda4d2 Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 01:39:31 +0900
+Subject: [PATCH] audio: Remember suppression between movie frames
+
+Keep the host generation alongside the stream handle so a short mute while the compositor is suspended skips the remaining blocks, even after output is enabled again.
+---
+ core/src/backend/audio.rs             |  6 ++++++
+ core/src/display_object/movie_clip.rs | 20 ++++++++++++--------
+ 2 files changed, 18 insertions(+), 8 deletions(-)
+
+diff --git a/core/src/backend/audio.rs b/core/src/backend/audio.rs
+index aa6ab0ab..a90ae83b 100644
+--- a/core/src/backend/audio.rs
++++ b/core/src/backend/audio.rs
+@@ -164,6 +164,12 @@ pub trait AudioBackend: Any {
+         false
+     }
+ 
++    /// Changes when the host discards all timeline audio, even if suppression
++    /// begins and ends between two frames of a movie clip.
++    fn stream_generation(&self) -> usize {
++        0
++    }
++
+     /// Get the duration of a sound.
+     /// Returns `None` if the sound is not registered.
+     fn get_sound_duration(&self, sound: SoundHandle) -> Option<FloatDuration>;
+diff --git a/core/src/display_object/movie_clip.rs b/core/src/display_object/movie_clip.rs
+index afed814d..e10ea3a0 100644
+--- a/core/src/display_object/movie_clip.rs
++++ b/core/src/display_object/movie_clip.rs
+@@ -198,7 +198,7 @@ pub struct MovieClipData<'gc> {
+     /// `None` in an AVM2 movie.
+     next_avm1_clip: Lock<Option<MovieClip<'gc>>>,
+ 
+-    audio_stream: Cell<Option<SoundInstanceHandle>>,
++    audio_stream: Cell<Option<(SoundInstanceHandle, usize)>>,
+     skipped_audio_frame: Cell<Option<u16>>,
+ 
+     #[collect(require_static)]
+@@ -1417,9 +1417,11 @@ impl<'gc> MovieClip<'gc> {
+         let data = shared.swf_data.clone();
+         let mut reader = data.read_from(self.0.tag_stream_pos.get());
+ 
+-        if context.audio.stream_audio_suppressed()
+-            && let Some(stream) = self.0.audio_stream.take()
++        if let Some((stream, generation)) = self.0.audio_stream.get()
++            && (generation != context.audio.stream_generation()
++                || context.audio.stream_audio_suppressed())
+         {
++            self.0.audio_stream.take();
+             context.stop_sound(stream);
+             self.0.skipped_audio_frame.set(Some(self.0.current_frame()));
+         }
+@@ -1507,7 +1509,7 @@ impl<'gc> MovieClip<'gc> {
+             .set(reader.get_ref().as_ptr() as u64 - tag_stream_start);
+ 
+         // Check if our audio track has finished playing.
+-        if let Some(audio_stream) = self.0.audio_stream.get()
++        if let Some((audio_stream, _)) = self.0.audio_stream.get()
+             && !context.is_sound_playing(audio_stream)
+         {
+             self.0.audio_stream.take();
+@@ -3495,7 +3497,7 @@ impl<'gc> MovieClipData<'gc> {
+     /// Stops the audio stream if one is playing.
+     fn stop_audio_stream(&self, context: &mut UpdateContext<'gc>) {
+         self.skipped_audio_frame.take();
+-        if let Some(audio_stream) = self.audio_stream.take() {
++        if let Some((audio_stream, _)) = self.audio_stream.take() {
+             context.stop_sound(audio_stream);
+         }
+     }
+@@ -4663,9 +4665,11 @@ impl<'gc, 'a> MovieClip<'gc> {
+         let mut slice = self.0.shared.get().swf_data.clone();
+         slice.end = slice.start + self.0.tag_stream_len();
+         slice.start += self.0.tag_stream_pos.get() as usize;
+-        self.0
+-            .audio_stream
+-            .set(context.start_stream(self, frame, slice, stream_info));
++        if let Some(stream) = context.start_stream(self, frame, slice, stream_info) {
++            self.0
++                .audio_stream
++                .set(Some((stream, context.audio.stream_generation())));
++        }
+         Ok(())
+     }
+ 
+-- 
+2.43.0
+

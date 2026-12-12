@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flash 埋め込みの試験</title>
+<h1>Flash 埋め込みの試験</h1>
+
+<p>embed の src</p>
+<embed src="fl11_anim.swf" type="application/x-shockwave-flash" width="320" height="240">
+
+<p>object の data とフォールバック</p>
+<object data="fl11_anim.swf" width="640" height="480">
+  <embed src="fl11_anim.swf" type="application/x-shockwave-flash">
+</object>
+
+<p>object の classid と movie パラメーター</p>
+<object classid="clsid:D27CDB6E-AE6D-11cf-96B8-444553540000">
+  <param name="movie" value="fl11_anim.swf">
+</object>
+
+<p>FlashVars パラメーターと既存のクエリ</p>
+<object data="fvtest.swf?msg=URL&amp;n=42#frame" type="application/x-shockwave-flash">
+  <param name="FlashVars" value="msg=FlashVars+%E3%81%82">
+</object>
+
+<p><a href="fl11_anim.swf">SWF の直リンク</a></p>
+<p><a href="fvtest.swf?msg=URL+%E3%81%82&amp;n=42#frame">FlashVars を含む直リンク</a></p>
+<p><a href="flash-embeds-frame.html" download>通常のダウンロード</a></p>
+
+<iframe src="flash-embeds-frame.html" title="iframe 内の Flash" style="box-sizing:border-box; width:100%"></iframe>
+</html>

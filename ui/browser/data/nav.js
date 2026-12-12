@@ -141,6 +141,25 @@ var KbNav = (function () {
     return none;
   };
 
+  N.flashUrl = function (type, classid, urls) {
+    const mime = (type || '').split(';', 1)[0].trim().toLowerCase();
+    const flash = mime === 'application/x-shockwave-flash' || mime === 'application/futuresplash' ||
+      (classid || '').trim().toLowerCase() === 'clsid:d27cdb6e-ae6d-11cf-96b8-444553540000';
+    return urls.find(url => url && (url.protocol === 'http:' || url.protocol === 'https:') &&
+      (flash || /\.swf$/i.test(url.pathname)));
+  };
+
+  N.flashHref = function (href, flashvars) {
+    if (!flashvars) return href;
+    const hash = href.indexOf('#');
+    const url = hash === -1 ? href : href.slice(0, hash);
+    const fragment = hash === -1 ? '' : href.slice(hash);
+    const query = url.indexOf('?');
+    const separator = query === -1 ? '?' : query === url.length - 1 ? '' : '&';
+    // The form data is already escaped and can contain Shift_JIS bytes.
+    return url + separator + flashvars + fragment;
+  };
+
   if (typeof document === 'undefined')
     return N; // unit tests: no DOM
 
@@ -155,10 +174,86 @@ var KbNav = (function () {
 
   let current = null;     // highlighted element
   let lastSent = null;    // last editing state sent to the browser
+  const flashLinks = new WeakMap();
 
   function post(msg) {
     try { window.webkit.messageHandlers.kb.postMessage(msg); } catch (e) { /* no browser */ }
   }
+
+  function flashParams(el) {
+    const params = new Map();
+    for (const child of el.children) {
+      if (child.localName !== 'param') continue;
+      const name = (child.getAttribute('name') || '').toLowerCase();
+      if (!params.has(name)) params.set(name, child.getAttribute('value'));
+    }
+    return params;
+  }
+
+  function embeddedFlashUrl(el, params) {
+    const urls = [el.getAttribute('src'), el.getAttribute('data'), params.get('movie'), params.get('src')];
+    return N.flashUrl(el.getAttribute('type'), el.getAttribute('classid'), urls.map(value => {
+      if (!value || !value.trim()) return null;
+      try { return new URL(value, document.baseURI); } catch (e) { return null; }
+    }));
+  }
+
+  function replaceFlash(el) {
+    if (!el.isConnected) return;
+    // An <embed> inside a replaced <object> is usually its fallback.
+    for (let parent = el.parentElement?.closest('object'); parent; parent = parent.parentElement?.closest('object')) {
+      if (flashLinks.has(parent)) return;
+    }
+    const params = flashParams(el);
+    const url = embeddedFlashUrl(el, params);
+    if (!url) return;
+    const flashvars = params.get('flashvars') ?? el.getAttribute('flashvars');
+    const href = N.flashHref(url.href, flashvars);
+    const existing = flashLinks.get(el);
+    if (existing) {
+      existing.setAttribute('href', href);
+      return;
+    }
+
+    const link = document.createElement('a');
+    link.setAttribute('href', href);
+    link.className = 'kb-flash-play';
+    link.textContent = '▶ Flash を再生';
+    const width = parseFloat(el.getAttribute('width') || el.style.width);
+    const height = parseFloat(el.getAttribute('height') || el.style.height);
+    link.style.width = Math.max(96, Math.min(320, width || 160)) + 'px';
+    link.style.minHeight = `min(${Math.max(44, Math.min(96, height || 44))}px, 50vh)`;
+
+    flashLinks.set(el, link);
+    el.before(link);
+    el.style.setProperty('display', 'none', 'important');
+    // A fallback may have been discovered before the object's movie param.
+    if (el.localName === 'object') {
+      for (const fallback of el.querySelectorAll('embed, object')) {
+        flashLinks.get(fallback)?.remove();
+        flashLinks.delete(fallback);
+      }
+    }
+  }
+
+  function scanFlash(node) {
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      if (node.matches('embed, object')) replaceFlash(node);
+      // A parser or script may add movie or FlashVars params after the object.
+      if (node.localName === 'param' && node.parentElement?.localName === 'object')
+        replaceFlash(node.parentElement);
+    }
+    for (const el of node.querySelectorAll('embed, object')) replaceFlash(el);
+  }
+
+  new MutationObserver(records => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (node.nodeType === Node.ELEMENT_NODE) scanFlash(node);
+      }
+    }
+  }).observe(document, { childList: true, subtree: true });
+  scanFlash(document);
 
   function isTextField(el) {
     if (!el) return false;

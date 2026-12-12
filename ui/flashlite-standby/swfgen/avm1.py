@@ -5,12 +5,12 @@ OPS = {'end': 0x00, 'next_frame': 0x04, 'play': 0x06, 'stop': 0x07,
        'add': 0x0a, 'subtract': 0x0b, 'multiply': 0x0c, 'divide': 0x0d,
        'equals': 0x0e, 'less': 0x0f, 'pop': 0x17, 'get_variable': 0x1c,
        'set_variable': 0x1d, 'fscommand2': 0x2d, 'get_member': 0x4e,
-       'set_member': 0x4f, 'call_function': 0x3d, 'call_method': 0x52,
+       'set_member': 0x4f, 'call_function': 0x3d, 'new_object': 0x40, 'call_method': 0x52,
        'return': 0x3e, 'increment': 0x50, 'push': 0x96,
        'constant_pool': 0x88, 'jump': 0x99, 'if': 0x9d,
        'define_function2': 0x8e, 'string_extract': 0x15, 'to_integer': 0x18,
        'string_add': 0x21, 'get_property': 0x22, 'set_property': 0x23,
-       'set_target': 0x8b, 'goto_frame2': 0x9f, 'not': 0x12}
+       'set_target': 0x8b, 'goto_frame': 0x81, 'goto_frame2': 0x9f, 'not': 0x12}
 NAMES = {v: k for k, v in OPS.items()}
 
 def record(op, payload=b''):

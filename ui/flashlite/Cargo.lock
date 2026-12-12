@@ -903,6 +903,7 @@ dependencies = [
  "image",
  "libc",
  "memmap2",
+ "percent-encoding",
  "ruffle_core",
  "ruffle_render",
  "ruffle_render_tinyskia",
@@ -910,6 +911,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "zbus",
+ "zruntime",
 ]
 
 [[package]]

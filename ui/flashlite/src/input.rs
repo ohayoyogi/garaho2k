@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 /// Logical keys independent of the Wayland and Ruffle APIs.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Key {
@@ -39,6 +41,39 @@ pub fn from_keysym(sym: u32) -> Option<Key> {
         _ => return None,
     })
 }
+
+/// The exit deadline for a held right soft key, tracked by physical key code.
+#[derive(Default)]
+pub struct SoftRightHold {
+    held: Option<(u32, Instant)>,
+}
+
+impl SoftRightHold {
+    pub fn press(&mut self, key: u32, now: Instant) {
+        // A repeat must keep the original deadline.
+        self.held
+            .get_or_insert_with(|| (key, now + Duration::from_secs(1)));
+    }
+
+    pub fn release(&mut self, key: u32) {
+        if self.held.is_some_and(|(held, _)| held == key) {
+            self.cancel();
+        }
+    }
+
+    pub fn cancel(&mut self) {
+        self.held = None;
+    }
+
+    pub fn deadline(&self) -> Option<Instant> {
+        self.held.map(|(_, deadline)| deadline)
+    }
+
+    pub fn expired(&self, now: Instant) -> bool {
+        self.deadline().is_some_and(|deadline| now >= deadline)
+    }
+}
+
 /// The Flash Lite handset key for a logical key; `None` for keys the player handles itself.
 pub fn phone_key(key: &Key) -> Option<ruffle_core::PhoneKey> {
     use ruffle_core::PhoneKey as P;
@@ -133,6 +168,52 @@ pub fn descriptor(sym: u32) -> Option<ruffle_core::events::KeyDescriptor> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn soft_right_hold_expires_after_one_second() {
+        let now = Instant::now();
+        let mut hold = SoftRightHold::default();
+        assert_eq!(hold.deadline(), None);
+        hold.press(1, now);
+        assert_eq!(hold.deadline(), Some(now + Duration::from_secs(1)));
+        assert!(!hold.expired(now + Duration::from_millis(999)));
+        assert!(hold.expired(now + Duration::from_secs(1)));
+        assert!(hold.expired(now + Duration::from_millis(1001)));
+    }
+
+    #[test]
+    fn soft_right_repeat_keeps_original_deadline() {
+        let now = Instant::now();
+        let mut hold = SoftRightHold::default();
+        hold.press(1, now);
+        hold.press(1, now + Duration::from_millis(600));
+        assert_eq!(hold.deadline(), Some(now + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn soft_right_release_cancels_hold() {
+        let now = Instant::now();
+        let mut hold = SoftRightHold::default();
+        hold.press(1, now);
+        hold.release(2);
+        assert_eq!(hold.deadline(), Some(now + Duration::from_secs(1)));
+        hold.release(1);
+        assert_eq!(hold.deadline(), None);
+        assert!(!hold.expired(now + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn soft_right_focus_loss_cancels_hold() {
+        let now = Instant::now();
+        let mut hold = SoftRightHold::default();
+        hold.press(1, now);
+        hold.cancel();
+        assert_eq!(hold.deadline(), None);
+        assert!(!hold.expired(now + Duration::from_secs(1)));
+        hold.press(1, now + Duration::from_millis(500));
+        assert_eq!(hold.deadline(), Some(now + Duration::from_millis(1500)));
+    }
+
     #[test]
     fn phone_keys() {
         assert_eq!(from_keysym(0xffbe), Some(Key::PageUp));

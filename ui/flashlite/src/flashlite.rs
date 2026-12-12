@@ -5,7 +5,10 @@ use ruffle_core::external::{
     DeviceSoundFormat, FsCommand2Provider, FsCommand2Result, Value, fs_command2_local_time,
 };
 use ruffle_render::quality::StageQuality;
-use std::sync::{Arc, Mutex};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProfileChoice {
@@ -85,11 +88,13 @@ pub type SharedRequests = Arc<Mutex<Requests>>;
 /// Battery level steps reported to content. Handsets reported a small range (bars), not
 /// percent; content usually draws `level / max` or one icon per step.
 pub const BATTERY_STEPS: u8 = 5;
+const MAX_VOLUME_LEVEL: u8 = 10;
 
 pub struct Provider<D> {
     device: Mutex<D>,
     requests: SharedRequests,
     external_power: Box<dyn Fn() -> bool + Send>,
+    volume_config: PathBuf,
 }
 
 impl<D: DeviceInfo> Provider<D> {
@@ -98,6 +103,9 @@ impl<D: DeviceInfo> Provider<D> {
             device: Mutex::new(device),
             requests,
             external_power: Box::new(external_power_online),
+            volume_config: std::env::var_os("BANANUI_AUDIO_CONFIG")
+                .filter(|path| !path.is_empty())
+                .map_or_else(|| PathBuf::from("/etc/bananui/audio.ini"), PathBuf::from),
         }
     }
 
@@ -139,6 +147,13 @@ impl<D: DeviceInfo> Provider<D> {
             "GetLanguage" => out(dev.language()),
             // Never expose IMEI/serials to content.
             "GetDeviceID" => unsupported,
+            "GetMaxVolumeLevel" => num(f64::from(MAX_VOLUME_LEVEL)),
+            "GetVolumeLevel" => std::fs::read_to_string(&self.volume_config)
+                .ok()
+                .as_deref()
+                .and_then(parse_media_volume)
+                .map(|v| num(f64::from(v)))
+                .unwrap_or(unsupported),
             "StartVibrate" => {
                 let on = arg_num(args, 0).unwrap_or(0.0).max(0.0) as u32;
                 let off = arg_num(args, 1).unwrap_or(0.0).max(0.0) as u32;
@@ -189,6 +204,34 @@ impl<D: DeviceInfo> Provider<D> {
     }
 }
 
+fn parse_media_volume(config: &str) -> Option<u8> {
+    let mut in_volume = false;
+    let mut master = None;
+    let mut media = None;
+    let mut muted = false;
+    for line in config.trim_start_matches('\u{feff}').lines().map(str::trim) {
+        if let Some(group) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            in_volume = group == "volume";
+        } else if in_volume
+            && !line.starts_with('#')
+            && let Some((key, value)) = line.split_once('=')
+        {
+            let value = value.trim();
+            match key.trim() {
+                "master" => master = value.parse::<i32>().ok(),
+                "media" => media = value.parse::<i32>().ok(),
+                "muted" => muted = value == "true",
+                _ => {}
+            }
+        }
+    }
+    if muted || master.is_some_and(|v| v <= 0) {
+        Some(0)
+    } else {
+        media.map(|v| v.clamp(0, i32::from(MAX_VOLUME_LEVEL)) as u8)
+    }
+}
+
 impl<D: DeviceInfo> FsCommand2Provider for Provider<D> {
     fn on_fs_command2(&self, command: &str, args: &[Value]) -> FsCommand2Result {
         let r = self.handle(command, args);
@@ -204,11 +247,28 @@ impl<D: DeviceInfo> FsCommand2Provider for Provider<D> {
             "デバイスサウンド {id}: {format:?} {} バイト、ループ {loops}（未対応のため無音）",
             data.len()
         );
+        if let Some(dir) = std::env::var_os("FLASHLITE_DEVICE_SOUND_DUMP").filter(|s| !s.is_empty()) {
+            let dir = PathBuf::from(dir);
+            let ext = device_sound_extension(data);
+            let path = dir.join(format!("{id}.{ext}"));
+            if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, data)) {
+                eprintln!("デバイスサウンドの保存に失敗: {}: {e}", path.display());
+            }
+        }
     }
 
     fn stop_device_sound(&self, _id: u32) {}
 
     fn stop_all_device_sounds(&self) {}
+}
+
+fn device_sound_extension(data: &[u8]) -> &'static str {
+    match DeviceSoundFormat::sniff(data, 15) {
+        DeviceSoundFormat::Midi => "mid",
+        DeviceSoundFormat::Smaf => "mmf",
+        DeviceSoundFormat::Mld | DeviceSoundFormat::Mfi => "mld",
+        DeviceSoundFormat::Unknown(_) => "bin",
+    }
 }
 
 fn num(v: f64) -> FsCommand2Result {
@@ -270,6 +330,20 @@ fn external_power_online() -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn device_sound_dump_uses_payload_signature() {
+        for (data, ext) in [
+            (b"MThd\0".as_slice(), "mid"),
+            (b"MMMD\0".as_slice(), "mmf"),
+            (b"melo\0".as_slice(), "mld"),
+            (b"MTh".as_slice(), "bin"),
+            (b"RIFF".as_slice(), "bin"),
+            (b"".as_slice(), "bin"),
+        ] {
+            assert_eq!(device_sound_extension(data), ext);
+        }
+    }
+
     #[derive(Default)]
     struct Fake {
         battery: Option<u8>,
@@ -312,6 +386,38 @@ mod tests {
 
     fn value(p: &Provider<Fake>, cmd: &str, args: &[Value]) -> Value {
         p.on_fs_command2(cmd, args).value
+    }
+
+    #[test]
+    fn media_volume_uses_the_volume_group_and_master_mute() {
+        for (ini, expected) in [
+            ("[other]\nmedia=8\n", None),
+            ("[volume]\nmedia=oops\n", None),
+            ("[volume]\nmedia=8\n[other]\nmedia=3\n", Some(8)),
+            ("[volume]\nmaster=0\nmedia=8\nmuted=false\n", Some(0)),
+            ("[volume]\nmaster=4\nmedia=8\nmuted=true\n", Some(0)),
+            ("[volume]\nmaster=4\nmedia=8\nmuted=false\n", Some(8)),
+            ("[volume]\n# media=0\n media = 99\n", Some(10)),
+            ("[volume]\nmedia=8\nmedia=-1\n", Some(0)),
+        ] {
+            assert_eq!(parse_media_volume(ini), expected, "{ini}");
+        }
+    }
+
+    #[test]
+    fn fscommand2_reads_current_media_volume() {
+        let (mut p, _) = provider(Fake::default());
+        let dir = std::env::temp_dir().join(format!("flp-volume-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        p.volume_config = dir.join("audio.ini");
+        assert_eq!(value(&p, "GetMaxVolumeLevel", &[]), Value::Number(10.0));
+        assert_eq!(value(&p, "GetVolumeLevel", &[]), Value::Number(-1.0));
+        for (ini, level) in [("media=6\n", 6.0), ("media=3\nmuted=true\n", 0.0)] {
+            std::fs::write(&p.volume_config, format!("[volume]\n{ini}")).unwrap();
+            assert_eq!(value(&p, "GetVolumeLevel", &[]), Value::Number(level));
+        }
+        assert_eq!(value(&p, "SetVolumeLevel", &[Value::Number(2.0)]), Value::Number(-1.0));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

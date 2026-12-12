@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 test('keymap', executable('test-keymap', 'test-keymap.c', dependencies: core_dep))
 test('store', executable('test-store', 'test-store.c', dependencies: core_dep))
+test('flash', executable('test-flash', 'test-flash.c', dependencies: core_dep))
 test('linkorder', executable('test-linkorder', 'test-linkorder.c',
   dependencies: [jsc, glib],
   c_args: [
     '-DNAV_JS="@0@"'.format(meson.project_source_root() / 'data' / 'nav.js'),
     '-DCASES_JS="@0@"'.format(meson.current_source_dir() / 'linkorder-cases.js'),
+    '-DFLASH_CASES_JS="@0@"'.format(meson.current_source_dir() / 'flash-detection-cases.js'),
   ]))
 
 # Runs the real browser on a local page under a headless Wayland compositor

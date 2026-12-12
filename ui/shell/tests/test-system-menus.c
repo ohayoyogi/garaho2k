@@ -25,16 +25,23 @@
 #include "util.h"
 #include "window_manager.h"
 
+#define FILE_MANAGER_APP_ID "org.bananui.Files"
+#define FLASHLITE_APP_ID "org.bananui.FlashLitePlayer"
+#define BROWSER_APP_ID "io.github.keypad_browser.KeypadBrowser"
+
 struct toplevel {
 	const struct zwlr_foreign_toplevel_handle_v1_listener *listener;
 	void *data;
+	bool close_requested;
 };
 
 static BshShell shell;
 static struct bsh_input_method im;
 static GHashTable *pressed;
 static bool home_visible, fail_create;
+static gboolean launch_pending;
 static guint creates, windows, handler_calls, forwarded, cancels, hides, closes, toasts;
+static guint cancels_at_activate, hides_at_activate;
 static void (*during_create)(void);
 static const struct zwlr_foreign_toplevel_manager_v1_listener *manager_listener;
 static int manager_proxy;
@@ -128,10 +135,12 @@ struct wl_proxy *wl_proxy_marshal_flags(struct wl_proxy *proxy, uint32_t opcode,
 		const struct wl_interface *interface, uint32_t version, uint32_t flags, ...)
 {
 	if (opcode == ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_ACTIVATE) {
-		g_assert_cmpuint(cancels, ==, 1);
-		g_assert_cmpuint(hides, ==, 0);
+		cancels_at_activate = cancels;
+		hides_at_activate = hides;
 		activated = proxy;
 	} else if (opcode == ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_CLOSE) {
+		struct toplevel *top = (void *)proxy;
+		top->close_requested = true;
 		closes++;
 	}
 	return NULL;
@@ -139,7 +148,7 @@ struct wl_proxy *wl_proxy_marshal_flags(struct wl_proxy *proxy, uint32_t opcode,
 
 GDesktopAppInfo *bsh_get_desktop_app_info_for_app_id(const char *app_id) { return NULL; }
 gboolean bsh_app_matches(GAppInfo *app, const char *app_id) { return FALSE; }
-gboolean bsh_app_launch_pending(void) { return TRUE; }
+gboolean bsh_app_launch_pending(void) { return launch_pending; }
 gboolean bsh_app_launch_ignore_mapped(const char *app_id) { return FALSE; }
 void bsh_app_launch_mapped(const char *app_id) {}
 void bsh_app_launch_cancel(void) { cancels++; }
@@ -176,6 +185,7 @@ GDBusConnection *g_bus_get_sync(GBusType bus_type, GCancellable *cancellable, GE
 static void map(struct toplevel *top, const char *name)
 {
 	struct zwlr_foreign_toplevel_handle_v1 *handle = (void *)top;
+	top->close_requested = false;
 	manager_listener->toplevel(manager_data, (void *)&manager_proxy, handle);
 	top->listener->app_id(top->data, handle, name);
 	top->listener->done(top->data, handle);
@@ -202,7 +212,9 @@ static void setup(void)
 	pressed = g_hash_table_new(NULL, NULL);
 	home_visible = true;
 	fail_create = false;
+	launch_pending = TRUE;
 	creates = windows = handler_calls = forwarded = cancels = hides = closes = toasts = 0;
+	cancels_at_activate = hides_at_activate = 0;
 	activated = NULL;
 }
 
@@ -253,6 +265,101 @@ static void test_close_after_switch(void)
 	teardown();
 }
 
+static void map_opened(struct toplevel *opener, const char *opener_id,
+		struct toplevel *top, const char *app_id)
+{
+	map(opener, opener_id);
+	set_active(opener, true);
+	home_visible = false;
+	launch_pending = FALSE;
+	map(top, app_id);
+	set_active(opener, false);
+	set_active(top, true);
+}
+
+static void end_app(void)
+{
+	tap(KEY_POWER);
+	while (g_main_context_iteration(NULL, FALSE)) {}
+}
+
+static void test_end_flashlite_from_browser(gconstpointer data)
+{
+	struct toplevel other_player, browser, player;
+	setup();
+	map(&other_player, FLASHLITE_APP_ID);
+	map_opened(&browser, BROWSER_APP_ID, &player, FLASHLITE_APP_ID);
+	end_app();
+	g_assert_cmpuint(closes, ==, 1);
+	g_assert_true(player.close_requested);
+	g_assert_false(browser.close_requested);
+	g_assert_false(other_player.close_requested);
+	g_assert_false(home_visible);
+	g_assert_null(activated);
+
+	if (GPOINTER_TO_INT(data))
+		set_active(&player, false);
+	player.listener->closed(player.data, (void *)&player);
+	g_assert_true(activated == (void *)&browser);
+	g_assert_false(home_visible);
+	unmap(&browser);
+	unmap(&other_player);
+	teardown();
+}
+
+static void test_end_flashlite_from_files(void)
+{
+	struct toplevel files, player;
+	setup();
+	map_opened(&files, FILE_MANAGER_APP_ID, &player, FLASHLITE_APP_ID);
+	end_app();
+	g_assert_cmpuint(closes, ==, 2);
+	g_assert_true(player.close_requested);
+	g_assert_true(files.close_requested);
+	g_assert_true(home_visible);
+	unmap(&player);
+	g_assert_null(activated);
+	unmap(&files);
+	teardown();
+}
+
+static void test_end_other_app(void)
+{
+	struct toplevel browser, app;
+	setup();
+	map_opened(&browser, BROWSER_APP_ID, &app, "A");
+	end_app();
+	g_assert_cmpuint(closes, ==, 1);
+	g_assert_true(app.close_requested);
+	g_assert_false(browser.close_requested);
+	g_assert_true(home_visible);
+	unmap(&app);
+	g_assert_true(home_visible);
+	unmap(&browser);
+	teardown();
+}
+
+static void test_end_flashlite_unresponsive(void)
+{
+	struct toplevel browser, player;
+	setup();
+	map_opened(&browser, BROWSER_APP_ID, &player, FLASHLITE_APP_ID);
+	end_app();
+	g_assert_cmpuint(closes, ==, 1);
+	g_assert_true(player.close_requested);
+	g_assert_false(home_visible);
+
+	/* The player stays active and its closed event has not arrived. */
+	end_app();
+	g_assert_cmpuint(closes, ==, 1);
+	g_assert_false(browser.close_requested);
+	g_assert_true(home_visible);
+	unmap(&player);
+	g_assert_true(home_visible);
+	unmap(&browser);
+	teardown();
+}
+
 static void test_switch_reordered(void)
 {
 	struct toplevel a, b;
@@ -263,6 +370,8 @@ static void test_switch_reordered(void)
 	set_active(&a, true);
 	tap(KEY_ENTER);
 	g_assert_true(activated == (void *)&b);
+	g_assert_cmpuint(cancels_at_activate, ==, 1);
+	g_assert_cmpuint(hides_at_activate, ==, 0);
 	g_assert_cmpuint(cancels, ==, 1);
 	g_assert_cmpuint(hides, ==, 1);
 	unmap(&a);
@@ -449,6 +558,13 @@ int main(int argc, char **argv)
 	g_test_add_data_func("/window-manager/close/active", GINT_TO_POINTER(0), test_active_close);
 	g_test_add_data_func("/window-manager/close/deactivated", GINT_TO_POINTER(1), test_active_close);
 	g_test_add_func("/window-manager/close/after-switch", test_close_after_switch);
+	g_test_add_data_func("/system-menus/end/flashlite-browser", GINT_TO_POINTER(0),
+			test_end_flashlite_from_browser);
+	g_test_add_data_func("/system-menus/end/flashlite-browser-deactivated", GINT_TO_POINTER(1),
+			test_end_flashlite_from_browser);
+	g_test_add_func("/system-menus/end/flashlite-files", test_end_flashlite_from_files);
+	g_test_add_func("/system-menus/end/other-app", test_end_other_app);
+	g_test_add_func("/system-menus/end/flashlite-unresponsive", test_end_flashlite_unresponsive);
 	g_test_add_func("/system-menus/switch/reordered", test_switch_reordered);
 	g_test_add_data_func("/system-menus/switch/closed", GINT_TO_POINTER(CLOSED), test_switch_missing);
 	g_test_add_data_func("/system-menus/switch/closing", GINT_TO_POINTER(CLOSING), test_switch_missing);
