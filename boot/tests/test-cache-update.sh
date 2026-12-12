@@ -1,0 +1,124 @@
+#!/bin/sh
+set -eu
+script=$(cd "$(dirname "$0")/../standalone/out" && pwd)/cache-update.sh
+runner=sh
+case $(readlink /proc/$$/exe) in *busybox) runner='busybox ash';; esac
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+cd "$t"
+export CACHE_MNT=$t/cache CACHE_DEV=/dev/fake CACHE_MOUNTS=$t/mounts CACHE_LOCK=$t/lock
+export PATH=$t/bin:$PATH
+mkdir bin cache cache/pstore extlinux
+touch cache/pstore/last cache/kyf31-mainline.log mounts
+cat > bin/fake <<'EOF'
+#!/bin/sh
+case ${0##*/} in
+mount) [ "$fault" != mount ] || exit 1
+	echo "$CACHE_DEV $CACHE_MNT ext4 rw" > "$CACHE_MOUNTS";;
+umount) [ "$fault" != umount ] || exit 1
+	[ "$fault" = lingering ] || : > "$CACHE_MOUNTS";;
+sync) :;;
+df) echo header; echo "device 1 1 ${space:-99999}";;
+cp) if [ "$fault" = cp ]; then echo partial > "$2"; exit 1; fi
+	exec /bin/cp "$@";;
+mv) /bin/mv "$@" || exit 1
+	echo moved >> moves
+	if [ "$fault" = "stop$(wc -l < moves)" ]; then kill -9 "$PPID"; fi;;
+esac
+EOF
+chmod +x bin/fake
+cat > runner <<'EOF'
+mount() { "$PWD/bin/mount" "$@"; }
+umount() { "$PWD/bin/umount" "$@"; }
+sync() { "$PWD/bin/sync"; }
+df() { "$PWD/bin/df" "$@"; }
+cp() { "$PWD/bin/cp" "$@"; }
+mv() { "$PWD/bin/mv" "$@"; }
+file=$1; shift
+. "$file"
+EOF
+for f in mount umount sync df cp mv; do ln -s fake bin/$f; done
+export fault= space=
+payload() {
+	for f in zImage-dtb initramfs.cpio.gz kyf31.dtb; do echo "$1-$f" > "extlinux/$f"; done
+	printf 'default mainline\nlabel mainline\n linux zImage-dtb\n initrd initramfs.cpio.gz\n fdt kyf31.dtb\n append test\n' > extlinux/extlinux.conf
+	sha256sum extlinux/* > SHA256SUMS
+}
+pack() {
+	tar czf payload extlinux SHA256SUMS
+	sum=$(sha256sum < payload)
+	sum=${sum%% *}
+}
+check() {
+	conf=cache/extlinux/extlinux.conf${2:-}
+	[ "$(awk '/^ (linux|initrd|fdt) / {n++} END {print n}' "$conf")" = 3 ]
+	for pair in linux:zImage-dtb initrd:initramfs.cpio.gz fdt:kyf31.dtb; do
+		name=$(awk -v key="${pair%:*}" '$1==key {print $2}' "$conf")
+		expected=$(echo "$1-${pair#*:}" | sha256sum)
+		[ "$expected" = "$(sha256sum < "cache/extlinux/$name")" ]
+	done
+}
+run() {
+	want=$1; shift
+	: > moves
+	rc=0
+	$runner runner "$script" "$@" > log 2>&1 || rc=$?
+	[ "$rc" = "$want" ] || { cat log; echo "wanted $want got $rc ($fault)"; exit 1; }
+	if [ "$rc" != 137 ] && [ "$rc" != 11 ]; then [ ! -d lock ]; fi
+}
+update() { run "$1" update payload "$sum"; }
+payload base
+cp -r extlinux cache/
+payload one
+pack
+run 10 update payload bad
+mkdir lock
+run 11 update payload "$sum"
+check base
+rmdir lock
+check base
+echo '/dev/fake /elsewhere ext4 rw' > mounts
+update 12
+grep -q elsewhere mounts
+: > mounts
+fault=mount; update 12; check base
+fault=; space=0; update 13; check base; space=
+echo broken > extlinux/kyf31.dtb
+pack; update 14; check base
+rm extlinux/kyf31.dtb
+pack; update 14; check base
+payload one
+sed -i '/ fdt/d' extlinux/extlinux.conf
+sha256sum extlinux/* > SHA256SUMS
+pack; update 14; check base
+payload one; pack
+cp -r cache initial
+fault=cp; update 15; check base
+for n in 1 2 3 4 5; do
+	rm -rf cache lock
+	/bin/cp -r initial cache
+	: > mounts
+	fault=stop$n; update 137
+	if [ "$n" = 5 ]; then check one; else check base; fi
+done
+rmdir lock
+: > mounts
+for fault in umount lingering; do
+	run 17 status
+	grep -q 'DO NOT REBOOT' log
+	: > mounts
+done
+rm -rf cache
+cp -r initial cache
+fault=
+update 0; check one; check base .prev
+payload two; pack
+update 0; check two; check one .prev
+update 0; check one .prev
+[ "$(ls cache/extlinux | wc -l)" = 8 ]
+[ -f cache/pstore/last ] && [ -f cache/kyf31-mainline.log ] || exit 1
+run 0 status
+run 0 rollback; check one; check two .prev
+rm "cache/extlinux/$(awk '$1=="linux"{print $2}' cache/extlinux/extlinux.conf.prev)"
+run 14 rollback; check one
+echo "cache update OK ($runner)"
