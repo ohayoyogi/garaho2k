@@ -7,6 +7,7 @@ use ruffle_core::backend::audio::{
     SoundStreamInfo, SoundTransform, swf,
 };
 use ruffle_core::impl_audio_mixer_backend;
+use std::time::{Duration, Instant};
 
 pub struct AlsaAudio {
     stream: cpal::Stream,
@@ -15,7 +16,7 @@ pub struct AlsaAudio {
 
 impl AlsaAudio {
     /// `device` is an ALSA PCM name as cpal lists it ("default", "plughw:CARD=...,DEV=0", ...).
-    pub fn open(device: &str) -> Result<Self> {
+    pub fn open(device: &str, pace_headless: bool) -> Result<Self> {
         let host = cpal::default_host();
         let dev = if device == "default" {
             host.default_output_device()
@@ -30,13 +31,36 @@ impl AlsaAudio {
         let mixer = AudioMixer::new(config.channels as u8, config.sample_rate.0);
         let proxy = mixer.proxy();
         let err = |e| eprintln!("音声出力のエラー: {e}");
+        // A file PCM backed by null accepts buffers immediately. Keep the
+        // headless capture clock running at the sample rate even in that case.
+        let mut next_buffer = Instant::now();
+        let samples_per_second = f64::from(config.sample_rate.0) * f64::from(config.channels);
+        let mut pace = move |samples: usize| {
+            if pace_headless {
+                std::thread::sleep(next_buffer.saturating_duration_since(Instant::now()));
+                let interval = Duration::from_secs_f64(samples as f64 / samples_per_second);
+                next_buffer = (next_buffer + interval).max(Instant::now());
+            }
+        };
         let stream = match format {
-            cpal::SampleFormat::F32 => {
-                dev.build_output_stream(&config, move |b, _| proxy.mix::<f32>(b), err, None)
-            }
-            cpal::SampleFormat::I16 => {
-                dev.build_output_stream(&config, move |b, _| proxy.mix::<i16>(b), err, None)
-            }
+            cpal::SampleFormat::F32 => dev.build_output_stream(
+                &config,
+                move |b, _| {
+                    pace(b.len());
+                    proxy.mix::<f32>(b);
+                },
+                err,
+                None,
+            ),
+            cpal::SampleFormat::I16 => dev.build_output_stream(
+                &config,
+                move |b, _| {
+                    pace(b.len());
+                    proxy.mix::<i16>(b);
+                },
+                err,
+                None,
+            ),
             f => bail!("未対応のサンプル形式: {f:?}"),
         }
         .map_err(|e| anyhow!(e))?;

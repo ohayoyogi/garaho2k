@@ -5,7 +5,10 @@ use ruffle_core::external::{
     DeviceSoundFormat, FsCommand2Provider, FsCommand2Result, Value, fs_command2_local_time,
 };
 use ruffle_render::quality::StageQuality;
-use std::sync::{Arc, Mutex};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProfileChoice {
@@ -199,11 +202,28 @@ impl<D: DeviceInfo> FsCommand2Provider for Provider<D> {
             "デバイスサウンド {id}: {format:?} {} バイト、ループ {loops}（未対応のため無音）",
             data.len()
         );
+        if let Some(dir) = std::env::var_os("FLASHLITE_DEVICE_SOUND_DUMP").filter(|s| !s.is_empty()) {
+            let dir = PathBuf::from(dir);
+            let ext = device_sound_extension(data);
+            let path = dir.join(format!("{id}.{ext}"));
+            if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, data)) {
+                eprintln!("デバイスサウンドの保存に失敗: {}: {e}", path.display());
+            }
+        }
     }
 
     fn stop_device_sound(&self, _id: u32) {}
 
     fn stop_all_device_sounds(&self) {}
+}
+
+fn device_sound_extension(data: &[u8]) -> &'static str {
+    match DeviceSoundFormat::sniff(data, 15) {
+        DeviceSoundFormat::Midi => "mid",
+        DeviceSoundFormat::Smaf => "mmf",
+        DeviceSoundFormat::Mld | DeviceSoundFormat::Mfi => "mld",
+        DeviceSoundFormat::Unknown(_) => "bin",
+    }
 }
 
 fn num(v: f64) -> FsCommand2Result {
@@ -264,6 +284,20 @@ fn external_power_online() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_sound_dump_uses_payload_signature() {
+        for (data, ext) in [
+            (b"MThd\0".as_slice(), "mid"),
+            (b"MMMD\0".as_slice(), "mmf"),
+            (b"melo\0".as_slice(), "mld"),
+            (b"MTh".as_slice(), "bin"),
+            (b"RIFF".as_slice(), "bin"),
+            (b"".as_slice(), "bin"),
+        ] {
+            assert_eq!(device_sound_extension(data), ext);
+        }
+    }
 
     #[derive(Default)]
     struct Fake {

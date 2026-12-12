@@ -31,8 +31,7 @@ fn main() -> Result<()> {
     let mut wallpaper_size: Option<(u32, u32)> = None;
     let mut wallpaper_fps = 12u32;
     let mut profile_choice = flashlite::ProfileChoice::Auto;
-    // Audio is opt-in: with no dmix on the phone an open ALSA PCM is exclusive and would
-    // keep ringtones and call audio from opening the device.
+    // Audio remains opt-in, and wallpaper mode forces silence.
     let mut audio = "none".to_string();
     let mut quality: Option<ruffle_render::quality::StageQuality> = None;
     // Flash Lite 1.x content from Japanese phones keeps SWF 5 and older text in
@@ -246,13 +245,14 @@ fn main() -> Result<()> {
         )
     };
     let mut rgba = vec![0u8; (width * height * 4) as usize];
-    let audio_backend = open_audio(&audio)?;
+    let audio_backend = open_audio(&audio, display == "none")?;
+    let audio_enabled = audio_backend.is_some();
     let profile_choice = flashlite::resolve(profile_choice, swf_version);
     let requests = flashlite::SharedRequests::default();
     let mut builder = PlayerBuilder::new();
     #[cfg_attr(not(feature = "wayland"), allow(unused_variables))]
     let flash_lite = profile_choice != flashlite::ProfileChoice::None;
-    if let Some(profile) = flashlite::profile(profile_choice, audio_backend.is_some()) {
+    if let Some(profile) = flashlite::profile(profile_choice, audio_enabled) {
         eprintln!(
             "Flash Lite: {profile_choice:?}（SWF {swf_version}）、$version {}",
             profile.version
@@ -482,7 +482,10 @@ fn main() -> Result<()> {
         }
     }
     let frames = frames.context("--frames を指定してください")?;
-    // Without --dump the headless run only measures (no PNG encoding in the loop).
+    // Keep the no-audio benchmark unpaced. With audio, the ALSA callback needs
+    // wall time to consume the samples while the SWF advances.
+    let frame_seconds = 1.0 / fps.clamp(1.0, 120.0);
+    let frame_interval = std::time::Duration::from_secs_f64(frame_seconds);
     if let Some(dump) = &dump {
         std::fs::create_dir_all(dump)?;
     }
@@ -508,7 +511,7 @@ fn main() -> Result<()> {
             }
         }
         p.preload(&mut ExecutionLimit::none());
-        p.tick(FloatDuration::from_secs(1.0 / fps.clamp(1.0, 120.0)));
+        p.tick(FloatDuration::from_secs(frame_seconds));
         keep_quality(&mut p, locked_quality);
         p.render();
         frames_source.read(p.renderer_mut(), |pixels, stride| {
@@ -519,6 +522,7 @@ fn main() -> Result<()> {
                 dst.copy_from_slice(&src[..width as usize * 4]);
             }
         })?;
+        drop(p);
         let elapsed = frame_start.elapsed();
         render_time += elapsed;
         interval_time += elapsed;
@@ -537,23 +541,28 @@ fn main() -> Result<()> {
             interval_max = std::time::Duration::ZERO;
             stats_at = Instant::now();
         }
-        let Some(dump) = &dump else { continue };
-        // PNG stores straight alpha; the render target is premultiplied.
-        for pixel in rgba.chunks_exact_mut(4) {
-            let a = u32::from(pixel[3]);
-            if a != 0 && a != 255 {
-                for c in &mut pixel[..3] {
-                    *c = (u32::from(*c) * 255 / a).min(255) as u8;
+        if let Some(dump) = &dump {
+            // PNG stores straight alpha; the render target is premultiplied.
+            for pixel in rgba.chunks_exact_mut(4) {
+                let a = u32::from(pixel[3]);
+                if a != 0 && a != 255 {
+                    for c in &mut pixel[..3] {
+                        *c = (u32::from(*c) * 255 / a).min(255) as u8;
+                    }
                 }
             }
+            image::save_buffer(
+                dump.join(format!("{i:04}.png")),
+                &rgba,
+                width,
+                height,
+                image::ColorType::Rgba8,
+            )?;
         }
-        image::save_buffer(
-            dump.join(format!("{i:04}.png")),
-            &rgba,
-            width,
-            height,
-            image::ColorType::Rgba8,
-        )?;
+        if audio_enabled {
+            let remaining = (frame_start + frame_interval).saturating_duration_since(Instant::now());
+            std::thread::sleep(remaining);
+        }
     }
     eprintln!(
         "{} フレーム、動画 {:.2} fps、経過 {:.2} 秒",
@@ -572,12 +581,12 @@ fn main() -> Result<()> {
 }
 
 #[cfg(feature = "alsa")]
-fn open_audio(spec: &str) -> Result<Option<audio::AlsaAudio>> {
+fn open_audio(spec: &str, pace_headless: bool) -> Result<Option<audio::AlsaAudio>> {
     match spec {
         "none" => Ok(None),
         s if s == "alsa" || s.starts_with("alsa:") => {
             let dev = s.strip_prefix("alsa:").unwrap_or("default");
-            match audio::AlsaAudio::open(dev) {
+            match audio::AlsaAudio::open(dev, pace_headless) {
                 Ok(a) => Ok(Some(a)),
                 Err(e) => {
                     eprintln!("音声を使えません（無音で続けます）: {e:#}");
@@ -590,7 +599,7 @@ fn open_audio(spec: &str) -> Result<Option<audio::AlsaAudio>> {
 }
 
 #[cfg(not(feature = "alsa"))]
-fn open_audio(spec: &str) -> Result<Option<()>> {
+fn open_audio(spec: &str, _pace_headless: bool) -> Result<Option<()>> {
     match spec {
         "none" => Ok(None),
         s if s == "alsa" || s.starts_with("alsa:") => {
