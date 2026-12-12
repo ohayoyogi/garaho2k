@@ -152,7 +152,7 @@ installer=boot/standalone/out/install-cache.sh
 "$installer" status
 ```
 
-PC 側は `/data/local/kyf31/deploy/` 配下に処理ごとのディレクトリを作り、端末側の `sh cache-update.sh` の終了値を返します。端末側は転送した tar の SHA-256 を確認し、`/run/kyf31-cache.lock` を取得してから未マウントの cache を `/run/kc` にマウントします。`status` のときだけ読み取り専用（`-o ro`）です。空き容量の事前判定は圧縮サイズに 256 KiB を加えた概算です。展開時には新世代全体が入る空きが必要です。
+PC 側は `/data/local/kyf31/deploy/` 配下に処理ごとのディレクトリを作り、端末側の `sh cache-update.sh` の終了値を返します。端末側は転送した tar の SHA-256 を確認し、`/run/kyf31-cache.lock` を取得してから未マウントの cache を `/run/kc` にマウントします。`status` のときだけ読み取り専用（`-o ro`）です。空き容量の事前判定は各ファイルの展開後のサイズを KiB 単位で切り上げ、合計に 256 KiB を加えた概算です。展開時には新世代全体が入る空きが必要です。
 
 `/cache/.kyf31-update/` で必須の4ファイル、`SHA256SUMS` と設定を検証し、同期した起動ファイルを `extlinux/` 直下の通常ファイルに移します。世代名は tar の SHA-256 の先頭16桁を使い、設定の `linux`、`initrd`、`fdt` だけを書き換えます。現設定を `extlinux.conf.prev` に保存してから、同一ファイルシステム上の1回の rename で `extlinux.conf` を置換します。初回更新では元の素の名前が前世代です。切り替え後は両設定が参照しない管理対象ファイルを削除します。旧方式の `/cache/extlinux.prev/` は容量不足時も自動削除しません。
 

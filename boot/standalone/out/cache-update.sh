@@ -56,9 +56,13 @@ check_conf() {
 prepare() {
 	rm -rf "$stage" || return 1
 	space=$(df -Pk "$mnt" | awk 'NR==2 {print $4}')
-	size=$(wc -c < "$archive") || return 1
+	# Both GNU and BusyBox tar list the unpacked byte count in field 3.
+	listing=$(LC_ALL=C tar tvzf "$archive") || fail 14 "cannot list payload"
 	case $space in ''|*[!0-9]*) return 1;; esac
-	[ "$space" -gt "$((size / 1024 + 256))" ] || return 1
+	printf '%s\n' "$listing" | awk -v available="$space" '
+		$3 !~ /^[0-9]+$/ {bad=1}
+		{need += int(($3+1023)/1024)}
+		END {exit (bad || need+256 > available)}' || return 1
 	mkdir -p "$stage/extlinux"
 }
 verify() (

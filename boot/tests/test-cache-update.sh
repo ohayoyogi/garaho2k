@@ -91,6 +91,13 @@ grep -q elsewhere mounts
 : > mounts
 fault=mount; update 12; check base
 fault=; space=0; update 13; check base; space=
+# The compressed archive fits, but its expanded kernel alone needs 512 KiB.
+dd if=/dev/zero of=extlinux/zImage-dtb bs=1024 count=512 2>/dev/null
+sha256sum extlinux/* > SHA256SUMS
+pack
+[ "$(wc -c < payload)" -lt 65536 ]
+space=320; update 13; check base; space=
+payload one
 echo broken > extlinux/kyf31.dtb
 pack; update 14; check base
 rm extlinux/kyf31.dtb
