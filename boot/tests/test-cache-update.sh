@@ -35,6 +35,14 @@ sync() { "$PWD/bin/sync"; }
 df() { "$PWD/bin/df" "$@"; }
 cp() { "$PWD/bin/cp" "$@"; }
 mv() { "$PWD/bin/mv" "$@"; }
+tar() {
+	if [ "$fault" = extract ] && [ "$1" = xzf ]; then
+		echo partial > extlinux/zImage-dtb
+		echo "partial extraction" >&2
+		return 1
+	fi
+	command tar "$@"
+}
 file=$1; shift
 . "$file"
 EOF
@@ -107,6 +115,11 @@ sed -i '/ fdt/d' extlinux/extlinux.conf
 sha256sum extlinux/* > SHA256SUMS
 pack; update 14; check base
 payload one; pack
+fault=extract; update 14; check base
+grep -q 'partial extraction' log
+[ ! -e cache/.kyf31-update ]
+[ ! -s mounts ]
+fault=
 cp -r cache initial
 fault=cp; update 15; check base
 for n in 1 2 3 4 5; do
