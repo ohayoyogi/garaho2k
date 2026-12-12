@@ -122,15 +122,27 @@ grep -q 'partial extraction' log
 fault=
 cp -r cache initial
 fault=cp; update 15; check base
+retry_update() {
+	[ -d lock ]
+	[ -d cache/.kyf31-update ]
+	grep -q "$CACHE_DEV" mounts
+	# Simulate manually unmounting after SIGKILL before clearing the stale lock.
+	fault=
+	bin/umount "$CACHE_MNT"
+	rmdir lock
+	update 0
+	[ ! -e cache/.kyf31-update ]
+	[ "$(ls cache/extlinux | wc -l)" = 8 ]
+}
 for n in 1 2 3 4 5; do
 	rm -rf cache lock
 	/bin/cp -r initial cache
 	: > mounts
 	fault=stop$n; update 137
 	if [ "$n" = 5 ]; then check one; else check base; fi
+	retry_update
+	check one; check base .prev
 done
-rmdir lock
-: > mounts
 for fault in umount lingering; do
 	run 17 status
 	grep -q 'DO NOT REBOOT' log
@@ -141,6 +153,14 @@ cp -r initial cache
 fault=
 update 0; check one; check base .prev
 payload two; pack
+cp -r cache before_two
+# Stop after selecting the new config but before pruning the oldest generation.
+fault=stop5; update 137
+check two; check one .prev
+retry_update
+check two; check one .prev
+rm -rf cache
+cp -r before_two cache
 update 0; check two; check one .prev
 update 0; check one .prev
 [ "$(ls cache/extlinux | wc -l)" = 8 ]

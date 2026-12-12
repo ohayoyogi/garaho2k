@@ -164,6 +164,11 @@ esac
 next=$(check_conf "$stage/next") || fail 15 "incomplete generation"
 if [ "$current" = "$next" ]; then
 	cmp "$conf" "$stage/next" || fail 15 "generation conflict"
+	# A previous run may have stopped after the rename but before pruning.
+	if [ -e "$prev" ] || [ -L "$prev" ]; then
+		next=$(check_conf "$prev") || fail 14 "invalid previous generation"
+		prune || fail 16 "cleanup failed"
+	fi
 	exit 0
 fi
 # Same filesystem throughout. The active name is replaced only once.
