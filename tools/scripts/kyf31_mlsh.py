@@ -8,6 +8,7 @@ The initramfs runs busybox telnetd -l /bin/sh on 172.16.42.1:23 (USB NCM).
 """
 import argparse
 import re
+import shlex
 import socket
 import sys
 import time
@@ -67,6 +68,14 @@ def transfer(host: str, remote_cmd: str, send: bytes = None, port: int = 9100) -
 
 
 def main() -> int:
+    try:
+        return run()
+    except ConnectionError as exc:
+        print(f"kyf31_mlsh: connection failed before status marker ({exc})", file=sys.stderr)
+        return 125
+
+
+def run() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("-t", "--timeout", type=float, default=60)
     ap.add_argument("--host", default=HOST)
@@ -96,21 +105,25 @@ def main() -> int:
     s.sendall(b"stty -echo 2>/dev/null\n")
     time.sleep(0.5)
     try:
-        s.recv(65536)  # banner, option negotiation and the echoed stty line
+        if not s.recv(65536):  # banner and echoed stty
+            raise ConnectionError("EOF")
     except socket.timeout:
         pass
-    line = "%s\necho %s$?\n" % (a.cmd, marker)
+    # Keep exit and set -e inside the child so the parent prints the status.
+    line = "sh -c %s\necho %s$?\n" % (shlex.quote(a.cmd), marker)
     s.sendall(line.encode())
 
     buf = b""
     deadline = time.time() + a.timeout
-    pat = re.compile((marker + r"(\d+)").encode())
+    pat = re.compile((marker + r"(\d+)\r?\n").encode())
+    closed = False
     while time.time() < deadline:
         try:
             chunk = s.recv(65536)
         except socket.timeout:
             continue
         if not chunk:
+            closed = True
             break
         buf += strip_telnet(chunk)
         # The marker also appears in the echoed command line before stty takes effect;
@@ -127,10 +140,15 @@ def main() -> int:
             lines = [prompt.sub("", l, count=1) if prompt.match(l) else l for l in lines]
             lines = [l for l in lines if l.strip() not in ("/ #", "~ #")]
             sys.stdout.write("\n".join(lines).strip("\n") + "\n")
-            s.sendall(b"exit\n")
             s.close()
-            return int(m.group(1))
+            status = int(m.group(1))
+            if status:
+                print(f"kyf31_mlsh: remote command failed with status {status}", file=sys.stderr)
+            return status
     sys.stdout.write(buf.decode(errors="replace").replace("\r", ""))
+    s.close()
+    if closed:
+        raise ConnectionError("EOF")
     sys.stderr.write("kyf31_mlsh: timed out\n")
     return 124
 
