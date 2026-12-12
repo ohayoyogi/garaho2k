@@ -137,6 +137,23 @@ qmi() {
 		timeout 20 chroot $R /usr/bin/qmicli "$@" 2>&1
 	fi
 }
+# Match bsh_shell_ini_path: a user file replaces the system file as a whole.
+# Re-read on every port recovery, as the user can change it while running.
+airplane_enabled() {
+	{
+		ui_cat "${XDG_CONFIG_HOME:-$UI_HOME/.config}/bananui/shell.ini" 2>/dev/null ||
+			ui_cat /etc/bananui/shell.ini 2>/dev/null
+	} | awk '
+		{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
+		/^\[/ { radio = ($0 == "[radio]"); next }
+		radio && /^airplane[[:space:]]*=/ {
+			sub(/^[^=]*=[[:space:]]*/, "")
+			on = ($0 == "true" || $0 == "1")
+		}
+		END { exit !on }
+	'
+}
+
 wwan_up() {
 	for i in $(seq 1 30); do
 		qmi -d qrtr://0 --dpm-noop > /dev/null && break
@@ -149,9 +166,12 @@ wwan_up() {
 		sleep 1
 	done
 	[ -e /dev/wwan0qmi0 ] || { say "no /dev/wwan0qmi0"; return 1; }
-	qmi -d /dev/wwan0qmi0 --dms-set-operating-mode=online > /dev/null || say "could not set the modem online"
+	mode=online
+	# Keep the default wroomd path unchanged, including its direct QMI setup.
+	[ "$requested_backend" = mm ] && airplane_enabled && mode=low-power
+	qmi -d /dev/wwan0qmi0 --dms-set-operating-mode="$mode" > /dev/null || say "could not set the modem $mode"
 	qmi -d /dev/wwan0qmi0 --wda-set-data-format="link-layer-protocol=raw-ip" > /dev/null
-	say "QMI on /dev/wwan0qmi0, modem online"
+	say "QMI on /dev/wwan0qmi0, requested $mode"
 	: > /run/kyf31-modem-ready
 }
 [ -n "$rp" ] && [ "$(cat $rp/state)" = running ] && wwan_up

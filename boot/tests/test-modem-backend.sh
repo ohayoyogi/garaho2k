@@ -78,3 +78,80 @@ UI_MODEM_BACKEND=mm
 . "$tmp/export-backend"
 sh -ec 'test "$BANANUI_MODEM_BACKEND" = mm'
 echo "Modem backend selection, independent cache and daemon environment passed"
+
+# Exercise the boot and recovery call sites on fake ports. Keep the real
+# ui_cat and qmi wrappers so the test sees credentials and proxy options.
+sed -n '/^requested_backend=/,/^\[ -n "\$rp" .*wwan_up$/p' "$here/../kyf31-modem.sh" |
+	sed -e "s|/dev/wwan0qmi0|$tmp/port|g" -e "s|/run/kyf31-modem-ready|$tmp/ready|g" \
+	    -e '/^	\. \/bin\/kyf31-wms-routes/d' > "$tmp/up"
+sed -n '/# after a modem restart/,/^[[:space:]]*fi$/p' "$here/../kyf31-modem.sh" |
+	sed "s|/dev/wwan0qmi0|$tmp/port|g" > "$tmp/recover"
+unset XDG_CONFIG_HOME
+say() { :; }
+timeout() {
+	case "$*" in
+	*" /usr/bin/head "*)
+		echo "$*" >> "$tmp/reads"
+		for path do :; done
+		cat "$R$path" ;;
+	*" /usr/bin/qmicli "*)
+		echo "$*" >> "$tmp/qmi"
+		case "$*" in *--dpm-open-port=*) touch "$tmp/port" ;; esac ;;
+	*) return 1 ;;
+	esac
+}
+check_mode() {
+	test -f "$tmp/ready"
+	test "$(grep -c -- --wda-set-data-format "$tmp/qmi")" = 1
+	arg=$(sed -n 's/.* \(--dms-set-operating-mode=.*\)$/\1/p' "$tmp/qmi")
+	echo "uid=$UI_UID $1 $arg"
+	test "$arg" = "--dms-set-operating-mode=$2"
+	: > "$tmp/qmi"
+	rm "$tmp/ready" "$tmp/port"
+}
+rp=$tmp
+echo running > "$rp/state"
+rm "$config"
+printf '[modem]\nbackend=mm\n[radio]\nairplane=true\n' > "$config"
+echo mm > "$tmp/backend-cache"
+for seat in root seatd; do
+	echo "$seat phoc" > "$tmp/session-cache"
+	. "$tmp/session"
+	ui_runtime() { :; }
+	mkdir -p "$R$UI_HOME/.config/bananui"
+	user=$R$UI_HOME/.config/bananui/shell.ini
+	: > "$tmp/reads"
+	: > "$tmp/qmi"
+	. "$tmp/up"
+	check_mode boot low-power
+	# A user file replaces the entire system file, even without a radio key.
+	printf '[other]\nairplane=true\n' > "$user"
+	wwan_up
+	check_mode override online
+	printf '[radio]\nairplane=false\n [radio] \r\n airplane = true \r\n[other]\nairplane=false\n' > "$user"
+	had=1
+	. "$tmp/recover"
+	check_mode recovery low-power
+	chmod -x "$R/usr/local/sbin/bananui-login1-shim"
+	. "$tmp/up"
+	test "$UI_MODEM_BACKEND" = wroomd
+	if grep -q 'qmicli -p ' "$tmp/qmi"; then exit 1; fi
+	check_mode missing-shim low-power
+	chmod +x "$R/usr/local/sbin/bananui-login1-shim"
+	UI_MODEM_BACKEND=mm
+	chmod -x "$R/usr/sbin/ModemManager"
+	. "$tmp/up"
+	. "$tmp/export-backend"
+	test "$BANANUI_MODEM_BACKEND" = wroomd
+	check_mode missing-MM low-power
+	chmod +x "$R/usr/sbin/ModemManager"
+	grep -q " -- $UI_HOME/.config/bananui/shell.ini$" "$tmp/reads"
+	test "$(grep -c ' -- /etc/bananui/shell.ini$' "$tmp/reads")" = 1
+	if [ "$seat" = seatd ]; then
+		test "$(grep -c 'setpriv --reuid 1100 --regid 1100 --groups audio ' "$tmp/reads")" = 6
+	else
+		if grep -q setpriv "$tmp/reads"; then exit 1; fi
+	fi
+	. "$tmp/up"
+	check_mode default-wroomd online
+done
