@@ -116,12 +116,19 @@ say "modem $(cat $rp/state), sound card: $(cat /proc/asound/card0/id 2>/dev/null
 # Cellular: the modem's QMI control channel (DATA5_CNTL) and its BAM-DMUX data channel only
 # open once a Data Port Mapper client maps them, as netmgrd does on the stock system. Then
 # /dev/wwan0qmi0 (rpmsg_wwan_ctrl) and wwan0 (qcom_bam_dmux, mux channel 0) appear. The modem
-# boots in the 'shutting-down' operating mode, so it is put online to register on the network.
+# boots in the 'shutting-down' operating mode, so choose its radio state before registration.
 # A data call is up to kyf31-wwan.
 for m in qcom_bam_dmux rpmsg_wwan_ctrl; do
 	grep -q "^$m " /proc/modules || insmod /lib/modules/$m.ko 2>/dev/null || say "insmod $m failed"
 done
 . /bin/kyf31-session
+requested_backend=$UI_MODEM_BACKEND
+# A rollback must leave the QMUX port to wroomd, even when the configured
+# backend was MM. The tools and the UI can live in different roots.
+if [ "$requested_backend" = mm ]; then
+	. /bin/kyf31-wms-routes
+	R=$UI_ROOT check_backend
+fi
 qmi() {
 	if [ "$UI_MODEM_BACKEND" = mm ] && [ -x "$R/usr/sbin/ModemManager" ] &&
 	   [ "$1:$2" = '-d:/dev/wwan0qmi0' ]; then

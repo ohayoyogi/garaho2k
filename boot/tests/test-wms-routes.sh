@@ -31,6 +31,13 @@ cat > "$tmp/original" <<'ROUTES'
       Storage Type: none
     Receipt Action: transfer-only
 ROUTES
+# Exercise every nickname in the four libqmi 1.36 route enums.
+for tuple in 0:none:transfer-only 1:uim:discard 2:nv:store-and-notify 3:none:transfer-and-ack none:none:unknown cdma:nv:discard; do
+	class=${tuple%%:*}
+	rest=${tuple#*:}
+	sed -e "s/Class: 0/Class: $class/" -e "s/Type: none/Type: ${rest%:*}/" \
+		-e "s/Action: transfer-only/Action: ${rest#*:}/" "$tmp/original" | wms_route_options >/dev/null
+done
 sed 's/transfer-only/store-and-notify/g' "$tmp/original" > "$tmp/changed"
 cp "$tmp/original" "$tmp/current"
 cat > "$tmp/qmicli" <<'QMI'
@@ -61,12 +68,55 @@ cp "$tmp/changed" "$tmp/current"
 wms_routes save
 cmp "$tmp/original" "$store/wms-routes.wroomd"
 
+SYS=$tmp
+UI_MODEM_BACKEND=mm
+sed -n '/^restore_routes() {$/,/^}$/p' "$here/../initramfs/kyf31-bananui" > "$tmp/restore"
+. "$tmp/restore"
+wait_modem() { return 0; }
+start_wroomd() { echo started >> "$tmp/wroomd"; }
+# Exercise the actual launch decision, including the marker-only case.
+mkdir -p "$R/usr/local/bin"
+touch "$R/usr/local/bin/wroomd"
+chmod +x "$R/usr/local/bin/wroomd"
+pidof() { return 1; }
+sed -n '/^elif .*usr\/local\/bin\/wroomd/,/^fi$/p' "$here/../initramfs/kyf31-bananui" |
+	sed -e '1s/^elif /if /' -e "s|/run/kyf31-modem-start.lock|$tmp/lock|g" > "$tmp/fallback"
+fallback() {
+	UI_MODEM_BACKEND=mm
+	check_routes
+	test "$UI_MODEM_BACKEND" = wroomd
+	route_status "$route_error"
+	test "$(cat "$SYS/sms-routes")" = "$1"
+	: > "$tmp/wroomd"
+	. "$tmp/fallback"
+	test -s "$tmp/wroomd"
+}
+
+sed 's/transfer-only/bogus/' "$tmp/original" > "$store/wms-routes.wroomd"
+if wms_routes save; then exit 1; fi
+fallback backup-invalid
+test "$(stat -c %a "$SYS/sms-routes")" = 644
+rm "$store/wms-routes.wroomd"
+fallback backup-missing
+if wms_routes save; then exit 1; fi
+test ! -e "$store/wms-routes.wroomd"
+cp "$tmp/original" "$store/wms-routes.wroomd"
+chmod 600 "$store/wms-routes.wroomd"
+check_routes
+test -z "$route_error"
+: > "$tmp/wroomd"
+restore_routes
+test -s "$tmp/wroomd"
+test "$(cat "$SYS/sms-routes")" = restore-failed
+test -f "$store/routes-changed"
+
 for restore in fail mismatch; do
 	if wms_routes restore; then exit 1; fi
 	test -f "$store/routes-changed"
 done
 restore=ok
-wms_routes restore
+restore_routes
+test ! -e "$SYS/sms-routes"
 test -f "$store/routes-changed"
 # An early reboot can lose the write, so this boot must try again.
 cp "$tmp/changed" "$tmp/current"

@@ -5,16 +5,14 @@ set -eu
 R=$UI_ROOT
 SYS=$R$UI_SYS_DIR
 LOG=$R$UI_LOG_DIR
-if [ "$UI_MODEM_BACKEND" = mm ]; then
-	for binary in /usr/sbin/ModemManager /usr/local/sbin/bananui-login1-shim /usr/local/sbin/bananui-mm-net; do
-		[ -f "$R$binary" ] && [ -x "$R$binary" ] && continue
-		echo "kyf31-bananui: $binary missing or not executable; using wroomd" > /dev/kmsg
-		UI_MODEM_BACKEND=wroomd
-		break
-	done
+ui_runtime
+. /bin/kyf31-wms-routes
+check_backend
+if [ -n "$route_error" ]; then
+	route_status "$route_error" >> "$LOG/mm-start.log" 2>&1 ||
+		echo "kyf31-bananui: cannot publish $route_error" > /dev/kmsg
 fi
 export BANANUI_MODEM_BACKEND="$UI_MODEM_BACKEND"
-ui_runtime
 [ -x "$R/usr/local/libexec/bananui-shell" ] || exit 1
 for d in proc sys dev dev/pts; do
 	mkdir -p "$R/$d"
@@ -372,6 +370,7 @@ start_mm() {
 			echo 'kyf31-bananui: could not save original SMS routes' > /dev/kmsg
 			return 1
 		fi
+		route_status '' || uim_log 'cannot clear SMS route status'
 		# The phone reports absent for about 30 s after start-up with a SIM inserted.
 		# Without a SIM, MM starts 60 s later; emergency calls wait for it too.
 		if wait_uim 90 60; then :; elif [ $? = 3 ]; then
@@ -407,24 +406,28 @@ start_mm() {
 		echo "kyf31-bananui: ModemManager exited (status $status)" > /dev/kmsg
 	fi
 }
+restore_routes() {
+	if wait_modem && wms_routes restore; then
+		route_status '' || uim_log 'cannot clear SMS route status'
+	else
+		route_status restore-failed || uim_log 'cannot publish restore failure'
+	fi
+	# Calls and data still work even when the routes need another boot.
+	start_wroomd
+}
+
 if [ "$UI_MODEM_BACKEND" = mm ]; then
 	(
 		mkdir /run/kyf31-modem-start.lock 2>/dev/null || exit 0
 		trap 'rmdir /run/kyf31-modem-start.lock' EXIT
-		. /bin/kyf31-wms-routes
 		start_mm
 	) >> "$LOG/mm-start.log" 2>&1 &
 elif [ -x "$R/usr/local/bin/wroomd" ] && ! pidof wroomd > /dev/null; then
-	if [ -f "$R/var/lib/bananui-modem/wms-routes.wroomd" ] && [ -f "$R/var/lib/bananui-modem/routes-changed" ]; then
+	if [ -z "$route_error" ] && [ -f "$R/var/lib/bananui-modem/routes-changed" ]; then
 		(
 			mkdir /run/kyf31-modem-start.lock 2>/dev/null || exit 0
 			trap 'rmdir /run/kyf31-modem-start.lock' EXIT
-			. /bin/kyf31-wms-routes
-			# wroomd starts anyway: without the routes it still has calls and data.
-			if ! wait_modem || ! wms_routes restore; then
-				echo 'kyf31-bananui: could not restore original SMS routes' > /dev/kmsg
-			fi
-			start_wroomd
+			restore_routes
 		) >> "$LOG/mm-start.log" 2>&1 &
 	else
 		start_wroomd

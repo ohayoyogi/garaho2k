@@ -50,10 +50,15 @@ test "$UI_MODEM_BACKEND" = wroomd
 test "$(cat "$tmp/session-cache")" = 'root phoc'
 
 # Check the value inherited by daemons when MM is present or absent.
-sed -n '/^if \[ "\$UI_MODEM_BACKEND" = mm \]; then$/,/^export BANANUI_MODEM_BACKEND/{p;/^export/q;}' \
+sed -n '/^ui_runtime$/,/^export BANANUI_MODEM_BACKEND/{p;/^export/q;}' \
 	"$here/../initramfs/kyf31-bananui" |
-	sed "s|/dev/kmsg|$tmp/kmsg|g" > "$tmp/export-backend"
+	sed -e "s|/dev/kmsg|$tmp/kmsg|g" -e '/^\. \/bin\/kyf31-wms-routes/d' > "$tmp/export-backend"
 R=$KYF31_UI_ROOT
+LOG=$tmp
+SYS=$tmp
+ui_runtime() { :; }
+. "$here/../device-tools/kyf31-wms-routes"
+uim_kmsg() { echo "$*" > "$tmp/kmsg"; }
 UI_MODEM_BACKEND=mm
 . "$tmp/export-backend"
 sh -ec 'test "$BANANUI_MODEM_BACKEND" = wroomd'

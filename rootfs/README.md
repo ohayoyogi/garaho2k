@@ -65,6 +65,8 @@ rootfs/compare-rootfs.sh t            # 実機の記録（docs/rootfs）と比�
 - **端末ごとのデータ**：ssh のホスト鍵（dropbear が初回に作る）、`/root/.ssh/authorized_keys`、
   Wi-Fi の設定（`/data/local/kyf31/wpa_supplicant.conf`、rootfs の外）、モデムの EFS の写し、
   SMS・通話履歴・連絡先・アラーム（`/var/lib/bananui`、`/var/lib/wroomd`）、machine-id。
+  SMS 経路のバックアップと復元マーカーは、ある場合は次回起動での照合に必要なので、
+  `/var/lib/bananui-modem` を所有者・権限ごと移す（root、ディレクトリ 0700、ファイル 0600）。
   実機に入れるときに、machine-id を `dbus-uuidgen > /etc/machine-id` で作る。
 
 ## まだ無いもの
