@@ -51,14 +51,13 @@ static void stop_daemon(GSubprocess *p){g_subprocess_send_signal(p,SIGTERM);g_as
 static gboolean stop(gpointer data){g_main_loop_quit(loop);return G_SOURCE_REMOVE;}
 static void demo(void)
 {
-    g_assert_true(sms_receive(PATH,"090-0000-0001","明日の待ち合わせは、駅前でお願いします。","2026-11-15 09:30:00+09:00",0,0,0,NULL));
+    g_assert_true(sms_receive(PATH,"090-0000-0001","明日の待ち合わせは、駅前でお願いします。","2026-11-15 09:30:00+09:00",0,0,0,NULL,NULL));
     g_assert_true(sms_outgoing(PATH,"demo-failed","090-0000-0002","こんにちは。メッセージの送信テストです。","failed","QMI 55 (WmsMessageNotSent)",NULL));
-    g_assert_true(sms_receive(PATH,"090-0000-0003","届いたら返信してください。","2026-11-15 10:15:00+09:00",0,0,0,NULL));
+    g_assert_true(sms_receive(PATH,"090-0000-0003","届いたら返信してください。","2026-11-15 10:15:00+09:00",0,0,0,NULL,NULL));
     const char *contacts=g_getenv("BANANUI_CONTACTS_DIR");if(contacts){g_mkdir_with_parents(contacts,0700);g_autofree char *p=g_build_filename(contacts,"contacts.ini",NULL);g_assert_true(g_file_set_contents(p,"[形式]\n版=1\n[11111111-1111-4111-8111-111111111111]\nname=テスト連絡先\nnumber0=090-0000-0001\n",-1,NULL));}
 }
 #define MODEM MM_ROOT "/Modem/0"
 #define SMS_PATH MM_ROOT "/SMS/1"
-static gint64 received_at;
 static gboolean listed(FakeMmModemMessaging *messaging, GDBusMethodInvocation *inv, gpointer data)
 {
     fake_mm_modem_messaging_complete_list(messaging, inv, fake_mm_modem_messaging_get_messages(messaging));
@@ -75,8 +74,7 @@ static gboolean deleted(FakeMmModemMessaging *messaging, GDBusMethodInvocation *
     if (binary) {
         g_assert_cmpuint(list->len, ==, calls);
     } else {
-        g_assert_cmpint(g_get_monotonic_time() - received_at, >=, 2 * G_TIME_SPAN_SECOND);
-        g_assert_cmpuint(list->len, ==, calls + 1);
+        g_assert_cmpuint(list->len, ==, calls + 1 - (calls >= 5));
         gboolean found = FALSE;
         for (guint i = 0; i < list->len; i++) {
             Sms *stored = g_ptr_array_index(list, i);
@@ -113,6 +111,39 @@ static void wait_deletes(guint count)
     while (calls < count && g_get_monotonic_time() < until) spin();
     g_assert_cmpuint(calls, ==, count);
 }
+#define MESSAGES "de.abscue.obp.Messages"
+#define MESSAGES_PATH "/de/abscue/obp/Messages"
+static guint failures, recoveries, stored;
+static void store_signal(GDBusConnection *conn, const char *sender, const char *path, const char *iface,
+                         const char *signal, GVariant *args, gpointer data)
+{
+    if (g_str_equal(signal, "StoreFailed")) {
+        const char *reason;
+        g_variant_get(args, "(&s)", &reason);
+        g_assert_cmpstr(reason, ==, "no-space");
+        failures++;
+    } else if (g_str_equal(signal, "StoreRecovered")) recoveries++;
+    else if (g_str_equal(signal, "Stored")) stored++;
+}
+static void request_done(GObject *source, GAsyncResult *result, gpointer data)
+{
+    GAsyncResult **done = data;
+    *done = g_object_ref(result);
+}
+static GVariant *request(const char *method, GVariant *params)
+{
+    GError *error = NULL;
+    /* After acquiring its name smsd calls Messaging.List synchronously.
+     * Keep serving the fake modem while waiting for the daemon's reply. */
+    g_autoptr(GAsyncResult) done = NULL;
+    g_dbus_connection_call(bus, MESSAGES, MESSAGES_PATH, MESSAGES, method,
+        params, NULL, G_DBUS_CALL_FLAGS_NONE, 5000, NULL, request_done, &done);
+    while (!done) g_main_context_iteration(NULL, TRUE);
+    GVariant *reply = g_dbus_connection_call_finish(bus, done, &error);
+    if (error) g_error("%s failed after %u deletes: %s", method, calls, error->message);
+    g_assert_nonnull(reply);
+    return reply;
+}
 static void test_mm(const char *program, const char *dir)
 {
     g_autoptr(GDBusObjectManagerServer) manager = g_dbus_object_manager_server_new(MM_ROOT);
@@ -144,7 +175,6 @@ static void test_mm(const char *program, const char *dir)
     g_assert_cmpuint(calls, ==, 0);
     fake_mm_sms_set_text(sms, "前後");
     fake_mm_sms_set_state(sms, MM_SMS_RECEIVED);
-    received_at = g_get_monotonic_time();
     g_dbus_interface_skeleton_flush(G_DBUS_INTERFACE_SKELETON(sms));
     wait_count(1);
     wait_deletes(1);
@@ -152,7 +182,6 @@ static void test_mm(const char *program, const char *dir)
 
     /* Startup List finds a complete message without a new Added signal. */
     mm_sms(messaging, sms, MM_SMS_RECEIVED, "起動前");
-    received_at = g_get_monotonic_time();
     daemon = start_daemon(program);
     wait_count(2);
     wait_deletes(2);
@@ -172,12 +201,10 @@ static void test_mm(const char *program, const char *dir)
     g_signal_connect(messaging, "handle-delete", G_CALLBACK(deleted), sms);
     fake_mm_object_skeleton_set_modem_messaging(replacement, messaging);
     mm_sms(messaging, sms, MM_SMS_RECEIVED, "交換後の一覧");
-    received_at = g_get_monotonic_time();
     g_dbus_object_manager_server_export(manager, G_DBUS_OBJECT_SKELETON(replacement));
     wait_deletes(3);
 
     mm_sms(messaging, sms, MM_SMS_RECEIVED, "交換後の通知");
-    received_at = g_get_monotonic_time();
     fake_mm_modem_messaging_emit_added(messaging, SMS_PATH, TRUE);
     wait_deletes(4);
     wait_count(4);
@@ -205,17 +232,44 @@ static void test_mm(const char *program, const char *dir)
     wait_daemon(FALSE);
 
     daemon = start_daemon(program);
-    g_autofree char *path = g_build_filename(dir, "sms.ini", NULL);
-    g_assert_true(g_file_set_contents(path, "broken", -1, NULL));
+    guint sub = g_dbus_connection_signal_subscribe(bus, MESSAGES, MESSAGES, NULL, MESSAGES_PATH,
+        NULL, G_DBUS_SIGNAL_FLAGS_NONE, store_signal, NULL, NULL);
+    g_autofree char *marker = g_build_filename(dir, "no-space", NULL);
+    g_assert_true(g_file_set_contents(marker, "", 0, NULL));
     mm_sms(messaging, sms, MM_SMS_RECEIVED, "保存失敗");
     fake_mm_modem_messaging_emit_added(messaging, SMS_PATH, TRUE);
-    wait_daemon(FALSE);
-    g_assert_true(g_subprocess_wait(daemon, NULL, NULL));
-    g_assert_cmpint(g_subprocess_get_exit_status(daemon), ==, 1);
+    gint64 until = g_get_monotonic_time() + 10 * G_TIME_SPAN_SECOND;
+    while (!failures && g_get_monotonic_time() < until) spin();
+    g_assert_cmpuint(failures, ==, 1);
+    g_assert_true(has_daemon());
     g_assert_cmpuint(calls, ==, 5);
     g_assert_nonnull(g_dbus_interface_skeleton_get_object_path(G_DBUS_INTERFACE_SKELETON(sms)));
-    g_object_unref(daemon);
-    g_dbus_interface_skeleton_unexport(G_DBUS_INTERFACE_SKELETON(sms));
+    g_autoptr(GVariant) failing = request("StoreState", NULL);
+    g_assert_cmpstr(g_variant_get_string(g_variant_get_child_value(failing, 0), NULL), ==, "no-space");
+    g_assert_cmpint(g_unlink(marker), ==, 0);
+    wait_count(5);
+    wait_deletes(6);
+    spin();
+    g_assert_cmpuint(recoveries, ==, 1);
+    g_assert_cmpuint(stored, ==, 1);
+    g_autoptr(GVariant) working = request("StoreState", NULL);
+    g_assert_cmpstr(g_variant_get_string(g_variant_get_child_value(working, 0), NULL), ==, "");
+    g_dbus_connection_signal_unsubscribe(bus, sub);
+
+    g_autoptr(GVariant) reply = request("ListUnnotified", NULL);
+    g_autoptr(GVariant) rows = g_variant_get_child_value(reply, 0);
+    g_assert_cmpuint(g_variant_n_children(rows), ==, 5);
+    const char *id, *number, *text;
+    g_variant_get_child(rows, 0, "(&s&s&s)", &id, &number, &text);
+    g_assert_cmpstr(text, ==, "前後");
+    const char *ids[] = { id, NULL };
+    g_autoptr(GVariant) ack = request("MarkNotified", g_variant_new("(^as)", ids));
+    stop_daemon(daemon);
+    daemon = start_daemon(program);
+    g_autoptr(GVariant) again = request("ListUnnotified", NULL);
+    g_autoptr(GVariant) remaining = g_variant_get_child_value(again, 0);
+    g_assert_cmpuint(g_variant_n_children(remaining), ==, 4);
+    stop_daemon(daemon);
     g_object_unref(sms);
     g_object_unref(messaging);
 }

@@ -9,4 +9,6 @@ gnome = import('gnome')
 fake_mm = gnome.gdbus_codegen('fake-mm', 'tests/fake-mm.xml', interface_prefix: 'org.freedesktop.ModemManager1.', namespace: 'FakeMm', object_manager: true)
 fake = executable('fake-wroomd', ['tests/bus.c', fake_mm], link_with: store, dependencies: gio)
 test('daemon-private-bus', find_program('dbus-run-session'), args: ['--', fake, smsd], timeout: 240)
-test('daemon-mm-private-bus', find_program('dbus-run-session'), args: ['--', fake, smsd, '--mm'], timeout: 240)
+test_smsd = executable('test-smsd', 'src/smsd.c', 'tests/no-space.c', link_with: store, dependencies: gio,
+  link_args: ['-Wl,--wrap=g_mkstemp_full'])
+test('daemon-mm-private-bus', find_program('dbus-run-session'), args: ['--', fake, test_smsd, '--mm'], timeout: 240)
