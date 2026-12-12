@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
 use flashlite_player::{
-    input::{Key, descriptor, from_keysym, phone_key},
+    input::{Key, SoftRightHold, descriptor, from_keysym, phone_key},
     pacing::FramePacer,
     pixels::{Dirty, Rect, letterbox, letterbox_rect, letterbox_region},
     softkeys::SoftKeys,
@@ -157,6 +157,7 @@ pub struct State {
     /// Each held key that repeats, with its next repeat. Every held key repeats on its
     /// own: games that move a step per key press keep moving while another key is tapped.
     repeat: Vec<(u32, Instant)>,
+    soft_right_hold: SoftRightHold,
     rate: i32,
     delay: i32,
     soft: SoftKeys,
@@ -644,6 +645,7 @@ impl Dispatch<wl_seat::WlSeat, ()> for State {
             } else if let Some(k) = s.keyboard.take() {
                 k.release();
                 s.repeat.clear();
+                s.soft_right_hold.cancel();
             }
         }
     }
@@ -710,6 +712,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                 }
                 s.soft.set_foreground(false);
                 s.repeat.clear();
+                s.soft_right_hold.cancel();
                 s.player
                     .lock()
                     .unwrap()
@@ -729,6 +732,11 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
             } => {
                 let down = v == wl_keyboard::KeyState::Pressed;
                 let sym = s.xkb.sym(key);
+                if down && from_keysym(sym) == Some(Key::PageDown) {
+                    s.soft_right_hold.press(key, Instant::now());
+                } else if !down {
+                    s.soft_right_hold.release(key);
+                }
                 s.key(sym, down);
                 s.repeat.retain(|&(k, _)| k != key);
                 if down && s.rate > 0 && s.xkb.repeats(key) {
@@ -782,6 +790,7 @@ pub fn run(
         player,
         flash_lite,
         repeat: Vec::new(),
+        soft_right_hold: SoftRightHold::default(),
         rate: 25,
         delay: 600,
         soft: SoftKeys::default(),
@@ -826,6 +835,9 @@ pub fn run(
             }
         }
         let now = Instant::now();
+        if s.soft_right_hold.expired(now) {
+            break;
+        }
         s.soft.dispatch(now);
         let period = Duration::from_secs_f64(1.0 / s.rate.clamp(1, 1000) as f64);
         for i in 0..s.repeat.len() {
@@ -867,7 +879,13 @@ pub fn run(
         } else {
             None
         };
-        for t in s.repeat.iter().map(|x| x.1).chain(s.soft.retry_deadline()) {
+        for t in s
+            .repeat
+            .iter()
+            .map(|x| x.1)
+            .chain(s.soft.retry_deadline())
+            .chain(s.soft_right_hold.deadline())
+        {
             let d = t.saturating_duration_since(Instant::now());
             timeout = Some(timeout.map_or(d, |x| x.min(d)));
         }

@@ -9,7 +9,9 @@ cargo build --release --target armv7-unknown-linux-gnueabihf
 make install DESTDIR=/tmp/flashlite-install CARGO_TARGET_DIR="$CARGO_TARGET_DIR"
 ```
 
-端末では `flashlite-run --stats /root/flpoc/corpus/fl11_anim.swf`。右ソフトキー（F2）の 1 秒以上の長押し、または終話キーで終了します。Flash Lite プロファイルでは、キーを `Player::handle_phone_key` で渡します。数字・`*`・`#`・十字キー・決定（D-pad によるフォーカス移動を含む）・クリアを渡します。F1/F2 は左右ソフトキー、F3〜F7（メール・ブラウザ・刻印 F1〜F3）は SOFT3〜7 として渡し、通話キーは Send として渡します。ソフトキーは SWF が `SetSoftKeys` を呼ぶまで届きません。`--profile none` では従来どおり F1/F2 を PageUp/PageDown として渡します。シェルのソフトキーバーには「メニュー」「終了」を表示します。
+端末では `flashlite-run --stats FILE.swf`。右ソフトキー（F2）の 1 秒以上の長押し、または終話キーで終了します。右ソフトキーの押下はすぐに SWF のキー処理に渡します。1 秒が経つ前にキーを離すかフォーカスを失うと、長押し判定を取り消します。
+
+Flash Lite プロファイルでは、キーを `Player::handle_phone_key` で渡します。数字・`*`・`#`・十字キー・決定（D-pad によるフォーカス移動を含む）・クリアを渡します。F1/F2 は左右ソフトキー、F3〜F7（メール・ブラウザ・刻印 F1〜F3）は SOFT3〜7 として渡し、通話キーは Send として渡します。ソフトキーは SWF が `SetSoftKeys` を呼ぶまで届きません。`--profile none` では従来どおり F1/F2 を PageUp/PageDown として渡します。シェルのソフトキーバーには「メニュー」「終了」を表示します。
 
 `--scale 1|2` はオフスクリーン描画倍率です。既定の 1 は、端末での既存計測で 2 より高速だったため選択しています。画面への拡大は最近傍補間です。`--stats` は 10 秒ごとの FPS、フレーム処理時間の平均・最大と RSS を stderr に出します。
 
