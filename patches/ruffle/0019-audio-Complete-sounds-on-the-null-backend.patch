@@ -1,0 +1,34 @@
+From f1d8dbacf52742e13e71cde6880dc97315655a97 Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 22:24:21 +0900
+Subject: [PATCH] audio: Complete sounds on the null backend
+
+A constant position of zero leaves AVM1 onSoundComplete pending forever. Report discarded instances as finished and skip silent timeline tracks.
+---
+ core/src/backend/audio.rs | 8 +++++---
+ 1 file changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/core/src/backend/audio.rs b/core/src/backend/audio.rs
+index 91292c8c..aa6ab0ab 100644
+--- a/core/src/backend/audio.rs
++++ b/core/src/backend/audio.rs
+@@ -307,11 +307,13 @@ impl AudioBackend for NullAudioBackend {
+ 
+     fn stop_all_sounds(&mut self) {}
+     fn get_sound_position(&self, _instance: SoundInstanceHandle) -> Option<f64> {
+-        Some(0.0)
+-    }
+-    fn get_stream_position(&self, _instance: SoundInstanceHandle) -> Option<f64> {
++        // There is no playback clock. Let AudioManager complete discarded
++        // sounds on its next update, including AVM1 onSoundComplete.
+         None
+     }
++    fn stream_audio_suppressed(&self) -> bool {
++        true
++    }
+     fn get_sound_duration(&self, sound: SoundHandle) -> Option<FloatDuration> {
+         if let Some(sound) = self.sounds.get(sound) {
+             Some(sound.duration)
+-- 
+2.43.0
+

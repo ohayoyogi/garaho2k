@@ -1,0 +1,50 @@
+From b2bdcc677b3ab04d2a6a02ddaa235e5d7dcb885d Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 19:20:52 +0900
+Subject: [PATCH] audio: Seek PCM using the encoded sample width
+
+---
+ core/src/backend/audio/decoders/pcm.rs | 27 +++++++++++++++++++++++++-
+ 1 file changed, 26 insertions(+), 1 deletion(-)
+
+diff --git a/core/src/backend/audio/decoders/pcm.rs b/core/src/backend/audio/decoders/pcm.rs
+index 98e246ef..dc69d9bc 100644
+--- a/core/src/backend/audio/decoders/pcm.rs
++++ b/core/src/backend/audio/decoders/pcm.rs
+@@ -67,7 +67,32 @@ impl<R: AsRef<[u8]> + Send + Sync> SeekableDecoder for PcmDecoder<Cursor<R>> {
+ 
+     #[inline]
+     fn seek_to_sample_frame(&mut self, frame: u32) {
+-        let pos = u64::from(frame) * u64::from(self.num_channels()) * 2;
++        let sample_width = if self.is_16_bit { 2 } else { 1 };
++        let pos = u64::from(frame) * u64::from(self.num_channels()) * sample_width;
+         self.inner.set_position(pos);
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn seek_uses_the_sample_width_and_channel_count() {
++        let data = [127, 128, 129, 130, 131, 132, 133, 134];
++        for (stereo, is_16_bit, expected) in [
++            (false, false, [128, 128]),
++            (true, false, [256, 384]),
++            (false, true, [i16::from_le_bytes([129, 130]); 2]),
++            (
++                true,
++                true,
++                [i16::from_le_bytes([131, 132]), i16::from_le_bytes([133, 134])],
++            ),
++        ] {
++            let mut decoder = PcmDecoder::new(Cursor::new(data), stereo, 11025, is_16_bit);
++            decoder.seek_to_sample_frame(1);
++            assert_eq!(decoder.next(), Some(expected));
++        }
++    }
++}
+-- 
+2.43.0
+
