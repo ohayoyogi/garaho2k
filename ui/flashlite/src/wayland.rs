@@ -909,28 +909,15 @@ pub fn run(
                     events: libc::POLLIN | if want_write { libc::POLLOUT } else { 0 },
                     revents: 0,
                 },
-                libc::pollfd {
-                    fd: -1,
-                    events: 0,
-                    revents: 0,
-                },
+                crate::UNUSED_FD,
+                crate::UNUSED_FD,
             ];
             if let Some((fd, write)) = s.soft.poll_interest() {
                 pfds[1].fd = fd;
                 pfds[1].events = libc::POLLIN | if write { libc::POLLOUT } else { 0 };
             }
-            let ms = timeout.map_or(-1, |d| {
-                d.as_millis()
-                    .saturating_add(u128::from(d.subsec_nanos() % 1_000_000 != 0))
-                    .min(i32::MAX as u128) as i32
-            });
-            let n = unsafe { libc::poll(pfds.as_mut_ptr(), 2, ms) };
-            if n < 0 {
-                drop(guard);
-                if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-                    return Err(std::io::Error::last_os_error().into());
-                }
-            } else if pfds[0].revents & libc::POLLIN != 0 {
+            crate::wait_for_events(&s.player, &mut pfds, timeout)?;
+            if pfds[0].revents & libc::POLLIN != 0 {
                 guard.read()?;
             } else {
                 drop(guard);

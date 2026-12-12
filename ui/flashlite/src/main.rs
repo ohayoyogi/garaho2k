@@ -1,5 +1,7 @@
 #[cfg(feature = "alsa")]
 mod audio;
+#[cfg(feature = "alsa")]
+mod audio_suppression;
 mod flashvars;
 mod readback;
 mod wallpaper;
@@ -31,8 +33,7 @@ fn main() -> Result<()> {
     let mut wallpaper_size: Option<(u32, u32)> = None;
     let mut wallpaper_fps = 12u32;
     let mut profile_choice = flashlite::ProfileChoice::Auto;
-    // Audio remains opt-in, and wallpaper mode forces silence.
-    let mut audio = "none".to_string();
+    let mut audio = if cfg!(feature = "alsa") { "alsa" } else { "none" }.to_string();
     let mut quality: Option<ruffle_render::quality::StageQuality> = None;
     // Flash Lite 1.x content from Japanese phones keeps SWF 5 and older text in
     // Shift_JIS; the desktop players used the system code page.
@@ -139,6 +140,7 @@ fn main() -> Result<()> {
             "--help" | "-h" => {
                 println!(
                     "使い方: flashlite-player [--display wayland|none] [--scale 1|2] [--profile auto|fl11|fl21|fl30|none] [--audio none|alsa[:DEVICE]] [--quality low|medium|high] [--renderer gl|cpu] [--resolution auto|native|stage] [--legacy-encoding sjis|cp1252] [--stats] [--frames N --dump DIR] [--flashvars QUERY] FILE.swf\n\
+                     --audio: 既定は ALSA default（alsa 機能なしのビルド、または待受では無音）。\n\
                      --flashvars QUERY: URL エンコード済みの名前と値（a=1&b=2）。SWF 本体の文字列と同じく、\n\
                        SWF 5 以下は Shift_JIS（--legacy-encoding cp1252 なら UTF-8）、SWF 6 以上は UTF-8。"
                 );
@@ -180,6 +182,8 @@ fn main() -> Result<()> {
         scale = 1;
         quality = Some(quality.unwrap_or(ruffle_render::quality::StageQuality::Low));
     }
+    let audio_backend = make_audio(&audio, display == "none")?;
+    let audio_enabled = audio_backend.is_some();
     // An explicit quality (--quality, or [flash] quality= in shell.ini, which the settings
     // app writes) is the user's choice: it is kept even when the content sets its own.
     // Precedence: --quality, then the quality key's choice for this SWF, then the setting.
@@ -245,8 +249,6 @@ fn main() -> Result<()> {
         )
     };
     let mut rgba = vec![0u8; (width * height * 4) as usize];
-    let audio_backend = open_audio(&audio, display == "none")?;
-    let audio_enabled = audio_backend.is_some();
     let profile_choice = flashlite::resolve(profile_choice, swf_version);
     let requests = flashlite::SharedRequests::default();
     let mut builder = PlayerBuilder::new();
@@ -561,7 +563,7 @@ fn main() -> Result<()> {
         }
         if audio_enabled {
             let remaining = (frame_start + frame_interval).saturating_duration_since(Instant::now());
-            std::thread::sleep(remaining);
+            wait_for_events(&player, &mut [UNUSED_FD], Some(remaining))?;
         }
     }
     eprintln!(
@@ -580,26 +582,66 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+const UNUSED_FD: libc::pollfd = libc::pollfd {
+    fd: -1,
+    events: libc::POLLIN,
+    revents: 0,
+};
+
+/// Reserve the last pollfd for audio. Reuse the original frame/input deadline
+/// across audio-only wakeups, including an indefinite compositor wait.
+fn wait_for_events(
+    _player: &std::sync::Mutex<ruffle_core::Player>,
+    fds: &mut [libc::pollfd],
+    timeout: Option<std::time::Duration>,
+) -> std::io::Result<()> {
+    let start = Instant::now();
+    let audio_slot = fds.len() - 1;
+    loop {
+        #[cfg(feature = "alsa")]
+        let (fd, audio_wait) = audio::prepare_wait(&mut _player.lock().unwrap());
+        #[cfg(not(feature = "alsa"))]
+        let (fd, audio_wait) = (-1, None);
+        fds[audio_slot].fd = fd;
+        let remaining = timeout.map(|t| t.saturating_sub(start.elapsed()));
+        let wait = remaining.into_iter().chain(audio_wait).min();
+        let ms = wait.map_or(-1, |d| {
+            d.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32
+        });
+        let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, ms) };
+        if n < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error);
+        }
+        if fds[..audio_slot].iter().any(|fd| fd.revents != 0)
+            || timeout.is_some_and(|t| start.elapsed() >= t)
+        {
+            return Ok(());
+        }
+    }
+}
+
 #[cfg(feature = "alsa")]
-fn open_audio(spec: &str, pace_headless: bool) -> Result<Option<audio::AlsaAudio>> {
+fn make_audio(spec: &str, pace_headless: bool) -> Result<Option<audio::AlsaAudio>> {
     match spec {
         "none" => Ok(None),
         s if s == "alsa" || s.starts_with("alsa:") => {
             let dev = s.strip_prefix("alsa:").unwrap_or("default");
-            match audio::AlsaAudio::open(dev, pace_headless) {
-                Ok(a) => Ok(Some(a)),
-                Err(e) => {
-                    eprintln!("音声を使えません（無音で続けます）: {e:#}");
-                    Ok(None)
-                }
-            }
+            Ok(Some(audio::AlsaAudio::new(
+                dev,
+                pace_headless,
+                audio_suppression::AudioSuppression::start(),
+            )))
         }
         s => bail!("不明な音声出力: {s}"),
     }
 }
 
 #[cfg(not(feature = "alsa"))]
-fn open_audio(spec: &str, _pace_headless: bool) -> Result<Option<()>> {
+fn make_audio(spec: &str, _pace_headless: bool) -> Result<Option<()>> {
     match spec {
         "none" => Ok(None),
         s if s == "alsa" || s.starts_with("alsa:") => {

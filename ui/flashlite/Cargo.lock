@@ -911,6 +911,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "zbus",
+ "zruntime",
 ]
 
 [[package]]
