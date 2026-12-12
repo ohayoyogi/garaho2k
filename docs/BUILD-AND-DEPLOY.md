@@ -133,7 +133,7 @@ fastboot boot <boot-image.img>
 python3 tools/scripts/kyf31_mlsh.py 'uname -a; tr "\0" " " < /proc/device-tree/model; echo'
 ```
 
-- 起動失敗時は `lk2nd` に戻した状態で `fastboot oem ramoops console` → `fastboot get_staged ramoops.txt` で直前のカーネルログを回収できます。
+- 起動失敗時は `lk2nd` に戻した状態で `fastboot oem ramoops console` → `fastboot get_staged ramoops.txt` で直前のカーネルログを回収できます（`fastboot oem log` は USB がハングするため使用しないでください）。
 
 ### 3-3. `/data/local/trixie` と `/cache/extlinux` の配置
 1. Debian `trixie` `armhf` rootfs と Garaho2k ユーザランドを `/data/local/trixie`、背面サブ画面デーモンを `/data/local/kyf31/kyf31-subdisplay` に配置します。
