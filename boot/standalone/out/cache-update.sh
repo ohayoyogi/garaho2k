@@ -132,7 +132,11 @@ fi
 clear_mounts || fail 12 "already mounted or mount table unavailable; DO NOT REBOOT"
 mkdir -p "$mnt" || fail 12 "mount point"
 trap '' HUP INT TERM
-mount -t ext4 "$dev" "$mnt" || fail 12 "mount failed"
+if [ "$mode" = status ]; then
+	mount -t ext4 -o ro "$dev" "$mnt"
+else
+	mount -t ext4 "$dev" "$mnt"
+fi || fail 12 "mount failed"
 mounted=yes
 trap 'exit 18' HUP INT TERM
 [ ! -L "$ext" ] || fail 14 "invalid extlinux directory"

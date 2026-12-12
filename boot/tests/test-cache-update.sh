@@ -14,6 +14,7 @@ cat > bin/fake <<'EOF'
 #!/bin/sh
 case ${0##*/} in
 mount) [ "$fault" != mount ] || exit 1
+	echo "$*" > mount.args
 	echo "$CACHE_DEV $CACHE_MNT ext4 rw" > "$CACHE_MOUNTS";;
 umount) [ "$fault" != umount ] || exit 1
 	[ "$fault" = lingering ] || : > "$CACHE_MOUNTS";;
@@ -60,10 +61,17 @@ check() {
 }
 run() {
 	want=$1; shift
+	rm -f mount.args
 	: > moves
 	rc=0
 	$runner runner "$script" "$@" > log 2>&1 || rc=$?
 	[ "$rc" = "$want" ] || { cat log; echo "wanted $want got $rc ($fault)"; exit 1; }
+	if [ "$rc" = 0 ]; then
+		case $1 in
+			status) grep -q ' -o ro ' mount.args;;
+			*) ! grep -q ' -o ro ' mount.args || exit 1;;
+		esac
+	fi
 	if [ "$rc" != 137 ] && [ "$rc" != 11 ]; then [ ! -d lock ]; fi
 }
 update() { run "$1" update payload "$sum"; }
