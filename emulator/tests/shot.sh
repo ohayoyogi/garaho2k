@@ -35,9 +35,9 @@ if [ "${BANANUI_MODEM_BACKEND:-}" = mm ]; then
     gdbus wait --system --timeout 5 org.freedesktop.ModemManager1
     export BANANUI_SMS_DIR="$XDG_RUNTIME_DIR/messages"
     mkdir -p "$BANANUI_SMS_DIR"
-    if command -v bananui-smsd >/dev/null 2>&1; then
-        bananui-smsd > "$out/smsd.log" 2>&1 & smsd=$!
-    fi
+    # MM notifications now depend on the store. Use the fixture bus without kernel wake locks.
+    bananui-smsd --session-bus > "$out/smsd.log" 2>&1 & smsd=$!
+    gdbus wait --session --timeout 5 de.abscue.obp.Messages
 fi
 (
     if [ "$SHOT_COMPOSITOR" = labwc ]; then

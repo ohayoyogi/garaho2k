@@ -93,7 +93,7 @@ BANANUI_MODEM_BACKEND=mm SHOT_RUNTIME_DIR=/tmp/emu-shot \
 ```
 
 The script captures home, SMS, incoming call, active call and data screens. It
-uses `bananui-smsd` when installed. The generic `tools/headless/shot.sh` also starts
+requires `bananui-smsd` for MM notifications. The generic `tools/headless/shot.sh` also starts
 the installed MM mock when `BANANUI_MODEM_BACKEND=mm` is set.
 
 Set `SHOT_ALLOW_ROOT=1` for `tests/shot.sh` in a chroot where phoc cannot allocate
