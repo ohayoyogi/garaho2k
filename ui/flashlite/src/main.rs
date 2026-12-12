@@ -139,7 +139,9 @@ fn main() -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "使い方: flashlite-player [--display wayland|none] [--scale 1|2] [--profile auto|fl11|fl21|fl30|none] [--audio none|alsa[:DEVICE]] [--quality low|medium|high] [--renderer gl|cpu] [--resolution auto|native|stage] [--legacy-encoding sjis|cp1252] [--stats] [--frames N --dump DIR] [--flashvars STRING] FILE.swf"
+                    "使い方: flashlite-player [--display wayland|none] [--scale 1|2] [--profile auto|fl11|fl21|fl30|none] [--audio none|alsa[:DEVICE]] [--quality low|medium|high] [--renderer gl|cpu] [--resolution auto|native|stage] [--legacy-encoding sjis|cp1252] [--stats] [--frames N --dump DIR] [--flashvars QUERY] FILE.swf\n\
+                     --flashvars QUERY: URL エンコード済みの名前と値（a=1&b=2）。SWF 本体の文字列と同じく、\n\
+                       SWF 5 以下は Shift_JIS（--legacy-encoding cp1252 なら UTF-8）、SWF 6 以上は UTF-8。"
                 );
                 return Ok(());
             }
@@ -190,7 +192,8 @@ fn main() -> Result<()> {
     let start = Instant::now();
     let mut movie = movie_from_path(&path, None).map_err(|e| anyhow::anyhow!(e.to_string()))?;
     if let Some(vars) = flashvars {
-        movie.append_parameters(flashvars::parse(&vars));
+        let encoding = flashvars::encoding(movie.encoding());
+        movie.append_parameters(flashvars::parse(&vars, encoding));
     }
     let fps = movie.frame_rate().to_f64();
     let swf_version = movie.version();

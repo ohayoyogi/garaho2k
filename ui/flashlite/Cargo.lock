@@ -899,11 +899,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "cpal",
- "form_urlencoded",
  "futures",
  "image",
  "libc",
  "memmap2",
+ "percent-encoding",
  "ruffle_core",
  "ruffle_render",
  "ruffle_render_tinyskia",

@@ -5,10 +5,10 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1"
-form_urlencoded = "1"
 futures = "0.3"
 libc = "0.2"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+percent-encoding = "2"
 ruffle_core = { path = "../ruffle-player/core", features = ["default_font", "audio", "mp3"] }
 ruffle_render = { path = "../ruffle-player/render" }
 ruffle_render_wgpu = { path = "../ruffle-player/render/wgpu" }
