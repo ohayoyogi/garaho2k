@@ -168,82 +168,137 @@ if ! grep -q kyf31.nomodem /proc/cmdline; then
 	kyf31-modem > /dev/null 2>&1 &   # it logs to the kernel log itself
 fi
 
-# Bring-up aid: keep the kernel log on the cache partition (ext4, not write-protected),
-# so a run that shows nothing on USB or the screen still leaves evidence. With
-# kyf31.logreboot it also reboots afterwards (back to lk2nd), for runs without USB.
-# Read it from TWRP: /cache/kyf31-mainline.log
-(
-	sleep 20
-	# Serialize cache writes with menu shutdown.
-	mkdir /run/kyf31-cache.lock 2>/dev/null || exit 0
+# BEGIN boot log
+boot_diagnostics() {
+	{
+		echo "== $(date) uptime $(cat /proc/uptime)"
+		echo "== cmdline: $(cat /proc/cmdline)"
+		echo "== udc: $(ls /sys/class/udc 2>&1)"
+		echo "== net: $(ls /sys/class/net)"
+		echo "== fb/drm: $(ls /dev/fb* /dev/dri 2>&1 | tr '\n' ' ')"
+		echo "== input: $(cat /proc/bus/input/devices | grep -E '^N:' | tr '\n' ' ')"
+		for f in /sys/class/udc/*/state /sys/class/udc/*/current_speed \
+			/sys/class/extcon/*/name /sys/class/extcon/*/state \
+			/sys/kernel/debug/ci_hdrc.0/device /sys/kernel/debug/ci_hdrc.0/port_test \
+			/sys/kernel/debug/ci_hdrc.0/registers \
+			/sys/kernel/debug/regulator/regulator_summary; do
+			echo "== $f"; cat $f 2>&1
+		done
+		echo "== usb clocks"
+		grep -i usb /sys/kernel/debug/clk/clk_summary 2>&1
+		echo "== tlmm gpio27/49/93"
+		grep -E 'gpio(27|49|93)[: ]' /sys/kernel/debug/gpio 2>&1
+		echo "== i2c"
+		ls /sys/bus/i2c/devices 2>&1 | tr '\n' ' '
+		echo "== dmesg"
+		dmesg
+	}
+}
+
+boot_error() {
+	say "$1"
+	if [ -n "$log" ]; then echo "$1" >> "$log"; fi
+	return 1
+}
+
+cache_clear() {
+	awk -v dev="$cachedev" '$1==dev || $2=="/mnt" {busy=1} END {exit busy+0}' /proc/mounts
+}
+
+save_boot_log() (
+	log=
+	mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+	if awk '$2=="/data" {found=1} END {exit !found}' /proc/mounts; then
+		dir=/data/local/kyf31/bootlog
+		if mkdir -p "$dir"; then
+			log=$dir/current
+			for n in 2 1; do
+				[ ! -f "$log.$n" ] || mv -f "$log.$n" "$log.$((n+1))"
+			done
+			[ ! -f "$log" ] || mv -f "$log" "$log.1"
+			boot_diagnostics > "$log" 2>&1 || say "boot log write failed"
+		else
+			say "cannot create boot log directory"
+		fi
+		data=yes
+	else
+		data=no
+	fi
+	pstore=no history=no auto=no
+	ls /sys/fs/pstore/* >/dev/null 2>&1 && pstore=yes
+	pon=/sys/kernel/debug/regmap/0-00/registers
+	if dmesg | grep -q 'sleep-trace: cpu' || grep -q '^080c: 04' "$pon" 2>/dev/null; then
+		history=yes
+	fi
+	grep -q kyf31.logreboot /proc/cmdline && auto=yes
+	[ "$data:$pstore:$history:$auto" != yes:no:no:no ] || exit 0
+
+	waited=0
+	while ! mkdir /run/kyf31-cache.lock 2>/dev/null; do
+		if [ "$waited" -ge 5 ]; then
+			boot_error "cache lock busy; skipping save and reboot"
+			exit 1
+		fi
+		sleep 1
+		waited=$((waited+1))
+	done
 	trap 'rmdir /run/kyf31-cache.lock' EXIT
 	[ ! -e /run/bananui-shutdown ] || exit 0
-	for d in /sys/class/block/*; do
-		grep -q '^PARTNAME=cache$' $d/uevent 2>/dev/null && cachedev=/dev/${d##*/}
-	done
-	mkdir -p /mnt
-	if [ -n "$cachedev" ] && mount -t ext4 $cachedev /mnt; then
-		{
-			echo "== $(date) uptime $(cat /proc/uptime)"
-			echo "== cmdline: $(cat /proc/cmdline)"
-			echo "== udc: $(ls /sys/class/udc 2>&1)"
-			echo "== net: $(ls /sys/class/net)"
-			echo "== fb/drm: $(ls /dev/fb* /dev/dri 2>&1 | tr '\n' ' ')"
-			echo "== input: $(cat /proc/bus/input/devices | grep -E '^N:' | tr '\n' ' ')"
-			mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
-			for f in /sys/class/udc/*/state /sys/class/udc/*/current_speed \
-				/sys/class/extcon/*/name /sys/class/extcon/*/state \
-				/sys/kernel/debug/ci_hdrc.0/device /sys/kernel/debug/ci_hdrc.0/port_test \
-				/sys/kernel/debug/ci_hdrc.0/registers \
-				/sys/kernel/debug/regulator/regulator_summary; do
-				echo "== $f"; cat $f 2>&1
-			done
-			echo "== usb clocks"
-			grep -i usb /sys/kernel/debug/clk/clk_summary 2>&1
-			echo "== tlmm gpio27/49/93"
-			grep -E 'gpio(27|49|93)[: ]' /sys/kernel/debug/gpio 2>&1
-			echo "== i2c"
-			ls /sys/bus/i2c/devices 2>&1 | tr '\n' ' '
-			echo "== dmesg"
-			dmesg
-		} > /mnt/kyf31-mainline.log 2>&1
-		# The previous boot's ramoops (its console up to the reset), for a phone that
-		# rebooted by itself: /cache/pstore/last, and the one before in prev.
-		if ls /sys/fs/pstore/* >/dev/null 2>&1; then
-			rm -rf /mnt/pstore/prev
-			[ ! -d /mnt/pstore/last ] || mv /mnt/pstore/last /mnt/pstore/prev
-			mkdir -p /mnt/pstore/last
-			cp /sys/fs/pstore/* /mnt/pstore/last/
-		fi
-		# Every boot that follows a recorded sleep (sleep-trace) or a PMIC watchdog
-		# reset, in /cache/pstore/hist/NNN (the last 20): PON registers, the previous
-		# boot's stage records and its console.
-		mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
-		pon=/sys/kernel/debug/regmap/0-00/registers
-		if dmesg | grep -q 'sleep-trace: cpu' || grep -q '^080c: 04' $pon 2>/dev/null; then
-			n=$(ls /mnt/pstore/hist 2>/dev/null | sort -n | tail -1)
-			n=$(printf %03d $(( 1${n:-000} - 1000 + 1 )))
-			mkdir -p /mnt/pstore/hist/$n
-			{ date; grep -E '^08(0[89abcd]|c[0-3]):' $pon; dmesg | grep 'sleep-trace'; } \
-				> /mnt/pstore/hist/$n/trace.txt 2>&1
-			cp /sys/kernel/debug/qcom_sleep_trace_prev /mnt/pstore/hist/$n/trace.bin 2>/dev/null
-			cp /sys/fs/pstore/console-ramoops-0 /mnt/pstore/hist/$n/ 2>/dev/null
-			dmesg > /mnt/pstore/hist/$n/dmesg-boot.txt 2>&1
-			ls /mnt/pstore/hist | sort -n | head -n -20 | while read o; do
-				rm -rf /mnt/pstore/hist/$o
-			done
-		fi
-		sync
-		umount /mnt
-		say "log saved to $cachedev"
-	else
-		say "cache partition not found"
+	cachedev=$(part cache)
+	if [ -z "$cachedev" ] || ! cache_clear || ! mkdir -p /mnt ||
+	   ! mount -t ext4 "$cachedev" /mnt; then
+		boot_error "cache unavailable or already mounted; do not reboot"
+		exit 1
 	fi
-	if grep -q kyf31.logreboot /proc/cmdline; then
+	saved=yes
+	if [ "$data" = no ] || [ "$auto" = yes ]; then
+		boot_diagnostics > /mnt/kyf31-mainline.log 2>&1 || saved=no
+	fi
+	# The previous boot's ramoops (its console up to the reset), for a phone that
+	# rebooted by itself: /cache/pstore/last, and the one before in prev.
+	if [ "$pstore" = yes ]; then
+		rm -rf /mnt/pstore/prev
+		[ ! -d /mnt/pstore/last ] || mv /mnt/pstore/last /mnt/pstore/prev
+		mkdir -p /mnt/pstore/last
+		cp /sys/fs/pstore/* /mnt/pstore/last/ || saved=no
+	fi
+	# Every boot that follows a recorded sleep (sleep-trace) or a PMIC watchdog
+	# reset, in /cache/pstore/hist/NNN (the last 20): PON registers, the previous
+	# boot's stage records and its console.
+	if [ "$history" = yes ]; then
+		n=$(ls /mnt/pstore/hist 2>/dev/null | sort -n | tail -1)
+		n=$(printf %03d $(( 1${n:-000} - 1000 + 1 )))
+		mkdir -p /mnt/pstore/hist/$n
+		{ date; grep -E '^08(0[89abcd]|c[0-3]):' $pon; dmesg | grep 'sleep-trace'; } \
+			> /mnt/pstore/hist/$n/trace.txt 2>&1
+		cp /sys/kernel/debug/qcom_sleep_trace_prev /mnt/pstore/hist/$n/trace.bin 2>/dev/null
+		cp /sys/fs/pstore/console-ramoops-0 /mnt/pstore/hist/$n/ 2>/dev/null
+		dmesg > /mnt/pstore/hist/$n/dmesg-boot.txt 2>&1 || saved=no
+		ls /mnt/pstore/hist | sort -n | head -n -20 | while read o; do
+			rm -rf /mnt/pstore/hist/$o
+		done
+	fi
+	sync || saved=no
+	if ! umount /mnt || ! cache_clear; then
+		boot_error "cache unmount failed or still mounted; do not reboot"
+		exit 1
+	fi
+	if [ "$saved" != yes ]; then
+		boot_error "cache log write failed; skipping reboot"
+		exit 1
+	fi
+	say "log saved to $cachedev"
+	if [ "$auto" = yes ]; then
 		sleep 2
+		if ! cache_clear; then
+			boot_error "cache mount detected; do not reboot"
+			exit 1
+		fi
 		reboot -f
 	fi
-) &
+)
+# END boot log
+(sleep 20; save_boot_log) &
 # Unattended tests: a script on userdata, started on every boot (e.g. to resume a
 # night test after a watchdog reset). Remove the file to stop it.
 if [ -f /data/local/kyf31/boot-hook.sh ]; then
