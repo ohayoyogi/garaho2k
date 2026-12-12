@@ -31,6 +31,8 @@
 
 /* The data folder: content opened from it ends with it on the end key. */
 #define FILE_MANAGER_APP_ID "org.bananui.Files"
+#define FLASHLITE_APP_ID "org.bananui.FlashLitePlayer"
+#define BROWSER_APP_ID "io.github.keypad_browser.KeypadBrowser"
 
 static guint64 next_toplevel_id;
 
@@ -163,6 +165,15 @@ static void handle_toplevel_done(void *data,
     homescreen_refresh(bsh_shell_get_default()->homescreen);
 }
 
+static gboolean flashlite_has_browser_opener(const struct wm_toplevel *toplevel)
+{
+	const struct wm_toplevel *opener = toplevel->opener;
+
+	return opener && opener->mapped && !opener->closing &&
+		g_strcmp0(toplevel->app_id, FLASHLITE_APP_ID) == 0 &&
+		g_strcmp0(opener->app_id, BROWSER_APP_ID) == 0;
+}
+
 static void handle_toplevel_closed(void *data,
 		struct zwlr_foreign_toplevel_handle_v1 *handle)
 {
@@ -186,10 +197,11 @@ static void handle_toplevel_closed(void *data,
 	update_softkey_focus(wm);
 	zwlr_foreign_toplevel_handle_v1_destroy(handle);
 	if(was_active){
-		GList *tl;
+		/* Return to the browser that opened the SWF before trying another player. */
+		GList *tl = flashlite_has_browser_opener(toplevel) ? NULL : wm->toplevels;
 		g_debug("Active toplevel closed (app_id %s)", toplevel->app_id);
 		bsh_input_method_focus_gone(shell->input_method);
-		for(tl = wm->toplevels; tl; tl = tl->next){
+		for(; tl; tl = tl->next){
 			struct wm_toplevel *next = tl->data;
 			if(0 == strcmp(toplevel->app_id, next->app_id)){
 				g_debug("Activating toplevel with same app_id");
@@ -379,8 +391,9 @@ void window_manager_close_opener_of(struct bsh_window_manager *wm, const char *a
 	}
 }
 
-/* Close the app in front (EndCall); FALSE when no app is in front. */
-gboolean window_manager_close_focused(struct bsh_window_manager *wm)
+/* Close the app in front (EndCall). Return TRUE to wait for it to close before
+ * returning to the browser. A second press falls back to the standby. */
+gboolean window_manager_end_focused(struct bsh_window_manager *wm)
 {
 	for (GList *tl = wm->toplevels; tl; tl = tl->next) {
 		struct wm_toplevel *toplevel = tl->data;
@@ -396,7 +409,7 @@ gboolean window_manager_close_focused(struct bsh_window_manager *wm)
 		 * to the folder (handle_toplevel_closed). Only the file manager: an app another
 		 * app happened to open over it (an alarm, say) does not take its opener along. */
 		close_file_manager_opener(toplevel);
-		return TRUE;
+		return flashlite_has_browser_opener(toplevel);
 	}
 	return FALSE;
 }
