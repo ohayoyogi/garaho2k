@@ -7,7 +7,10 @@ trap 'rm -rf "$tmp"' EXIT
 R=$tmp/root
 store=$R/var/lib/bananui-modem
 mkdir -p "$R/var/lib"
-. "$here/../device-tools/kyf31-wms-routes"
+sed "s|/proc/uptime|$tmp/uptime|g" "$here/../device-tools/kyf31-wms-routes" > "$tmp/routes"
+. "$tmp/routes"
+echo '0.90 0.00' > "$tmp/uptime"
+sync() { :; }
 
 stat() {
 	# Emulate uid 0 for the test directory; still check its actual mode.
@@ -186,8 +189,24 @@ rc=0; printf '' | mm_sim_state || rc=$?; test "$rc" = 2
 
 # wait_uim on a fake clock: the card looks absent while the modem starts, then present.
 clock=0
-uim_now() { echo "$clock"; }
-uim_pause() { clock=$((clock + 1)); }
+date() {
+	# Jump forward and back while the absent timer is running.
+	case $clock in
+	0) echo 1000 ;;
+	1|2|3|4|5|6|7|8|9|10|11|12) echo 90000 ;;
+	*) echo 100 ;;
+	esac
+}
+for clock in 0 1 13; do
+	echo "$clock.90 0.00" > "$tmp/uptime"
+	test "$(uim_now)" = "$clock"
+	echo "date=$(date +%s) uim_now=$(uim_now)"
+done
+uim_pause() {
+	clock=$((clock + 1))
+	test "$clock" -le 121 || exit 1
+	echo "$clock.90 0.00" > "$tmp/uptime"
+}
 uim_kmsg() { echo "$*" >> "$tmp/kmsg"; }
 # Card status by time: absent until $present_at, detected until $ready_at, then ready.
 wms_qmi() {
@@ -203,6 +222,7 @@ wms_qmi() {
 }
 run_wait() {
 	: > "$tmp/kmsg"
+	echo "0.90 0.00" > "$tmp/uptime"
 	clock=0 present_at=$1 ready_at=$2 absent_state=$3
 	rc=0
 	wait_uim "$4" "$5" > "$tmp/uim.log" || rc=$?
@@ -215,6 +235,9 @@ grep -q "rc=3: Primary GW: session doesn't exist; Card state: 'absent'" "$tmp/ui
 grep -q "rc=1: Primary GW: slot '1', application '1'; Card state: 'present'; Application state: 'detected'" "$tmp/uim.log"
 grep -q 'SIM ready after 15 s' "$tmp/uim.log"
 test "$(grep -c 'card status' "$tmp/uim.log")" = 3
+grep -q '^1000 (uptime 0.90)' "$tmp/uim.log"
+grep -q '^90000 (uptime 12.90)' "$tmp/uim.log"
+grep -q '^100 (uptime 15.90)' "$tmp/uim.log"
 if grep -q ICCID "$tmp/uim.log"; then exit 1; fi
 run_wait 12 15 error 90 60; test "$rc" = 0
 # As measured on the phone: absent for 30 s, then present and ready at once.

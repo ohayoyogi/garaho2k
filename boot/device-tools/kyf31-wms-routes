@@ -156,7 +156,11 @@ uim_card_summary() {
 }
 
 # Overridden by the tests.
-uim_now() { date +%s; }
+uim_now() {
+	local up idle
+	read -r up idle < /proc/uptime
+	echo "${up%%.*}"
+}
 uim_pause() { sleep 1; }
 uim_kmsg() { echo "kyf31-bananui: $*" > /dev/kmsg; }
 uim_log() {
