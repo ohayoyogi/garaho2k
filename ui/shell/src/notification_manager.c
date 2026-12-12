@@ -22,6 +22,7 @@
 
 #include "notification_manager.h"
 #include "notification.h"
+#include "sys_dir.h"
 #include "shell.h"
 #include "app_launch.h"
 #include <gio/gdesktopappinfo.h>
@@ -38,6 +39,14 @@ typedef struct _BshNotificationManager
   unsigned int last_id;
   GPtrArray *entries;
   LfbEvent *sms_led, *missed_led;
+  GFileMonitor *routes;
+  const char *route_warning;
+  guint route_id, failure_id;
+  GDBusProxy *messages;
+  gboolean listing, rescan;
+  GVariantIter *rows;
+  GPtrArray *posted;
+  guint retry;
 } BshNotificationManager;
 
 static guint changed_signal;
@@ -159,34 +168,278 @@ close_entry (BshNotificationManager *self, guint id, guint reason)
 }
 
 
-void
-bsh_notification_manager_add_battery_warning(BshNotificationManager *self, const char *message)
+/* Only a change in the underlying fault clears these warnings. */
+static gboolean
+persistent_warning (BshNotificationManager *self, guint id)
 {
-  if (self->entries->len >= MAX_NOTIFICATIONS) {
-    BshStoredNotification *oldest = g_ptr_array_index(self->entries, self->entries->len - 1);
-    close_entry(self, oldest->id, 4);
+  return id && (id == self->route_id || id == self->failure_id);
+}
+
+static void
+make_room (BshNotificationManager *self)
+{
+  if (self->entries->len < MAX_NOTIFICATIONS)
+    return;
+  for (guint i = self->entries->len; i; i--) {
+    BshStoredNotification *entry = g_ptr_array_index (self->entries, i - 1);
+    if (!persistent_warning (self, entry->id)) {
+      close_entry (self, entry->id, 4);
+      return;
+    }
   }
+}
+
+static guint
+add_warning(BshNotificationManager *self, const char *app, const char *message)
+{
+  make_room (self);
   BshStoredNotification *entry = g_new0(BshStoredNotification, 1);
   do { self->last_id++; } while (!self->last_id || find_entry(self, self->last_id));
   entry->id = self->last_id;
   entry->manager = self;
-  entry->app_name = g_strdup("電池");
+  entry->app_name = g_strdup(app);
+  entry->resident = !strcmp(app, "SMS");
   entry->summary = g_strdup(message);
   entry->body = g_strdup("");
   entry->desktop_entry = g_strdup("");
   entry->actions = g_new0(char *, 1);
   g_ptr_array_insert(self->entries, 0, entry);
+  guint id = entry->id;
   g_signal_emit(self, changed_signal, 0);
+  return id;
 }
 
+void
+bsh_notification_manager_add_battery_warning(BshNotificationManager *self, const char *message)
+{
+  add_warning(self, "電池", message);
+}
+
+static void
+routes_changed (BshNotificationManager *self)
+{
+  g_autofree char *path = bsh_sys_path ("BANANUI_SMS_ROUTES", "sms-routes");
+  g_autofree char *state = NULL;
+  const char *warning = NULL;
+
+  if (g_file_get_contents (path, &state, NULL, NULL)) {
+    g_strchomp (state);
+    if (!strcmp (state, "restore-failed"))
+      warning = "SMSの受信経路を戻せません。再起動時に再試行します。";
+    else if (!strcmp (state, "backup-missing"))
+      warning = "SMSの受信経路のバックアップが見つかりません。";
+    else if (!strcmp (state, "backup-invalid"))
+      warning = "SMSの受信経路のバックアップが壊れています。";
+  }
+  if (self->route_warning == warning)
+    return;
+  self->route_warning = warning;
+  if (self->route_id)
+    close_entry (self, self->route_id, 3);
+  self->route_id = warning ? add_warning (self, "SMS", warning) : 0;
+}
+
+#define MESSAGES "de.abscue.obp.Messages"
+#define MESSAGES_PATH "/de/abscue/obp/Messages"
+
+static void list_messages (BshNotificationManager *self);
+static void post_next (BshNotificationManager *self);
+
+static gboolean
+retry_messages (gpointer data)
+{
+  BshNotificationManager *self = data;
+  self->retry = 0;
+  list_messages (self);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+batch_done (BshNotificationManager *self, gboolean success)
+{
+  g_clear_pointer (&self->rows, g_variant_iter_free);
+  self->listing = FALSE;
+  if (!success)
+    self->retry = g_timeout_add_seconds (5, retry_messages, self);
+  else if (self->rescan)
+    list_messages (self);
+}
+
+static void
+marked (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr(BshNotificationManager) self = data;
+  g_autoptr(GVariant) reply = g_dbus_proxy_call_finish (self->messages, result, NULL);
+
+  if (reply)
+    g_ptr_array_set_size (self->posted, 0);
+  batch_done (self, reply != NULL);
+}
+
+static void
+posted (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr(BshNotificationManager) self = data;
+  g_autoptr(GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, NULL);
+
+  if (!reply) {
+    g_ptr_array_remove_index (self->posted, self->posted->len - 1);
+    batch_done (self, FALSE);
+    return;
+  }
+  post_next (self);
+}
+
+/* Keep successful IDs until MarkNotified succeeds. A full disk must not cause
+ * repeated popups, even when Stored arrives during a previous batch. */
+static void
+post_next (BshNotificationManager *self)
+{
+  const char *id, *number, *text;
+
+  while (g_variant_iter_next (self->rows, "(&s&s&s)", &id, &number, &text)) {
+    if (g_ptr_array_find_with_equal_func (self->posted, id, g_str_equal, NULL))
+      continue;
+    g_autoptr(GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
+    if (!bus) {
+      batch_done (self, FALSE);
+      return;
+    }
+    g_autofree char *summary = g_strdup_printf ("SMS %s", *number ? number : "不明");
+    GVariantBuilder hints;
+    g_variant_builder_init (&hints, G_VARIANT_TYPE_VARDICT);
+    g_variant_builder_add (&hints, "{sv}", "category", g_variant_new_string ("x-bananui.sms"));
+    g_variant_builder_add (&hints, "{sv}", "resident", g_variant_new_boolean (TRUE));
+    g_variant_builder_add (&hints, "{sv}", "desktop-entry", g_variant_new_string ("org.bananui.Messages"));
+    g_ptr_array_add (self->posted, g_strdup (id));
+    g_dbus_connection_call (bus, "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+                            "org.freedesktop.Notifications", "Notify",
+                            g_variant_new ("(susssasa{sv}i)", "SMS", 0, "", summary, text, NULL, &hints, 0),
+                            G_VARIANT_TYPE ("(u)"), G_DBUS_CALL_FLAGS_NONE, -1, NULL,
+                            posted, g_object_ref (self));
+    return;
+  }
+  if (!self->posted->len) {
+    batch_done (self, TRUE);
+    return;
+  }
+  GVariant *ids = g_variant_new_strv ((const char *const *) self->posted->pdata, self->posted->len);
+  g_dbus_proxy_call (self->messages, "MarkNotified", g_variant_new ("(@as)", ids),
+                     G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, NULL, marked, g_object_ref (self));
+}
+
+static void
+listed (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr(BshNotificationManager) self = data;
+  g_autoptr(GVariant) reply = g_dbus_proxy_call_finish (self->messages, result, NULL);
+
+  if (!reply || !g_variant_is_of_type (reply, G_VARIANT_TYPE ("(a(sss))"))) {
+    batch_done (self, FALSE);
+    return;
+  }
+  g_variant_get (reply, "(a(sss))", &self->rows);
+  post_next (self);
+}
+
+static void
+list_messages (BshNotificationManager *self)
+{
+  g_autofree char *owner = g_dbus_proxy_get_name_owner (self->messages);
+  if (!owner)
+    return;
+  if (self->listing) {
+    self->rescan = TRUE;
+    return;
+  }
+  g_clear_handle_id (&self->retry, g_source_remove);
+  self->listing = TRUE;
+  self->rescan = FALSE;
+  g_dbus_proxy_call (self->messages, "ListUnnotified", NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START,
+                     -1, NULL, listed, g_object_ref (self));
+}
+
+/* reason: "" when smsd can save again. */
+static void
+store_failure (BshNotificationManager *self, const char *reason)
+{
+  if (*reason && !self->failure_id) {
+    self->failure_id = add_warning (self, "SMS", !strcmp (reason, "no-space") ?
+      "SMSを保存できません。空き容量を確認してください。" : "SMSを保存できません。再試行します。");
+  } else if (!*reason && self->failure_id) {
+    close_entry (self, self->failure_id, 3);
+    self->failure_id = 0;
+  }
+}
+
+static void
+store_state_done (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr(BshNotificationManager) self = data;
+  g_autoptr(GVariant) reply = g_dbus_proxy_call_finish (G_DBUS_PROXY (source), result, NULL);
+  const char *reason;
+
+  if (reply && g_variant_is_of_type (reply, G_VARIANT_TYPE ("(s)"))) {
+    g_variant_get (reply, "(&s)", &reason);
+    store_failure (self, reason);
+  }
+}
+
+/* A restarted smsd starts without a failure and would never send
+ * StoreRecovered for the old one; a restarted shell missed StoreFailed. */
+static void
+messages_owner_changed (BshNotificationManager *self)
+{
+  g_autofree char *owner = g_dbus_proxy_get_name_owner (self->messages);
+
+  if (!owner)
+    return;
+  g_dbus_proxy_call (self->messages, "StoreState", NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START,
+                     -1, NULL, store_state_done, g_object_ref (self));
+  list_messages (self);
+}
+
+static void
+message_signal (GDBusProxy *proxy, const char *sender, const char *signal,
+                GVariant *args, BshNotificationManager *self)
+{
+  if (!strcmp (signal, "Stored"))
+    list_messages (self);
+  else if (!strcmp (signal, "StoreFailed") && g_variant_is_of_type (args, G_VARIANT_TYPE ("(s)"))) {
+    const char *reason;
+    g_variant_get (args, "(&s)", &reason);
+    store_failure (self, *reason ? reason : "error");
+  } else if (!strcmp (signal, "StoreRecovered"))
+    store_failure (self, "");
+}
+
+void
+bsh_notification_manager_watch_sms (BshNotificationManager *self, gboolean mm)
+{
+  g_autofree char *path = bsh_sys_path ("BANANUI_SMS_ROUTES", "sms-routes");
+  g_autoptr(GFile) file = g_file_new_for_path (path);
+  self->routes = g_file_monitor_file (file, G_FILE_MONITOR_NONE, NULL, NULL);
+  if (self->routes)
+    g_signal_connect_swapped (self->routes, "changed", G_CALLBACK (routes_changed), self);
+  routes_changed (self);
+  if (!mm)
+    return;
+
+  self->messages = g_dbus_proxy_new_for_bus_sync (G_BUS_TYPE_SYSTEM,
+    G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START | G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES,
+    NULL, MESSAGES, MESSAGES_PATH, MESSAGES, NULL, NULL);
+  if (!self->messages)
+    return;
+  self->posted = g_ptr_array_new_with_free_func (g_free);
+  g_signal_connect (self->messages, "g-signal", G_CALLBACK (message_signal), self);
+  g_signal_connect_swapped (self->messages, "notify::g-name-owner", G_CALLBACK (messages_owner_changed), self);
+  messages_owner_changed (self);
+}
 
 void
 bsh_notification_manager_add_missed_call(BshNotificationManager *self, const char *number)
 {
-  if (self->entries->len >= MAX_NOTIFICATIONS) {
-    BshStoredNotification *oldest = g_ptr_array_index(self->entries, self->entries->len - 1);
-    close_entry(self, oldest->id, 4);
-  }
+  make_room (self);
   BshStoredNotification *entry = g_new0(BshStoredNotification, 1);
   do { self->last_id++; } while (!self->last_id || find_entry(self, self->last_id));
   entry->id = self->last_id;
@@ -224,7 +477,8 @@ handle_close_notification (BshNotifyDBusNotifications *skeleton,
 {
   BshNotificationManager *self = BSH_NOTIFICATION_MANAGER(skeleton);
 
-  close_entry (self, id, 3);
+  if (!persistent_warning (self, id))
+    close_entry (self, id, 3);
 
   bsh_notify_dbus_notifications_complete_close_notification (skeleton, invocation);
 
@@ -293,7 +547,7 @@ handle_notify (BshNotifyDBusNotifications *skeleton,
 {
   BshNotificationManager *self = BSH_NOTIFICATION_MANAGER(skeleton);
   BshShell               *shell = bsh_shell_get_default ();
-  BshStoredNotification  *entry = find_entry (self, replaces_id);
+  BshStoredNotification  *entry = persistent_warning (self, replaces_id) ? NULL : find_entry (self, replaces_id);
   const char             *category = NULL, *desktop_entry = NULL, *event;
   g_autofree char        *plain = NULL, *popup_summary = NULL, *popup_body = NULL;
   g_autoptr(GObject)      popup = NULL;
@@ -305,10 +559,7 @@ handle_notify (BshNotifyDBusNotifications *skeleton,
   guint64                 revision;
 
   if (!entry) {
-    if (self->entries->len >= MAX_NOTIFICATIONS) {
-      BshStoredNotification *oldest = g_ptr_array_index (self->entries, self->entries->len - 1);
-      close_entry (self, oldest->id, 4);
-    }
+    make_room (self);
 
     entry = g_new0 (BshStoredNotification, 1);
     do {
@@ -418,7 +669,8 @@ bsh_notification_manager_get (BshNotificationManager *self, guint index)
 void
 bsh_notification_manager_dismiss (BshNotificationManager *self, guint id)
 {
-  close_entry (self, id, 2);
+  if (!persistent_warning (self, id))
+    close_entry (self, id, 2);
 }
 
 
@@ -535,6 +787,10 @@ bsh_notification_manager_dispose (GObject *object)
   }
   if (g_dbus_interface_skeleton_get_connection (G_DBUS_INTERFACE_SKELETON (self)))
     g_dbus_interface_skeleton_unexport (G_DBUS_INTERFACE_SKELETON (self));
+  g_clear_object (&self->routes);
+  g_clear_object (&self->messages);
+  g_clear_handle_id (&self->retry, g_source_remove);
+  g_clear_pointer (&self->posted, g_ptr_array_unref);
   indicator_stop(&self->sms_led);
   indicator_stop(&self->missed_led);
   g_clear_pointer (&self->entries, g_ptr_array_unref);

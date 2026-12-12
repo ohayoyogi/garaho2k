@@ -249,6 +249,143 @@ static void test_category_events(void)
   }
 }
 
+static void wait_count(guint expected)
+{
+  gint64 until = g_get_monotonic_time() + 2 * G_TIME_SPAN_SECOND;
+  while (bsh_notification_manager_count(manager) != expected && g_get_monotonic_time() < until)
+    spin(5);
+  g_assert_cmpuint(bsh_notification_manager_count(manager), ==, expected);
+}
+
+static void test_routes(void)
+{
+  clear_all();
+  const char *path = g_getenv("BANANUI_SMS_ROUTES");
+  g_assert_true(g_file_set_contents(path, "restore-failed\n", -1, NULL));
+  bsh_notification_manager_watch_sms(manager, FALSE);
+  wait_count(1);
+  const BshStoredNotification *warning = bsh_notification_manager_get(manager, 0);
+  g_assert_true(warning->resident);
+  guint id = warning->id;
+  bsh_notification_manager_dismiss(manager, id);
+  g_assert_cmpuint(bsh_notification_manager_count(manager), ==, 1);
+  g_assert_true(g_file_set_contents(path, "restore-failed\n", -1, NULL));
+  spin(100);
+  g_assert_cmpuint(bsh_notification_manager_get(manager, 0)->id, ==, id);
+  g_assert_cmpint(g_remove(path), ==, 0);
+  wait_count(0);
+  g_assert_true(g_file_set_contents(path, "backup-invalid\n", -1, NULL));
+  wait_count(1);
+  g_assert_nonnull(strstr(bsh_notification_manager_get(manager, 0)->summary, "壊れ"));
+  g_assert_true(g_file_set_contents(path, "backup-missing\n", -1, NULL));
+  gint64 until = g_get_monotonic_time() + 2 * G_TIME_SPAN_SECOND;
+  while (!strstr(bsh_notification_manager_get(manager, 0)->summary, "見つかりません") &&
+         g_get_monotonic_time() < until) spin(5);
+  g_assert_cmpuint(bsh_notification_manager_count(manager), ==, 1);
+  g_assert_nonnull(strstr(bsh_notification_manager_get(manager, 0)->summary, "見つかりません"));
+  g_assert_cmpint(g_remove(path), ==, 0);
+  wait_count(0);
+}
+
+#define MESSAGES "de.abscue.obp.Messages"
+#define PATH "/de/abscue/obp/Messages"
+static guint pending, acknowledged, lists;
+static const char *store_state = "";
+
+static void sms_request(GDBusConnection *conn, const char *sender, const char *path,
+                        const char *iface, const char *method, GVariant *params,
+                        GDBusMethodInvocation *inv, gpointer data)
+{
+  if (!strcmp(method, "StoreState")) {
+    g_dbus_method_invocation_return_value(inv, g_variant_new("(s)", store_state));
+  } else if (!strcmp(method, "ListUnnotified")) {
+    GVariantBuilder rows;
+    g_variant_builder_init(&rows, G_VARIANT_TYPE("a(sss)"));
+    for (guint i = acknowledged; i < pending; i++) {
+      const char *id = i == 0 ? "first" : i == 1 ? "second" : "third";
+      g_variant_builder_add(&rows, "(sss)", id, "090-0000-0001", id);
+    }
+    /* The shell is still waiting for its snapshot when a second SMS arrives. */
+    if (++lists == 1) {
+      pending++;
+      g_dbus_connection_emit_signal(conn, NULL, PATH, MESSAGES, "Stored",
+                                    g_variant_new("(s)", "second"), NULL);
+    }
+    g_dbus_method_invocation_return_value(inv, g_variant_new("(a(sss))", &rows));
+  } else {
+    g_auto(GStrv) ids = NULL;
+    g_variant_get(params, "(^as)", &ids);
+    for (guint i = 0; ids[i]; i++) {
+      g_assert_cmpstr(ids[i], ==, acknowledged == 0 ? "first" : acknowledged == 1 ? "second" : "third");
+      acknowledged++;
+    }
+    g_dbus_method_invocation_return_value(inv, NULL);
+  }
+}
+
+static void restart_notifications(void)
+{
+  g_clear_object(&manager);
+  spin(30);
+  manager = bsh_notification_manager_new();
+  while (!g_dbus_interface_skeleton_get_connection(G_DBUS_INTERFACE_SKELETON(manager)))
+    g_main_context_iteration(NULL, TRUE);
+  spin(30);
+  bsh_notification_manager_watch_sms(manager, TRUE);
+}
+
+static void test_sms_restart(void)
+{
+  static const GDBusInterfaceVTable methods = { .method_call = sms_request };
+  g_autoptr(GDBusNodeInfo) info = g_dbus_node_info_new_for_xml(
+    "<node><interface name='" MESSAGES "'>"
+    "<method name='ListUnnotified'><arg type='a(sss)' direction='out'/></method>"
+    "<method name='MarkNotified'><arg type='as' direction='in'/></method>"
+    "<method name='StoreState'><arg type='s' direction='out'/></method>"
+    "</interface></node>", NULL);
+  guint registration = g_dbus_connection_register_object(client_a, PATH, info->interfaces[0],
+    &methods, NULL, NULL, NULL);
+  g_assert_cmpuint(registration, >, 0);
+  guint owner = g_bus_own_name_on_connection(client_a, MESSAGES, 0, NULL, NULL, NULL, NULL);
+  g_clear_object(&manager);
+  pending = 1;
+  restart_notifications();
+  wait_count(2);
+  spin(100);
+  g_assert_cmpuint(acknowledged, ==, 2);
+  g_assert_cmpstr(bsh_notification_manager_get(manager, 0)->body, ==, "second");
+  g_assert_cmpstr(bsh_notification_manager_get(manager, 1)->body, ==, "first");
+  restart_notifications();
+  spin(100);
+  wait_count(0);
+  g_bus_unown_name(owner);
+  spin(50);
+  pending++;
+  owner = g_bus_own_name_on_connection(client_a, MESSAGES, 0, NULL, NULL, NULL, NULL);
+  wait_count(1);
+  spin(100);
+  g_assert_cmpuint(acknowledged, ==, 3);
+  g_dbus_connection_emit_signal(client_a, NULL, PATH, MESSAGES, "StoreFailed",
+                                g_variant_new("(s)", "no-space"), NULL);
+  wait_count(2);
+  g_assert_nonnull(strstr(bsh_notification_manager_get(manager, 0)->summary, "空き容量"));
+  /* A restarted smsd that saves again never sends StoreRecovered. */
+  g_bus_unown_name(owner);
+  spin(50);
+  owner = g_bus_own_name_on_connection(client_a, MESSAGES, 0, NULL, NULL, NULL, NULL);
+  wait_count(1);
+  /* A restarted shell asks for a failure that began before it. */
+  store_state = "no-space";
+  restart_notifications();
+  wait_count(1);
+  g_assert_nonnull(strstr(bsh_notification_manager_get(manager, 0)->summary, "空き容量"));
+  g_dbus_connection_emit_signal(client_a, NULL, PATH, MESSAGES, "StoreRecovered", NULL, NULL);
+  wait_count(0);
+  store_state = "";
+  g_bus_unown_name(owner);
+  g_dbus_connection_unregister_object(client_a, registration);
+}
+
 int main(int argc, char **argv)
 {
   g_test_init(&argc, &argv, NULL);
@@ -262,6 +399,9 @@ int main(int argc, char **argv)
   bus = g_test_dbus_new(G_TEST_DBUS_NONE);
   g_test_dbus_up(bus);
   const char *address = g_test_dbus_get_bus_address(bus);
+  g_setenv("DBUS_SYSTEM_BUS_ADDRESS", address, TRUE);
+  g_autofree char *routes = g_build_filename(data_dir, "sms-routes", NULL);
+  g_setenv("BANANUI_SMS_ROUTES", routes, TRUE);
   GDBusConnectionFlags flags = G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
                                 G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION;
   client_a = g_dbus_connection_new_for_address_sync(address, flags, NULL, NULL, NULL);
@@ -278,6 +418,8 @@ int main(int argc, char **argv)
   g_test_add_func("/notifications/bound-capabilities", test_bound_and_capabilities);
   g_test_add_func("/notifications/close-during-popup", test_close_during_popup);
   g_test_add_func("/notifications/category-events", test_category_events);
+  g_test_add_func("/notifications/routes", test_routes);
+  g_test_add_func("/notifications/sms-restart", test_sms_restart);
   int result = g_test_run();
   clear_all(); g_clear_pointer(&last_event, g_free); g_object_unref(manager);
   g_dbus_connection_close_sync(client_a, NULL, NULL);

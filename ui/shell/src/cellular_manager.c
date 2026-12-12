@@ -44,7 +44,6 @@
 #define MM_PATH "/org/freedesktop/ModemManager1"
 static const char mm_call_iface[] = MM_NAME ".Call";
 static const char mm_bearer_iface[] = MM_NAME ".Bearer";
-static const char mm_sms_iface[] = MM_NAME ".Sms";
 /* The single SIM uses the existing session service's configuration key. */
 #define MM_SLOT_PATH "/de/abscue/obp/Wroomd/qrtr/0"
 
@@ -317,21 +316,6 @@ mm_child_changed (GDBusProxy *proxy, GVariant *changed, GStrv invalidated,
     mm_update_call (self, child, mm_int (proxy, "State"));
   else if (child->interface == mm_bearer_iface)
     schedule_reconcile (self, 0);
-  else if (mm_uint (proxy, "State") == 3) { /* MM_SMS_STATE_RECEIVED */
-    g_autoptr(GVariant) number = mm_property (proxy, "Number", "s");
-    g_autoptr(GVariant) text = mm_property (proxy, "Text", "s");
-    g_autoptr(GVariant) data = mm_property (proxy, "Data", "ay");
-    g_autoptr(GVariant) part = g_variant_ref_sink (g_variant_new ("(qyy)", 0, 1, 1));
-
-    /* smsd deletes non-text messages without storing them: nothing to show. */
-    if (data && g_variant_n_children (data)) {
-      g_hash_table_remove (self->mm_children, path);
-      return;
-    }
-    message_received_cb (NULL, number ? g_variant_get_string (number, NULL) : "",
-                         text ? g_variant_get_string (text, NULL) : "", NULL, part, self);
-    g_hash_table_remove (self->mm_children, path);
-  }
 }
 
 static void
@@ -496,7 +480,6 @@ mm_modem_signal (BshCellularManager *self, GDBusObjectProxy *object, GDBusProxy 
                  const char *sender, const char *signal, GVariant *parameters)
 {
   const char *path;
-  gboolean received;
 
   if (G_DBUS_OBJECT (object) != self->mm_modem)
     return;
@@ -512,19 +495,6 @@ mm_modem_signal (BshCellularManager *self, GDBusObjectProxy *object, GDBusProxy 
         update_call_wake_lock (self);
       g_hash_table_remove (self->mm_children, path);
     }
-    return;
-  }
-  if (strcmp (interface, MM_NAME ".Modem.Messaging"))
-    return;
-
-  /* smsd owns storage and deletion. Only watch new messages for notifications. */
-  if (!strcmp (signal, "Added") && g_variant_is_of_type (parameters, G_VARIANT_TYPE ("(ob)"))) {
-    g_variant_get (parameters, "(&ob)", &path, &received);
-    if (received)
-      mm_follow_child (self, proxy, path, mm_sms_iface);
-  } else if (!strcmp (signal, "Deleted") && g_variant_is_of_type (parameters, G_VARIANT_TYPE ("(o)"))) {
-    g_variant_get (parameters, "(&o)", &path);
-    g_hash_table_remove (self->mm_children, path);
   }
 }
 
@@ -587,7 +557,7 @@ notify_done_cb (GObject *source, GAsyncResult *result, gpointer data)
 
 #define MESSAGES_DESKTOP_ID "org.bananui.Messages"
 
-/* A received SMS (wroomd has stored it already): show it as a notification. */
+/* wroomd keeps its direct, per-fragment notification path. Only MM uses smsd for notifications. */
 static void
 message_received_cb (WroomdDBusWroomdSlot *slot,
                      const char           *sender,

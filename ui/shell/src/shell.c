@@ -636,6 +636,7 @@ static void app_activate(GApplication *app, BshShell *shell)
 	homescreen_show(shell->homescreen);
 	notify_ready(shell);
 	watch_lid(shell);
+	bsh_notification_manager_watch_sms(shell->notification_manager, bsh_cellular_manager_uses_mm());
 	idle_start(shell);
 }
 
