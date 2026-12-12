@@ -518,12 +518,6 @@ lid_sync (LidWatch *watch, gboolean initial)
   }
   gboolean closed = !!(state & (1UL << SW_LID));
   lid_closed = closed;
-  /* Started with the lid closed: only let MM go quiet (login1 shim); the display
-   * keeps its startup behaviour. Opening the lid wakes the homescreen, which ends
-   * power save again. Unrelated SYN_REPORTs must not undo a wake while the lid
-   * stays closed, so the rest of the start is a snapshot only. */
-  if (initial && closed && bsh_cellular_manager_uses_mm ())
-    bsh_cellular_manager_set_power_save (bsh_cellular_manager_get_default (), TRUE);
   if (!initial && (watch->pending || closed != watch->closed)) {
     if (closed) {
       bsh_shell_sleep (watch->shell);
@@ -636,6 +630,13 @@ static void app_activate(GApplication *app, BshShell *shell)
 	homescreen_show(shell->homescreen);
 	notify_ready(shell);
 	watch_lid(shell);
+	if (bsh_cellular_manager_uses_mm ()) {
+		BshMonitor *monitor = shell->primary_monitor;
+		gboolean off = monitor && monitor->wlr_output_power &&
+			bsh_monitor_get_power_save_mode (monitor) == BSH_MONITOR_POWER_SAVE_MODE_OFF;
+		bsh_cellular_manager_start_power_save (bsh_cellular_manager_get_default (),
+		                                      lid_closed || blank_since || off);
+	}
 	bsh_notification_manager_watch_sms(shell->notification_manager, bsh_cellular_manager_uses_mm());
 	idle_start(shell);
 }

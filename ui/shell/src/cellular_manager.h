@@ -34,6 +34,7 @@ const char         *bsh_cellular_manager_get_slot_name   (BshCellularManager   *
                                                           WroomdDBusWroomdSlot *slot);
 gboolean            bsh_cellular_manager_is_modem_locked (BshCellularManager   *self);
 gboolean            bsh_cellular_manager_has_calls       (BshCellularManager   *self);
+void bsh_cellular_manager_start_power_save (BshCellularManager *self, gboolean asleep);
 void                bsh_cellular_manager_set_power_save  (BshCellularManager   *self,
                                                           gboolean              on);
 void                bsh_cellular_manager_hangup_calls    (BshCellularManager   *self);

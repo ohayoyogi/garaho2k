@@ -463,6 +463,31 @@ test_modem (void)
   register_modem (&mock, ROOT "/Modem/0");
 
   BshCellularManager *cm = bsh_cellular_manager_get_default ();
+  g_autofree char *fifo = g_build_filename (g_get_user_config_dir (), "login1-control", NULL);
+  g_setenv ("BANANUI_LOGIN1_CONTROL", fifo, TRUE);
+  g_assert_cmpint (mkfifo (fifo, 0600), ==, 0);
+  int fd = open (fifo, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+  g_assert_cmpint (fd, >=, 0);
+  char buffer[16];
+  bsh_cellular_manager_start_power_save (cm, TRUE);
+  g_assert_cmpint (read (fd, buffer, sizeof buffer), ==, 6);
+  g_assert_cmpmem (buffer, 6, "sleep\n", 6);
+  for (guint i = 0; i < 2; i++) {
+    g_autoptr(GVariant) acquired = g_dbus_connection_call_sync (bus, "org.freedesktop.DBus",
+      "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
+      g_variant_new ("(su)", "org.freedesktop.login1", 0), G_VARIANT_TYPE ("(u)"),
+      G_DBUS_CALL_FLAGS_NONE, 3000, NULL, &error);
+    g_assert_no_error (error);
+    ssize_t n = 0;
+    WAIT_FOR (n > 0 || (n = read (fd, buffer, sizeof buffer)) > 0);
+    g_assert_cmpint (n, ==, 6);
+    g_assert_cmpmem (buffer, 6, "sleep\n", 6);
+    g_autoptr(GVariant) released = g_dbus_connection_call_sync (bus, "org.freedesktop.DBus",
+      "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReleaseName",
+      g_variant_new ("(s)", "org.freedesktop.login1"), G_VARIANT_TYPE ("(u)"),
+      G_DBUS_CALL_FLAGS_NONE, 3000, NULL, &error);
+    g_assert_no_error (error);
+  }
   WAIT_FOR (bsh_cellular_manager_is_modem_locked (cm));
   g_autoptr(GPtrArray) slots = bsh_cellular_manager_get_sim_slots (cm);
   g_assert_cmpuint (slots->len, ==, 1);
@@ -642,6 +667,9 @@ test_modem (void)
   g_object_unref (old_slot);
   g_object_unref (old_call);
   g_clear_object (&displayed_call);
+  g_assert_cmpint (read (fd, buffer, sizeof buffer), <=, 0);
+  close (fd);
+  g_unlink (fifo);
   g_object_unref (cm);
   g_dbus_connection_close_sync (bus, NULL, NULL);
   g_test_dbus_down (test_bus);
@@ -658,6 +686,10 @@ test_power_fifo (void)
   g_setenv ("BANANUI_LOGIN1_CONTROL", fifo, TRUE);
 
   BshCellularManager *cm = bsh_cellular_manager_get_default ();
+  bsh_cellular_manager_start_power_save (cm, FALSE);
+  bsh_cellular_manager_set_power_save (cm, FALSE);
+  g_assert_cmpint (read (fd, buffer, sizeof buffer), ==, 5);
+  g_assert_cmpmem (buffer, 5, "wake\n", 5);
   bsh_cellular_manager_set_power_save (cm, TRUE);
   g_assert_cmpint (read (fd, buffer, sizeof buffer), ==, 6);
   g_assert_cmpmem (buffer, 6, "sleep\n", 6);
@@ -678,6 +710,9 @@ dispatch_power_retry (guint delay)
   g_source_ref (source);
   retry_source = 0;
   retry_clock += delay * G_USEC_PER_SEC;
+  /* Dispatch only this timer. The fixture has no buses, so unrelated
+   * object manager callbacks would report connection failures. */
+  g_source_set_priority (source, G_PRIORITY_HIGH);
   g_source_set_ready_time (source, 0);
   while (!g_source_is_destroyed (source))
     g_main_context_iteration (NULL, FALSE);
@@ -694,7 +729,7 @@ test_power_fifo_retry (void)
   BshCellularManager *cm = bsh_cellular_manager_get_default ();
   retry_clock = __real_g_get_monotonic_time ();
 
-  bsh_cellular_manager_set_power_save (cm, TRUE);
+  bsh_cellular_manager_start_power_save (cm, TRUE);
   for (guint i = 0; i < G_N_ELEMENTS (delays); i++)
     dispatch_power_retry (delays[i]);
   g_assert_cmpuint (retry_source, ==, 0);

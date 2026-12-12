@@ -67,7 +67,9 @@ struct _BshCellularManager {
   unsigned int        watch_id;
   GDBusObjectManager *object_manager, *config_object_manager;
   GHashTable         *slots, *calls, *slot_config;
-  gboolean            power_save;
+  gboolean            power_save, power_started;
+  GDBusConnection    *power_bus;
+  guint               power_sub[2];
   guint               power_save_retry;
   guint               power_save_retry_delay;
   gint64              power_save_retry_until;
@@ -1459,6 +1461,12 @@ bsh_cellular_manager_dispose (GObject *object)
   g_clear_object (&self->object_manager);
   g_clear_object (&self->config_object_manager);
   g_clear_handle_id (&self->power_save_retry, g_source_remove);
+  if (self->power_bus) {
+    for (guint i = 0; i < G_N_ELEMENTS (self->power_sub); i++)
+      if (self->power_sub[i])
+        g_dbus_connection_signal_unsubscribe (self->power_bus, self->power_sub[i]);
+    g_clear_object (&self->power_bus);
+  }
   if (self->mm_children) {
     if (g_hash_table_size (self->calls)) {
       g_hash_table_remove_all (self->calls);
@@ -1679,6 +1687,46 @@ mm_send_power_save (gpointer data)
   return G_SOURCE_REMOVE;
 }
 
+static void
+mm_sync_power (BshCellularManager *self)
+{
+  g_clear_handle_id (&self->power_save_retry, g_source_remove);
+  self->power_save_retry_delay = 2;
+  self->power_save_retry_until =
+    g_get_monotonic_time () + POWER_SAVE_RETRY_WINDOW_SECONDS * G_USEC_PER_SEC;
+  mm_send_power_save (self);
+}
+
+static void
+power_owner_changed (GDBusConnection *bus, const char *sender, const char *path,
+                     const char *iface, const char *signal, GVariant *args, gpointer data)
+{
+  const char *name, *old, *owner;
+
+  g_variant_get (args, "(&s&s&s)", &name, &old, &owner);
+  if (*owner && (!strcmp (name, "org.freedesktop.login1") || !strcmp (name, MM_NAME)))
+    mm_sync_power (data);
+}
+
+/* homescreen_show wakes before the initial lid query. Send only the final snapshot.
+ * NameOwnerChanged, unlike a name watch, does not replay existing owners. */
+void
+bsh_cellular_manager_start_power_save (BshCellularManager *self, gboolean asleep)
+{
+  if (!bsh_cellular_manager_uses_mm () || self->power_started)
+    return;
+  self->power_started = TRUE;
+  self->power_save = asleep;
+  self->power_bus = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, NULL);
+  /* Match each name: every client connecting to the system bus also changes an owner. */
+  static const char *const names[] = { "org.freedesktop.login1", MM_NAME };
+  for (guint i = 0; self->power_bus && i < G_N_ELEMENTS (names); i++)
+    self->power_sub[i] = g_dbus_connection_signal_subscribe (
+      self->power_bus, "org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
+      "/org/freedesktop/DBus", names[i], G_DBUS_SIGNAL_FLAGS_NONE, power_owner_changed, self, NULL);
+  mm_sync_power (self);
+}
+
 /* The screen is off: let the modem stop reporting network state changes, which
  * would otherwise wake a sleeping phone for nothing shown. Calls and SMS still come. */
 void
@@ -1692,11 +1740,8 @@ bsh_cellular_manager_set_power_save (BshCellularManager *self, gboolean on)
     return;
   self->power_save = on;
   if (bsh_cellular_manager_uses_mm ()) {
-    g_clear_handle_id (&self->power_save_retry, g_source_remove);
-    self->power_save_retry_delay = 2;
-    self->power_save_retry_until =
-      g_get_monotonic_time () + POWER_SAVE_RETRY_WINDOW_SECONDS * G_USEC_PER_SEC;
-    mm_send_power_save (self);
+    if (self->power_started)
+      mm_sync_power (self);
     return;
   }
   g_hash_table_iter_init (&iter, self->slots);
