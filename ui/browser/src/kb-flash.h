@@ -4,4 +4,4 @@
 #include <glib.h>
 
 gboolean kb_flash_is_response (const char *uri, const char *mime, gboolean supported);
-gboolean kb_flash_is_http_url (const char *uri);
+char *kb_flash_dup_query (const char *uri);

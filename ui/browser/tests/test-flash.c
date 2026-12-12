@@ -20,18 +20,23 @@ test_response (void)
 }
 
 static void
-test_http_url (void)
+assert_query (const char *uri, const char *expected)
 {
-  g_assert_true (kb_flash_is_http_url ("http://example.test/clip.swf"));
-  g_assert_true (kb_flash_is_http_url ("HTTPS://example.test/clip.swf?x=a%20b"));
-  g_assert_false (kb_flash_is_http_url ("https:///clip.swf"));
-  g_assert_false (kb_flash_is_http_url ("//example.test/clip.swf"));
-  g_assert_false (kb_flash_is_http_url ("https://example.test/clip name.swf"));
-  g_assert_false (kb_flash_is_http_url ("https://example.test/clip%ZZ.swf"));
-  g_assert_false (kb_flash_is_http_url ("file:///clip.swf"));
-  g_assert_false (kb_flash_is_http_url ("javascript:clip.swf"));
-  g_assert_false (kb_flash_is_http_url ("data:application/x-shockwave-flash,clip.swf"));
-  g_assert_false (kb_flash_is_http_url (NULL));
+  g_autofree char *query = kb_flash_dup_query (uri);
+  g_assert_cmpstr (query, ==, expected);
+}
+
+static void
+test_query (void)
+{
+  assert_query (NULL, NULL);
+  assert_query ("", NULL);
+  assert_query ("https://example.test/clip.swf", NULL);
+  assert_query ("https://example.test/clip.swf?", NULL);
+  assert_query ("https://example.test/clip.swf?#chapter", NULL);
+  assert_query ("https://example.test/clip.swf#chapter?ignored=1", NULL);
+  assert_query ("https://example.test/clip.swf?a=1&b=%82%a0+%23#chapter", "a=1&b=%82%a0+%23");
+  assert_query ("https://example.test/clip.swf?part=one?two&empty=", "part=one?two&empty=");
 }
 
 int
@@ -39,6 +44,6 @@ main (int argc, char **argv)
 {
   g_test_init (&argc, &argv, NULL);
   g_test_add_func ("/flash/response", test_response);
-  g_test_add_func ("/flash/http-url", test_http_url);
+  g_test_add_func ("/flash/query", test_query);
   return g_test_run ();
 }

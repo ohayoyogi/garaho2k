@@ -197,13 +197,12 @@ msgid "Download started"
 msgstr "ダウンロードを開始しました"
 
 #: src/kb-window.c
-msgid "Invalid Flash playback request"
-msgstr "Flash の再生要求が無効です"
+msgid "Flash player exited unexpectedly"
+msgstr "Flash プレーヤーが異常終了しました"
 
 #: src/kb-window.c
-#, c-format
-msgid "Could not create Flash download directory: %s"
-msgstr "Flash の保存先を作成できませんでした: %s"
+msgid "Could not start Flash player"
+msgstr "Flash プレーヤーを起動できませんでした"
 
 #: src/kb-window.c
 #, c-format

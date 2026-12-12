@@ -7,7 +7,7 @@
   background-color: rgba(21, 101, 192, 0.14) !important;
 }
 
-button.kb-flash-play {
+a.kb-flash-play {
   display: block !important;
   box-sizing: border-box !important;
   min-width: 0 !important;

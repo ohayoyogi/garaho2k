@@ -149,6 +149,17 @@ var KbNav = (function () {
       (flash || /\.swf$/i.test(url.pathname)));
   };
 
+  N.flashHref = function (href, flashvars) {
+    if (!flashvars) return href;
+    const hash = href.indexOf('#');
+    const url = hash === -1 ? href : href.slice(0, hash);
+    const fragment = hash === -1 ? '' : href.slice(hash);
+    const query = url.indexOf('?');
+    const separator = query === -1 ? '?' : query === url.length - 1 ? '' : '&';
+    // The form data is already escaped and can contain Shift_JIS bytes.
+    return url + separator + flashvars + fragment;
+  };
+
   if (typeof document === 'undefined')
     return N; // unit tests: no DOM
 
@@ -163,8 +174,7 @@ var KbNav = (function () {
 
   let current = null;     // highlighted element
   let lastSent = null;    // last editing state sent to the browser
-  const flashEmbeds = new WeakSet();
-  const flashButtons = new WeakMap();
+  const flashLinks = new WeakMap();
 
   function post(msg) {
     try { window.webkit.messageHandlers.kb.postMessage(msg); } catch (e) { /* no browser */ }
@@ -189,42 +199,47 @@ var KbNav = (function () {
   }
 
   function replaceFlash(el) {
-    if (!el.isConnected || flashEmbeds.has(el)) return;
+    if (!el.isConnected) return;
     // An <embed> inside a replaced <object> is usually its fallback.
     for (let parent = el.parentElement?.closest('object'); parent; parent = parent.parentElement?.closest('object')) {
-      if (flashEmbeds.has(parent)) return;
+      if (flashLinks.has(parent)) return;
     }
-    if (!embeddedFlashUrl(el, flashParams(el))) return;
+    const params = flashParams(el);
+    const url = embeddedFlashUrl(el, params);
+    if (!url) return;
+    const flashvars = params.get('flashvars') ?? el.getAttribute('flashvars');
+    const href = N.flashHref(url.href, flashvars);
+    const existing = flashLinks.get(el);
+    if (existing) {
+      existing.setAttribute('href', href);
+      return;
+    }
 
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'kb-flash-play';
-    button.textContent = '▶ Flash を再生';
+    const link = document.createElement('a');
+    link.setAttribute('href', href);
+    link.className = 'kb-flash-play';
+    link.textContent = '▶ Flash を再生';
     const width = parseFloat(el.getAttribute('width') || el.style.width);
     const height = parseFloat(el.getAttribute('height') || el.style.height);
-    button.style.width = Math.max(96, Math.min(320, width || 160)) + 'px';
-    button.style.minHeight = `min(${Math.max(44, Math.min(240, height || 44))}px, 50vh)`;
+    link.style.width = Math.max(96, Math.min(320, width || 160)) + 'px';
+    link.style.minHeight = `min(${Math.max(44, Math.min(96, height || 44))}px, 50vh)`;
 
-    const play = () => {
-      if (!el.isConnected) return;
-      const params = flashParams(el);
-      const url = embeddedFlashUrl(el, params);
-      const flashvars = params.get('flashvars') ?? el.getAttribute('flashvars') ?? '';
-      if (url) post({ type: 'flash', url: url.href, flashvars, page: document.URL });
-    };
-    // Native clicks are trusted. The browser's link/pointer modes call play
-    // directly via activate(), so page scripts cannot trigger it with click().
-    button.addEventListener('click', event => { if (event.isTrusted) play(); });
-    flashButtons.set(button, play);
-    flashEmbeds.add(el);
-    el.before(button);
+    flashLinks.set(el, link);
+    el.before(link);
     el.style.setProperty('display', 'none', 'important');
+    // A fallback may have been discovered before the object's movie param.
+    if (el.localName === 'object') {
+      for (const fallback of el.querySelectorAll('embed, object')) {
+        flashLinks.get(fallback)?.remove();
+        flashLinks.delete(fallback);
+      }
+    }
   }
 
   function scanFlash(node) {
     if (node.nodeType === Node.ELEMENT_NODE) {
       if (node.matches('embed, object')) replaceFlash(node);
-      // A parser or script may add the URL's <param> after its <object>.
+      // A parser or script may add movie or FlashVars params after the object.
       if (node.localName === 'param' && node.parentElement?.localName === 'object')
         replaceFlash(node.parentElement);
     }
@@ -380,11 +395,6 @@ var KbNav = (function () {
 
   function activate(el, x, y) {
     if (!el) return false;
-    const playFlash = flashButtons.get(el);
-    if (playFlash) {
-      playFlash();
-      return true;
-    }
     if (el.tagName === 'SELECT') {
       post({
         type: 'select',
@@ -433,7 +443,8 @@ var KbNav = (function () {
     const target = el.closest(FOCUSABLE) || el;
     if (target.tagName === 'SELECT' || isTextField(target)) return activate(target);
     if (current) { current.removeAttribute(ATTR); current = null; }
-    return activate(target, x, y);
+    click(target, x, y);
+    return true;
   };
   N.hoverAt = function (x, y) {
     const el = document.elementFromPoint(x, y);

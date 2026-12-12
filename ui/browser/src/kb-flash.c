@@ -18,17 +18,16 @@ kb_flash_is_response (const char *uri, const char *mime, gboolean supported)
   return len >= 4 && g_ascii_strcasecmp (path + len - 4, ".swf") == 0;
 }
 
-gboolean
-kb_flash_is_http_url (const char *uri)
+char *
+kb_flash_dup_query (const char *uri)
 {
   if (!uri)
-    return FALSE;
-  for (const char *p = uri; *p; p++)
-    if (g_ascii_isspace (*p) || g_ascii_iscntrl (*p) || *p == '\\')
-      return FALSE;
+    return NULL;
 
-  g_autoptr (GUri) parsed = g_uri_parse (uri, G_URI_FLAGS_ENCODED, NULL);
-  const char *host = parsed ? g_uri_get_host (parsed) : NULL;
-  const char *scheme = parsed ? g_uri_get_scheme (parsed) : NULL;
-  return host && *host && (!g_strcmp0 (scheme, "http") || !g_strcmp0 (scheme, "https"));
+  const char *query = strpbrk (uri, "?#");
+  if (!query || *query != '?')
+    return NULL;
+  query++;
+  gsize len = strcspn (query, "#");
+  return len ? g_strndup (query, len) : NULL;
 }

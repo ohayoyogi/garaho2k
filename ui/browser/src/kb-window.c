@@ -3,7 +3,6 @@
 #include "config.h"
 #include "kb-window.h"
 
-#include <errno.h>
 #include <glib/gi18n.h>
 #include <glib/gstdio.h>
 #include <math.h>
@@ -19,7 +18,6 @@
 
 #define KB_WORLD "keypad-browser"
 #define BACK_EXIT_MS 2000
-#define FLASH_MESSAGE_LIMIT 4096
 
 /* An iPhone Safari user agent: WebKit is the same engine, so sites that
  * special-case it send markup we can render. */
@@ -973,24 +971,16 @@ on_decide_policy (WebKitWebView *v, WebKitPolicyDecision *d, WebKitPolicyDecisio
   }
   if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) {
     WebKitResponsePolicyDecision *r = WEBKIT_RESPONSE_POLICY_DECISION (d);
-    if (webkit_response_policy_decision_is_main_frame_main_resource (r)) {
-      WebKitURIResponse *response = webkit_response_policy_decision_get_response (r);
-      gboolean supported = webkit_response_policy_decision_is_mime_type_supported (r);
+    WebKitURIResponse *response = webkit_response_policy_decision_get_response (r);
+    gboolean supported = webkit_response_policy_decision_is_mime_type_supported (r);
 
-      /* Policy conversion does not return a WebKitDownload. Remember the
-       * response on its view so the destination handler can match it. */
-      if (kb_flash_is_response (webkit_uri_response_get_uri (response),
-                                webkit_uri_response_get_mime_type (response), supported)) {
-        g_object_set_data_full (G_OBJECT (v), "kb-flash-response",
-                                g_object_ref (response), g_object_unref);
-        webkit_policy_decision_download (d);
-        return TRUE;
-      }
-      g_object_set_data (G_OBJECT (v), "kb-flash-response", NULL);
-      if (!supported) {
-        webkit_policy_decision_download (d);
-        return TRUE;
-      }
+    /* WebKit dispatches response policy from the frame's DocumentLoader.
+     * SWF documents in subframes reach this path too. */
+    if (kb_flash_is_response (webkit_uri_response_get_uri (response),
+                              webkit_uri_response_get_mime_type (response), supported) ||
+        (!supported && webkit_response_policy_decision_is_main_frame_main_resource (r))) {
+      webkit_policy_decision_download (d);
+      return TRUE;
     }
   }
   return FALSE;
@@ -1132,24 +1122,6 @@ on_script_dialog (WebKitWebView *v, WebKitScriptDialog *d, KbTab *t)
 static void
 show_select (KbWindow *win, JSCValue *msg);
 
-static char *
-flash_message_string (JSCValue *msg, const char *key)
-{
-  g_autoptr (JSCValue) value = jsc_value_object_get_property (msg, key);
-  g_autoptr (GBytes) bytes = NULL;
-  gsize len;
-
-  if (!jsc_value_is_string (value))
-    return NULL;
-  bytes = jsc_value_to_string_as_bytes (value);
-  const char *data = g_bytes_get_data (bytes, &len);
-  if (len == 0)
-    return g_strdup ("");
-  if (len > FLASH_MESSAGE_LIMIT || memchr (data, '\0', len))
-    return NULL;
-  return g_strndup (data, len);
-}
-
 static void
 on_script_message (WebKitUserContentManager *m, JSCValue *v, KbTab *t)
 {
@@ -1184,22 +1156,6 @@ on_script_message (WebKitUserContentManager *m, JSCValue *v, KbTab *t)
       update_softkeys (win);
   } else if (!g_strcmp0 (type, "select") && t == win->cur) {
     show_select (win, v);
-  } else if (!g_strcmp0 (type, "flash") && t == win->cur && t->view) {
-    g_autofree char *url = flash_message_string (v, "url");
-    g_autofree char *flashvars = flash_message_string (v, "flashvars");
-    g_autofree char *page = flash_message_string (v, "page");
-
-    if (!kb_flash_is_http_url (url) || !flashvars ||
-        !page || !g_uri_is_valid (page, G_URI_FLAGS_ENCODED, NULL)) {
-      toast (win, _("Invalid Flash playback request"));
-      return;
-    }
-    g_autoptr (WebKitDownload) download = webkit_web_view_download_uri (t->view, url);
-    if (!download) {
-      toast (win, _("Invalid Flash playback request"));
-      return;
-    }
-    g_object_set_data_full (G_OBJECT (download), "kb-flash-vars", g_steal_pointer (&flashvars), g_free);
   }
 }
 
@@ -1406,15 +1362,30 @@ tab_close (KbWindow *win, KbTab *t)
 
 /* ------------------------------------------------------------ downloads */
 
+static gboolean
+download_path_taken (KbWindow *win, const char *path)
+{
+  if (g_file_test (path, G_FILE_TEST_EXISTS))
+    return TRUE;
+  /* WebKit may still be writing a temporary file for this destination. */
+  for (guint i = 0; i < win->downloads->len; i++) {
+    WebKitDownload *download = g_ptr_array_index (win->downloads, i);
+    if (!g_object_get_data (G_OBJECT (download), "kb-download-finished") &&
+        !g_strcmp0 (webkit_download_get_destination (download), path))
+      return TRUE;
+  }
+  return FALSE;
+}
+
 static char *
-unique_path (const char *dir, const char *name)
+unique_path (KbWindow *win, const char *dir, const char *name)
 {
   g_autofree char *base = g_path_get_basename (name && *name ? name : "download");
   char *p = g_build_filename (dir, base, NULL);
   const char *dot;
   g_autofree char *stem = NULL;
 
-  if (!g_file_test (p, G_FILE_TEST_EXISTS))
+  if (!download_path_taken (win, p))
     return p;
   g_free (p);
   dot = strrchr (base, '.');
@@ -1424,7 +1395,7 @@ unique_path (const char *dir, const char *name)
   for (int i = 1; i < 1000; i++) {
     g_autofree char *n = g_strdup_printf ("%s (%d)%s", stem, i, dot);
     p = g_build_filename (dir, n, NULL);
-    if (!g_file_test (p, G_FILE_TEST_EXISTS))
+    if (!download_path_taken (win, p))
       return p;
     g_free (p);
   }
@@ -1435,35 +1406,80 @@ static gboolean
 on_decide_destination (WebKitDownload *d, const char *suggested, KbWindow *win)
 {
   WebKitWebView *view = webkit_download_get_web_view (d);
-  WebKitURIResponse *pending = view ? g_object_get_data (G_OBJECT (view), "kb-flash-response") : NULL;
   WebKitURIResponse *response = webkit_download_get_response (d);
-  const char *dir;
+  const char *dir = g_get_user_special_dir (G_USER_DIRECTORY_DOWNLOAD);
   g_autofree char *owned_dir = NULL;
   g_autofree char *path = NULL;
 
-  if (!g_object_get_data (G_OBJECT (d), "kb-flash-vars") && pending && response &&
-      !g_strcmp0 (webkit_uri_response_get_uri (pending), webkit_uri_response_get_uri (response)) &&
-      !g_strcmp0 (webkit_uri_response_get_mime_type (pending), webkit_uri_response_get_mime_type (response))) {
-    g_object_set_data (G_OBJECT (view), "kb-flash-response", NULL);
-    g_object_set_data_full (G_OBJECT (d), "kb-flash-vars", g_strdup (""), g_free);
+  /* WebKit supplies this download's own response before decide-destination. */
+  if (view && response) {
+    const char *mime = webkit_uri_response_get_mime_type (response);
+    if (kb_flash_is_response (webkit_uri_response_get_uri (response), mime,
+                              mime && webkit_web_view_can_show_mime_type (view, mime)))
+      g_object_set_data (G_OBJECT (d), "kb-flash-play", GINT_TO_POINTER (1));
   }
 
-  if (g_object_get_data (G_OBJECT (d), "kb-flash-vars")) {
-    dir = owned_dir = g_build_filename (g_get_user_cache_dir (), "keypad-browser", "flash", NULL);
-    if (g_mkdir_with_parents (dir, 0700) < 0) {
-      char *error = g_strdup_printf (_("Could not create Flash download directory: %s"), g_strerror (errno));
-      g_object_set_data_full (G_OBJECT (d), "kb-flash-cache-error", error, g_free);
-      webkit_download_cancel (d);
-      return TRUE;
-    }
-  } else {
-    dir = g_get_user_special_dir (G_USER_DIRECTORY_DOWNLOAD);
-    if (!dir || !g_strcmp0 (dir, g_get_home_dir ()))
-      dir = owned_dir = g_build_filename (g_get_home_dir (), "Downloads", NULL);
-    g_mkdir_with_parents (dir, 0755);
-  }
-  path = unique_path (dir, suggested);
+  if (!dir || !g_strcmp0 (dir, g_get_home_dir ()))
+    dir = owned_dir = g_build_filename (g_get_home_dir (), "Downloads", NULL);
+  g_mkdir_with_parents (dir, 0755);
+  path = unique_path (win, dir, suggested);
   webkit_download_set_destination (d, path);
+  return TRUE;
+}
+
+static void
+flash_player_watch_free (gpointer data)
+{
+  GWeakRef *ref = data;
+  g_weak_ref_clear (ref);
+  g_free (ref);
+}
+
+static void
+on_flash_player_exit (GPid pid, int status, gpointer data)
+{
+  g_autoptr (KbWindow) win = g_weak_ref_get (data);
+
+  g_spawn_close_pid (pid);
+  if (win && gtk_window_get_application (GTK_WINDOW (win)) &&
+      !g_spawn_check_wait_status (status, NULL))
+    toast (win, _("Flash player exited unexpectedly"));
+}
+
+static gboolean
+start_flash_player (KbWindow *win, WebKitDownload *d, const char *path)
+{
+  const char *player = g_getenv ("KB_FLASH_PLAYER");
+  /* A converted navigation exposes the request at the point of conversion. */
+  WebKitURIRequest *request = webkit_download_get_request (d);
+  g_autofree char *query = kb_flash_dup_query (request ? webkit_uri_request_get_uri (request) : NULL);
+  g_autoptr (GError) error = NULL;
+  GPid pid;
+  char *argv[5];
+  guint argc = 0;
+
+  if (!path || !g_path_is_absolute (path)) {
+    toast (win, _("Could not start Flash player"));
+    return FALSE;
+  }
+  argv[argc++] = (char *) (player ? player : win->cfg->flash_player);
+  if (query) {
+    argv[argc++] = "--flashvars";
+    argv[argc++] = query;
+  }
+  argv[argc++] = (char *) path;
+  argv[argc] = NULL;
+
+  if (!g_spawn_async (NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD,
+                      NULL, NULL, &pid, &error)) {
+    g_autofree char *message = g_strdup_printf (_("Could not start Flash player: %s"), error->message);
+    toast (win, message);
+    return FALSE;
+  }
+
+  GWeakRef *ref = g_new0 (GWeakRef, 1);
+  g_weak_ref_init (ref, win);
+  g_child_watch_add_full (G_PRIORITY_DEFAULT, pid, on_flash_player_exit, ref, flash_player_watch_free);
   return TRUE;
 }
 
@@ -1471,37 +1487,22 @@ static void
 on_download_finished (WebKitDownload *d, KbWindow *win)
 {
   const char *dest = webkit_download_get_destination (d);
-  const char *flashvars = g_object_get_data (G_OBJECT (d), "kb-flash-vars");
-  g_autofree char *base = dest ? g_path_get_basename (dest) : g_strdup ("");
-  g_autofree char *t = g_strdup_printf (_("Downloaded %s"), base);
 
+  g_object_set_data (G_OBJECT (d), "kb-download-finished", GINT_TO_POINTER (1));
   if (g_object_get_data (G_OBJECT (d), "kb-failed"))
     return;
-  if (flashvars && dest) {
-    const char *player = g_getenv ("KB_FLASH_PLAYER");
-    g_autoptr (GError) error = NULL;
+  if (g_object_get_data (G_OBJECT (d), "kb-flash-play") && !start_flash_player (win, d, dest))
+    return;
 
-    if (!player)
-      player = win->cfg->flash_player;
-    char *argv[] = { (char *) player, (char *) dest, NULL, NULL, NULL };
-    if (*flashvars) {
-      argv[2] = "--flashvars";
-      argv[3] = (char *) flashvars;
-    }
-    if (!g_spawn_async (NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &error)) {
-      g_autofree char *message = g_strdup_printf (_("Could not start Flash player: %s"), error->message);
-      toast (win, message);
-      return;
-    }
-  }
+  g_autofree char *base = dest ? g_path_get_basename (dest) : g_strdup ("");
+  g_autofree char *t = g_strdup_printf (_("Downloaded %s"), base);
   toast (win, t);
 }
 
 static void
 on_download_failed (WebKitDownload *d, GError *e, KbWindow *win)
 {
-  const char *cache_error = g_object_get_data (G_OBJECT (d), "kb-flash-cache-error");
-  g_autofree char *t = g_strdup_printf (_("Download failed: %s"), cache_error ? cache_error : e->message);
+  g_autofree char *t = g_strdup_printf (_("Download failed: %s"), e->message);
   g_object_set_data (G_OBJECT (d), "kb-failed", GINT_TO_POINTER (1));
   toast (win, t);
 }
