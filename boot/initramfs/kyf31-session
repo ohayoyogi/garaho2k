@@ -113,13 +113,19 @@ seatd|noop)
 esac
 
 ui_exec() (
+	ui_exec_child "$@"
+)
+
+# Background supervisors need $! to name the daemon itself, without a
+# subshell between them and the process they stop at session teardown.
+ui_exec_child() {
 	if [ "$UI_UID" = 0 ]; then
 		exec chroot "$UI_ROOT" "$@"
 	fi
 	export HOME="$UI_HOME" USER="$UI_USER" LOGNAME="$UI_USER" SHELL=/bin/sh
 	exec chroot "$UI_ROOT" /usr/bin/setpriv --reuid "$UI_UID" --regid "$UI_GID" \
 		--groups "$UI_GROUPS" "$@"
-)
+}
 
 ui_cat() {
 	# Open the path after dropping privileges. A FIFO or a device must not

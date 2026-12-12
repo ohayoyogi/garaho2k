@@ -100,7 +100,7 @@ ui_fifo "$power_fifo"
 # The shim holds the existing FIFO open across UI retries.
 login1_fifo=$SYS/login1-control
 if [ ! -p "$login1_fifo" ] || [ -L "$login1_fifo" ] ||
-   ! pidof bananui-login1-shim > /dev/null; then
+   { [ ! -d /run/kyf31-modem-start.lock ] && ! pidof bananui-login1-shim > /dev/null; }; then
 	ui_fifo "$login1_fifo"
 fi
 
@@ -245,7 +245,12 @@ if command -v kyf31-appbridge >/dev/null 2>&1; then
 	appbridge_pid=$!
 fi
 subdisplay_pid=
+session_workers=
 cleanup() {
+	for worker in $session_workers; do
+		kill "$worker" 2>/dev/null || :
+		wait "$worker" 2>/dev/null || :
+	done
 	if [ -n "$appbridge_pid" ]; then
 		kill -TERM "$appbridge_pid" 2>/dev/null || true
 		wait "$appbridge_pid" 2>/dev/null || true
@@ -293,12 +298,38 @@ daemon_path() {
 	done
 	return 0
 }
-# SMS storage (messages-app): keeps received and sent messages from wroomd's signals, so it
-# starts first.
+next_delay() {
+	if [ "$1" -lt 150 ]; then echo $((2 * $1)); else echo 300; fi
+}
+
+# Keep the retry loop outside the chroot. Stop both a running daemon and
+# any pending retry when the compositor session ends.
+watch_session_daemon() {
+	child=
+	trap 'if [ -n "$child" ]; then kill "$child" 2>/dev/null || :; wait "$child" 2>/dev/null || :; fi; exit 0' TERM HUP INT
+	delay=5
+	while [ ! -e /run/bananui-shutdown ]; do
+		began=$(uim_now)
+		ui_exec_child /usr/bin/setsid /usr/bin/env "$@" &
+		child=$!
+		status=0
+		wait "$child" || status=$?
+		child=
+		[ $(( $(uim_now) - began )) -lt 600 ] || delay=5
+		uim_log "exited (status $status), retry in $delay s"
+		sleep "$delay" &
+		child=$!
+		wait "$child" || :
+		child=
+		delay=$(next_delay "$delay")
+	done
+}
+
+# Start storage before wroomd can signal an incoming message.
 d=$(daemon_path smsd)
 if [ -n "$d" ]; then
-	ui_exec /usr/bin/setsid /usr/bin/env LANG=C.UTF-8 BANANUI_SMS_DIR=/var/lib/bananui \
-		$d >> "$LOG/bananui-smsd.log" 2>&1 &
+	watch_session_daemon LANG=C.UTF-8 BANANUI_SMS_DIR=/var/lib/bananui "$d" >> "$LOG/bananui-smsd.log" 2>&1 &
+	session_workers="$session_workers $!"
 fi
 # SIM, network state and SMS for the shell (de.abscue.obp.Wroomd). It owns the modem's
 # QMUX port, waiting for kyf31-modem to map it; nothing else may use /dev/wwan0qmi0.
@@ -308,9 +339,12 @@ start_wroomd() {
 	setsid chroot "$R" /usr/bin/env $(grep -s '^WROOMD_[A-Z_]*=[^ ]*$' "$R/etc/default/wroomd") \
 		/usr/local/bin/wroomd > "$LOG/wroomd.log" 2>&1 &
 }
+modem_ready() {
+	[ -e /dev/wwan0qmi0 ] && [ -f /run/kyf31-modem-ready ]
+}
 wait_modem() {
 	for i in $(seq 1 60); do
-		[ -e /dev/wwan0qmi0 ] && [ -f /run/kyf31-modem-ready ] && return 0
+		modem_ready && return 0
 		sleep 1
 	done
 	echo 'kyf31-bananui: timed out waiting for modem setup' > /dev/kmsg
@@ -326,86 +360,144 @@ launch_mm() {
 		>> "$LOG/ModemManager.log" 2>&1 &
 	mm_pid=$!
 }
-# Exit 0 when MM gave up on the SIM within about five minutes of starting.
-mm_failed_sim() {
-	for i in $(seq 1 30); do
-		sleep 10
-		kill -0 "$mm_pid" 2> /dev/null || return 1
-		status=$(timeout 10 chroot "$R" /usr/bin/mmcli -m any -K 2> /dev/null) || continue
-		rc=0
-		printf '%s\n' "$status" | mm_sim_state || rc=$?
-		[ "$rc" = 2 ] || return "$rc"
+start_shim() {
+	uim_log 'starting login1 shim'
+	[ ! -f "$LOG/login1-shim.log" ] || mv -f "$LOG/login1-shim.log" "$LOG/login1-shim.log.1"
+	setsid chroot "$R" /usr/local/sbin/bananui-login1-shim "$UI_SYS_DIR/login1-control" \
+		--log "$UI_LOG_DIR/login1-shim.log" &
+	shim_pid=$!
+	for i in $(seq 1 10); do
+		kill -0 "$shim_pid" 2>/dev/null || break
+		owner=$(timeout 2 chroot "$R" /usr/bin/gdbus call --system \
+			--dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+			--method org.freedesktop.DBus.NameHasOwner org.freedesktop.login1) || owner=
+		[ "$owner" != '(true,)' ] || return 0
+		sleep 1
 	done
+	uim_log 'login1 shim did not claim its bus name'
+	kill -KILL "$shim_pid" 2>/dev/null || :
 	return 1
 }
-start_mm() {
-	mm_pid=
-	if ! pidof ModemManager > /dev/null; then
-		wait_modem || return 1
-		# The packaged rules are read by the UI root's udevd.
-		for subsystem in wwan net rpmsg; do
-			set -- --action=add --subsystem-match="$subsystem"
-			[ "$subsystem" != net ] || set -- "$@" --sysname-match=wwan0
-			chroot "$R" /usr/bin/udevadm trigger "$@"
-		done
-		chroot "$R" /usr/bin/udevadm settle --timeout=10
-		if ! pidof bananui-login1-shim > /dev/null; then
-			[ ! -f "$LOG/login1-shim.log" ] || mv -f "$LOG/login1-shim.log" "$LOG/login1-shim.log.1"
-			setsid chroot "$R" /usr/local/sbin/bananui-login1-shim "$UI_SYS_DIR/login1-control" \
-				--log "$UI_LOG_DIR/login1-shim.log" &
-		fi
-		# Starting the process is insufficient: MM must see the bus name.
-		for i in $(seq 1 10); do
-			owner=$(timeout 2 chroot "$R" /usr/bin/gdbus call --system \
-				--dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
-				--method org.freedesktop.DBus.NameHasOwner org.freedesktop.login1) || owner=
-			[ "$owner" != '(true,)' ] || break
-			sleep 1
-		done
-		[ "$owner" = '(true,)' ] || {
-			echo 'kyf31-bananui: login1 shim did not claim its bus name' > /dev/kmsg
-			return 1
-		}
-		if ! wms_routes save; then
-			echo 'kyf31-bananui: could not save original SMS routes' > /dev/kmsg
-			return 1
-		fi
-		route_status '' || uim_log 'cannot clear SMS route status'
-		# The phone reports absent for about 30 s after start-up with a SIM inserted.
-		# Without a SIM, MM starts 60 s later; emergency calls wait for it too.
-		if wait_uim 90 60; then :; elif [ $? = 3 ]; then
-			uim_log 'starting ModemManager without a SIM card'
-		else
-			uim_log 'starting ModemManager anyway'
-		fi
-		[ ! -f "$LOG/ModemManager.log" ] || mv -f "$LOG/ModemManager.log" "$LOG/ModemManager.log.1"
-		launch_mm
+
+prepare_mm() {
+	for subsystem in wwan net rpmsg; do
+		set -- --action=add --subsystem-match="$subsystem"
+		[ "$subsystem" != net ] || set -- "$@" --sysname-match=wwan0
+		chroot "$R" /usr/bin/udevadm trigger "$@" || return 1
+	done
+	chroot "$R" /usr/bin/udevadm settle --timeout=10 || return 1
+	wms_routes save || { uim_log 'could not save original SMS routes'; return 1; }
+	route_status '' || uim_log 'cannot clear SMS route status'
+	# The phone reports absent for about 30 s even with a SIM inserted.
+	if wait_uim 90 60; then :; elif [ $? = 3 ]; then
+		uim_log 'starting ModemManager without a SIM card'
+	else
+		uim_log 'starting ModemManager anyway'
 	fi
-	if ! pidof bananui-mm-net > /dev/null; then
-		setsid chroot "$R" /usr/local/sbin/bananui-mm-net >> "$LOG/bananui-mm-net.log" 2>&1 &
-	fi
-	# Safety net: the UIM can still drop out after the wait above. Retry once.
-	if [ -n "$mm_pid" ] && mm_failed_sim; then
-		# The card may still be coming up: watch it rather than trust one answer.
-		uim_log 'ModemManager failed with sim-missing; checking the card'
-		rc=0
-		wait_uim 120 60 || rc=$?
-		if [ "$rc" = 3 ]; then
-			uim_kmsg 'ModemManager failed with sim-missing; no SIM card, not restarting'
-		else
-			uim_kmsg 'ModemManager failed with sim-missing; restarting it once'
-			uim_log 'restarting ModemManager once'
-			kill "$mm_pid" 2> /dev/null || :
-			wait "$mm_pid" || :
-			launch_mm
-		fi
-	fi
-	if [ -n "$mm_pid" ]; then
-		status=0
-		wait "$mm_pid" || status=$?
-		echo "kyf31-bananui: ModemManager exited (status $status)" > /dev/kmsg
+	[ ! -e /run/bananui-shutdown ] && kill -0 "$shim_pid" 2>/dev/null && modem_ready
+}
+
+# Poll from the supervisor so a dead helper need not wait for the entire
+# five-minute SIM observation window. Rescue at most once per launch.
+check_sim() {
+	local status rc=0
+	[ "$probes" -gt 0 ] && [ "$now" -ge "$probe_at" ] || return 0
+	probes=$((probes - 1))
+	probe_at=$((now + 10))
+	status=$(timeout 10 chroot "$R" /usr/bin/mmcli -m any -K 2>/dev/null) || return 0
+	printf '%s\n' "$status" | mm_sim_state || rc=$?
+	[ "$rc" != 2 ] || return 0
+	probes=0
+	[ "$rc" = 0 ] || return 0
+	uim_log 'ModemManager failed with sim-missing; checking the card'
+	wait_uim 120 60 || rc=$?
+	if [ "$rc" = 3 ]; then
+		uim_log 'no SIM card, not restarting'
+	elif kill "$mm_pid" 2>/dev/null; then
+		uim_log 'restarting ModemManager once'
+		rescue=yes
 	fi
 }
+
+# Set the next retry independently for each child.
+retry_after_exit() {
+	local status=0
+	wait "$2" || status=$?
+	now=$(uim_now)
+	delay=$3
+	[ $((now - $4)) -lt 600 ] || delay=5
+	uim_log "$1 exited (status $status), retry in $delay s"
+	retry_at=$((now + delay))
+	delay=$(next_delay "$delay")
+}
+
+supervise_mm() {
+	shim_pid= mm_pid= net_pid=
+	shim_at=0 mm_at=0 net_at=0
+	shim_delay=5 mm_delay=5 net_delay=5
+	progress_at=0 progress_delay=5
+	rescue=no
+	while :; do
+		if [ -e /run/bananui-shutdown ]; then sleep 2; continue; fi
+		now=$(uim_now)
+		if [ -n "$shim_pid" ] && ! kill -0 "$shim_pid" 2>/dev/null; then
+			retry_after_exit login1-shim "$shim_pid" "$shim_delay" "$shim_start"
+			shim_pid= shim_at=$retry_at shim_delay=$delay
+		fi
+		if [ -n "$mm_pid" ] && ! kill -0 "$mm_pid" 2>/dev/null; then
+			retry_after_exit ModemManager "$mm_pid" "$mm_delay" "$mm_start"
+			mm_pid= mm_at=$retry_at mm_delay=$delay
+		fi
+		if [ -n "$net_pid" ] && ! kill -0 "$net_pid" 2>/dev/null; then
+			retry_after_exit bananui-mm-net "$net_pid" "$net_delay" "$net_start"
+			net_pid= net_at=$retry_at net_delay=$delay
+		fi
+		if [ -z "$shim_pid" ] && [ "$now" -ge "$shim_at" ]; then
+			shim_start=$now
+			if ! start_shim; then
+				retry_after_exit login1-shim "$shim_pid" "$shim_delay" "$shim_start"
+				shim_pid= shim_at=$retry_at shim_delay=$delay
+				continue
+			fi
+		fi
+		if [ -z "$mm_pid" ] && [ -n "$shim_pid" ] && [ "$now" -ge "$mm_at" ]; then
+			if ! modem_ready; then
+				if [ "$now" -ge "$progress_at" ]; then
+					uim_log 'waiting for modem setup'
+					progress_at=$((now + progress_delay))
+					progress_delay=$(next_delay "$progress_delay")
+				fi
+				sleep 5
+				continue
+			fi
+			progress_at=0 progress_delay=5
+			uim_log 'preparing ModemManager'
+			if prepare_mm; then
+				[ ! -f "$LOG/ModemManager.log" ] || mv -f "$LOG/ModemManager.log" "$LOG/ModemManager.log.1"
+				uim_log 'starting ModemManager'
+				launch_mm
+				mm_start=$(uim_now)
+				probes=30 probe_at=$((mm_start + 10))
+				[ "$rescue" = no ] || probes=0
+				rescue=no
+			else
+				uim_log "ModemManager setup failed, retry in $mm_delay s"
+				mm_at=$(( $(uim_now) + mm_delay ))
+				mm_delay=$(next_delay "$mm_delay")
+			fi
+		fi
+		if [ -n "$mm_pid" ] && [ ! -e /run/bananui-shutdown ]; then
+			if [ -z "$net_pid" ] && [ "$now" -ge "$net_at" ]; then
+				uim_log 'starting bananui-mm-net'
+				setsid chroot "$R" /usr/local/sbin/bananui-mm-net >> "$LOG/bananui-mm-net.log" 2>&1 &
+				net_pid=$! net_start=$(uim_now)
+			fi
+			check_sim
+		fi
+		sleep 5
+	done
+}
+
 restore_routes() {
 	if wait_modem && wms_routes restore; then
 		route_status '' || uim_log 'cannot clear SMS route status'
@@ -420,7 +512,7 @@ if [ "$UI_MODEM_BACKEND" = mm ]; then
 	(
 		mkdir /run/kyf31-modem-start.lock 2>/dev/null || exit 0
 		trap 'rmdir /run/kyf31-modem-start.lock' EXIT
-		start_mm
+		supervise_mm
 	) >> "$LOG/mm-start.log" 2>&1 &
 elif [ -x "$R/usr/local/bin/wroomd" ] && ! pidof wroomd > /dev/null; then
 	if [ -z "$route_error" ] && [ -f "$R/var/lib/bananui-modem/routes-changed" ]; then
@@ -436,8 +528,8 @@ fi
 # Call history (contacts-app): records calls from wroomd's call objects on the system bus.
 d=$(daemon_path calllogd)
 if [ -n "$d" ]; then
-	ui_exec /usr/bin/setsid /usr/bin/env BANANUI_CONTACTS_DIR=/var/lib/bananui \
-		$d >> "$LOG/bananui-calllogd.log" 2>&1 &
+	watch_session_daemon BANANUI_CONTACTS_DIR=/var/lib/bananui "$d" >> "$LOG/bananui-calllogd.log" 2>&1 &
+	session_workers="$session_workers $!"
 fi
 # Call audio (callaudio): opens the modem's VoLTE voice path while a call carries audio and
 # puts the codec back afterwards; de.abscue.obp.CallAudio picks earpiece or speaker.
