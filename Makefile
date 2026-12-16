@@ -45,7 +45,7 @@ prepare-ruffle:
 
 flashlite:
 	@test -e ui/ruffle-player/.git || sh ./patches/ruffle/prepare.sh
-	./tools/scripts/rust_cross.sh 'cd /work/garaho2k/ui/flashlite && cargo build --release --target armv7-unknown-linux-gnueabihf'
+	./tools/scripts/rust_cross.sh 'make -C /work/garaho2k/ui/flashlite'
 
 standby:
 	$(MAKE) -C ui/flashlite-standby

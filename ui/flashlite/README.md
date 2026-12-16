@@ -2,12 +2,19 @@
 
 KYF31 向けの Ruffle ベース Flash Lite プレーヤーです。Wayland の全画面表示とキー操作に対応します。実機での動作は未検証です。
 
+## ビルド
+
+以下は `ui/flashlite` で実行します。Ruffle の準備後、Cargo を直接使う場合は最初に `../../patches/alsa/prepare.sh` で crates.io のキャッシュから alsa 0.9.1 を展開します。パッチとライセンスは [SERIES.md](../../patches/alsa/SERIES.md) を参照してください。`make` はこの準備も行います。
+
 ```sh
+../../patches/alsa/prepare.sh
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
 cargo test --no-default-features
-cargo build --release --target armv7-unknown-linux-gnueabihf
+make
 make install DESTDIR=/tmp/flashlite-install CARGO_TARGET_DIR="$CARGO_TARGET_DIR"
 ```
+
+trixie armhf の `libasound2t64` 向けには `G2K_ALSA_TIME64=1` が必要です。`tools/scripts/rust_cross.sh` はこれを自動で渡します。単独の `make` でも `PKG_CONFIG_SYSROOT_DIR`（空のときはホストのルート）に Debian の `libasound2t64:armhf.list` があれば有効になります。パッケージ情報のない trixie 用 sysroot では明示的に渡してください。bookworm armhf は `G2K_ALSA_TIME64=0` を使います。未指定の armv7 向け Cargo ビルドは警告を出して従来の time32 のままにします。ほかのターゲットでは設定を無視します。
 
 端末では `flashlite-run --stats FILE.swf`。右ソフトキー（F2）の 1 秒以上の長押し、または終話キーで終了します。右ソフトキーの押下はすぐに SWF のキー処理に渡します。1 秒が経つ前にキーを離すかフォーカスを失うと、長押し判定を取り消します。
 
@@ -57,3 +64,26 @@ CPU 描画は変化した範囲だけを描き直します。前のフレーム�
 自作 SWF を生成し、独立したプライベートバスに feedbackd と ModemManager のテスト用サービスを立てます。ALSA は `tests/asound-file.conf` の file と null を使います。開くたびに分けた WAV、`wavcheck.py` の結果、時刻付きのログが録音先に残ります。
 
 `--alsa-only` を付けると両方のバスを利用できない状態で再生、開閉、完了通知、8-bit PCM シークを試験します。1 fps の自作 SWF でフレームの合間に PCM が閉じることも確認します。通常の実行では、同じフレーム待ちの間にマナーを有効にしてすぐに解除しても曲が再開しないことや、通話の `State` を一時的に読めなくした後の再取得も試験します。
+
+### trixie armhf での時刻の ABI の回帰試験
+
+リポジトリのルートから実行します。ホストには `qemu-arm-static` または `qemu-arm`、ユーザー名前空間を使える `unshare`、Python 3 が必要です。ビルド用の chroot に元の alsa 0.9.1 を含む Cargo キャッシュが必要です。
+
+```sh
+tools/scripts/rust_cross.sh '
+  set -eu
+  cd /work/garaho2k/ui/flashlite
+  export CARGO_NET_OFFLINE=true
+  ../../patches/alsa/prepare.sh
+  target=armv7-unknown-linux-gnueabihf
+  original=$CARGO_HOME/registry/src/index.crates.io-1949cf8c6b5b557f/alsa-0.9.1
+  cargo build --release --locked --target "$target" --config "patch.crates-io.alsa.path=\"$original\""
+  cp "target/$target/release/flashlite-player" target/original-player
+  cargo build --release --locked --target "$target"
+'
+ui/flashlite/tests/armhf_qemu.sh ../rootfs-trixie-armhf ../armhf-qemu-test \
+  ui/flashlite/target/armv7-unknown-linux-gnueabihf/release/flashlite-player \
+  ui/flashlite/target/original-player
+```
+
+出力先にはリポジトリ外の新しいディレクトリを指定します。最後の引数を省くと修正版だけを検査します。試験は rootfs のライブラリを QEMU の `-L` で読み、専用のマウント名前空間で `/dev/snd` を空の tmpfs で覆います。`tests/asound-file.conf` で自作の `snd_event.swf` を再生し、元の版は WAV 作成後の SIGSEGV、修正版は PCM 開始と `wavcheck.py` の結果（48 kHz、2 ch、S16、約 440 Hz）を確認します。ストリーム作成時に cpal の ALSA バックエンドが必ず `get_htstamp` を呼びます。

@@ -40,5 +40,6 @@ chroot --userspec=1000:1000 "$C" env -i HOME=/tmp LC_ALL=C.UTF-8 \
     PKG_CONFIG_SYSROOT_DIR=/sysroot \
     PKG_CONFIG_LIBDIR=/sysroot/usr/lib/arm-linux-gnueabihf/pkgconfig:/sysroot/usr/share/pkgconfig \
     PKG_CONFIG_ALLOW_CROSS=1 \
+    G2K_ALSA_TIME64=1 \
     bash -c "$CMD"
 ' _ "$C" "$K" "$G2K" "$R" "$1"
