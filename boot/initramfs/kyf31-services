@@ -5,6 +5,27 @@ R=$(kyf31-sysroot)
 L=/data/local/linux
 say() { echo "kyf31-services: $*" > /dev/kmsg; }
 
+# An older /init may still be in the RAM image. Its passwordless telnetd
+# becomes reachable from local apps once lo is up. Accept only the USB
+# wrapper invocation, and reject mixed images with a second listener.
+if [ -x /bin/kyf31-usbtelnet ] && awk '
+	/^[[:space:]]*#/ { next }
+	/telnetd/ {
+		if ($1 == "kyf31-usbtelnet" && $2 == "usb0" && $4 == "23" &&
+		    $3 ~ /^[0-9.]+$/ && $5 ~ /^[0-9.]+$/ && $3 != $5 &&
+		    $6 == "telnetd" && $7 == "-i" && $8 == "-l" && $9 == "/bin/sh" &&
+		    $10 == "2>" && $11 == "/dev/kmsg" && NF == 11)
+			usb++
+		else
+			unsafe = 1
+	}
+	END { exit !(usb == 1 && !unsafe) }
+' /init; then
+	ip link set lo up || say "cannot bring up lo"
+else
+	say "leaving lo down: cannot verify USB-only telnet in /init"
+fi
+
 [ -d $R/usr ] || { say "no chroot at $R"; exit 1; }
 for d in proc sys dev dev/pts; do
 	grep -q " $R/$d " /proc/mounts || mount -o bind /$d $R/$d
