@@ -79,9 +79,9 @@ def place(cid, depth, x=0, y=0, alpha=None, angle=0, name=None, clip=None):
 def move(depth,x,y,alpha=None,angle=0):
     return tag(26,bytes([0x05 | (8 if alpha is not None else 0)])+U16(depth)+matrix(x,y,angle=angle)+(cxform(alpha) if alpha is not None else b''))
 
-def edit(cid, variable, width=220, height=18, initial=''):
-    # HasText, HasTextColor, HasMaxLength=0, ReadOnly, no font (device font).
-    flags=0x8000 | 0x0400 | 0x0800
+def edit(cid, variable, width=220, height=18, initial='', editable=False):
+    # HasText, HasTextColor, ReadOnly by default, device font.
+    flags=0x8000 | 0x0400 | (0 if editable else 0x0800)
     return tag(37,U16(cid)+rect(0,width,0,height)+struct.pack('>H',flags)+bytes((0,0,0,255))+variable.encode()+b'\0'+initial.encode()+b'\0')
 
 def button(cid, shape_id, key, actions):
