@@ -4,19 +4,20 @@
  *
  *   kyf31-usbtelnet IFACE ADDRESS PORT PEER PROGRAM [ARGS...]
  *
- * busybox telnetd -b ADDRESS is not limited to USB: Linux accepts packets for any of its
- * addresses on every interface, so a process on the phone itself (once lo is up) or a
- * machine on the same Wi-Fi can reach it and gets a root shell without a password. This
- * runs PROGRAM (telnetd -i) with the connection as its stdin, stdout and stderr, if both
- * hold:
- *   - it came in on IFACE (SO_BINDTODEVICE): keeps the Wi-Fi side out
- *   - it is from PEER: keeps the phone's own processes out. The kernel counts a connection
- *     to IFACE's own address as IFACE's, but they cannot use PEER as their address.
- * Stays in the foreground.
+ * BusyBox telnetd -b ADDRESS alone also answers local and Wi-Fi clients.
+ * Bind to IFACE and check the actual receive device with a classic socket
+ * filter before listening. For a local route Linux can match SO_BINDTODEVICE
+ * against the interface owning ADDRESS even though the SYN arrived over lo.
+ * SKF_AD_IFINDEX reads skb->dev, so even a local client with PEER's address
+ * cannot get through. Fail closed if the filter cannot be installed.
+ *
+ * Stay in the foreground. Only for PEER, run PROGRAM (telnetd -i) with the
+ * connection as stdin, stdout and stderr. The USB host is trusted.
  */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
+#include <linux/filter.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <signal.h>
@@ -30,6 +31,25 @@ static int die(const char *what)
 {
 	fprintf(stderr, "kyf31-usbtelnet: %s: %s\n", what, strerror(errno));
 	return 1;
+}
+
+static int filter_device(int s, const char *name)
+{
+	unsigned int index = if_nametoindex(name);
+	struct sock_filter code[] = {
+		BPF_STMT(BPF_LD | BPF_W | BPF_ABS, SKF_AD_OFF + SKF_AD_IFINDEX),
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, index, 0, 1),
+		BPF_STMT(BPF_RET | BPF_K, ~0U),
+		BPF_STMT(BPF_RET | BPF_K, 0),
+	};
+	struct sock_fprog filter = {
+		.len = sizeof(code) / sizeof(code[0]),
+		.filter = code,
+	};
+
+	if (!index)
+		return -1;
+	return setsockopt(s, SOL_SOCKET, SO_ATTACH_FILTER, &filter, sizeof(filter));
 }
 
 int main(int argc, char **argv)
@@ -53,6 +73,8 @@ int main(int argc, char **argv)
 	/* Without the interface there is no listener at all: never fall back to every one. */
 	if (setsockopt(s, SOL_SOCKET, SO_BINDTODEVICE, argv[1], strlen(argv[1]) + 1))
 		return die(argv[1]);
+	if (filter_device(s, argv[1]))
+		return die("receive device filter");
 	if (setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one)) ||
 	    bind(s, (struct sockaddr *)&local, sizeof(local)) || listen(s, 4))
 		return die("listen");
