@@ -4,6 +4,7 @@
 # to FIFOs in the root-owned runtime directory:
 #   audio-request:  volume N (0..10) | mute 0|1        -> kyf31-audio volume
 #                   media N | ring N (0..10)           -> kyf31-audio level
+#                   manner 1|0                        -> kyf31-audio manner
 #   camera-request: preview-start W H | preview-stop | shoot ID
 #   usb-request:    mtp 1 | mtp 0                       -> kyf31-mtp on | off
 #     usb-mtp       on | off | error (written by kyf31-mtp)
@@ -79,6 +80,9 @@ audio_loop() {
 	muted=$(printf '%s\n' "$ini" | sed -n '/^\[volume\]/,/^\[/ s/^[[:space:]]*muted[[:space:]]*=[[:space:]]*//p' | head -1)
 	case $master in [0-9]|10) ;; *) master=10 ;; esac
 	[ "$muted" = true ] || muted=false
+	if [ -f /run/kyf31-audio-manner ] && read -r saved < /run/kyf31-audio-manner; then
+		log "$(kyf31-audio manner "$saved" 2>&1)"
+	fi
 	# the software volumes, in case the card came up before the UI rootfs did (without the
 	# card yet, kyf31-modem applies them when it routes the audio)
 	[ -e /proc/asound/card0 ] && for u in media ring; do
@@ -91,6 +95,8 @@ audio_loop() {
 			"volume "[0-9]|"volume 10") master=${line#volume } ;;
 			"mute 1") muted=true ;;
 			"mute 0") muted=false ;;
+			"manner 0"|"manner 1")
+				log "$(kyf31-audio manner "${line#manner }" 2>&1)"; continue ;;
 			"media "[0-9]|"media 10"|"ring "[0-9]|"ring 10")
 				log "$(kyf31-audio level $line 2>&1)"; continue ;;
 			*) continue ;;

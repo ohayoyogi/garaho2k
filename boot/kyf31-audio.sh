@@ -4,6 +4,7 @@
 #   kyf31-audio volume [MASTER MUTED]              re-apply only the volume (MASTER 0..10,
 #                                                  MUTED true|false; default: audio.ini)
 #   kyf31-audio level media|ring N                 set one use's software volume (0..10)
+#   kyf31-audio manner 1|0                        silence media (1) or resume (0)
 # Runs on the phone. The card is re-created whenever the modem restarts; kyf31-modem's
 # watcher runs this again then, with the output last chosen (/run/kyf31-audio-output).
 # The volume is the settings app's [volume] master=0..10 / muted= in the UI rootfs's
@@ -15,7 +16,6 @@ C="chroot $(kyf31-sysroot) /usr/bin/amixer -q -c 0 cset"
 set_() { $C name="$1" "$2" || echo "kyf31-audio: cannot set '$1'" >&2; }
 . /bin/kyf31-session
 UI=$UI_ROOT
-ini=$(ui_audio_config 2>/dev/null) || ini=
 ini_get() { printf '%s\n' "$ini" | sed -n "/^\[volume\]/,/^\[/ s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" | head -1 | tr -d '\r '; }
 # Digital volume: 84 is 0 dB, one step 4 dB down to level 1 (-36 dB); 0 or muted: 0 (-84 dB).
 dv() {
@@ -27,15 +27,37 @@ dv() {
 	case $m in [0-9]|10) ;; *) m=10 ;; esac
 	if [ "$mu" = true ] || [ "$m" = 0 ]; then echo 0; else echo $((84 - (10 - m) * 4)); fi
 }
+open_pcm() {
+	# No samples: opening the PCM creates its softvol controls.
+	ui_exec /usr/bin/env KYF31_SOUND=$1 /usr/bin/aplay -q -t raw -f S16_LE -r 48000 \
+		-c 2 /dev/null 2>/dev/null
+}
+state=/run/kyf31-audio-manner
+switch="Media Manner Playback Switch"
+apply_manner() {
+	[ -f "$state" ] || return 0
+	# The modem watcher and appbridge can run concurrently.
+	while read -r manner < "$state"; do
+		case $manner in 1) play=0 ;; 0) play=1 ;; *) return 2 ;; esac
+		chroot "$UI" /usr/bin/amixer -q -c 0 cset name="$switch" "$play" || return 1
+		read -r latest < "$state" && [ "$latest" = "$manner" ] && return 0
+	done
+}
+restore_manner() {
+	[ -f "$state" ] || return 0
+	grep -q "$switch" "$UI/etc/asound.conf" 2>/dev/null || return 1
+	apply_manner 2>/dev/null && return 0
+	open_pcm media
+	apply_manner
+}
 # level USE N: the softvol control of USE (media|ring) to N (0..10)
 level() {
 	grep -q "kyf31_$1_vol" "$UI/etc/asound.conf" 2>/dev/null || return 0
 	case $1 in media) c="Media Playback Volume" ;; ring) c="Ring Playback Volume" ;; *) return 2 ;; esac
 	case $2 in [0-9]|10) ;; *) return 2 ;; esac
 	if ! chroot "$UI" /usr/bin/amixer -q -c 0 cget name="$c" >/dev/null 2>&1; then
-		# open the PCM once (no samples) so that softvol creates its control
-		ui_exec /usr/bin/env KYF31_SOUND=$1 /usr/bin/aplay -q -t raw -f S16_LE -r 48000 \
-			-c 2 /dev/null 2>/dev/null
+		open_pcm "$1"
+		if [ "$1" = media ]; then apply_manner; fi
 	fi
 	# 0 is the lowest softvol step (-90 dB: silent); 1..10 are the top ten 3 dB steps
 	if [ "$2" = 0 ]; then raw=0; else raw=$(($2 + 20)); fi
@@ -58,6 +80,13 @@ apply_volume() {
 	esac
 	echo "kyf31-audio: $1 volume $v"
 }
+if [ "${1:-}" = manner ]; then
+	case $#:${2:-} in 2:0|2:1) ;; *) echo "usage: kyf31-audio manner 1|0" >&2; exit 2 ;; esac
+	echo "$2" > "$state.$$" && mv -f "$state.$$" "$state" || exit 1
+	restore_manner
+	exit $?
+fi
+ini=$(ui_audio_config 2>/dev/null) || ini=
 cur=$(cat /run/kyf31-audio-output 2>/dev/null || echo speaker)
 if [ "${1:-}" = volume ]; then
 	vol_master=${2:-}; vol_muted=${3:-}
@@ -83,6 +112,8 @@ set_ "SPK DAC Switch" 0
 set_ "EAR_S" ZERO
 set_ "HPHL" ZERO
 set_ "HPHR" ZERO
+# Restore the switch before enabling the output on a newly created card.
+restore_manner
 case $out in
 speaker)
 	set_ "RX3 MIX1 INP1" RX1          # the loudspeaker is mono: left + right
