@@ -53,8 +53,7 @@ void im_go_home(gpointer data)
 	homescreen_show(shell->homescreen);
 }
 
-/* The end key: close the app in front and show the standby at once. A Flash Lite
- * player opened by the browser returns to the browser when it closes. */
+/* The end key: close the app in front and show the standby at once. */
 void im_end_app(gpointer data)
 {
 	BshShell *shell = bsh_shell_get_default();
@@ -66,9 +65,8 @@ void im_end_app(gpointer data)
 		bsh_dialer_hide(shell->dialer);
 		return;
 	}
-	if (!homescreen_visible(shell->homescreen) &&
-	    window_manager_end_focused(shell->window_manager))
-		return;
+	if (!homescreen_visible(shell->homescreen))
+		window_manager_end_focused(shell->window_manager);
 	homescreen_show(shell->homescreen);
 }
 

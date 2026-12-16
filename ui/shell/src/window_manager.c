@@ -46,6 +46,8 @@ struct wm_toplevel {
 	unsigned int mapped : 1;
 	/* The shell asked it to close (going home, say); apps may take a moment. */
 	unsigned int closing : 1;
+	/* End already showed standby for this Flash session, even if closed arrives late. */
+	unsigned int ended_to_home : 1;
 	/* For a window another app opened (a file opened from データフォルダ, say): the
 	 * app in front when it first mapped, to return to when it closes. */
 	struct wm_toplevel *opener;
@@ -165,13 +167,14 @@ static void handle_toplevel_done(void *data,
     homescreen_refresh(bsh_shell_get_default()->homescreen);
 }
 
-static gboolean flashlite_has_browser_opener(const struct wm_toplevel *toplevel)
+static gboolean flashlite_has_opener(const struct wm_toplevel *toplevel)
 {
 	const struct wm_toplevel *opener = toplevel->opener;
 
 	return opener && opener->mapped && !opener->closing &&
 		g_strcmp0(toplevel->app_id, FLASHLITE_APP_ID) == 0 &&
-		g_strcmp0(opener->app_id, BROWSER_APP_ID) == 0;
+		(g_strcmp0(opener->app_id, BROWSER_APP_ID) == 0 ||
+		 g_strcmp0(opener->app_id, FILE_MANAGER_APP_ID) == 0);
 }
 
 static void handle_toplevel_closed(void *data,
@@ -192,18 +195,23 @@ static void handle_toplevel_closed(void *data,
 		struct wm_toplevel *other = tl->data;
 		/* Keep the chain: a window opened by this one now counts as opened by
 		 * whoever opened this (データフォルダ -> J2ME launcher -> micromidp). */
-		if (other->opener == toplevel) other->opener = toplevel->opener;
+		if (other->opener == toplevel) {
+			/* Flash returns to and ends only its direct opener. */
+			other->opener = g_strcmp0(other->app_id, FLASHLITE_APP_ID) == 0
+				? NULL : toplevel->opener;
+		}
 	}
 	update_softkey_focus(wm);
 	zwlr_foreign_toplevel_handle_v1_destroy(handle);
-	if(was_active){
-		/* Return to the browser that opened the SWF before trying another player. */
-		GList *tl = flashlite_has_browser_opener(toplevel) ? NULL : wm->toplevels;
-		g_debug("Active toplevel closed (app_id %s)", toplevel->app_id);
+	if (was_active)
 		bsh_input_method_focus_gone(shell->input_method);
+	if (was_active && !toplevel->ended_to_home) {
+		/* Clear or a normal SWF exit returns to the original page or file list. */
+		GList *tl = flashlite_has_opener(toplevel) ? NULL : wm->toplevels;
+		g_debug("Active toplevel closed (app_id %s)", toplevel->app_id);
 		for(; tl; tl = tl->next){
 			struct wm_toplevel *next = tl->data;
-			if(0 == strcmp(toplevel->app_id, next->app_id)){
+			if (next->mapped && !next->closing && g_strcmp0(toplevel->app_id, next->app_id) == 0) {
 				g_debug("Activating toplevel with same app_id");
 				zwlr_foreign_toplevel_handle_v1_activate(
 						next->handle,
@@ -391,9 +399,9 @@ void window_manager_close_opener_of(struct bsh_window_manager *wm, const char *a
 	}
 }
 
-/* Close the app in front (EndCall). Return TRUE to wait for it to close before
- * returning to the browser. A second press falls back to the standby. */
-gboolean window_manager_end_focused(struct bsh_window_manager *wm)
+/* End goes straight to standby. Neither Flash nor its opener should restore
+ * another window when the compositor eventually reports them closed. */
+void window_manager_end_focused(struct bsh_window_manager *wm)
 {
 	for (GList *tl = wm->toplevels; tl; tl = tl->next) {
 		struct wm_toplevel *toplevel = tl->data;
@@ -403,15 +411,18 @@ gboolean window_manager_end_focused(struct bsh_window_manager *wm)
 		g_debug("Closing the app in front: %s", toplevel->app_id);
 		toplevel->closing = 1;
 		zwlr_foreign_toplevel_handle_v1_close(toplevel->handle);
-		/* Content opened from データフォルダ (a SWF or a video, say): the end key ends
-		 * the folder too and goes to the standby, like the old phones, instead of
-		 * leaving the folder running behind. Clear inside the content still returns
-		 * to the folder (handle_toplevel_closed). Only the file manager: an app another
-		 * app happened to open over it (an alarm, say) does not take its opener along. */
-		close_file_manager_opener(toplevel);
-		return flashlite_has_browser_opener(toplevel);
+		if (g_strcmp0(toplevel->app_id, FLASHLITE_APP_ID) == 0) {
+			toplevel->ended_to_home = 1;
+			if (flashlite_has_opener(toplevel)) {
+				struct wm_toplevel *opener = toplevel->opener;
+				opener->closing = opener->ended_to_home = 1;
+				zwlr_foreign_toplevel_handle_v1_close(opener->handle);
+			}
+		} else {
+			close_file_manager_opener(toplevel);
+		}
+		return;
 	}
-	return FALSE;
 }
 
 void window_manager_close_all(struct bsh_window_manager *wm, const char *keep_app_id)
