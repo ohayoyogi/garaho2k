@@ -29,15 +29,16 @@ void audio_read(int *volume, gboolean *muted)
     *muted = FALSE;
 }
 
-static void send_request(gboolean mute, int value)
+static gboolean send_request(const char *command, int value)
 {
   g_autofree char *path = bsh_sys_path("BANANUI_AUDIO_REQUEST", "audio-request");
   int fd = open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
   if (fd < 0)
-    return;
+    return FALSE;
+  gboolean sent = FALSE;
   struct stat st;
   if (fstat(fd, &st) == 0 && S_ISFIFO(st.st_mode)) {
-    g_autofree char *line = g_strdup_printf("%s %d\n", mute ? "mute" : "volume", value);
+    g_autofree char *line = g_strdup_printf("%s %d\n", command, value);
     /* The reader may disappear after open. Keep SIGPIPE local to this thread. */
     sigset_t mask, old, pending;
     sigemptyset(&mask);
@@ -52,11 +53,18 @@ static void send_request(gboolean mute, int value)
         sigtimedwait(&mask, NULL, &zero);
       }
       pthread_sigmask(SIG_SETMASK, &old, NULL);
-      if (written != (ssize_t)strlen(line))
+      sent = written == (ssize_t)strlen(line);
+      if (!sent)
         g_debug("Could not send audio request");
     }
   }
   close(fd);
+  return sent;
+}
+
+gboolean audio_send_manner(gboolean suppress)
+{
+  return send_request("manner", !!suppress);
 }
 
 gboolean audio_set(gboolean mute, int value, GError **error)
@@ -96,7 +104,7 @@ gboolean audio_set(gboolean mute, int value, GError **error)
   flock(fd, LOCK_UN);
   close(fd);
   if (ok)
-    send_request(mute, value);
+    send_request(mute ? "mute" : "volume", value);
   return ok;
 fail:
   g_set_error_literal(error, G_FILE_ERROR, g_file_error_from_errno(errno),

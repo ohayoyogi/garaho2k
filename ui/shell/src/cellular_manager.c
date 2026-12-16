@@ -59,7 +59,7 @@ enum {
 };
 static GParamSpec *props[BSH_CELLULAR_MANAGER_PROP_LAST_PROP];
 /* "airplane-mode-applied" (gboolean on): Wi-Fi and Bluetooth were just blocked or unblocked. */
-static guint airplane_applied_signal;
+static guint airplane_applied_signal, calls_changed_signal;
 
 struct _BshCellularManager {
   GObject parent;
@@ -104,8 +104,9 @@ static void message_received_cb (WroomdDBusWroomdSlot *slot, const char *sender,
  * the wakeup_count handshake, which a held wake lock refuses). Best effort:
  * there may be no /sys/power/wake_lock. */
 static void
-update_call_wake_lock (BshCellularManager *self)
+calls_changed (BshCellularManager *self)
 {
+  g_signal_emit (self, calls_changed_signal, 0);
   if (geteuid () != 0) {
     bsh_sysd_hold (BSH_SYSD_CALL, g_hash_table_size (self->calls) > 0);
     return;
@@ -294,13 +295,13 @@ mm_update_call (BshCellularManager *self, MmChild *child, int state)
     child->delete_id = g_timeout_add_full (G_PRIORITY_DEFAULT, 2000,
                                           mm_delete_call, task, g_object_unref);
     if (g_hash_table_remove (self->calls, path))
-      update_call_wake_lock (self);
+      calls_changed (self);
   } else if (!model) {
     g_object_set_data_full (G_OBJECT (child->proxy), "shell-call",
                             g_object_ref (call), g_object_unref);
     g_object_set_data_full (G_OBJECT (call), "mm-path", g_strdup (path), g_free);
     g_hash_table_insert (self->calls, g_strdup (path), bsh_call_new (call));
-    update_call_wake_lock (self);
+    calls_changed (self);
   }
   g_object_unref (call);
 }
@@ -395,7 +396,7 @@ mm_follow_paths (BshCellularManager *self, GDBusProxy *parent, const char *prope
     if (child->interface != interface || (paths && g_strv_contains (paths, path)))
       continue;
     if (interface == mm_call_iface && g_hash_table_remove (self->calls, path))
-      update_call_wake_lock (self);
+      calls_changed (self);
     g_hash_table_iter_remove (&iter);
   }
   for (guint i = 0; paths && paths[i]; i++)
@@ -442,7 +443,7 @@ mm_refresh (BshCellularManager *self)
       self->mm_action_cancel = g_cancellable_new ();
     if (g_hash_table_size (self->calls)) {
       g_hash_table_remove_all (self->calls);
-      update_call_wake_lock (self);
+      calls_changed (self);
     }
     g_hash_table_remove_all (self->mm_children);
     g_hash_table_remove_all (self->slots);
@@ -494,7 +495,7 @@ mm_modem_signal (BshCellularManager *self, GDBusObjectProxy *object, GDBusProxy 
       mm_follow_child (self, proxy, path, mm_call_iface);
     } else if (!strcmp (signal, "CallDeleted")) {
       if (g_hash_table_remove (self->calls, path))
-        update_call_wake_lock (self);
+        calls_changed (self);
       g_hash_table_remove (self->mm_children, path);
     }
   }
@@ -1194,7 +1195,7 @@ wroomd_interface_added_cb (BshCellularManager *self,
     g_hash_table_insert (self->calls,
                          g_strdup (path),
                          bsh_call_new (WROOMD_DBUS_WROOMD_CALL(iface)));
-    update_call_wake_lock (self);
+    calls_changed (self);
   }
 }
 
@@ -1218,7 +1219,7 @@ wroomd_interface_removed_cb (BshCellularManager *self,
   } else if (WROOMD_DBUS_IS_WROOMD_CALL(iface)) {
     g_debug ("Removed call at %s", path);
     if (g_hash_table_remove (self->calls, path))
-      update_call_wake_lock (self);
+      calls_changed (self);
   }
 }
 
@@ -1249,7 +1250,7 @@ wroomd_object_removed_cb (BshCellularManager *self,
   /* A call that ends removes its whole object, which the object manager
    * reports only here (not as interface-removed); so does wroomd exiting. */
   if (g_hash_table_remove (self->calls, path))
-    update_call_wake_lock (self);
+    calls_changed (self);
   if (g_hash_table_remove (self->networks, path))
     schedule_reconcile (self, 0);
 }
@@ -1470,7 +1471,7 @@ bsh_cellular_manager_dispose (GObject *object)
   if (self->mm_children) {
     if (g_hash_table_size (self->calls)) {
       g_hash_table_remove_all (self->calls);
-      update_call_wake_lock (self);
+      calls_changed (self);
     }
     g_clear_pointer (&self->mm_children, g_hash_table_unref);
     g_clear_object (&self->mm_modem);
@@ -1510,6 +1511,8 @@ bsh_cellular_manager_class_init (BshCellularManagerClass *klass)
                           G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY);
 
   g_object_class_install_properties (object_class, BSH_CELLULAR_MANAGER_PROP_LAST_PROP, props);
+  calls_changed_signal = g_signal_new ("calls-changed", G_TYPE_FROM_CLASS (klass),
+                                       G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
   airplane_applied_signal = g_signal_new ("airplane-mode-applied", G_TYPE_FROM_CLASS (klass),
                                           G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                                           G_TYPE_NONE, 1, G_TYPE_BOOLEAN);

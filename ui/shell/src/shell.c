@@ -44,6 +44,7 @@
 #include "power_request.h"
 #include "settings.h"
 #include "top_panel.h"
+#include "manner.h"
 #include "system_softkeys.h"
 #include "softkey_server.h"
 #include "window_manager.h"
@@ -80,8 +81,7 @@ initialize_ui (BshShell *shell)
 {
   if (shell->dialer)
     g_object_unref (shell->dialer);
-  if (shell->top_panel)
-    destroy_top_panel (shell->top_panel);
+  g_clear_pointer (&shell->top_panel, destroy_top_panel);
   g_clear_pointer (&shell->system_softkeys, system_softkeys_destroy);
   if (shell->homescreen)
     destroy_homescreen (shell->homescreen);
@@ -583,6 +583,11 @@ watch_lid (BshShell *shell)
   globfree (&paths);
 }
 
+static void manner_changed(void)
+{
+  refresh_top_panel(bsh_shell_get_default()->top_panel);
+}
+
 static void app_activate(GApplication *app, BshShell *shell)
 {
 	if(shell->activated){
@@ -611,6 +616,7 @@ static void app_activate(GApplication *app, BshShell *shell)
 	find_new_primary_monitor(shell);
 
 	initialize_ui(shell);
+	bsh_manner_start(bsh_cellular_manager_get_default(), manner_changed);
 	shell->softkey_server = softkey_server_create (softkey_labels_changed, shell);
 
 	shell->launch_context = bsh_launch_context_new();
@@ -739,6 +745,7 @@ int main(int argc, char **argv)
 			G_CALLBACK(app_command_line), &shell);
 
 	int result = g_application_run(shell.app, argc, argv);
+	if (shell.activated) bsh_manner_stop();
 	input_dialog_shutdown();
 	return result;
 }

@@ -106,6 +106,7 @@ sysd_client_test = executable('test-sysd-client', 'test-sysd-client.c', '../src/
 test('sysd-client', sysd_client_test)
 
 mm_call_test = executable('mock-mm-call', 'mock-mm-call.c',
+  '../src/manner.c', '../src/settings/audio.c',
   '../src/cellular_manager.c', '../src/shell_ini.c', generated_dbus_sources, wl_proto_sources, enums,
   include_directories: include_directories('../src', '../src/dbus', '../protocols'),
   dependencies: shell_deps,
