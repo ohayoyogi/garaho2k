@@ -1,4 +1,8 @@
-use std::time::{Duration, Instant};
+use ruffle_core::{
+    Player,
+    events::{LogicalKey, PlayerEvent, TextControlCode},
+};
+use std::ops::ControlFlow;
 
 /// Logical keys independent of the Wayland and Ruffle APIs.
 #[derive(Debug, PartialEq, Eq)]
@@ -42,36 +46,63 @@ pub fn from_keysym(sym: u32) -> Option<Key> {
     })
 }
 
-/// The exit deadline for a held right soft key, tracked by physical key code.
-#[derive(Default)]
-pub struct SoftRightHold {
-    held: Option<(u32, Instant)>,
+/// A held Clear must never delete a second character or exit after focus moves.
+pub fn may_repeat(sym: u32) -> bool {
+    from_keysym(sym) != Some(Key::Backspace)
 }
 
-impl SoftRightHold {
-    pub fn press(&mut self, key: u32, now: Instant) {
-        // A repeat must keep the original deadline.
-        self.held
-            .get_or_insert_with(|| (key, now + Duration::from_secs(1)));
-    }
-
-    pub fn release(&mut self, key: u32) {
-        if self.held.is_some_and(|(held, _)| held == key) {
-            self.cancel();
+/// Dispatch a foreground key. Break means a normal exit back to the opener.
+/// Consume Clear here to avoid double deletion by an SWF key listener.
+pub fn handle_key(player: &mut Player, flash_lite: bool, sym: u32, down: bool) -> ControlFlow<()> {
+    let Some(key) = from_keysym(sym) else {
+        if std::env::var_os("FLASHLITE_TRACE").is_some() {
+            eprintln!("key sym {sym:#x} {} unmapped", if down { "down" } else { "up" });
+        }
+        return ControlFlow::Continue(());
+    };
+    if key == Key::Backspace {
+        if !down {
+            return ControlFlow::Continue(());
+        }
+        let selection = player.mutate_with_update_context(|context| {
+            context
+                .focus_tracker
+                .get_as_edit_text()
+                .filter(|text| text.is_editable())
+                .map(|text| text.selection().is_some_and(|s| !s.is_caret()))
+        });
+        let Some(selected) = selection else {
+            return ControlFlow::Break(());
+        };
+        // AVM1 selects the entire field on focus. Collapse a range at its
+        // end before deleting, but never move an existing caret.
+        if selected {
+            player.handle_event(PlayerEvent::TextControl {
+                code: TextControlCode::MoveRight,
+            });
+        }
+        player.handle_event(PlayerEvent::TextControl {
+            code: TextControlCode::Backspace,
+        });
+    } else if flash_lite {
+        if let Some(k) = phone_key(&key) {
+            let handled = player.handle_phone_key(k, down);
+            if std::env::var_os("FLASHLITE_TRACE").is_some() {
+                eprintln!("key {k:?} {} handled={handled}", if down { "down" } else { "up" });
+            }
+        }
+    } else if let Some(descriptor) = descriptor(sym) {
+        let logical = descriptor.logical_key;
+        player.handle_event(if down {
+            PlayerEvent::KeyDown { key: descriptor }
+        } else {
+            PlayerEvent::KeyUp { key: descriptor }
+        });
+        if down && let LogicalKey::Character(codepoint) = logical {
+            player.handle_event(PlayerEvent::TextInput { codepoint });
         }
     }
-
-    pub fn cancel(&mut self) {
-        self.held = None;
-    }
-
-    pub fn deadline(&self) -> Option<Instant> {
-        self.held.map(|(_, deadline)| deadline)
-    }
-
-    pub fn expired(&self, now: Instant) -> bool {
-        self.deadline().is_some_and(|deadline| now >= deadline)
-    }
+    ControlFlow::Continue(())
 }
 
 /// The Flash Lite handset key for a logical key; `None` for keys the player handles itself.
@@ -98,31 +129,40 @@ pub fn phone_key(key: &Key) -> Option<ruffle_core::PhoneKey> {
     })
 }
 
-/// Parse "FRAME:KEY,..." (see FLASHLITE_KEYS); entries that do not parse are skipped.
-pub fn key_script(script: &str) -> Vec<(u32, ruffle_core::PhoneKey)> {
-    use ruffle_core::PhoneKey as P;
-    script
-        .split(',')
-        .filter_map(|item| {
-            let (frame, key) = item.trim().split_once(':')?;
-            let key = match key {
-                d @ ("0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9") => {
-                    P::Digit(d.as_bytes()[0] - b'0')
-                }
-                "*" => P::Star,
-                "#" => P::Pound,
-                "U" => P::Up,
-                "D" => P::Down,
-                "L" => P::Left,
-                "R" => P::Right,
-                "S" => P::Select,
-                "[" => P::SoftLeft,
-                "]" => P::SoftRight,
-                _ => return None,
-            };
-            Some((frame.parse().ok()?, key))
-        })
-        .collect()
+/// Parse FRAME:KEY[:DURATION] into (frame, keysym, pressed) events, skipping invalid entries.
+pub fn key_script(script: &str) -> Vec<(u32, u32, bool)> {
+    let mut events = Vec::new();
+    for item in script.split(',') {
+        let mut fields = item.trim().split(':');
+        let Some(frame) = fields.next().and_then(|s| s.parse::<u32>().ok()) else {
+            continue;
+        };
+        let sym = match fields.next() {
+            Some(k) if matches!(k.as_bytes(), [b'0'..=b'9' | b'*' | b'#']) => {
+                u32::from(k.as_bytes()[0])
+            }
+            Some("U") => 0xff52,
+            Some("D") => 0xff54,
+            Some("L") => 0xff51,
+            Some("R") => 0xff53,
+            Some("S") => 0xff0d,
+            Some("[") => 0xffbe,
+            Some("]") => 0xffbf,
+            Some("C") => 0xff08,
+            _ => continue,
+        };
+        let Ok(duration) = fields.next().unwrap_or("1").parse::<u32>() else {
+            continue;
+        };
+        if duration == 0 || fields.next().is_some() {
+            continue;
+        }
+        if let Some(release) = frame.checked_add(duration) {
+            events.push((frame, sym, true));
+            events.push((release, sym, false));
+        }
+    }
+    events
 }
 
 /// Build Ruffle's logical and distinct physical key identities from a phone keysym.
@@ -170,48 +210,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn soft_right_hold_expires_after_one_second() {
-        let now = Instant::now();
-        let mut hold = SoftRightHold::default();
-        assert_eq!(hold.deadline(), None);
-        hold.press(1, now);
-        assert_eq!(hold.deadline(), Some(now + Duration::from_secs(1)));
-        assert!(!hold.expired(now + Duration::from_millis(999)));
-        assert!(hold.expired(now + Duration::from_secs(1)));
-        assert!(hold.expired(now + Duration::from_millis(1001)));
+    fn clear_key() {
+        use ruffle_core::events::{NamedKey, PhysicalKey};
+        assert_eq!(from_keysym(0xff08), Some(Key::Backspace));
+        assert_eq!(phone_key(&Key::Backspace), Some(ruffle_core::PhoneKey::Clear));
+        let key = descriptor(0xff08).unwrap();
+        assert_eq!(key.physical_key, PhysicalKey::Backspace);
+        assert_eq!(key.logical_key, LogicalKey::Named(NamedKey::Backspace));
+        assert!(!may_repeat(0xff08));
+        assert_eq!(key_script("1:C"), [(1, 0xff08, true), (2, 0xff08, false)]);
     }
 
     #[test]
-    fn soft_right_repeat_keeps_original_deadline() {
-        let now = Instant::now();
-        let mut hold = SoftRightHold::default();
-        hold.press(1, now);
-        hold.press(1, now + Duration::from_millis(600));
-        assert_eq!(hold.deadline(), Some(now + Duration::from_secs(1)));
-    }
-
-    #[test]
-    fn soft_right_release_cancels_hold() {
-        let now = Instant::now();
-        let mut hold = SoftRightHold::default();
-        hold.press(1, now);
-        hold.release(2);
-        assert_eq!(hold.deadline(), Some(now + Duration::from_secs(1)));
-        hold.release(1);
-        assert_eq!(hold.deadline(), None);
-        assert!(!hold.expired(now + Duration::from_secs(1)));
-    }
-
-    #[test]
-    fn soft_right_focus_loss_cancels_hold() {
-        let now = Instant::now();
-        let mut hold = SoftRightHold::default();
-        hold.press(1, now);
-        hold.cancel();
-        assert_eq!(hold.deadline(), None);
-        assert!(!hold.expired(now + Duration::from_secs(1)));
-        hold.press(1, now + Duration::from_millis(500));
-        assert_eq!(hold.deadline(), Some(now + Duration::from_millis(1500)));
+    fn soft_right_keys_and_scripted_hold() {
+        for sym in [0xffbf, 0x100812b9] {
+            assert!(may_repeat(sym));
+            assert_eq!(
+                phone_key(&from_keysym(sym).unwrap()),
+                Some(ruffle_core::PhoneKey::SoftRight)
+            );
+        }
+        assert_eq!(
+            key_script("2:]:24,3:C:0,4:C:bad,4294967295:C"),
+            [(2, 0xffbf, true), (26, 0xffbf, false)]
+        );
     }
 
     #[test]

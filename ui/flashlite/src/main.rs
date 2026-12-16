@@ -252,7 +252,6 @@ fn main() -> Result<()> {
     let profile_choice = flashlite::resolve(profile_choice, swf_version);
     let requests = flashlite::SharedRequests::default();
     let mut builder = PlayerBuilder::new();
-    #[cfg_attr(not(feature = "wayland"), allow(unused_variables))]
     let flash_lite = profile_choice != flashlite::ProfileChoice::None;
     if let Some(profile) = flashlite::profile(profile_choice, audio_enabled) {
         eprintln!(
@@ -496,20 +495,16 @@ fn main() -> Result<()> {
     let mut interval_frames = 0u32;
     let mut interval_time = std::time::Duration::ZERO;
     let mut interval_max = std::time::Duration::ZERO;
-    // FLASHLITE_KEYS="FRAME:KEY,..." presses handset keys in a headless run, for tests:
-    // a key goes down before FRAME is run and up before the next one. Keys are 0-9, *, #,
-    // U/D/L/R (D-pad), S (select), [ and ] (soft keys).
+    // Scripted presses and releases go through the same handler as Wayland.
     let script = std::env::var("FLASHLITE_KEYS")
         .map(|v| input::key_script(&v))
         .unwrap_or_default();
     for i in 0..frames {
         let frame_start = Instant::now();
         let mut p = player.lock().unwrap();
-        for &(at, key) in &script {
-            if at == i {
-                p.handle_phone_key(key, true);
-            } else if at + 1 == i {
-                p.handle_phone_key(key, false);
+        for &(at, sym, down) in &script {
+            if at == i && input::handle_key(&mut p, flash_lite, sym, down).is_break() {
+                return Ok(());
             }
         }
         p.preload(&mut ExecutionLimit::none());

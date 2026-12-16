@@ -1,15 +1,12 @@
 use anyhow::{Context, Result, bail};
 use flashlite_player::{
-    input::{Key, SoftRightHold, descriptor, from_keysym, phone_key},
+    input::{Key, from_keysym, handle_key, may_repeat},
     pacing::FramePacer,
     pixels::{Dirty, Rect, letterbox, letterbox_rect, letterbox_region},
     softkeys::SoftKeys,
 };
 use memmap2::MmapMut;
-use ruffle_core::{
-    Player,
-    events::{LogicalKey, PlayerEvent},
-};
+use ruffle_core::{Player, events::PlayerEvent};
 use ruffle_render::quality::StageQuality;
 use std::sync::{Arc, Mutex};
 use std::{
@@ -157,7 +154,6 @@ pub struct State {
     /// Each held key that repeats, with its next repeat. Every held key repeats on its
     /// own: games that move a step per key press keep moving while another key is tapped.
     repeat: Vec<(u32, Instant)>,
-    soft_right_hold: SoftRightHold,
     rate: i32,
     delay: i32,
     soft: SoftKeys,
@@ -249,55 +245,19 @@ impl State {
         !self.unshown.is_clean() || self.shown != Some((w as i32, h as i32, sw, sh))
     }
     fn key(&mut self, sym: u32, down: bool) {
-        let trace = std::env::var_os("FLASHLITE_TRACE").is_some();
-        let Some(key) = from_keysym(sym) else {
-            if trace {
-                eprintln!(
-                    "key sym {sym:#x} {} unmapped",
-                    if down { "down" } else { "up" }
-                );
-            }
-            return;
-        };
-        if key == Key::End {
-            if down {
-                self.running = false;
-            }
+        if !self.running {
             return;
         }
-        if key == Key::Function(3) {
-            if down {
-                self.cycle_quality();
-            }
-            return;
-        }
-        if self.flash_lite {
-            // The core maps handset keys to what Flash Lite content sees (keyPress, Key codes,
-            // ExtendedKey, D-pad focus) and drops soft keys until SetSoftKeys.
-            if let Some(k) = phone_key(&key) {
-                let handled = self.player.lock().unwrap().handle_phone_key(k, down);
-                if trace {
-                    eprintln!(
-                        "key {k:?} {} handled={handled}",
-                        if down { "down" } else { "up" }
-                    );
+        match from_keysym(sym) {
+            Some(Key::End) => self.running = !down,
+            Some(Key::Function(3)) => {
+                if down {
+                    self.cycle_quality();
                 }
             }
-            return;
-        }
-        let Some(descriptor) = descriptor(sym) else {
-            return;
-        };
-        let logical = descriptor.logical_key;
-        let mut p = self.player.lock().unwrap();
-        p.handle_event(if down {
-            PlayerEvent::KeyDown { key: descriptor }
-        } else {
-            PlayerEvent::KeyUp { key: descriptor }
-        });
-        if down {
-            if let LogicalKey::Character(c) = logical {
-                p.handle_event(PlayerEvent::TextInput { codepoint: c });
+            _ => {
+                let mut player = self.player.lock().unwrap();
+                self.running = handle_key(&mut player, self.flash_lite, sym, down).is_continue();
             }
         }
     }
@@ -645,7 +605,6 @@ impl Dispatch<wl_seat::WlSeat, ()> for State {
             } else if let Some(k) = s.keyboard.take() {
                 k.release();
                 s.repeat.clear();
-                s.soft_right_hold.cancel();
             }
         }
     }
@@ -712,7 +671,6 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                 }
                 s.soft.set_foreground(false);
                 s.repeat.clear();
-                s.soft_right_hold.cancel();
                 s.player
                     .lock()
                     .unwrap()
@@ -732,14 +690,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
             } => {
                 let down = v == wl_keyboard::KeyState::Pressed;
                 let sym = s.xkb.sym(key);
-                if down && from_keysym(sym) == Some(Key::PageDown) {
-                    s.soft_right_hold.press(key, Instant::now());
-                } else if !down {
-                    s.soft_right_hold.release(key);
-                }
                 s.key(sym, down);
                 s.repeat.retain(|&(k, _)| k != key);
-                if down && s.rate > 0 && s.xkb.repeats(key) {
+                if down && s.rate > 0 && may_repeat(sym) && s.xkb.repeats(key) {
                     s.repeat.push((
                         key,
                         Instant::now() + Duration::from_millis(s.delay.max(0) as u64),
@@ -790,7 +743,6 @@ pub fn run(
         player,
         flash_lite,
         repeat: Vec::new(),
-        soft_right_hold: SoftRightHold::default(),
         rate: 25,
         delay: 600,
         soft: SoftKeys::default(),
@@ -809,6 +761,9 @@ pub fn run(
     let mut last = Instant::now();
     while s.running {
         queue.dispatch_pending(&mut s)?;
+        if !s.running {
+            break;
+        }
         {
             // FSCommand2 requests from the content (made while the player ran a frame).
             let mut r = requests.lock().unwrap();
@@ -835,16 +790,15 @@ pub fn run(
             }
         }
         let now = Instant::now();
-        if s.soft_right_hold.expired(now) {
-            break;
-        }
         s.soft.dispatch(now);
         let period = Duration::from_secs_f64(1.0 / s.rate.clamp(1, 1000) as f64);
         for i in 0..s.repeat.len() {
             let (key, at) = s.repeat[i];
             if now >= at {
                 let sym = s.xkb.sym(key);
-                s.key(sym, true);
+                if may_repeat(sym) {
+                    s.key(sym, true);
+                }
                 s.repeat[i].1 = now + period;
             }
         }
@@ -884,7 +838,6 @@ pub fn run(
             .iter()
             .map(|x| x.1)
             .chain(s.soft.retry_deadline())
-            .chain(s.soft_right_hold.deadline())
         {
             let d = t.saturating_duration_since(Instant::now());
             timeout = Some(timeout.map_or(d, |x| x.min(d)));

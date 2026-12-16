@@ -16,9 +16,33 @@ make install DESTDIR=/tmp/flashlite-install CARGO_TARGET_DIR="$CARGO_TARGET_DIR"
 
 trixie armhf の `libasound2t64` 向けには `G2K_ALSA_TIME64=1` が必要です。`tools/scripts/rust_cross.sh` はこれを自動で渡します。単独の `make` でも `PKG_CONFIG_SYSROOT_DIR`（空のときはホストのルート）に Debian の `libasound2t64:armhf.list` があれば有効になります。パッケージ情報のない trixie 用 sysroot では明示的に渡してください。bookworm armhf は `G2K_ALSA_TIME64=0` を使います。未指定の armv7 向け Cargo ビルドは警告を出して従来の time32 のままにします。ほかのターゲットでは設定を無視します。
 
-端末では `flashlite-run --stats FILE.swf`。右ソフトキー（F2）の 1 秒以上の長押し、または終話キーで終了します。右ソフトキーの押下はすぐに SWF のキー処理に渡します。1 秒が経つ前にキーを離すかフォーカスを失うと、長押し判定を取り消します。
+## キー操作
 
-Flash Lite プロファイルでは、キーを `Player::handle_phone_key` で渡します。数字・`*`・`#`・十字キー・決定（D-pad によるフォーカス移動を含む）・クリアを渡します。F1/F2 は左右ソフトキー、F3〜F7（メール・ブラウザ・刻印 F1〜F3）は SOFT3〜7 として渡し、通話キーは Send として渡します。ソフトキーは SWF が `SetSoftKeys` を呼ぶまで届きません。`--profile none` では従来どおり F1/F2 を PageUp/PageDown として渡します。シェルのソフトキーバーには「メニュー」「終了」を表示します。
+端末では `flashlite-run --stats FILE.swf` で開きます。
+
+- クリア（BackSpace）で Flash を閉じ、ブラウザの元のページやデータフォルダの一覧に戻ります。SWF が自分で終了したときも同じです。
+- 編集可能な入力欄にフォーカスがある間は、クリアでカーソルの前を 1 文字だけ消します。選択範囲があるときはその末尾から 1 文字消します。長押しで繰り返さず、空欄やカーソルが先頭のときも閉じません。ActionScript が独自に描いた入力画面は判定できません。
+- 終話で Flash と直接の起動元（ブラウザまたはデータフォルダ）を閉じ、待受に戻ります。入力中も使えます。
+- 右ソフトキー（F2）は長押しでも終了せず、押下・解放を SWF に渡します。
+
+Flash Lite プロファイルでは、数字・`*`・`#`・十字キー・決定（D-pad によるフォーカス移動を含む）を `Player::handle_phone_key` で渡します。F1/F2 は左右ソフトキー、F3（メール）は画質切り替え、F4〜F7 は SOFT4〜7、通話キーは Send です。ソフトキーは SWF が `SetSoftKeys` を呼ぶまで届きません。`--profile none` では F1/F2 を PageUp/PageDown として渡します。待受の Flash にキーは渡しません。
+
+### ヘッドレスでのキー試験
+
+`cargo test --test keys` は Python 3 で自作 SWF を生成し、入力欄とボタンのフォーカス、クリア、右ソフトキーの長押しを試験します。`--display none` では `FLASHLITE_KEYS` に `フレーム:キー[:保持フレーム数]` をカンマ区切りで指定できます。フレームは 0 始まり、保持は既定で 1 フレームです。数字・`*`・`#`、十字キー（`U D L R`）、決定（`S`）、左右ソフトキー（`[ ]`）、クリア（`C`）が使えます。
+
+```sh
+python3 ../flashlite-standby/make_key_tests.py "$CARGO_TARGET_DIR/key-tests"
+export ALSA_CONFIG_PATH="$PWD/tests/asound-file.conf" FLASHLITE_TRACE=1
+FLASHLITE_KEYS='2:D,4:1,6:2,8:3,10:C,12:D,14:S,16:C' cargo run -- \
+  --display none --audio none --frames 30 "$CARGO_TARGET_DIR/key-tests/fl_edit.swf"
+FLASHLITE_KEYS='2:]:24' cargo run -- \
+  --display none --audio none --frames 30 "$CARGO_TARGET_DIR/key-tests/fl_soft.swf"
+```
+
+前者は決定でボタンが `TestDigits` に `12` を出し、次のクリアで正常終了します。後者は 15 fps の動画で 24 フレーム押し続け、`TestKey` に `Down: soft2` と `Up: soft2` が出て最後まで再生します。
+
+## 描画
 
 `--scale 1|2` はオフスクリーン描画倍率です。既定の 1 は、端末での既存計測で 2 より高速だったため選択しています。画面への拡大は最近傍補間です。`--stats` は 10 秒ごとの FPS、フレーム処理時間の平均・最大と RSS を stderr に出します。
 
