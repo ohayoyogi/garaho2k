@@ -114,3 +114,6 @@ mm_call_test = executable('mock-mm-call', 'mock-mm-call.c',
 test('mm-cellular-private-bus', mm_call_test, args: ['-p', '/mm/private-bus'], timeout: 30)
 test('mm-login1-control', mm_call_test, args: ['-p', '/mm/power-fifo'])
 test('mm-login1-control-retry', mm_call_test, args: ['-p', '/mm/power-fifo-retry'])
+
+test('screen-record-recovery', find_program('python3'),
+  args: files('test-screen-record.py'), timeout: 60)

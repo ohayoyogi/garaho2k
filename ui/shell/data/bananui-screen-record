@@ -1,66 +1,362 @@
-#!/bin/sh
+#!/usr/bin/python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# bananui-screen-record OUTPUT.mp4 [FPS]
-#
-# The shell's screen recorder. It records the screen with wf-recorder and stops on SIGINT
-# (or SIGTERM), like wf-recorder itself. When the ALSA loopback card is there (snd-aloop,
-# with the device's asound.conf sending what the phone plays to it as well), it also records
-# that sound and muxes both into OUTPUT after the stop. Without it, or with
-# BANANUI_RECORD_AUDIO=0, it is plain wf-recorder.
-#   BANANUI_RECORD_AUDIO_DEVICE   capture device (default hw:Loopback,1,0)
-set -u
-out=${1:?usage: bananui-screen-record OUTPUT.mp4 [FPS]}
-fps=${2:-15}
-set -- -y -c libx264 -x yuv420p -p preset=ultrafast -p tune=zerolatency -p crf=26 -r "$fps"
+"""bananui-screen-record OUTPUT.mp4 [FPS] | --recover DIR"""
+import ctypes
+import errno
+import fcntl
+import json
+import os
+from pathlib import Path
+import select
+import signal
+import struct
+import subprocess as sp
+import sys
+import time
 
-dev=${BANANUI_RECORD_AUDIO_DEVICE:-hw:Loopback,1,0}
-if [ "${BANANUI_RECORD_AUDIO:-1}" = 0 ] || ! grep -q '\[Loopback' /proc/asound/cards 2>/dev/null ||
-   ! command -v arecord > /dev/null || ! command -v ffmpeg > /dev/null; then
-	exec wf-recorder "$@" -f "$out"
-fi
+MiB = 1024 * 1024
+RESERVE = 16 * MiB
+CLOCK = time.monotonic
+stop = False
 
-base=${out%.mp4}
-video=$base.video.mp4
-audio=$base.audio.wav
-vstart=$base.vstart
-trap 'kill -INT $vpid 2>/dev/null' INT TERM
-now() { read -r up _ < /proc/uptime; echo "$up"; }
 
-# The loopback runs at the dmix's format; the capture has to match it.
-astart=$(now)
-arecord -q -D "$dev" -f S16_LE -r 48000 -c 2 -t wav "$audio" &
-apid=$!
-wf-recorder "$@" -f "$video" &
-vpid=$!
-# wf-recorder opens its output when the first frame arrives and counts the video's time
-# from that frame, so the sound recorded before it is cut off when muxing. Without this
-# the sound came out late by wf-recorder's start-up time.
-(
-	while kill -0 $vpid 2>/dev/null && [ ! -s "$video" ]; do sleep 0.02; done
-	now > "$vstart"
-) &
-wpid=$!
-# A trapped signal interrupts wait; keep waiting until wf-recorder has finished the file.
-while kill -0 $vpid 2>/dev/null; do wait $vpid; done
-kill -INT $apid 2>/dev/null
-wait $apid
-wait $wpid
-skip=$(awk -v a="$astart" -v v="$(cat "$vstart" 2>/dev/null)" \
-	'BEGIN { d = v - a; if (v == "" || d < 0) d = 0; printf "%.3f", d }')
-rm -f "$vstart"
-echo "bananui-screen-record: sound starts ${skip}s before the first frame; cut" >&2
+def request_stop(*_):
+    global stop
+    stop = True
 
-if [ ! -s "$video" ]; then
-	rm -f "$video" "$audio" "$vstart"
-	exit 1
-fi
-if [ -s "$audio" ] &&
-   ffmpeg -nostdin -v error -y -i "$video" -ss "$skip" -i "$audio" -map 0:v:0 -map 1:a:0 \
-	-c:v copy -c:a aac -b:a 128k -shortest -movflags +faststart "$out"; then
-	rm -f "$video" "$audio"
-else
-	# Keep the picture at least.
-	rm -f "$out" "$audio"
-	mv "$video" "$out"
-fi
-exit 0
+
+def report(*fields):
+    # The shell may already be gone. Finish saving even with no reader.
+    try:
+        os.write(1, (' '.join(map(str, fields)) + '\n').encode())
+    except OSError:
+        pass
+
+
+def free(directory):
+    fs = os.statvfs(directory)
+    return fs.f_bavail * fs.f_frsize
+
+
+def remaining(deadline):
+    seconds = deadline - CLOCK()
+    if seconds <= 0:
+        raise TimeoutError
+    return seconds
+
+
+def fragments(path):
+    """Return the last complete fragment boundary and whether the tail is clean."""
+    expected = b'ftyp'
+    following = {b'ftyp': b'moov', b'moov': b'moof', b'moof': b'mdat', b'mdat': b'moof'}
+    end = 0
+    with path.open('rb') as src:
+        size = os.fstat(src.fileno()).st_size
+        while src.tell() + 8 <= size:
+            pos = src.tell()
+            length, tag = struct.unpack('>I4s', src.read(8))
+            if length < 8 or pos + length > size:
+                break
+            if tag == b'mfra' and end == pos and end and pos + length == size:
+                return end, True
+            if tag != expected:
+                break
+            expected = following[tag]
+            src.seek(pos + length)
+            if tag == b'mdat':
+                end = src.tell()
+    return end, end == size
+
+
+def probe(path, deadline):
+    # Limit packet reads even on long recordings. An empty moov has tracks too.
+    cmd = ['ffprobe', '-v', 'error', '-read_intervals', '%+#256', '-count_packets',
+           '-show_entries', 'stream=codec_type,nb_read_packets,duration', '-of', 'json', str(path)]
+    result = sp.run(cmd, stdin=sp.DEVNULL, stdout=sp.PIPE, timeout=remaining(deadline), check=True)
+    tracks = set()
+    for stream in json.loads(result.stdout)['streams']:
+        if (stream.get('nb_read_packets') not in (None, 'N/A') and
+                stream.get('duration') not in (None, 'N/A') and
+                int(stream['nb_read_packets']) > 0 and float(stream['duration']) > 0):
+            tracks.add(stream['codec_type'])
+    return tracks
+
+
+def publish(candidate, output):
+    # RENAME_NOREPLACE. Older kernels may only support link + unlink.
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.renameat2(-100, os.fsencode(candidate), -100, os.fsencode(output), 1) == 0:
+        return
+    error = ctypes.get_errno()
+    if error not in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
+        raise OSError(error, os.strerror(error))
+    os.link(candidate, output)
+
+
+def save(part, output, deadline, recover):
+    video = part / 'video.mp4'
+    fixed = part / 'prefix.mp4'
+    if os.path.lexists(output):
+        return 'exists'
+    if video.is_symlink() or not video.is_file():
+        return 'broken'
+    end, clean = fragments(video)
+    if not end:
+        return 'broken'
+    if clean:
+        return finish(video, output, deadline, repaired=False)
+    if not recover:
+        return 'broken'
+    # Reclaim an interrupted repair. Never modify the original in place.
+    fixed.unlink(missing_ok=True)
+    if free(part) < RESERVE + end:
+        return 'space'
+    try:
+        with video.open('rb') as src, fixed.open('xb') as dst:
+            left = end
+            while left:
+                remaining(deadline)
+                if free(part) < RESERVE + left:
+                    return 'space'
+                chunk = src.read(min(left, MiB))
+                if not chunk:
+                    return 'broken'
+                dst.write(chunk)
+                left -= len(chunk)
+        return finish(fixed, output, deadline, repaired=True)
+    finally:
+        fixed.unlink(missing_ok=True)
+
+
+def finish(candidate, output, deadline, repaired):
+    part = candidate.parent
+    tracks = probe(candidate, deadline)
+    if 'video' not in tracks:
+        return 'broken'
+    if repaired:
+        sp.run(['ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-i', str(candidate),
+                '-f', 'null', '-'], stdout=sp.DEVNULL, check=True, timeout=remaining(deadline))
+    remaining(deadline)
+    # Atomic publication without replacing another recording with the same name.
+    publish(candidate, output)
+    report('saved' if 'audio' in tracks else 'video-only', output)
+    try:
+        candidate.unlink(missing_ok=True)
+        if repaired:
+            (part / 'video.mp4').unlink()
+        (part / 'info').unlink(missing_ok=True)
+        part.rmdir()
+    except OSError:
+        pass
+    return None
+
+
+def launch(command, lock, extra=(), **kwargs):
+    # Both writers inherit the directory flock. Kill them on supervisor death,
+    # including the race where it died just before prctl(PR_SET_PDEATHSIG).
+    parent = os.getpid()
+    libc = ctypes.CDLL(None)
+
+    def guard():
+        if libc.prctl(1, signal.SIGKILL, 0, 0, 0) or os.getppid() != parent:
+            os._exit(1)
+
+    return sp.Popen(command, preexec_fn=guard, pass_fds=(lock, *extra), **kwargs)
+
+
+def capture(part, fps, device, codec, lock, children):
+    # Use libavformat's pipe protocol. Keep wf-recorder's diagnostics off the TS
+    # by using a separate inherited pipe descriptor.
+    read, write = os.pipe()
+    try:
+        cmd = ['wf-recorder', '-y', '-D', '-c', 'libx264', '-x', 'yuv420p',
+               '-p', 'preset=ultrafast', '-p', 'tune=zerolatency', '-p', 'crf=26',
+               '-p', f'g={2*fps}', '-b', '0', '-r', str(fps), '-m', 'mpegts',
+               '-f', f'pipe:{write}']
+        wf = launch(cmd, lock, stdin=sp.DEVNULL, stdout=sp.DEVNULL, extra=(write,))
+        children.append(wf)
+    except Exception:
+        os.close(read)
+        raise
+    finally:
+        os.close(write)
+    start = CLOCK()
+    mux = None
+    announced = False
+    try:
+        while True:
+            ready = select.select([0] if mux else [0, read], [], [], 0.1)[0]
+            if stop:
+                reason = 'user'
+                break
+            if 0 in ready and not os.read(0, 4096):
+                reason = 'input'
+                break
+            if free(part) < RESERVE + 8 * MiB:
+                reason = 'space'
+                break
+            if wf.poll() is not None or (mux and mux.poll() is not None):
+                reason = 'error'
+                break
+            if not announced and CLOCK() - start > 20:
+                reason = 'error'
+                break
+            if not mux and read in ready:
+                # First TS packet arrival approximates first capture. ALSA PTS
+                # are realtime microseconds. Fill its startup delay with silence.
+                epoch = time.time()
+                cmd = ['ffmpeg', '-nostdin', '-v', 'error', '-n', '-copyts',
+                       '-probesize', '32768', '-analyzeduration', '100000',
+                       '-f', 'mpegts', '-i', 'pipe:0']
+                if device:
+                    cmd += ['-itsoffset', f'-{epoch:.6f}', '-f', 'alsa', '-ar', '48000',
+                            '-ac', '2', '-i', device, '-map', '1:a:0',
+                            '-af', 'aresample=async=1000:first_pts=0',
+                            '-c:a', codec, '-b:a', '128k', '-shortest', '-shortest_buf_duration', '0.5']
+                cmd += ['-map', '0:v:0', '-c:v', 'copy', '-bsf:v',
+                        'setts=pts=PTS-STARTPTS:dts=DTS-STARTDTS',
+                        '-movflags', '+frag_keyframe+empty_moov+default_base_moof',
+                        '-flush_packets', '1', str(part / 'video.mp4')]
+                mux = launch(cmd, lock, stdin=read, stdout=sp.DEVNULL)
+                children.append(mux)
+                os.close(read)
+                read = -1
+            video = part / 'video.mp4'
+            if not announced and video.is_file() and fragments(video)[0]:
+                report('recording')
+                announced = True
+    finally:
+        if read >= 0:
+            os.close(read)
+    deadline = CLOCK() + 10
+    # If the audio input could not even be opened, retry once without it.
+    retry = (device and mux and reason == 'error' and mux.poll() is not None
+             and not (part / 'video.mp4').exists())
+    if not retry:
+        report('saving', reason)
+    wf.send_signal(signal.SIGINT)
+    wf.wait(timeout=remaining(deadline))
+    if mux:
+        # ALSA has no EOF. Allow the video pipe to drain before interrupting it.
+        if device:
+            try:
+                mux.wait(timeout=min(0.3, remaining(deadline)))
+            except sp.TimeoutExpired:
+                mux.send_signal(signal.SIGINT)
+        mux.wait(timeout=remaining(deadline))
+    if retry:
+        return capture(part, fps, None, codec, lock, children)
+    return deadline
+
+
+def process(part, output, fps=None):
+    recover = fps is None
+    children = []
+    lock = None
+    created = recover
+    locked = False
+    try:
+        if not recover:
+            if free(output.parent) < 32 * MiB:
+                report('failed space')
+                return False
+            if os.path.lexists(output):
+                raise FileExistsError
+            part.mkdir(mode=0o700)
+            created = True
+        lock = os.open(part, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locked = True
+        except BlockingIOError:
+            if recover:
+                return True
+            raise
+        if recover:
+            deadline = CLOCK() + 120
+            # Only accept a name derived from this directory, never a path
+            # supplied by an untrusted metadata file.
+            info = part / 'info'
+            if info.is_file() and not info.is_symlink():
+                try:
+                    with info.open() as src:
+                        metadata = json.loads(src.read(4096))
+                except ValueError:
+                    metadata = {}  # Power loss can tear the metadata too.
+                if isinstance(metadata, dict) and metadata.get('output') == output.name[4:]:
+                    output = output.with_name(metadata['output'])
+        else:
+            device = os.getenv('BANANUI_RECORD_AUDIO_DEVICE')
+            cards = Path('/proc/asound/cards')
+            if not device:
+                try:
+                    if '[Loopback' in cards.read_text(errors='replace'):
+                        device = 'hw:Loopback,1,0'
+                except OSError:
+                    pass
+            if os.getenv('BANANUI_RECORD_AUDIO') == '0':
+                device = None
+            codec = {'aac': 'aac', 'mp3': 'libshine'}[os.getenv('BANANUI_RECORD_AUDIO_CODEC', 'aac')]
+            with (part / 'info').open('x') as info:
+                json.dump(dict(output=output.name, start=time.time(), audio=codec if device else None), info)
+            deadline = capture(part, fps, device, codec, lock, children)
+        reason = save(part, output, deadline, recover)
+        if not reason:
+            return True
+    except (TimeoutError, sp.TimeoutExpired):
+        reason = 'timeout'
+    except FileExistsError:
+        reason = 'exists'
+    except OSError as exc:
+        reason = 'space' if exc.errno in (errno.ENOSPC, errno.EDQUOT) else 'io'
+    except (ValueError, KeyError, sp.SubprocessError):
+        reason = 'broken'
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+        if lock is not None:
+            if locked and not recover and not os.path.lexists(part / 'video.mp4') and part.exists():
+                try:
+                    (part / 'info').unlink(missing_ok=True)
+                    part.rmdir()
+                    created = False
+                except OSError:
+                    pass
+            os.close(lock)
+    if created:
+        report('kept', part, reason)
+    else:
+        report('failed', reason)
+    return False
+
+
+def main(args):
+    signal.signal(signal.SIGINT, request_stop)
+    signal.signal(signal.SIGTERM, request_stop)
+    if len(args) == 2 and args[0] == '--recover':
+        ok = True
+        directory = Path(args[1]).absolute()
+        if not directory.is_dir():
+            report('failed io')
+            return False
+        for part in directory.glob('rec-*.part'):
+            if part.is_symlink() or not part.is_dir() or '\n' in str(part):
+                continue
+            if not process(part, part.with_suffix('.mp4')):
+                ok = False
+        return ok
+    if len(args) in (1, 2) and args[0].endswith('.mp4') and '\n' not in args[0]:
+        output = Path(args[0]).absolute()
+        fps = args[1] if len(args) == 2 else '15'
+        if fps.isdecimal() and len(fps) <= 3 and 0 < int(fps) <= 120:
+            part = output.with_suffix('.part')
+            if not output.name.startswith('rec-'):
+                part = output.with_name('rec-' + part.name)
+            return process(part, output, int(fps))
+    report('failed arguments')
+    return False
+
+
+if __name__ == '__main__':
+    sys.exit(0 if main(sys.argv[1:]) else 1)
