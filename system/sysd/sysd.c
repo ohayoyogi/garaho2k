@@ -21,8 +21,8 @@
 #define MAX_CLIENTS 16
 #define WIFI_TIMEOUT 1000
 
-enum lock { CALL, BATTERY, FEEDBACK, SMS, LOCK_COUNT };
-static const char *const lock_names[] = { "bananui-call", "bananui-low-battery", "feedbackd-vibra", "bananui-sms" };
+enum lock { CALL, BATTERY, FEEDBACK, SMS, RECORD, LOCK_COUNT };
+static const char *const lock_names[] = { "bananui-call", "bananui-low-battery", "feedbackd-vibra", "bananui-sms", "bananui-record" };
 static bool kernel_held[LOCK_COUNT];
 static volatile sig_atomic_t stopping;
 const char *root = "";
@@ -262,6 +262,8 @@ static const char *dispatch(struct client *c, const char *request)
 {
 	if (!strcmp(request, "wakelock call on")) return set_lock(c, CALL, true);
 	if (!strcmp(request, "wakelock call off")) return set_lock(c, CALL, false);
+	if (!strcmp(request, "wakelock record on")) return set_lock(c, RECORD, true);
+	if (!strcmp(request, "wakelock record off")) return set_lock(c, RECORD, false);
 	if (!strcmp(request, "wakelock low-battery on")) return set_lock(c, BATTERY, true);
 	if (!strcmp(request, "wakelock low-battery off")) return set_lock(c, BATTERY, false);
 	if (!strcmp(request, "wakelock sms on")) return set_sms(c, true);

@@ -111,6 +111,20 @@ class Sysd(unittest.TestCase):
             self.assertGreaterEqual(time.monotonic() - start, 29)
             self.assertEqual(release.read_bytes(), b"bananui-sms")
 
+    def test_record_lock(self):
+        self.start()
+        acquire = self.root / "sys/power/wake_lock"
+        release = self.root / "sys/power/wake_unlock"
+        with self.connect() as record:
+            self.request(record, b"wakelock record on")
+            self.assertEqual(acquire.read_bytes(), b"bananui-record")
+            release.write_bytes(b"")
+            self.request(record, b"wakelock record off")
+            self.assertEqual(release.read_bytes(), b"bananui-record")
+            release.write_bytes(b"")
+            self.request(record, b"wakelock record on")
+        self.wait_file(release, b"bananui-record")
+
     def test_wake_locks_and_disconnect(self):
         proc = self.start()
         acquire = self.root / "sys/power/wake_lock"
@@ -140,7 +154,7 @@ class Sysd(unittest.TestCase):
             try:
                 self.stop(proc)
                 self.assertEqual(os.read(reader, 1024),
-                                 b"bananui-callbananui-low-batteryfeedbackd-vibrabananui-sms")
+                                 b"bananui-callbananui-low-batteryfeedbackd-vibrabananui-smsbananui-record")
             finally:
                 os.close(reader)
             self.assertEqual(c.recv(1024), b"")
