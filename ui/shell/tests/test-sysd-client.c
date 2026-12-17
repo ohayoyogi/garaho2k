@@ -66,6 +66,8 @@ static void expect_locks(int fd)
 	answer(fd, "ok");
 	expect_request(fd, "wakelock low-battery on");
 	answer(fd, "ok");
+	expect_request(fd, "wakelock record on");
+	answer(fd, "ok");
 }
 
 static void reconnect(void)
@@ -79,6 +81,7 @@ static void reconnect(void)
 
 	bsh_sysd_hold(BSH_SYSD_CALL, TRUE);
 	bsh_sysd_hold(BSH_SYSD_LOW_BATTERY, TRUE);
+	bsh_sysd_hold(BSH_SYSD_RECORD, TRUE);
 	int peer = next_client(listener);
 	expect_locks(peer);
 	close(listener);
@@ -92,6 +95,10 @@ static void reconnect(void)
 	g_assert_cmpint(listener, >=, 0);
 	peer = next_client(listener);
 	expect_locks(peer);
+	while (!bsh_sysd_held(BSH_SYSD_RECORD)) g_main_context_iteration(NULL, TRUE);
+	bsh_sysd_hold(BSH_SYSD_RECORD, FALSE);
+	expect_request(peer, "wakelock record off");
+	answer(peer, "ok");
 	bsh_sysd_hold(BSH_SYSD_CALL, FALSE);
 	expect_request(peer, "wakelock call off");
 	answer(peer, "ok");

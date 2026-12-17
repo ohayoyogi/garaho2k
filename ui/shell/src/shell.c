@@ -20,6 +20,7 @@
 #define LIBFEEDBACK_USE_UNSTABLE_API
 
 #include "shell.h"
+#include "screen_record.h"
 
 #include <bananui/bananui.h>
 #include <libcallaudio.h>
@@ -349,7 +350,8 @@ static void maybe_suspend(gint64 since, guint after)
     return;
   if (suspend_requested_at && now - suspend_requested_at < 15 * G_USEC_PER_SEC)
     return;
-  if (bsh_cellular_manager_has_calls(bsh_cellular_manager_get_default()) || usb_host_attached())
+  if (bsh_cellular_manager_has_calls(bsh_cellular_manager_get_default()) ||
+      bsh_screen_record_active() || usb_host_attached())
     return;
   suspend_requested_at = now;
   bsh_power_request("suspend\n");
@@ -404,7 +406,7 @@ static gboolean idle_check(gpointer data)
   if (alarm && idle_blank)
     bsh_shell_wake(shell);
   if (bsh_cellular_manager_has_calls(bsh_cellular_manager_get_default()) ||
-      (!idle_blank && held)) {
+      (!idle_blank && (held || bsh_screen_record_keep_lit()))) {
     brightness_restore();
     idle_since = g_get_monotonic_time();
     return G_SOURCE_CONTINUE;
@@ -513,11 +515,13 @@ lid_sync (LidWatch *watch, gboolean initial)
 {
   unsigned long state = 0;
   if (ioctl (watch->fd, EVIOCGSW (sizeof state), &state) < 0) {
+    bsh_screen_record_lid_unavailable();
     g_warning ("Cannot query lid switch: %s", g_strerror (errno));
     return;
   }
   gboolean closed = !!(state & (1UL << SW_LID));
   lid_closed = closed;
+  bsh_screen_record_lid(closed);
   if (!initial && (watch->pending || closed != watch->closed)) {
     if (closed) {
       bsh_shell_sleep (watch->shell);
@@ -535,6 +539,7 @@ lid_ready (gint fd, GIOCondition condition, gpointer data)
   LidWatch *watch = data;
   struct input_event event;
   if (condition & (G_IO_HUP | G_IO_ERR | G_IO_NVAL)) {
+    bsh_screen_record_lid_unavailable();
     bsh_shell_wake (watch->shell);
     close (fd);
     return G_SOURCE_REMOVE;
@@ -560,6 +565,8 @@ watch_lid (BshShell *shell)
   glob_t paths = {0};
   if (!g_getenv ("BANANUI_DIRECT_LID"))
     return;
+  /* Only a successful initial SW_LID query enables recording in direct mode. */
+  bsh_screen_record_lid_unavailable();
   if (glob ("/dev/input/event*", 0, NULL, &paths) == 0) {
     for (size_t i = 0; i < paths.gl_pathc; i++) {
       unsigned long switches = 0;
@@ -645,6 +652,7 @@ static void app_activate(GApplication *app, BshShell *shell)
 	}
 	bsh_notification_manager_watch_sms(shell->notification_manager, bsh_cellular_manager_uses_mm());
 	idle_start(shell);
+	g_idle_add(bsh_screen_record_recover, NULL);
 }
 
 static void
@@ -659,6 +667,7 @@ flip_state_changed_cb (GDBusProxy *proxy,
     return;
 
   lid_closed = strcmp (state, "closed") == 0;
+  bsh_screen_record_lid(lid_closed);
   if (lid_closed) {
     bsh_shell_sleep (shell);
     bsh_cellular_manager_hangup_calls (bsh_cellular_manager_get_default ());
@@ -689,6 +698,11 @@ flip_manager_init_cb (GObject      *object,
     return;
   }
 
+  g_autoptr(GVariant) initial = g_dbus_proxy_get_cached_property(shell->flip_manager, "State");
+  if (initial) {
+    lid_closed = !strcmp(g_variant_get_string(initial, NULL), "closed");
+    bsh_screen_record_lid(lid_closed);
+  }
   g_signal_connect (shell->flip_manager,
                     "g-properties-changed",
                     G_CALLBACK(flip_state_changed_cb),

@@ -7,6 +7,7 @@
 static const char *const lock_requests[][2] = {
 	[BSH_SYSD_CALL] = { "wakelock call off", "wakelock call on" },
 	[BSH_SYSD_LOW_BATTERY] = { "wakelock low-battery off", "wakelock low-battery on" },
+	[BSH_SYSD_RECORD] = { "wakelock record off", "wakelock record on" },
 };
 static guint wanted, sent, pending, lock_watch, lock_timeout, retry;
 static int lock_fd = -1;
@@ -69,7 +70,7 @@ static gboolean lock_event(int fd, GIOCondition condition, gpointer data)
 static gboolean locks_update(gpointer data)
 {
 	if (!wanted) {
-		/* Closing the socket releases both locks even if a response is pending. */
+		/* Closing the socket releases all locks even if a response is pending. */
 		lock_disconnect();
 		lock_warned = FALSE;
 		return G_SOURCE_CONTINUE;
@@ -98,6 +99,12 @@ static gboolean locks_update(gpointer data)
 	}
 	lock_warned = FALSE;
 	return G_SOURCE_CONTINUE;
+}
+
+gboolean bsh_sysd_held(BshSysdLock lock)
+{
+	guint bit = 1u << lock;
+	return (sent & bit) && pending != bit;
 }
 
 void bsh_sysd_hold(BshSysdLock lock, gboolean hold)
