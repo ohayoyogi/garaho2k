@@ -216,6 +216,10 @@ def capture(part, fps, device, codec, lock, children):
                 cmd += ['-map', '0:v:0', '-c:v', 'copy', '-bsf:v',
                         'setts=pts=PTS-STARTPTS:dts=DTS-STARTDTS',
                         '-movflags', '+frag_keyframe+empty_moov+default_base_moof',
+                        # Short fragments interleave sound and pictures every 0.2 s.
+                        # bananui-video reads packets in file order with 0.5 s buffers,
+                        # so 2 s runs of one stream starved the other and stalled.
+                        '-frag_duration', '200000',
                         '-flush_packets', '1', str(part / 'video.mp4')]
                 mux = launch(cmd, lock, stdin=read, stdout=sp.DEVNULL)
                 children.append(mux)
