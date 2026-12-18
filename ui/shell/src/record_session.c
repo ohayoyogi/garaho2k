@@ -116,7 +116,8 @@ static void status_line(const char *line)
 	if (state != RECOVERING && g_str_has_prefix(line, "saving ")) {
 		const char *why = line + 7;
 		saving(!strcmp(why, "space") ? "空き不足で停止" :
-		       !strcmp(why, "user") ? "録画を停止" : "録画が中断しました");
+		       !strcmp(why, "user") ? "録画を停止" :
+		       !strcmp(why, "limit") ? "30分で停止" : "録画が中断しました");
 		return;
 	}
 	if (g_str_has_prefix(line, "saved ")) {

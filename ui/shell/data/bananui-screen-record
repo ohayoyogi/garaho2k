@@ -17,6 +17,8 @@ import time
 MiB = 1024 * 1024
 RESERVE = 16 * MiB
 CLOCK = time.monotonic
+# A forgotten recording keeps the screen on; stop and save it after this long.
+LIMIT = 30 * 60
 stop = False
 
 
@@ -197,6 +199,9 @@ def capture(part, fps, device, codec, lock, children):
                 break
             if wf.poll() is not None or (mux and mux.poll() is not None):
                 reason = 'error'
+                break
+            if announced and CLOCK() - start > LIMIT:
+                reason = 'limit'
                 break
             if not announced and CLOCK() - start > 20:
                 reason = 'error'
