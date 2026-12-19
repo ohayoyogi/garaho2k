@@ -1,4 +1,5 @@
 #include "usb.h"
+#include "../sys_dir.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -8,17 +9,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static char *runtime_path(const char *env, const char *name)
-{
-  const char *path = g_getenv(env);
-  if (path && *path)
-    return g_strdup(path);
-  return g_build_filename(g_get_user_runtime_dir(), name, NULL);
-}
-
 UsbMtpState usb_mtp_read(void)
 {
-  g_autofree char *path = runtime_path("BANANUI_USB_STATE", "usb-mtp");
+  g_autofree char *path = bsh_sys_path("BANANUI_USB_STATE", "usb-mtp");
   g_autofree char *text = NULL;
   if (!g_file_get_contents(path, &text, NULL, NULL))
     return USB_MTP_UNAVAILABLE;
@@ -32,10 +25,10 @@ UsbMtpState usb_mtp_read(void)
 
 gboolean usb_mtp_request(gboolean on)
 {
-  g_autofree char *path = runtime_path("BANANUI_USB_REQUEST", "usb-request");
+  g_autofree char *path = bsh_sys_path("BANANUI_USB_REQUEST", "usb-request");
   const char *line = on ? "mtp 1\n" : "mtp 0\n";
   gboolean ok = FALSE;
-  int fd = open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+  int fd = open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
   if (fd < 0)
     return FALSE;
   struct stat st;

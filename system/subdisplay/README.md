@@ -15,11 +15,12 @@ font, image codec or timezone database required. Run in the initramfs namespace.
   updates while open. Missing display/lid is retried once per second.
 - Closing shows the clock for 10 s, the side key (`pm8941_resin`, KEY_CAMERA)
   for 5 s; then the panel goes off. `suspend-on-close` seconds after closing
-  (bananui `shell.ini`, `[power]`; default 10, 0 for never; the user's file
-  wins as in bananui-shell), the phone enters s2idle through the
+  (bananui `shell.ini`, `[power]`, default 10, 0 for never), the phone enters s2idle through the
   `/sys/power/wakeup_count` handshake. It stays awake while the USB gadget is
   configured (a PC is attached), a `kyf31-pix*` camera process runs, a kernel
   wake lock is held, or `/run/kyf31-nosleep` exists.
+- Try the `shell.ini` path in `KYF31_SHELL_INI` before the usual user and
+  system paths. Each candidate must be a regular file of at most 64 KiB.
 - SIGTERM/SIGINT disable display and release buffers. flock prevents duplicate
   instances in the same `/run` namespace. Foreground process, caller supervises.
 

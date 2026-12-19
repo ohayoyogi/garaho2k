@@ -11,7 +11,7 @@
 | スクリプト | 用途 |
 |---|---|
 | `tools/scripts/mm_chroot.sh` | Debian 12 (`amd64`) クロスビルド環境（カーネル、`lk2nd`、`subdisplay`、`micromidp`、`mmdebstrap`） |
-| `tools/scripts/trixie_chroot.sh` | Debian 13 (`trixie` `armhf`) qemu-user 環境（`libbananui`, `shell`, `apps`, `clock`, `browser`, `callaudio`, `wroomd`） |
+| `tools/scripts/trixie_chroot.sh` | Debian 13 (`trixie` `armhf`) qemu-user 環境（`libbananui`, `shell`, `apps`, `clock`, `browser`, `callaudio`, `bananui-sysd`, `wroomd`） |
 | `tools/scripts/rust_cross.sh` | Rust `armv7-unknown-linux-gnueabihf` クロスビルド環境（`ui/flashlite`） |
 | `tools/scripts/amd64_chroot.sh` | Debian 13 (`trixie` `amd64`) 環境（デスクトップエミュレータ `emulator/`） |
 
@@ -27,7 +27,7 @@ make device-config   # out/debs/kyf31-config_1.0_all.deb を生成
 
 ### UI スタック & システムデーモン
 ```sh
-# libbananui → shell → apps → clock → browser → callaudio → subdisplay → settings-daemons（upstream、versions.lock で固定）を依存順にビルド & インストール
+# libbananui → shell → apps → clock → browser → callaudio → subdisplay → bananui-sysd → settings-daemons（upstream、versions.lock で固定）を依存順にビルド & インストール
 make ui
 # 単体テスト付き
 make ui-test
@@ -41,6 +41,8 @@ make debs
 # wroomd (Rust)
 make wroomd
 ```
+
+[`scripts/build-ui.sh`](../scripts/build-ui.sh) は `system/sysd` をビルドし、既定の prefix では `/usr/local/sbin/bananui-sysd` にインストールします。一般ユーザーのセッションでは、この root デーモンがウェイクロックや機内モードなどの特権操作を引き受けます。
 
 ### Flash Lite プレーヤー & 自作待ち受け SWF
 ```sh
@@ -78,10 +80,10 @@ make libcamera                    # boot/src/libcamera-armhf.tgz
   - KYF31: `qcom-msm8909-kyocera-kyf31.dtb`
   - KYF39: `qcom-msm8909-kyocera-kyf39.dtb`（`&pm8916_l17` は `3037500` uV を使用）
 - **`initramfs`**: カーネルのビルド後に次の 2 段階で作ります。`KBUILD` はカーネルのビルド（`O=`）ディレクトリで、省略時は `boot/build`。
-  1. `make rootfs-init KBUILD=...`: [`boot/fetch-busybox.sh`](../boot/fetch-busybox.sh) が `versions.lock` で固定した Debian 12 の `busybox-static` を `boot/dl/` に取得・照合し、[`boot/mk-rootfs-init.sh`](../boot/mk-rootfs-init.sh) が `mm_chroot.sh` 内で `boot/rootfs-init/` を作る（busybox とアプレットのリンク、静的リンクの `kyf31-pixcam`・`kyf31-sntp`、`kinj`、`kyf31-camera`、`ld7032.ko`）。
+  1. `make rootfs-init KBUILD=...`: [`boot/fetch-busybox.sh`](../boot/fetch-busybox.sh) が `versions.lock` で固定した Debian 12 の `busybox-static` を `boot/dl/` に取得・照合し、[`boot/mk-rootfs-init.sh`](../boot/mk-rootfs-init.sh) が `mm_chroot.sh` 内で `boot/rootfs-init/` を作る（busybox とアプレットのリンク、静的リンクの `kyf31-pixcam`・`kyf31-sntp`・`kyf31-usbtelnet`、`kinj`、`kyf31-camera`、`ld7032.ko`）。
   2. `make initramfs KBUILD=...`（[`boot/mk-initramfs.sh`](../boot/mk-initramfs.sh)）: `boot/initramfs/` のスクリプトと残りのモジュール（`qcom_bam_dmux`・`rpmsg_wwan_ctrl`・venus、あれば `usb_f_fs.ko`）を加えて `boot/initramfs-kyf31.cpio.gz` を作る。
 - **`lk2nd`**: [`boot/build-lk2nd.sh`](../boot/build-lk2nd.sh)。署名鍵は lk2nd リポジトリの `certs/`（AOSP テスト鍵）。
-- **rootfs への追加インストール**: [`scripts/install-rootfs.sh`](../scripts/install-rootfs.sh) が Flash Lite、wroomd、端末用スクリプト、ブラウザのラッパと設定、libcamera、`kyf31-isdbt` を rootfs に入れます。
+- **rootfs への追加インストール**: [`scripts/install-rootfs.sh`](../scripts/install-rootfs.sh) が Flash Lite、wroomd、端末用スクリプト、ブラウザのラッパと設定、libcamera、`kyf31-isdbt`、セッションのデータ移行ツール `/usr/local/sbin/bananui-session-user` を rootfs に入れます。
 
 ### 一括ビルドと実機との比較
 [`scripts/build-all.sh`](../scripts/build-all.sh) は、ビルド環境の作成から実機マニフェストとの比較までを順に実行します（qemu 下で数時間）。
@@ -137,6 +139,29 @@ python3 tools/scripts/kyf31_mlsh.py 'uname -a; tr "\0" " " < /proc/device-tree/m
 sync && umount /mnt/cache && sync
 grep mmcblk0p17 /proc/mounts   # 何も出ないこと
 ```
+
+### 3-4. UI セッションのユーザー切り替え
+
+既定の UI セッションは root です。一般ユーザーで起動するには、UI の rootfs に `kyf31-config` パッケージと上記の UI 一式・追加インストールの内容を配置し、`kyf31-session` を含む initramfs に更新します。`kyf31-config` の `postinst` が `bananui` ユーザー（UID/GID 1100）を作ります。移行ツールには `python3` が必要です。一般ユーザーのセッションは既定で `seatd` を使います。
+
+切り替え前に UI と関連デーモン（`smsd`、`calllogd`、`alarmd`、`umtprd` など）を停止し、UI の rootfs 内で root として実行します。
+
+```sh
+bananui-session-user status
+bananui-session-user bananui
+```
+
+`status` は移行対象と競合を表示します。`bananui` はデータを同じファイルシステム内で移動し、最後に root 所有の `/etc/bananui/shell.ini` に `[session]` の `user=bananui` を設定します。選択は起動時に一度だけ決まるので、再起動して反映します。同じ `[session]` セクションの `compositor=labwc`（labwc の選択）も同じく起動時に決まり、一般ユーザーのセッションでも使えます。
+
+`seatd` が使えない場合は、同じ `[session]` セクションに `seat=noop` を追加して再起動できます。この場合は `video` と `input` の補助グループでデバイスにアクセスします。`kyf31-session` は `user=bananui` の指定があっても、アカウントやホームの所有者、`setpriv`、`bananui-sysd`、選んだ seat の要件を確認できないと root に戻ります。理由はカーネルログ（`/dev/kmsg`）に記録され、`dmesg | grep kyf31-session` で確認できます。
+
+root に切り戻すときも UI と関連デーモンを停止し、同じ rootfs 内で `bananui-session-user root` を実行して再起動します。ツールはジャーナルに沿ってデータを元の場所に戻し、`user=` の設定を取り除きます。緊急時は `/etc/bananui/shell.ini` の `[session]` から `user=` の行を削除して再起動すれば root で起動します。この操作では移行済みのデータとその所有者はそのままです。
+
+### 3-5. ランタイムディレクトリとログ
+
+- `/run/bananui` はセッションユーザー所有の `XDG_RUNTIME_DIR`（モード `0700`）です。Wayland ソケットなどを置きます。
+- `/run/bananui-sys` は root 所有の共有ランタイムディレクトリ（モード `0755`）です。`BANANUI_SYS_DIR` が指す場所で、`power-request`、`audio-request`、`camera-request`、`usb-request` の FIFO やカメラ・USB の状態を置きます。一般ユーザーのセッションでは `bananui-sysd` の `control` ソケットも置きます。
+- `/var/log/bananui`（モード `0750`）には起動スクリプトが収集するデーモンなどのログを置きます。
 
 ---
 

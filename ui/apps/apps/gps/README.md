@@ -18,11 +18,11 @@ meson install -C build
 既定の prefix は `/usr/local` です。実行ファイル２個、デスクトップファイル、
 `/etc/dbus-1/system.d/de.abscue.obp.Location.conf` を設置します。
 バスのポリシー反映後、起動スクリプトから root で次を起動してください。
-自動起動用ユニットや D-Bus activation は設置しません。
+Meson によるインストールでは自動起動用ユニットや D-Bus activation は設置しません。Debian パッケージには systemd ユニットが含まれます。
 
 ```sh
-mkdir -p /run/bananui
-/usr/local/bin/bananui-locd --nmea-fifo=/run/bananui/location.nmea
+install -d -m 0755 /run/bananui-sys
+BANANUI_SYS_DIR=/run/bananui-sys /usr/local/bin/bananui-locd
 ```
 
 UI は `XDG_RUNTIME_DIR=/run/bananui /usr/local/bin/bananui-gps`。
@@ -34,7 +34,7 @@ UI は `XDG_RUNTIME_DIR=/run/bananui /usr/local/bin/bananui-gps`。
 ## D-Bus
 
 システムバスのサービス名・インターフェースは `de.abscue.obp.Location`、
-オブジェクトは `/de/abscue/obp/Location` です。既定では root のみ許可します。
+オブジェクトは `/de/abscue/obp/Location` です。サービスの所有は root に許可し、呼び出しは root と一般ユーザーの `bananui` に許可します。
 
 `Start()` は呼び出し元の一意なバス名に参照を１個追加します。
 `Stop()` は同じ利用者の参照を１個減らします（０個なら何もしません）。
@@ -74,13 +74,14 @@ SIGTERM / SIGINT / バス切断では停止応答を待ちます（上限８秒�
 
 ## 生の測位文
 
-既定の `/run/bananui/location.nmea` は所有者だけが読める FIFO です。
+`location.nmea` は所有者だけが読める FIFO です。基準ディレクトリは
+`BANANUI_SYS_DIR`、存在する場合は `/run/bananui-sys`、最後に `/run/bananui` の順です。
 `--nmea-fifo=別のパス` または `--nmea-fifo=` で変更／無効化できます。
 親ディレクトリは事前に作成してください。読み手や満杯の FIFO を待ちません。
 遅い読み手では文を落とします。複数の読み手には分配されるため、一つの読み手を想定します。
 NMEA は `$...*hh\r\n` で流れます。gpsd などの NMEA 入力へ利用できます。
 FIFO の利用自体は測位の参照を追加しないため、ツール利用中も D-Bus の参照が必要です。
-例えば UI を開いたまま `cat /run/bananui/location.nmea` で確認できます。
+例えば UI を開いたまま、FIFO の所有者が `cat /run/bananui-sys/location.nmea` で確認できます。
 実測の位置をログへ保存する際は取扱いに注意してください。
 
 ## 実機なしの試験・撮影

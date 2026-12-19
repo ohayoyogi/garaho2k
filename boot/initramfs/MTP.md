@@ -7,10 +7,11 @@ USB でつなぐと、PC のファイルマネージャーに KYF31 のファイ
 
 | MTP のストレージ名 | 電話の中の場所（trixie chroot） |
 |---|---|
-| KYF31 | `/root/.local/share/bananui-utils/files`（ファイルアプリのフォルダ。Flash、Videos など） |
-| Pictures | `/root/Pictures`（カメラの写真） |
+| KYF31 | `HOME/.local/share/bananui-utils/files`（ファイルアプリのフォルダ。Flash、Videos など） |
+| Pictures | `HOME/Pictures`（カメラの写真） |
 
-読み書きできます。PC から入れたファイルは root の所有になり、ファイルアプリでそのまま開けます。
+HOME は UI セッションのユーザーのホームです（root なら `/root`、一般ユーザーなら `/home/bananui`）。
+読み書きできます。umtprd はそのユーザーで動くので、PC から入れたファイルはそのユーザーの所有になり、ファイルアプリでそのまま開けます。
 
 ## しくみ
 

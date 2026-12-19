@@ -1,8 +1,8 @@
 #!/bin/sh
 # MTP (file transfer to a PC) on the USB gadget, beside NCM and ACM. Started by init once
 # userdata and the system rootfs are mounted (after kyf31-services). umtprd (Debian
-# package umtp-responder) runs in the chroot on a FunctionFS function, ffs.mtp; its
-# config is the chroot's /etc/umtprd/umtprd.conf (initramfs/umtprd.conf).
+# package umtp-responder) runs in the chroot on a FunctionFS function, ffs.mtp. The template in
+# /etc/umtprd/umtprd.conf gets the selected user's home before starting umtprd.
 #
 # init binds the gadget with NCM + ACM early, so the USB shell works without /data.
 # A FunctionFS function must have its descriptors written before the UDC binds, so this
@@ -17,15 +17,17 @@
 #   kyf31-mtp on     save "on" and start;  kyf31-mtp off   save "off" and stop
 # Stopping removes ffs.mtp and gives the host NCM + ACM back (one more re-enumeration).
 # The state for the UI is $RT/usb-mtp: on | off | error.
+. /bin/kyf31-session
 R=$(kyf31-sysroot)
+[ "$UI_UID" = 0 ] || R=$UI_ROOT
 G=/config/usb_gadget/g1
 F=$G/functions/ffs.mtp
 D=$R/dev/ffs-mtp
 ON=/data/local/kyf31/mtp-on
 PIDF=/run/kyf31-mtp.pid
-RT=${KYF31_UI_ROOT:-/data/local/trixie}/run/bananui
+RT=$UI_ROOT$UI_SYS_DIR
 say() { echo "kyf31-mtp: $*" > /dev/kmsg; }
-state() { [ -d "$RT" ] && echo "$1" > "$RT/usb-mtp"; }
+state() { [ -d "$RT" ] && (umask 022; echo "$1" > "$RT/usb-mtp"); }
 
 stop() {
 	# the supervisor first, so it does not restart umtprd
@@ -64,15 +66,23 @@ grep -q kyf31.nomtp /proc/cmdline && exit 0
 	{ insmod /lib/modules/usb_f_fs.ko 2>/dev/null; mkdir $F 2>/dev/null; } ||
 	{ say "no FunctionFS in the kernel"; state error; exit 0; }
 
-# the storage folders (umtprd skips one that is missing)
-mkdir -p $R/root/.local/share/bananui-utils/files $R/root/Pictures
+# Keep a root-owned copy of the template with this session's storage paths.
+# Root MTP may still use the older system chroot.
+UI_ROOT=$R
+conf=/run/kyf31-umtprd.conf
+if ! ui_exec /bin/mkdir -p "$UI_HOME/.local/share/bananui-utils/files" "$UI_HOME/Pictures" ||
+   ! (umask 022; sed "/^storage /s|\"/root/|\"$UI_HOME/|" "$R/etc/umtprd/umtprd.conf" > "$R$conf"); then
+	say "could not prepare MTP storage"
+	state error
+	exit 1
+fi
 
 udc_name() { ls /sys/class/udc 2>/dev/null | head -1; }
 bind() {
 	[ -n "$(cat $G/UDC 2>/dev/null)" ] || echo "$(udc_name)" > $G/UDC
 }
 start() {
-	chroot $R /usr/bin/umtprd > /dev/null 2>&1 &
+	ui_exec /usr/bin/umtprd -conf "$conf" > /dev/null 2>&1 &
 	pid=$!
 	n=0
 	while [ ! -e $D/ep1 ] && [ $n -lt 50 ] && kill -0 $pid 2>/dev/null; do usleep 100000; n=$((n+1)); done
@@ -83,15 +93,15 @@ start() {
 [ -z "$(cat $G/UDC 2>/dev/null)" ] || echo "" > $G/UDC
 [ -e $G/configs/c.1/ffs.mtp ] || ln -s $F $G/configs/c.1/
 mkdir -p $D
-grep -q " $D " /proc/mounts || mount -t functionfs mtp $D
-if start; then
+if { grep -q " $D " /proc/mounts ||
+     mount -t functionfs -o "uid=$UI_UID,gid=$UI_GID" mtp "$D"; } && start; then
 	echo "NCM + ACM + MTP" > $G/configs/c.1/strings/0x409/configuration
 	say "umtprd started"
 else
 	# no MTP after all: give the host NCM + ACM back
 	say "umtprd did not start; NCM + ACM only"
 	state error
-	kill $pid 2>/dev/null
+	[ -z "$pid" ] || kill "$pid" 2>/dev/null
 	rm -f $G/configs/c.1/ffs.mtp
 	umount $D 2>/dev/null
 	rmdir $F 2>/dev/null

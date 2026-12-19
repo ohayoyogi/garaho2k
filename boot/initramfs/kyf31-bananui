@@ -1,7 +1,11 @@
 #!/bin/sh
 # Run the trixie UI in its own runtime directory; networking stays in Debian 12.
 set -eu
-R=/data/local/trixie
+. /bin/kyf31-session
+R=$UI_ROOT
+SYS=$R$UI_SYS_DIR
+LOG=$R$UI_LOG_DIR
+ui_runtime
 [ -x "$R/usr/local/libexec/bananui-shell" ] || exit 1
 for d in proc sys dev dev/pts; do
 	mkdir -p "$R/$d"
@@ -9,18 +13,59 @@ for d in proc sys dev dev/pts; do
 done
 mkdir -p "$R/dev/shm"
 grep -q " $R/dev/shm " /proc/mounts || mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs "$R/dev/shm"
-mkdir -p "$R/run" "$R/tmp" "$R/etc/bananui"
-grep -q " $R/run " /proc/mounts || mount -t tmpfs -o mode=755,nosuid,nodev tmpfs "$R/run"
+mkdir -p "$R/tmp" "$R/etc/bananui"
 # Populate libinput/DRM udev metadata without a systemd system instance.
 export SYSTEMD_IGNORE_CHROOT=1
-if [ -x "$R/usr/lib/systemd/systemd-udevd" ] && [ ! -S "$R/run/udev/control" ]; then
-	chroot "$R" /usr/lib/systemd/systemd-udevd --daemon
-	chroot "$R" /usr/bin/udevadm trigger --action=add --subsystem-match=input
-	chroot "$R" /usr/bin/udevadm trigger --action=add --subsystem-match=drm
+if [ -x "$R/usr/lib/systemd/systemd-udevd" ]; then
+	if [ ! -S "$R/run/udev/control" ]; then
+		chroot "$R" /usr/lib/systemd/systemd-udevd --daemon
+		chroot "$R" /usr/bin/udevadm trigger --action=add --subsystem-match=input
+		chroot "$R" /usr/bin/udevadm trigger --action=add --subsystem-match=drm
+	fi
+	if [ "$UI_UID" != 0 ]; then
+		chroot "$R" /usr/bin/udevadm trigger --action=add --subsystem-match=sound
+	fi
 	chroot "$R" /usr/bin/udevadm settle --timeout=10
 fi
-mkdir -p "$R/run/bananui"
-chmod 700 "$R/run/bananui"
+# Only the UI owns XDG_RUNTIME_DIR. Initialize it once in the root-owned /run.
+if [ ! -d "$R/run/bananui" ]; then
+	mkdir -m 0700 "$R/run/bananui"
+	chown -h "$UI_UID:$UI_GID" "$R/run/bananui"
+fi
+
+# Only switch owners across session modes, before the new owner uses the store.
+# Leave an already-owned tree alone because its owner can change it during a walk.
+store=$R/var/lib/bananui
+mkdir -p "$store"
+if [ ! -L "$store" ] && store_uid=$(stat -c %u "$store") && [ "$store_uid" != "$UI_UID" ]; then
+	# Do not follow symlinks or change regular files linked outside the store.
+	find "$store" -xdev -mindepth 1 ! \( -type f -links +1 \) -exec chown -h "$UI_UID:$UI_GID" {} +
+	# Mark the switch complete only after the children have been processed.
+	chown -h "$UI_UID:$UI_GID" "$store"
+fi
+if [ "$UI_UID" != 0 ]; then
+	# An unusable user directory must leave the system configuration available.
+	ui_exec /bin/sh -ec '
+		umask 077
+		mkdir -p "$HOME/.config/bananui"
+		rc=0
+		for f in shell.ini home.ini audio.ini; do
+			dst=$HOME/.config/bananui/$f
+			if [ -f "/etc/bananui/$f" ] && [ ! -e "$dst" ] && [ ! -L "$dst" ]; then
+				(set -C; cat "/etc/bananui/$f" > "$dst") || rc=1
+			fi
+		done
+		exit "$rc"
+	' || echo "kyf31-bananui: warning: cannot initialize user configuration" >&2
+	for f in /sys/class/backlight/*/brightness /sys/class/backlight/*/bl_power \
+	    /sys/power/wake_lock /sys/power/wake_unlock \
+	    /sys/class/leds/rgb:indicator/trigger /sys/class/leds/rgb:indicator/brightness \
+	    /sys/class/leds/rgb:indicator/multi_intensity; do
+		[ -e "$f" ] || continue
+		chgrp "$UI_GID" "$f" && chmod g+w "$f" ||
+			echo "kyf31-bananui: cannot grant access to $f" >&2
+	done
+fi
 # Sound for the screen recorder: the ALSA loopback card, and asound.conf's optional tee
 # that sends what media/ring play to it as well. The tee file is only put in /run when the
 # module loaded, so a kernel without a matching snd-aloop keeps the plain audio path.
@@ -33,14 +78,7 @@ fi
 compositor=phoc
 labwc_config=/usr/local/share/bananui/labwc
 labwc_fallback=
-if awk -F= '
-	/^\[/ { session = ($0 ~ /^\[session\][[:space:]]*$/) }
-	session && $1 ~ /^[[:space:]]*compositor[[:space:]]*$/ {
-		value = $2
-		gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
-	}
-	END { exit (value != "labwc") }
-' "$R/etc/bananui/shell.ini" 2>/dev/null; then
+if [ "$UI_COMPOSITOR" = labwc ]; then
 	if [ -x "$R/usr/bin/labwc" ] && [ -x "$R/usr/bin/wlr-randr" ] &&
 	   [ -r "$R$labwc_config/rc.xml" ] && [ -x "$R$labwc_config/start.sh" ]; then
 		compositor=labwc
@@ -49,13 +87,45 @@ if awk -F= '
 	fi
 fi
 # Private FIFO accepts only explicit menu actions. A UI retry gets a fresh reader.
-power_fifo=$R/run/bananui/power-request
-rm -f "$power_fifo"
-mkfifo -m 600 "$power_fifo"
+power_fifo=$SYS/power-request
+session_pid=/run/kyf31-ui-session.pid
+ui_fifo "$power_fifo"
+
+# Read one byte at a time so NUL cannot hide the length or look like a newline.
+# After 128 bytes (more than any valid request), discard through the next newline.
+read_request() {
+	line=
+	length=0
+	while IFS= read -r -n 1 -d '' byte; do
+		case $byte in
+		'
+') return 0 ;;
+		'') line=; length=128 ;;
+		*)
+			if [ "$length" -lt 128 ]; then
+				length=$((length + 1))
+				line=$line$byte
+				[ "$length" -lt 128 ] || line=
+			fi ;;
+		esac
+	done
+	return 1
+}
+
+stop_ui_user() {
+ # The UI's private mount namespace hides its chroot from readlink /proc/PID/root.
+ [ "$UI_UID" != 0 ] || return 0
+ for proc in /proc/[0-9]*; do
+  if awk -v uid="$UI_UID" '$1 == "Uid:" && ($2 == uid || $3 == uid) { match_uid=1 }
+      END { exit !match_uid }' "$proc/status" 2>/dev/null; then
+   kill -"$1" "${proc##*/}" 2>/dev/null || true
+  fi
+ done
+}
 (
  while :; do
-  request=
-  IFS= read -r request < "$power_fifo" || continue
+  read_request < "$power_fifo" || continue
+  request=$line
   # System sleep (suspend-to-idle), requested by the shell when the open phone's
   # display has been off for the configured time (kyf31-subdisplay sleeps a closed
   # phone itself). It returns on a wakeup (a key, the lid, an RTC alarm).
@@ -78,7 +148,15 @@ mkfifo -m 600 "$power_fifo"
   if [ -f /run/kyf31-ui.pid ]; then
    kill "$(cat /run/kyf31-ui.pid)" 2>/dev/null || true
   fi
-  killall bananui-shell "$compositor" 2>/dev/null || true
+  if [ "$UI_UID" != 0 ]; then
+   pid=$(cat "$session_pid" 2>/dev/null || true)
+   [ -z "$pid" ] || kill -TERM -- "-$pid" 2>/dev/null || true
+   stop_ui_user TERM
+   sleep 1
+   stop_ui_user KILL
+  else
+   killall bananui-shell "$compositor" 2>/dev/null || true
+  fi
   sync
   # Wait for the init log saver, then exclude any later cache mount.
   # Bounded: if the saver died holding the lock, go on; a still-mounted cache
@@ -157,6 +235,7 @@ subdisplay_pid=
 cleanup() {
 	if [ -n "$appbridge_pid" ]; then
 		kill -TERM "$appbridge_pid" 2>/dev/null || true
+		wait "$appbridge_pid" 2>/dev/null || true
 		appbridge_pid=
 	fi
 	if [ -n "$subdisplay_pid" ]; then
@@ -171,7 +250,11 @@ trap cleanup EXIT
 trap 'exit 0' HUP INT TERM
 # Outer OLED clock/battery daemon; it waits for the ld7032 DRM node itself.
 if [ -x /data/local/kyf31/kyf31-subdisplay ]; then
-	/data/local/kyf31/kyf31-subdisplay >/data/local/kyf31/subdisplay.log 2>&1 &
+	kyf31_shell_ini=
+	[ "$UI_UID" = 0 ] || kyf31_shell_ini=$R$UI_HOME/.config/bananui/shell.ini
+	KYF31_SHELL_INI="$kyf31_shell_ini" KYF31_SHELL_INI_UID="$UI_UID" \
+		/data/local/kyf31/kyf31-subdisplay \
+		>/data/local/kyf31/subdisplay.log 2>&1 &
 	subdisplay_pid=$!
 fi
 # Direct SW_LID: the shell turns the output off. System sleep: kyf31-subdisplay when
@@ -201,48 +284,52 @@ daemon_path() {
 # starts first.
 d=$(daemon_path smsd)
 if [ -n "$d" ]; then
-	setsid chroot "$R" /usr/bin/env LANG=C.UTF-8 BANANUI_SMS_DIR=/var/lib/bananui \
-		$d >> "$R/tmp/bananui-smsd.log" 2>&1 &
+	ui_exec /usr/bin/setsid /usr/bin/env LANG=C.UTF-8 BANANUI_SMS_DIR=/var/lib/bananui \
+		$d >> "$LOG/bananui-smsd.log" 2>&1 &
 fi
 # SIM, network state and SMS for the shell (de.abscue.obp.Wroomd). It owns the modem's
 # QMUX port, waiting for kyf31-modem to map it; nothing else may use /dev/wwan0qmi0.
 if [ -x "$R/usr/local/bin/wroomd" ] && ! pidof wroomd > /dev/null; then
-	[ ! -f "$R/tmp/wroomd.log" ] || mv -f "$R/tmp/wroomd.log" "$R/tmp/wroomd.log.1"
+	[ ! -f "$LOG/wroomd.log" ] || mv -f "$LOG/wroomd.log" "$LOG/wroomd.log.1"
 	# Its settings (WROOMD_*=..., e.g. the data port and APN) are in /etc/default/wroomd.
 	setsid chroot "$R" /usr/bin/env $(grep -s '^WROOMD_[A-Z_]*=[^ ]*$' "$R/etc/default/wroomd") \
-		/usr/local/bin/wroomd > "$R/tmp/wroomd.log" 2>&1 &
+		/usr/local/bin/wroomd > "$LOG/wroomd.log" 2>&1 &
 fi
 # Call history (contacts-app): records calls from wroomd's call objects on the system bus.
 d=$(daemon_path calllogd)
 if [ -n "$d" ]; then
-	setsid chroot "$R" /usr/bin/env BANANUI_CONTACTS_DIR=/var/lib/bananui \
-		$d >> "$R/tmp/bananui-calllogd.log" 2>&1 &
+	ui_exec /usr/bin/setsid /usr/bin/env BANANUI_CONTACTS_DIR=/var/lib/bananui \
+		$d >> "$LOG/bananui-calllogd.log" 2>&1 &
 fi
 # Call audio (callaudio): opens the modem's VoLTE voice path while a call carries audio and
 # puts the codec back afterwards; de.abscue.obp.CallAudio picks earpiece or speaker.
 if [ -x "$R/usr/local/bin/kyf31-callaudio" ] && ! pidof kyf31-callaudio > /dev/null; then
 	setsid chroot "$R" /usr/bin/env LANG=C.UTF-8 \
-		/usr/local/bin/kyf31-callaudio --card hw:0 --pcm hw:0,2 >> "$R/tmp/kyf31-callaudio.log" 2>&1 &
+		/usr/local/bin/kyf31-callaudio --card hw:0 --pcm hw:0,2 >> "$LOG/kyf31-callaudio.log" 2>&1 &
 fi
 # Location (gps-app): runs the modem's GNSS session only while a client holds a reference
 # (de.abscue.obp.Location), standalone mode only; raw NMEA goes to the FIFO.
 d=$(daemon_path locd)
 if [ -n "$d" ]; then
 	setsid chroot "$R" /usr/bin/env LANG=C.UTF-8 \
-		$d --nmea-fifo=/run/bananui/location.nmea >> "$R/tmp/bananui-locd.log" 2>&1 &
+		$d --nmea-fifo="$UI_SYS_DIR/location.nmea" >> "$LOG/bananui-locd.log" 2>&1 &
 fi
 # Keypad touch sensor (pointer): the PCT1332QN sometimes stops reporting until it is probed
 # again; kyf31-touchwd (rootfs /usr/local/sbin, from initramfs/kyf31-touchwd) rebinds it.
 # libinput needs /etc/libinput/local-overrides.quirks (initramfs/local-overrides.quirks).
 if [ -x "$R/usr/local/sbin/kyf31-touchwd" ] && ! pidof kyf31-touchwd > /dev/null; then
-	setsid chroot "$R" /usr/local/sbin/kyf31-touchwd >> "$R/tmp/kyf31-touchwd.log" 2>&1 &
+	setsid chroot "$R" /usr/local/sbin/kyf31-touchwd >> "$LOG/kyf31-touchwd.log" 2>&1 &
 fi
 # Output scale: [display] scale= in shell.ini (the settings app writes it), 1-4,
 # fractional allowed; 2 lays the UI out 240 wide, as bananui expects.
-scale=$(awk -F= '/^\[/ { s = ($0 == "[display]") }
+if [ "$UI_UID" = 0 ]; then
+	shell_ini=$(cat "$R/etc/bananui/shell.ini" 2>/dev/null) || shell_ini=
+else
+	shell_ini=$(ui_cat "$UI_HOME/.config/bananui/shell.ini" 2>/dev/null) || shell_ini=
+fi
+scale=$(printf '%s\n' "$shell_ini" | awk -F= '/^\[/ { s = ($0 == "[display]") }
 	s && $1 ~ /^ *scale *$/ { v = $2; gsub(/ /, "", v) }
-	END { if (v ~ /^[0-9]+(\.[0-9]+)?$/ && v + 0 >= 1 && v + 0 <= 4) print v; else print 2 }' \
-	"$R/etc/bananui/shell.ini" 2>/dev/null) || scale=2
+	END { if (v ~ /^[0-9]+(\.[0-9]+)?$/ && v + 0 >= 1 && v + 0 <= 4) print v; else print 2 }') || scale=2
 # The panel is Unknown-1 under simpledrm and DSI-1 under msm-mdp3-lite.
 cat > "$R/etc/bananui/phoc-kyf31.ini" <<CONF
 [core]
@@ -306,9 +393,39 @@ done
 # Keep a core of a crashing compositor or shell in the UI rootfs's /tmp.
 echo /tmp/core.%e.%p > /proc/sys/kernel/core_pattern 2>/dev/null || true
 ulimit -c unlimited 2>/dev/null || true
-export HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-export XDG_RUNTIME_DIR=/run/bananui XDG_DATA_DIRS=/usr/local/share:/usr/share
-export WLR_BACKENDS=drm,libinput WLR_RENDERER=pixman LIBSEAT_BACKEND=noop
+if [ "$UI_UID" != 0 ]; then
+	# A retry can reuse a live daemon. Remove its socket only if the daemon
+	# has exited, since either daemon can die without unlinking the socket.
+	service_alive() {
+		[ -n "$pid" ] && awk -v "name=($name)" '$2 == name && $3 != "Z" { alive=1 }
+			END { exit !alive }' "/proc/$pid/stat" 2>/dev/null
+	}
+	start_service() {
+		name=$1 socket=$2
+		shift 2
+		pidfile=/run/kyf31-$name.pid
+		pid=$(cat "$pidfile" 2>/dev/null || true)
+		if ! service_alive; then
+			rm -f "$R$socket"
+			setsid chroot "$R" "$@" >> "$LOG/$name.log" 2>&1 &
+			pid=$!
+			echo "$pid" > "$pidfile"
+		fi
+		for i in $(seq 1 50); do
+			kill -0 "$pid" 2>/dev/null || break
+			if [ -S "$R$socket" ] && service_alive; then return 0; fi
+			sleep 0.1
+		done
+		kill "$pid" 2>/dev/null || true
+		wait "$pid" 2>/dev/null || true
+		echo "kyf31-bananui: $name did not start" >&2
+		return 1
+	}
+	if [ "$UI_SEAT" = seatd ]; then
+		SEATD_VTBOUND=0 start_service seatd /run/seatd.sock /usr/sbin/seatd -g "$UI_USER"
+	fi
+	start_service bananui-sysd "$UI_SYS_DIR/control" /usr/local/sbin/bananui-sysd --uid "$UI_UID"
+fi
 # Main LCD by driver name: msm-mdp3-lite if bound, else simpledrm; never ld7032 (outer OLED).
 main_card=
 for want in msm-mdp3-lite simple-framebuffer; do
@@ -319,16 +436,33 @@ for want in msm-mdp3-lite simple-framebuffer; do
 	done
 done
 export WLR_DRM_DEVICES=${main_card:-/dev/dri/card0} LC_ALL=C.UTF-8 TZ=JST-9
+export HOME="$UI_HOME" PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export XDG_RUNTIME_DIR=/run/bananui XDG_DATA_DIRS=/usr/local/share:/usr/share
+export WLR_BACKENDS=drm,libinput WLR_RENDERER=pixman LIBSEAT_BACKEND="$UI_SEAT"
+if [ "$UI_UID" != 0 ]; then
+	export USER="$UI_USER" LOGNAME="$UI_USER" SHELL=/bin/sh
+	export BANANUI_SYS_DIR="$UI_SYS_DIR"
+	export BANANUI_SYSTEM_SHELL_CONFIG="$HOME/.config/bananui/shell.ini"
+	export BANANUI_HOME_CONFIG="$HOME/.config/bananui/home.ini"
+	export BANANUI_AUDIO_CONFIG="$HOME/.config/bananui/audio.ini"
+	export FEEDBACKD_LED_STATE_DIR="$XDG_RUNTIME_DIR/feedbackd"
+fi
 # Alarms (clock app): wakes the system with CLOCK_REALTIME_ALARM and starts its ringing
 # screen on the compositor below, so it needs the session's environment (and TZ).
 if [ -x "$R/usr/local/bin/bananui-alarmd" ] && ! pidof bananui-alarmd > /dev/null; then
 	# KYF31_SOUND=ring: its alarm tone (aplay) plays at the ringtone volume (/etc/asound.conf)
-	KYF31_SOUND=ring WAYLAND_DISPLAY=wayland-0 setsid chroot "$R" /usr/local/bin/bananui-alarmd \
-		>> "$R/tmp/bananui-alarmd.log" 2>&1 &
+	set -- /usr/local/bin/bananui-alarmd
+	if [ "$UI_UID" != 0 ]; then
+		caps=-all,+wake_alarm,+block_suspend
+		set -- /usr/bin/setpriv --reuid "$UI_UID" --regid "$UI_GID" --groups "$UI_GROUPS" \
+			--inh-caps="$caps" --ambient-caps="$caps" "$@"
+	fi
+	KYF31_SOUND=ring WAYLAND_DISPLAY=wayland-0 setsid chroot "$R" "$@" \
+		>> "$LOG/bananui-alarmd.log" 2>&1 &
 fi
 # Keep this boot and the preceding boot, including across UI retries.
-log=$R/tmp/bananui.log
-if [ ! -e "$R/run/bananui/log-started" ]; then
+log=$LOG/bananui.log
+if [ ! -e "$SYS/log-started" ]; then
 	[ ! -f "$log" ] || mv -f "$log" "$log.1"
 	# Bound a legacy oversized log before retaining it.
 	if [ -f "$log.1" ]; then
@@ -336,21 +470,40 @@ if [ ! -e "$R/run/bananui/log-started" ]; then
 		mv -f "$log.trim" "$log.1"
 	fi
 	: > "$log"
-	: > "$R/run/bananui/log-started"
+	: > "$SYS/log-started"
+fi
+if [ "$UI_UID" != 0 ] && [ "$compositor" = labwc ]; then
+	ui_x11_dir "$R" || echo "kyf31-bananui: cannot prepare /tmp/.X11-unix" >&2
 fi
 # Stream in bounded chunks so a noisy compositor cannot fill userdata.
 # Oversized lines are truncated; each log file is at most 1 MiB.
-{
+run_session() {
 	if [ "$compositor" = labwc ]; then
-		export BANANUI_LABWC_OUTPUT=DSI-1 BANANUI_LABWC_SCALE=$scale
-		LABWC_HIDE_CURSOR_AT_START=1 chroot "$R" /usr/bin/dbus-run-session -- /usr/bin/labwc \
+		# Inherit these through the namespace and credential changes so
+		# start.sh can configure the output before launching the shell.
+		export BANANUI_LABWC_OUTPUT=DSI-1 BANANUI_LABWC_SCALE=$scale \
+			LABWC_HIDE_CURSOR_AT_START=1
+		set -- /usr/bin/dbus-run-session -- /usr/bin/labwc \
 			-C "$labwc_config" -S "$labwc_config/start.sh"
 	else
 		[ -z "$labwc_fallback" ] || echo "$labwc_fallback" >&2
-		chroot "$R" /usr/bin/dbus-run-session -- /usr/bin/phoc \
+		set -- /usr/bin/dbus-run-session -- /usr/bin/phoc \
 			-C /etc/bananui/phoc-kyf31.ini -E /usr/local/libexec/bananui-shell
 	fi
-} 2>&1 |
+	if [ "$UI_UID" = 0 ]; then
+		chroot "$R" "$@"
+	else
+		setsid unshare -m /bin/kyf31-uins "$R" /usr/bin/setpriv --reuid "$UI_UID" \
+			--regid "$UI_GID" --groups "$UI_GROUPS" --inh-caps=-all --ambient-caps=-all "$@" &
+		pid=$!
+		echo "$pid" > "$session_pid"
+		rc=0
+		wait "$pid" || rc=$?
+		rm -f "$session_pid"
+		return "$rc"
+	fi
+}
+run_session 2>&1 |
 	LC_ALL=C awk -v initial="$(wc -c < "$log")" -v logfile="$log" '
 	BEGIN { limit=1048576; size=initial }
 	{
@@ -359,4 +512,4 @@ fi
 			close(logfile); printf "%s", "" > logfile; close(logfile); size=0
 		}
 		print line >> logfile; close(logfile); size+=length(line)+1
-	}' 
+	}'

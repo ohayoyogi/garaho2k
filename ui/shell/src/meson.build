@@ -39,6 +39,7 @@ shell_sources = files(
   'key_router.c',
   'screen_record.c',
   'touchpad.c',
+  'sysd_client.c',
   'dialog_input_method.c',
   'input_dialog_protocol.c',
   'input_dialog_server.c',

@@ -2,6 +2,7 @@
 #include "location.h"
 #include "nmea.h"
 #include "transport.h"
+#include "../../sys-dir.h"
 #include <gio/gio.h>
 #include <glib-unix.h>
 #include <glib/gstdio.h>
@@ -248,7 +249,7 @@ int main(int argc,char **argv)
     g_autoptr(GOptionContext) context=g_option_context_new("— 位置情報サービス");g_option_context_add_main_entries(context,options,NULL);GError *error=NULL;
     if(!g_option_context_parse(context,&argc,&argv,&error)){g_printerr("引数を確認してください：%s\n",error->message);g_error_free(error);return 1;}
     if(d.fake_fd>=0 && !session){g_printerr("試験用通信には試験用バスが必要です\n");return 1;}
-    if(!d.fifo)d.fifo=g_strdup(session?"":"/run/bananui/location.nmea");
+    if(!d.fifo)d.fifo=session?g_strdup(""):sys_path(NULL,"location.nmea");
     d.loop=g_main_loop_new(NULL,FALSE);d.clients=g_hash_table_new_full(g_str_hash,g_str_equal,g_free,NULL);nmea_init(&d.nmea);
     d.bus=g_bus_get_sync(session?G_BUS_TYPE_SESSION:G_BUS_TYPE_SYSTEM,NULL,&error);
     if(!d.bus){g_printerr("D-Busに接続できません：%s\n",error->message);g_error_free(error);return 1;}

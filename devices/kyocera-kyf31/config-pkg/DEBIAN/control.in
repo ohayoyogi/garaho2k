@@ -2,7 +2,7 @@ Package: kyf31-config
 Version: @VERSION@
 Architecture: all
 Maintainer: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
-Depends: feedbackd (>= 0.8.2-1+kyf31), umtp-responder, libc-bin, udev
+Depends: feedbackd (>= 0.8.2-1+kyf31), umtp-responder, libc-bin, passwd, udev
 Section: misc
 Priority: optional
 Description: KYF31 system configuration for the bananui rootfs

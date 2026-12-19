@@ -2,6 +2,8 @@
 
 Debian trixie の labwc 0.8.3-1 に、実 UID/GID と実効 UID/GID が一致する場合の root 起動許可と、起動時のカーソル非表示を追加します。`LABWC_HIDE_CURSOR_AT_START=1` を指定すると、最初のポインタ移動（相対・絶対）またはボタン入力までカーソルを隠します。
 
+UI セッションは既定で root で起動し、設定で一般ユーザーの `bananui` に切り替えられます。[セッションの切り替え手順](../../docs/BUILD-AND-DEPLOY.md#3-4-ui-セッションのユーザー切り替え)を参照してください。
+
 ## ビルド
 
 trixie armhf 環境で trixie main の `deb` と `deb-src` を有効にし、このディレクトリから実行します。APT の操作は root で実行します。

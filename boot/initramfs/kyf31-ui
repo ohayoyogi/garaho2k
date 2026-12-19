@@ -2,6 +2,7 @@
 # Start bananui when installed, otherwise micromidp, and restart it
 # when it exits. Skipped with kyf31.noui on the kernel command line. Gives up after 5
 # exits within 30 s each, so a broken install does not flicker forever.
+. /bin/kyf31-session
 R=/data/local/linux
 say() { echo "kyf31-ui: $*" > /dev/kmsg; }
 
@@ -9,18 +10,21 @@ grep -q kyf31.noui /proc/cmdline && exit 0
 for i in $(seq 1 100); do [ -e /dev/fb0 ] && break; sleep 0.1; done
 ui=micromidp
 launcher=/bin/kyf31-launcher
-log=$R/tmp/micromidp.out
-if [ -d /data/local/trixie ] && ! grep -qw kyf31.ui=micromidp /proc/cmdline; then
+log=$R$UI_LOG_DIR/micromidp.out
+if [ -d "$UI_ROOT" ] && ! grep -qw kyf31.ui=micromidp /proc/cmdline; then
 	ui=bananui
 	launcher=/bin/kyf31-bananui
 	log=/dev/kmsg # startup errors; launcher owns the bounded session log
 else
 	[ -x $R/opt/micromidp/micromidp-linuxdev ] || { say "no micromidp"; exit 1; }
 fi
-mkdir -p "$(dirname "$log")"
+if [ "$ui" = micromidp ]; then
+	mkdir -p "$R$UI_LOG_DIR"
+	chmod 0750 "$R$UI_LOG_DIR"
+fi
 mkdir -p $R/data/micromidp $R/tmp/micromidp
 reportlog=$log
-[ "$ui" != bananui ] || reportlog=/data/local/trixie/tmp/bananui.log
+[ "$ui" != bananui ] || reportlog=$UI_ROOT$UI_LOG_DIR/bananui.log
 echo $$ > /run/kyf31-ui.pid
 fast=0
 while [ $fast -lt 5 ]; do

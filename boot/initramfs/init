@@ -1,6 +1,7 @@
 #!/bin/sh
 # KYF31 mainline bring-up initramfs: get a shell over USB networking.
 #   phone 172.16.42.1 (USB NCM, also ECM/RNDIS-free: Linux hosts only), telnet port 23
+#   (only from 172.16.42.2, the address udhcpd gives the host)
 #   USB ACM serial: a shell on /dev/ttyGS0
 # Progress is written to the kernel log and to the screen (tty0).
 
@@ -8,6 +9,9 @@ export PATH=/bin:/sbin
 export TZ=JST-9
 
 mount -t proc proc /proc
+# Protect privileged services opening files in sticky directories.
+echo 1 > /proc/sys/fs/protected_symlinks
+echo 1 > /proc/sys/fs/protected_hardlinks
 mount -t sysfs sysfs /sys
 # ramoops: the previous boot's console (and a panic record), kept in RAM by lk2nd
 mount -t pstore pstore /sys/fs/pstore 2>/dev/null
@@ -87,8 +91,14 @@ lease_file /tmp/udhcpd.leases
 EOF
 touch /tmp/udhcpd.leases
 udhcpd /tmp/udhcpd.conf
-# telnet without a password: USB only (ssh over WiFi is kyf31-services' dropbear)
-telnetd -l /bin/sh -b 172.16.42.1:23 && say "telnetd on 172.16.42.1:23"
+# telnet without a password: for the USB host only (ssh over WiFi is kyf31-services'
+# dropbear). telnetd -b alone also answers processes on the phone and the Wi-Fi side.
+# The loop is for a usb0 that is not there yet.
+(while true; do
+	kyf31-usbtelnet usb0 172.16.42.1 23 172.16.42.2 telnetd -i -l /bin/sh 2> /dev/kmsg
+	sleep 5
+done) &
+say "telnet on 172.16.42.1:23 (from 172.16.42.2 on usb0)"
 
 # A shell on the USB serial line too
 (while true; do setsid getty -n -l /bin/sh 115200 ttyGS0; sleep 1; done) &
@@ -141,6 +151,8 @@ for i in $(seq 1 50); do [ -n "$(part userdata)" ] && break; sleep 0.1; done
 if ! grep -q kyf31.nodata /proc/cmdline && mount -t ext4 -o noatime $(part userdata) /data; then
 	say "userdata on /data"
 	kyf31-services > /dev/null 2>&1
+	. /bin/kyf31-session
+	ui_runtime
 	# MTP for a PC's file manager; it re-binds the USB gadget once (see kyf31-mtp)
 	kyf31-mtp > /dev/null 2>&1 &
 	kyf31-net > /dev/null 2>&1 &

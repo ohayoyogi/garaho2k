@@ -37,6 +37,7 @@ ui/clock
 ui/browser
 system/callaudio
 system/subdisplay
+system/sysd
 work/settings-daemons
 "
 

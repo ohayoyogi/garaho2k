@@ -144,11 +144,14 @@ wwan_up() {
 # its mixer settings with it): route it again every time it appears.
 # Tell the user through the shell's notification server (it lights the screen). The session
 # bus address changes every boot, so take it from the running shell.
+. /bin/kyf31-session
 notify_dead() {
 	p=$(pidof bananui-shell) || return 0
 	bus=$(tr '\0' '\n' < /proc/${p%% *}/environ | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p')
 	[ -n "$bus" ] || return 0
-	chroot $R /usr/bin/env DBUS_SESSION_BUS_ADDRESS="$bus" /usr/bin/gdbus call --session \
+	# Keep the old system-root lookup when the shell runs as root.
+	[ "$UI_UID" != 0 ] || local UI_ROOT=$R
+	ui_exec /usr/bin/env DBUS_SESSION_BUS_ADDRESS="$bus" /usr/bin/gdbus call --session \
 		--dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
 		--method org.freedesktop.Notifications.Notify "モデム" 0 "" "モデムが停止しました" \
 		"再起動すると戻ります" "[]" \

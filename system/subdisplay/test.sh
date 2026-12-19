@@ -1,17 +1,18 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-O=../../standalone/out/subdisplay
+O=$(mktemp -d)
+trap 'rm -rf "$O"' EXIT
 cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude subdisplay.c -o "$O/subdisplay-host"
 cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude test.c -o "$O/test-host"
 "$O/test-host"
 "$O/subdisplay-host" --dump "$O/day.png" 1794394800 87 1
 "$O/subdisplay-host" --dump "$O/unknown.png" 1794394800 -1 0
 "$O/subdisplay-host" --dump "$O/full.png" 1794394800 100 0
-python3 - <<'PY'
+python3 - "$O" <<'PY'
 from pathlib import Path
-import struct, zlib
-root=Path('../../standalone/out/subdisplay')
+import struct, sys, zlib
+root=Path(sys.argv[1])
 for name in ('day','unknown','full'):
  data=(root/(name+'.png')).read_bytes()
  assert data[:8]==b'\x89PNG\r\n\x1a\n'

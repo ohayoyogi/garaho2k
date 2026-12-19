@@ -9,6 +9,7 @@
 #include "shell.h"
 #include "homescreen.h"
 #include "touchpad.h"
+#include "sysd_client.h"
 
 /* udev's input_id builtin tags touchpads with ID_INPUT_TOUCHPAD; read its database
  * entry for the event node, so that no device name has to be known here. */
@@ -56,10 +57,45 @@ static gboolean touchpad_replug(void)
 	return found;
 }
 
+static void touchpad_report(const char *text)
+{
+	BshShell *shell = bsh_shell_get_default();
+	g_message("touchpad: %s", text);
+	if (shell && shell->homescreen) homescreen_toast(shell->homescreen, text);
+	/* A short buzz, so that the change is felt inside apps too. */
+	g_autoptr(LfbEvent) fb = lfb_event_new("screen-capture");
+	lfb_event_trigger_feedback_async(fb, NULL, NULL, NULL);
+}
+
+static gboolean toggling;
+
+static void touchpad_done(GObject *source, GAsyncResult *result, gpointer data)
+{
+	g_autoptr(GError) error = NULL;
+	g_autofree char *reply = bsh_sysd_finish(result, &error);
+	const char *text;
+	toggling = FALSE;
+	if (!g_strcmp0(reply, "ok"))
+		text = GPOINTER_TO_INT(data) ? "タッチ操作をオフにしました" : "タッチ操作をオンにしました";
+	else if (!g_strcmp0(reply, "error touchpad-device"))
+		text = "タッチセンサーが見つかりません";
+	else {
+		g_warning("touchpad: %s", error ? error->message : reply);
+		text = "タッチ操作を切り替えられませんでした";
+	}
+	touchpad_report(text);
+}
+
 void bsh_touchpad_toggle(void)
 {
 	gboolean off = !g_file_test(TOUCHPAD_OFF_FLAG, G_FILE_TEST_EXISTS);
-	BshShell *shell = bsh_shell_get_default();
+	if (geteuid() != 0) {
+		if (toggling) return;
+		toggling = TRUE;
+		bsh_sysd_request(off ? "touchpad 1" : "touchpad 0", 500, NULL,
+			touchpad_done, GINT_TO_POINTER(off));
+		return;
+	}
 	const char *text;
 	if (off ? !g_file_set_contents(TOUCHPAD_OFF_FLAG, "", 0, NULL)
 		: unlink(TOUCHPAD_OFF_FLAG) < 0 && errno != ENOENT)
@@ -68,9 +104,5 @@ void bsh_touchpad_toggle(void)
 		text = "タッチセンサーが見つかりません";
 	else
 		text = off ? "タッチ操作をオフにしました" : "タッチ操作をオンにしました";
-	g_message("touchpad: %s", text);
-	if (shell && shell->homescreen) homescreen_toast(shell->homescreen, text);
-	/* A short buzz, so that the change is felt inside apps too. */
-	g_autoptr(LfbEvent) fb = lfb_event_new("screen-capture");
-	lfb_event_trigger_feedback_async(fb, NULL, NULL, NULL);
+	touchpad_report(text);
 }

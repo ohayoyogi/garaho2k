@@ -29,6 +29,8 @@ $I -m 755 "$G2K/boot/device-tools/kyf31-wroomd-net" "$R/usr/local/libexec/kyf31-
 $I -m 755 "$G2K/boot/device-tools/kyf31-sleep-cycle" "$R/usr/local/bin/kyf31-sleep-cycle"
 $I -m 755 "$G2K/boot/initramfs/kyf31-touchwd" "$R/usr/local/sbin/kyf31-touchwd"
 
+$I -m 755 "$G2K/devices/kyocera-kyf31/session/bananui-session-user" "$R/usr/local/sbin/bananui-session-user"
+
 B=$G2K/devices/kyocera-kyf31/browser
 $I -m 755 "$B/keypad-browser-kyf31" "$R/usr/local/bin/keypad-browser-kyf31"
 $I -m 644 "$B/config.ini" "$R/opt/keypad-browser/etc/xdg/keypad-browser/config.ini"

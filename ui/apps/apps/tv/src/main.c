@@ -2,6 +2,7 @@
 #include <bananui/systemsoftkeys.h>
 #include "channels.h"
 #include "player.h"
+#include "../../sys-dir.h"
 #include <fcntl.h>
 #include <glib-unix.h>
 #include <glib/gstdio.h>
@@ -16,7 +17,7 @@
 /* Channel keys tune after this pause, so that a run of presses tunes once. */
 #define TUNE_DELAY_MS 600
 
-enum page { PAGE_TV, PAGE_LIST, PAGE_SCAN };
+enum page { PAGE_TV, PAGE_LIST, PAGE_SCAN, PAGE_UNAVAILABLE };
 
 static struct {
     bWindow *wnd;
@@ -108,7 +109,8 @@ static int volume_get(gboolean *muted)
 
 static gboolean audio_request(const char *command)
 {
-    int fd = open(env_path("BANANUI_AUDIO_REQUEST", "/run/bananui/audio-request"), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+    g_autofree char *path = sys_path("BANANUI_AUDIO_REQUEST", "audio-request");
+    int fd = open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return FALSE;
     struct stat st;
     gboolean ok = fstat(fd, &st) == 0 && S_ISFIFO(st.st_mode) && write(fd, command, strlen(command)) == (ssize_t)strlen(command);
@@ -316,6 +318,9 @@ static int keydown(void *param, void *data)
     if (key == BANANUI_KEY_EndCall) { stop(NULL); return 0; }
     if (event->is_repeat && key != XKB_KEY_Left && key != XKB_KEY_Right) return 0;
     switch (app.page) {
+    case PAGE_UNAVAILABLE:
+        if (back) stop(NULL);
+        break;
     case PAGE_SCAN:
         if (back) scan_finish(FALSE);
         break;
@@ -491,7 +496,12 @@ static int render(void *param, void *data)
     cairo_clip(wnd->renderer);
     if (app.page == PAGE_LIST) render_list(wnd, system_bar);
     else if (app.page == PAGE_SCAN) render_scan(wnd);
-    else render_tv(wnd, wnd->renderer, system_bar);
+    else if (app.page == PAGE_UNAVAILABLE) {
+        cairo_set_source_rgb(wnd->renderer, 0, 0, 0);
+        cairo_paint(wnd->renderer);
+        cairo_set_source_rgb(wnd->renderer, 1, 1, 1);
+        ui_text(wnd->renderer, "このセッションではまだテレビを利用できません", 12, wnd->height / 2 - 30, wnd->width - 24, 16);
+    } else render_tv(wnd, wnd->renderer, system_bar);
     cairo_restore(wnd->renderer);
     return 1;
 }
@@ -528,11 +538,16 @@ int main(void)
     g_unix_signal_add(SIGTERM, stop, NULL);
     g_unix_signal_add(SIGINT, stop, NULL);
     g_unix_signal_add(SIGHUP, stop, NULL);
-    keep_awake(TRUE);
-    atexit(release_keep_awake);
-
-    if (app.channels->len) play_current();
-    else scan_start();
+    /* Only the real tuner needs root to set up the hardware. */
+    if (geteuid() != 0 && !env_path("BANANUI_TV_TUNER", env_path("KYF31_ISDBT", NULL))) {
+        app.page = PAGE_UNAVAILABLE;
+        redraw();
+    } else {
+        keep_awake(TRUE);
+        atexit(release_keep_awake);
+        if (app.channels->len) play_current();
+        else scan_start();
+    }
     guint timer = g_timeout_add(30, tick, NULL);
     g_main_loop_run(app.loop);
 

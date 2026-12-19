@@ -6,6 +6,7 @@
 #include <linux/fb.h>
 #include <linux/input.h>
 #include <linux/netlink.h>
+#include <linux/openat2.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdint.h>
@@ -16,6 +17,8 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 #include <drm.h>
@@ -211,22 +214,55 @@ static int suspend_now(void){
 /* Seconds from closing to sleep: [power] suspend-on-close in the UI's shell.ini
  * (the user's file if it exists, else the system one; as bananui-shell reads it).
  * 0 means never; the default is 10. The clock still shows for its first 10 s. */
-static int lidsleep(void){
- static const char *const paths[]={"/data/local/trixie/root/.config/bananui/shell.ini","/data/local/trixie/etc/bananui/shell.ini"};
- for(size_t i=0;i<sizeof paths/sizeof paths[0];i++){
-  FILE *f=fopen(paths[i],"r");if(!f)continue;
-  char l[256];int power=0,v=10;
-  while(fgets(l,sizeof l,f)){
-   char *k=l+strspn(l," \t");k[strcspn(k,"\r\n")]=0;
-   if(*k=='['){power=!strcmp(k,"[power]");continue;}
-   if(!power||strncmp(k,"suspend-on-close",16))continue;
-   char *e=k+16+strspn(k+16," \t");if(*e++!='=')continue;
-   char *end;errno=0;long n=strtol(e,&end,10);end+=strspn(end," \t");
-   if(!errno&&end!=e&&!*end&&n>=0&&n<=86400)v=(int)n;
-  }
-  fclose(f);return v;
+static int open_shell_ini(const char *path,const uid_t *uid){
+ int flags=O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC;
+ if(uid){
+  /* The UI user controls directory entries as well as the file. */
+  struct open_how how={.flags=flags,.resolve=RESOLVE_NO_SYMLINKS};
+  int fd=syscall(SYS_openat2,AT_FDCWD,path,&how,sizeof how);
+  if(fd>=0||errno!=ENOSYS)return fd;
  }
- return 10;
+ return open(path,flags);
+}
+static int read_lidsleep(const char *path,const uid_t *uid){
+ int fd=open_shell_ini(path,uid);if(fd<0)return -1;
+ struct stat st;
+ if(fstat(fd,&st)||!S_ISREG(st.st_mode)||(uid&&(st.st_uid!=*uid||st.st_nlink!=1))){
+  close(fd);return -1;
+ }
+ char buf[64*1024+1];size_t len=0;ssize_t nread;
+ do {
+  nread=read(fd,buf+len,sizeof buf-len);
+  if(nread>0)len+=(size_t)nread;
+ }while((nread>0&&len<sizeof buf)||(nread<0&&errno==EINTR));
+ close(fd);
+ if(nread<0||len==sizeof buf||memchr(buf,0,len))return -1;
+ buf[len]=0;
+ int power=0,v=10;char *next=buf,*l;
+ while((l=strsep(&next,"\n"))){
+  char *k=l+strspn(l," \t");k[strcspn(k,"\r")]=0;
+  if(*k=='['){power=!strcmp(k,"[power]");continue;}
+  if(!power||strncmp(k,"suspend-on-close",16))continue;
+  char *e=k+16+strspn(k+16," \t");if(*e++!='=')continue;
+  char *end;errno=0;long n=strtol(e,&end,10);if(end==e)continue;
+  if(!errno&&!end[strspn(end," \t")]&&n>=0&&n<=86400)v=(int)n;
+ }
+ return v;
+}
+static int lidsleep(void){
+ const char *path=getenv("KYF31_SHELL_INI");
+ int v=-1;
+ if(path&&*path){
+  const char *owner=getenv("KYF31_SHELL_INI_UID");
+  if(owner&&*owner&&!owner[strspn(owner,"0123456789")]){
+   errno=0;unsigned long long n=strtoull(owner,NULL,10);uid_t uid=(uid_t)n;
+   if(!errno&&n==uid&&uid!=(uid_t)-1)v=read_lidsleep(path,&uid);
+  }
+ }else{
+  v=read_lidsleep("/data/local/trixie/root/.config/bananui/shell.ini",NULL);
+ }
+ if(v<0)v=read_lidsleep("/data/local/trixie/etc/bananui/shell.ini",NULL);
+ return v>=0?v:10;
 }
 static int lidstate(int fd,int *closed){unsigned long bits[1]={0};if(ioctl(fd,EVIOCGSW(sizeof bits),bits)<0)return -1;*closed=!!(bits[0]&(1UL<<SW_LID));return 0;}
 static int uevent(void){

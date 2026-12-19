@@ -7,7 +7,11 @@ Wants=wroomd.service
 Type=simple
 
 StateDirectory=bananui
-ExecStart=/usr/bin/bananui-locd --nmea-fifo=/run/bananui/location.nmea
+# Keep the root-owned runtime directory available for other services.
+RuntimeDirectory=bananui-sys
+RuntimeDirectoryPreserve=yes
+Environment=BANANUI_SYS_DIR=/run/bananui-sys
+ExecStart=/usr/bin/bananui-locd
 Restart=on-failure
 
 [Install]

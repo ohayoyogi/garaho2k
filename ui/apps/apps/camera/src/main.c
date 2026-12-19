@@ -1,6 +1,7 @@
 #include "ui.h"
 #include <bananui/systemsoftkeys.h>
 #include "ppm.h"
+#include "../../sys-dir.h"
 #include <glib-unix.h>
 #include <sys/stat.h>
 #include <fcntl.h>
@@ -22,15 +23,11 @@ static struct {
     struct stat stamp, status_stamp;
     off_t offset;
 } app;
-static const char *env_path(const char *name, const char *fallback)
-{
-    const char *value = g_getenv(name); return value && *value ? value : fallback;
-}
 static gboolean request(const char *format, ...)
 {
     va_list args; va_start(args, format);
     g_autofree char *command = g_strdup_vprintf(format, args); va_end(args);
-    int fd = open(app.request, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+    int fd = open(app.request, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return FALSE;
     struct stat st;
     gboolean ok = fstat(fd, &st) == 0 && S_ISFIFO(st.st_mode) &&
@@ -218,8 +215,8 @@ static int render(void *param, void *data)
 int main(void)
 {
     signal(SIGPIPE, SIG_IGN);
-    app.request = g_strdup(env_path("BANANUI_CAMERA_REQUEST", "/run/bananui/camera-request"));
-    const char *directory = env_path("BANANUI_CAMERA_DIR", "/run/bananui/camera");
+    app.request = sys_path("BANANUI_CAMERA_REQUEST", "camera-request");
+    g_autofree char *directory = sys_path("BANANUI_CAMERA_DIR", "camera");
     app.preview = g_build_filename(directory, "preview.ppm", NULL);
     app.status_path = g_build_filename(directory, "status", NULL);
     app.photos = g_ptr_array_new_with_free_func(g_free);

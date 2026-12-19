@@ -6,6 +6,7 @@ KYF31 のワンセグ (ISDB-T) を見る bananui アプリ。受信は `kyf31-is
 （FC8180 チューナーを spidev で動かし TS を標準出力に出す）に任せ、
 TS を libavformat/libavcodec で H.264 映像と AAC 音声にデコードする。
 音声は ALSA の `default` へ、映像は音声のクロックに合わせて表示する。
+一般ユーザーのセッションではテスト用受信プログラムを指定した場合に起動できる。
 
 ## 操作
 
@@ -31,7 +32,7 @@ bananui-shell に画面の減光と消灯を止めてもらう。
 
 - `BANANUI_TV_TUNER`（旧名 `KYF31_ISDBT` も使用可）: 受信プログラム（既定は PATH の `kyf31-isdbt`）
 - `BANANUI_AUDIO_CONFIG`: 音量設定（既定 `/etc/bananui/audio.ini`）
-- `BANANUI_AUDIO_REQUEST`: 音声ブリッジの FIFO（既定 `/run/bananui/audio-request`）
+- `BANANUI_AUDIO_REQUEST`: 音声ブリッジの FIFO（`BANANUI_SYS_DIR`、存在する場合は `/run/bananui-sys`、最後に `/run/bananui` の `audio-request`）
 - `BANANUI_TV_DEBUG`（旧名 `KYF31_TV_DEBUG` も使用可）: 5 秒ごとにデコード数・ALSA の xrun・待ち行列を標準エラーへ出し、
   ffmpeg の警告も表示する
 

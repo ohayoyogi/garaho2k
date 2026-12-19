@@ -1,4 +1,5 @@
 #include "ini.h"
+#include "../../../../../system/sysd/client.h"
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <fcntl.h>
@@ -132,6 +133,26 @@ char *defaults_get_apn(const char *path, GError **error)
         }
     }
     return value;
+}
+
+gboolean defaults_save_apn(const char *path, const char *value, GError **error)
+{
+    if (geteuid() == 0) return defaults_set_apn(path, value, error);
+    if (!valid_apn(value)) {
+        g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_INVAL, "APN は半角英数字・点・ハイフンの100文字以内です");
+        return FALSE;
+    }
+    char request[sizeof "apn " + 100], reply[SYSD_REPLY_MAX + 1];
+    snprintf(request, sizeof request, "apn %s", value);
+    int fd = sysd_connect();
+    if (fd >= 0) {
+        /* The daemon syncs the replacement and its directory before replying. */
+        gboolean ok = sysd_exchange(fd, request, reply, 1000) == 0 && !strcmp(reply, "ok");
+        close(fd);
+        if (ok) return TRUE;
+    }
+    g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_FAILED, "保存できません。設定ファイルを確認してください");
+    return FALSE;
 }
 
 gboolean defaults_set_apn(const char *path, const char *value, GError **error)

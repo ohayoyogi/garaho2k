@@ -1,0 +1,154 @@
+# Sourced by the initramfs services. Cache the validated user and seat together
+# with the requested compositor, so all services and UI retries agree for this boot.
+UI_ROOT=${KYF31_UI_ROOT:-/data/local/trixie}
+UI_SYS_DIR=/run/bananui-sys
+UI_LOG_DIR=/var/log/bananui
+
+ui_read_session() {
+	awk '
+		{
+			sub(/^[[:space:]]+/, "")
+			sub(/[[:space:]]+$/, "")
+		}
+		/^\[/ { session = ($0 == "[session]"); next }
+		session && /^(user|seat|compositor)[[:space:]]*=/ {
+			key=$0; sub(/[[:space:]]*=.*/, "", key)
+			val=$0; sub(/^[^=]*=[[:space:]]*/, "", val)
+			# Like GKeyFile, repeated groups merge and the last key wins.
+			values[key]=val
+		}
+		END {
+			print (values["user"] == "bananui" ? "bananui" : "root"),
+			      (values["seat"] == "noop" ? "noop" : "seatd"),
+			      (values["compositor"] == "labwc" ? "labwc" : "phoc")
+		}
+	' "$UI_ROOT/etc/bananui/shell.ini" 2>/dev/null
+}
+
+ui_select() {
+	selection=$1
+	reason=
+	if [ -L "$UI_ROOT/etc/bananui/shell.ini" ] ||
+	   [ "$(stat -c %u "$UI_ROOT/etc/bananui/shell.ini")" != 0 ]; then
+		reason='system shell.ini must be owned by root'
+	elif ! awk -F: '$1 == "bananui" && $3 == 1100 && $4 == 1100 && $6 == "/home/bananui" { ok=1 }
+		END { exit !ok }' "$UI_ROOT/etc/passwd"; then
+		reason='missing passwd entry for bananui (1100:1100)'
+	elif [ -L "$UI_ROOT/home/bananui" ] || [ ! -d "$UI_ROOT/home/bananui" ] ||
+	     [ "$(stat -c %u "$UI_ROOT/home/bananui")" != 1100 ]; then
+		reason='missing home owned by bananui'
+	elif [ ! -x "$UI_ROOT/usr/bin/setpriv" ]; then
+		reason='missing setpriv'
+	elif [ "$selection" = seatd ] && [ ! -x "$UI_ROOT/usr/sbin/seatd" ]; then
+		reason='missing seatd'
+	elif [ ! -x "$UI_ROOT/usr/local/sbin/bananui-sysd" ]; then
+		reason='missing bananui-sysd'
+	elif ! awk -F: -v seat="$selection" '
+		$1 == "audio" { audio=1 }
+		$1 == "video" { video=1 }
+		$1 == "input" { input=1 }
+		END { exit !(audio && (seat != "noop" || (video && input))) }
+	' "$UI_ROOT/etc/group"; then
+		reason='missing device groups'
+	fi
+	if [ -n "$reason" ]; then
+		echo "kyf31-session: $reason; using root" > /dev/kmsg
+	else
+		printf '%s\n' "$selection"
+	fi
+}
+
+ui_session_file=/run/kyf31-session
+if [ ! -e "$ui_session_file" ]; then
+	# init calls us before starting the workers. Publish atomically even if
+	# two manually started services happen to call us at the same time.
+	ui_settings=$(ui_read_session) || ui_settings='root seatd phoc'
+	read -r ui_user ui_seat ui_compositor <<EOF
+$ui_settings
+EOF
+	ui_selection=root
+	if [ "$ui_user" = bananui ]; then
+		ui_selection=$(ui_select "$ui_seat")
+	fi
+	ui_session_tmp=$(mktemp /run/kyf31-session.XXXXXX)
+	printf '%s %s\n' "${ui_selection:-root}" "$ui_compositor" > "$ui_session_tmp"
+	ln "$ui_session_tmp" "$ui_session_file" 2>/dev/null || true
+	rm -f "$ui_session_tmp"
+fi
+read -r UI_SEAT UI_COMPOSITOR < "$ui_session_file"
+UI_COMPOSITOR=${UI_COMPOSITOR:-phoc}
+case "$UI_SEAT" in
+seatd|noop)
+	UI_USER=bananui UI_UID=1100 UI_GID=1100 UI_HOME=/home/bananui UI_GROUPS=audio
+	[ "$UI_SEAT" != noop ] || UI_GROUPS=audio,video,input
+	;;
+*)
+	UI_USER=root UI_UID=0 UI_GID=0 UI_HOME=/root UI_GROUPS= UI_SEAT=noop
+	;;
+esac
+
+ui_exec() (
+	if [ "$UI_UID" = 0 ]; then
+		exec chroot "$UI_ROOT" "$@"
+	fi
+	export HOME="$UI_HOME" USER="$UI_USER" LOGNAME="$UI_USER" SHELL=/bin/sh
+	exec chroot "$UI_ROOT" /usr/bin/setpriv --reuid "$UI_UID" --regid "$UI_GID" \
+		--groups "$UI_GROUPS" "$@"
+)
+
+ui_cat() {
+	# Open the path after dropping privileges. A FIFO or a device must not
+	# block the root supervisor, and config readers only need a small prefix.
+	if [ "$UI_UID" = 0 ]; then
+		timeout -k 1 2 chroot "$UI_ROOT" /usr/bin/head -c 65536 -- "$1"
+	else
+		timeout -k 1 2 chroot "$UI_ROOT" /usr/bin/setpriv --reuid "$UI_UID" --regid "$UI_GID" \
+			--groups "$UI_GROUPS" /usr/bin/head -c 65536 -- "$1"
+	fi
+}
+
+ui_audio_config() {
+	if [ "$UI_UID" = 0 ]; then
+		cat "${KYF31_AUDIO_INI:-$UI_ROOT/etc/bananui/audio.ini}"
+	else
+		ui_cat "$UI_HOME/.config/bananui/audio.ini" 2>/dev/null || ui_cat /etc/bananui/audio.ini
+	fi
+}
+
+ui_runtime() {
+	[ -d "$UI_ROOT/usr" ] || return 0
+	mkdir -p "$UI_ROOT/run" "$UI_ROOT$UI_LOG_DIR"
+	grep -q " $UI_ROOT/run " /proc/mounts ||
+		mount -t tmpfs -o mode=755,nosuid,nodev tmpfs "$UI_ROOT/run" || return 1
+	mkdir -p "$UI_ROOT$UI_SYS_DIR"
+	chmod 0755 "$UI_ROOT$UI_SYS_DIR"
+	chmod 0750 "$UI_ROOT$UI_LOG_DIR"
+}
+
+ui_fifo() {
+	rm -f "$1" &&
+		mkfifo -m 0600 "$1" &&
+		chgrp "$UI_GID" "$1" &&
+		{ [ "$UI_UID" = 0 ] || chmod 0620 "$1"; }
+}
+
+# Xwayland (labwc) binds its sockets in /tmp/.X11-unix, which a root session
+# may have left root-owned 0755 in the UI rootfs's persistent /tmp: a user
+# compositor then cannot start. Make it the usual root-owned 1777 directory.
+# /tmp is sticky, so the user cannot replace a root-owned entry; anything else
+# under that name (the user's, a symlink, a file) is renamed aside by root, and
+# only a verified root-owned directory is chmodded, never through a link.
+ui_x11_dir() {
+	x11=$1/tmp/.X11-unix
+	for try in 1 2 3; do
+		if [ ! -L "$x11" ] && [ -d "$x11" ] && [ "$(stat -c %u "$x11")" = 0 ]; then
+			chmod 1777 "$x11"
+			return
+		fi
+		if [ -e "$x11" ] || [ -L "$x11" ]; then
+			mv -f "$x11" "$x11.stale.$$.$try" 2>/dev/null || return 1
+		fi
+		mkdir -m 1777 "$x11" 2>/dev/null || :
+	done
+	return 1
+}

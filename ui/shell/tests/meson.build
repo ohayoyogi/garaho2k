@@ -100,3 +100,7 @@ system_menus_test = executable('test-system-menus', 'test-system-menus.c',
   '../src/im_shortcuts.c', '../src/window_manager.c', wl_proto_sources, enums, generated_dbus_sources,
   include_directories: include_directories('../src', '../src/dbus', '../protocols'), dependencies: shell_deps)
 test('system-menus', system_menus_test)
+
+sysd_client_test = executable('test-sysd-client', 'test-sysd-client.c', '../src/sysd_client.c',
+  include_directories: include_directories('../src'), dependencies: gio)
+test('sysd-client', sysd_client_test)
