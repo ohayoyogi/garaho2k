@@ -1,0 +1,89 @@
+--- /dev/null
++++ b/build.rs
+@@ -0,0 +1,17 @@
++use std::env;
++
++fn main() {
++    println!("cargo:rustc-check-cfg=cfg(alsa_time64)");
++    println!("cargo:rerun-if-env-changed=G2K_ALSA_TIME64");
++    if env::var("TARGET").unwrap() != "armv7-unknown-linux-gnueabihf" {
++        return;
++    }
++    match env::var("G2K_ALSA_TIME64").as_deref() {
++        Ok("1") => println!("cargo:rustc-cfg=alsa_time64"),
++        Ok("0") => {}
++        Err(env::VarError::NotPresent) => println!(
++            "cargo:warning=Using time32 ALSA. Set G2K_ALSA_TIME64=1 for trixie armhf (libasound2t64)."
++        ),
++        _ => panic!("G2K_ALSA_TIME64 must be 0 or 1"),
++    }
++}
+--- a/src/pcm.rs
++++ b/src/pcm.rs
+@@ -1099,6 +1099,7 @@
+ const STATUS_SIZE: usize = 152;
+
+ /// [snd_pcm_status_t](http://www.alsa-project.org/alsa-doc/alsa-lib/group___p_c_m___status.html) wrapper
++#[cfg_attr(alsa_time64, repr(align(8)))]
+ pub struct Status([u8; STATUS_SIZE]);
+
+ impl Status {
+@@ -1109,22 +1110,37 @@
+
+     fn ptr(&self) -> *mut alsa::snd_pcm_status_t { self.0.as_ptr() as *const _ as *mut alsa::snd_pcm_status_t }
+
++    fn timestamp(&self, get: unsafe extern "C" fn(*const alsa::snd_pcm_status_t, *mut timespec)) -> timespec {
++        // Debian trixie armhf's libasound writes a time64 timespec even
++        // though alsa-sys declares a pointer to Rust libc's time32 type.
++        #[cfg(alsa_time64)]
++        #[repr(C)]
++        struct Timestamp {
++            tv_sec: i64,
++            tv_nsec: i32,
++            // Little-endian ARM EABI adds four bytes of trailing padding.
++        }
++        #[cfg(alsa_time64)]
++        const _: () = assert!(size_of::<Timestamp>() == 16);
++        #[cfg(not(alsa_time64))]
++        type Timestamp = timespec;
++
++        let mut h = Timestamp { tv_sec: 0, tv_nsec: 0 };
++        unsafe { get(self.ptr(), ptr::addr_of_mut!(h).cast()) };
++        // Preserve the public API and its original range for seconds.
++        timespec { tv_sec: h.tv_sec as _, tv_nsec: h.tv_nsec }
++    }
++
+     pub fn get_htstamp(&self) -> timespec {
+-        let mut h = timespec {tv_sec: 0, tv_nsec: 0};
+-        unsafe { alsa::snd_pcm_status_get_htstamp(self.ptr(), &mut h) };
+-        h
++        self.timestamp(alsa::snd_pcm_status_get_htstamp)
+     }
+
+     pub fn get_trigger_htstamp(&self) -> timespec {
+-        let mut h = timespec {tv_sec: 0, tv_nsec: 0};
+-        unsafe { alsa::snd_pcm_status_get_trigger_htstamp(self.ptr(), &mut h) };
+-        h
++        self.timestamp(alsa::snd_pcm_status_get_trigger_htstamp)
+     }
+
+     pub fn get_audio_htstamp(&self) -> timespec {
+-        let mut h = timespec {tv_sec: 0, tv_nsec: 0};
+-        unsafe { alsa::snd_pcm_status_get_audio_htstamp(self.ptr(), &mut h) };
+-        h
++        self.timestamp(alsa::snd_pcm_status_get_audio_htstamp)
+     }
+
+     pub fn get_state(&self) -> State { State::from_c_int(
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -12,6 +12,9 @@
+ //! can be consulted for additional information.
+ //!
+ //! Enjoy!
++// Vendored for patches/alsa: keep upstream's own style warnings out of the
++// player build. Other warnings, including in the patched code, still show.
++#![allow(mismatched_lifetime_syntaxes, unused_parens, dead_code)]
+ 
+ #![allow(clippy::all)]
+ #![warn(clippy::correctness, clippy::suspicious, clippy::perf)]

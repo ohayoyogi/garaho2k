@@ -5,6 +5,13 @@ R=$(kyf31-sysroot)
 L=/data/local/linux
 say() { echo "kyf31-services: $*" > /dev/kmsg; }
 
+ip link set lo up || say "cannot bring up lo"
+
+# Warn about a legacy /init starting a passwordless listener directly.
+if grep -Eq '^[[:space:]]*((/bin/)?busybox[[:space:]]+)?(/(usr/)?s?bin/)?telnetd([[:space:]]|$)' /init 2>/dev/null; then
+	say "WARNING: /init starts telnetd without kyf31-usbtelnet; local apps may get a root shell"
+fi
+
 [ -d $R/usr ] || { say "no chroot at $R"; exit 1; }
 for d in proc sys dev dev/pts; do
 	grep -q " $R/$d " /proc/mounts || mount -o bind /$d $R/$d

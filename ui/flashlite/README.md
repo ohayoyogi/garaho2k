@@ -2,16 +2,47 @@
 
 KYF31 向けの Ruffle ベース Flash Lite プレーヤーです。Wayland の全画面表示とキー操作に対応します。実機での動作は未検証です。
 
+## ビルド
+
+以下は `ui/flashlite` で実行します。Ruffle の準備後、Cargo を直接使う場合は最初に `../../patches/alsa/prepare.sh` で crates.io のキャッシュから alsa 0.9.1 を展開します。パッチとライセンスは [SERIES.md](../../patches/alsa/SERIES.md) を参照してください。`make` はこの準備も行います。
+
 ```sh
+../../patches/alsa/prepare.sh
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
 cargo test --no-default-features
-cargo build --release --target armv7-unknown-linux-gnueabihf
+make
 make install DESTDIR=/tmp/flashlite-install CARGO_TARGET_DIR="$CARGO_TARGET_DIR"
 ```
 
-端末では `flashlite-run --stats FILE.swf`。右ソフトキー（F2）の 1 秒以上の長押し、または終話キーで終了します。右ソフトキーの押下はすぐに SWF のキー処理に渡します。1 秒が経つ前にキーを離すかフォーカスを失うと、長押し判定を取り消します。
+trixie armhf の `libasound2t64` 向けには `G2K_ALSA_TIME64=1` が必要です。`tools/scripts/rust_cross.sh` はこれを自動で渡します。単独の `make` でも `PKG_CONFIG_SYSROOT_DIR`（空のときはホストのルート）に Debian の `libasound2t64:armhf.list` があれば有効になります。パッケージ情報のない trixie 用 sysroot では明示的に渡してください。bookworm armhf は `G2K_ALSA_TIME64=0` を使います。未指定の armv7 向け Cargo ビルドは警告を出して従来の time32 のままにします。ほかのターゲットでは設定を無視します。
 
-Flash Lite プロファイルでは、キーを `Player::handle_phone_key` で渡します。数字・`*`・`#`・十字キー・決定（D-pad によるフォーカス移動を含む）・クリアを渡します。F1/F2 は左右ソフトキー、F3〜F7（メール・ブラウザ・刻印 F1〜F3）は SOFT3〜7 として渡し、通話キーは Send として渡します。ソフトキーは SWF が `SetSoftKeys` を呼ぶまで届きません。`--profile none` では従来どおり F1/F2 を PageUp/PageDown として渡します。シェルのソフトキーバーには「メニュー」「終了」を表示します。
+## キー操作
+
+端末では `flashlite-run --stats FILE.swf` で開きます。
+
+- クリア（BackSpace）で Flash を閉じ、ブラウザの元のページやデータフォルダの一覧に戻ります。SWF が自分で終了したときも同じです。
+- 編集可能な入力欄にフォーカスがある間は、クリアでカーソルの前を 1 文字だけ消します。選択範囲があるときはその末尾から 1 文字消します。長押しで繰り返さず、空欄やカーソルが先頭のときも閉じません。ActionScript が独自に描いた入力画面は判定できません。
+- 終話で Flash と直接の起動元（ブラウザまたはデータフォルダ）を閉じ、待受に戻ります。入力中も使えます。
+- 右ソフトキー（F2）は長押しでも終了せず、押下・解放を SWF に渡します。
+
+Flash Lite プロファイルでは、数字・`*`・`#`・十字キー・決定（D-pad によるフォーカス移動を含む）を `Player::handle_phone_key` で渡します。F1/F2 は左右ソフトキー、F3（メール）は画質切り替え、F4〜F7 は SOFT4〜7、通話キーは Send です。ソフトキーは SWF が `SetSoftKeys` を呼ぶまで届きません。`--profile none` では F1/F2 を PageUp/PageDown として渡します。待受の Flash にキーは渡しません。
+
+### ヘッドレスでのキー試験
+
+`cargo test --test keys` は Python 3 で自作 SWF を生成し、入力欄とボタンのフォーカス、クリア、右ソフトキーの長押しを試験します。`--display none` では `FLASHLITE_KEYS` に `フレーム:キー[:保持フレーム数]` をカンマ区切りで指定できます。フレームは 0 始まり、保持は既定で 1 フレームです。数字・`*`・`#`、十字キー（`U D L R`）、決定（`S`）、左右ソフトキー（`[ ]`）、クリア（`C`）が使えます。
+
+```sh
+python3 ../flashlite-standby/make_key_tests.py "$CARGO_TARGET_DIR/key-tests"
+export ALSA_CONFIG_PATH="$PWD/tests/asound-file.conf" FLASHLITE_TRACE=1
+FLASHLITE_KEYS='2:D,4:1,6:2,8:3,10:C,12:D,14:S,16:C' cargo run -- \
+  --display none --audio none --frames 30 "$CARGO_TARGET_DIR/key-tests/fl_edit.swf"
+FLASHLITE_KEYS='2:]:24' cargo run -- \
+  --display none --audio none --frames 30 "$CARGO_TARGET_DIR/key-tests/fl_soft.swf"
+```
+
+前者は決定でボタンが `TestDigits` に `12` を出し、次のクリアで正常終了します。後者は 15 fps の動画で 24 フレーム押し続け、`TestKey` に `Down: soft2` と `Up: soft2` が出て最後まで再生します。
+
+## 描画
 
 `--scale 1|2` はオフスクリーン描画倍率です。既定の 1 は、端末での既存計測で 2 より高速だったため選択しています。画面への拡大は最近傍補間です。`--stats` は 10 秒ごとの FPS、フレーム処理時間の平均・最大と RSS を stderr に出します。
 
@@ -57,3 +88,26 @@ CPU 描画は変化した範囲だけを描き直します。前のフレーム�
 自作 SWF を生成し、独立したプライベートバスに feedbackd と ModemManager のテスト用サービスを立てます。ALSA は `tests/asound-file.conf` の file と null を使います。開くたびに分けた WAV、`wavcheck.py` の結果、時刻付きのログが録音先に残ります。
 
 `--alsa-only` を付けると両方のバスを利用できない状態で再生、開閉、完了通知、8-bit PCM シークを試験します。1 fps の自作 SWF でフレームの合間に PCM が閉じることも確認します。通常の実行では、同じフレーム待ちの間にマナーを有効にしてすぐに解除しても曲が再開しないことや、通話の `State` を一時的に読めなくした後の再取得も試験します。
+
+### trixie armhf での時刻の ABI の回帰試験
+
+リポジトリのルートから実行します。ホストには `qemu-arm-static` または `qemu-arm`、ユーザー名前空間を使える `unshare`、Python 3 が必要です。ビルド用の chroot に元の alsa 0.9.1 を含む Cargo キャッシュが必要です。
+
+```sh
+tools/scripts/rust_cross.sh '
+  set -eu
+  cd /work/garaho2k/ui/flashlite
+  export CARGO_NET_OFFLINE=true
+  ../../patches/alsa/prepare.sh
+  target=armv7-unknown-linux-gnueabihf
+  original=$CARGO_HOME/registry/src/index.crates.io-1949cf8c6b5b557f/alsa-0.9.1
+  cargo build --release --locked --target "$target" --config "patch.crates-io.alsa.path=\"$original\""
+  cp "target/$target/release/flashlite-player" target/original-player
+  cargo build --release --locked --target "$target"
+'
+ui/flashlite/tests/armhf_qemu.sh ../rootfs-trixie-armhf ../armhf-qemu-test \
+  ui/flashlite/target/armv7-unknown-linux-gnueabihf/release/flashlite-player \
+  ui/flashlite/target/original-player
+```
+
+出力先にはリポジトリ外の新しいディレクトリを指定します。最後の引数を省くと修正版だけを検査します。試験は rootfs のライブラリを QEMU の `-L` で読み、専用のマウント名前空間で `/dev/snd` を空の tmpfs で覆います。`tests/asound-file.conf` で自作の `snd_event.swf` を再生し、元の版は WAV 作成後の SIGSEGV、修正版は PCM 開始と `wavcheck.py` の結果（48 kHz、2 ch、S16、約 440 Hz）を確認します。ストリーム作成時に cpal の ALSA バックエンドが必ず `get_htstamp` を呼びます。

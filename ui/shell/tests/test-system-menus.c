@@ -283,43 +283,92 @@ static void end_app(void)
 	while (g_main_context_iteration(NULL, FALSE)) {}
 }
 
-static void test_end_flashlite_from_browser(gconstpointer data)
+static void test_end_flashlite(gconstpointer opener_id)
 {
-	struct toplevel other_player, browser, player;
+	struct toplevel other_player, other_opener, opener, player;
 	setup();
 	map(&other_player, FLASHLITE_APP_ID);
-	map_opened(&browser, BROWSER_APP_ID, &player, FLASHLITE_APP_ID);
+	map(&other_opener, opener_id);
+	map_opened(&opener, opener_id, &player, FLASHLITE_APP_ID);
 	end_app();
-	g_assert_cmpuint(closes, ==, 1);
+	g_assert_cmpuint(closes, ==, 2);
 	g_assert_true(player.close_requested);
-	g_assert_false(browser.close_requested);
+	g_assert_true(opener.close_requested);
 	g_assert_false(other_player.close_requested);
-	g_assert_false(home_visible);
+	g_assert_false(other_opener.close_requested);
+	g_assert_true(home_visible);
 	g_assert_null(activated);
 
-	if (GPOINTER_TO_INT(data))
-		set_active(&player, false);
-	player.listener->closed(player.data, (void *)&player);
-	g_assert_true(activated == (void *)&browser);
+	/* The player stays active and its closed event has not arrived. */
+	end_app();
+	g_assert_cmpuint(closes, ==, 2);
+	unmap(&player);
+	g_assert_null(activated);
+	/* Even if the compositor briefly focuses the opener, do not restore
+	 * another instance or cover the user's next app with standby again. */
+	set_active(&opener, true);
+	home_visible = false;
+	unmap(&opener);
+	g_assert_null(activated);
 	g_assert_false(home_visible);
-	unmap(&browser);
+	unmap(&other_opener);
 	unmap(&other_player);
 	teardown();
 }
 
-static void test_end_flashlite_from_files(void)
+static void test_flashlite_return(gconstpointer opener_id)
 {
-	struct toplevel files, player;
+	struct toplevel other_player, opener, player;
 	setup();
-	map_opened(&files, FILE_MANAGER_APP_ID, &player, FLASHLITE_APP_ID);
-	end_app();
-	g_assert_cmpuint(closes, ==, 2);
-	g_assert_true(player.close_requested);
-	g_assert_true(files.close_requested);
-	g_assert_true(home_visible);
+	map(&other_player, FLASHLITE_APP_ID);
+	map_opened(&opener, opener_id, &player, FLASHLITE_APP_ID);
+	tap(KEY_BACKSPACE);
+	g_assert_cmpuint(forwarded, ==, 2);
+	/* Clear is handled by the player, which exits normally. */
 	unmap(&player);
+	g_assert_true(activated == (void *)&opener);
+	g_assert_cmpuint(closes, ==, 0);
+	g_assert_false(home_visible);
+	unmap(&opener);
+	unmap(&other_player);
+	teardown();
+}
+
+static void test_flashlite_chain(gconstpointer data)
+{
+	struct toplevel files, browser, player;
+	setup();
+	map_opened(&files, FILE_MANAGER_APP_ID, &browser, BROWSER_APP_ID);
+	map(&player, FLASHLITE_APP_ID);
+	set_active(&browser, false);
+	set_active(&player, true);
+	if (GPOINTER_TO_INT(data))
+		unmap(&browser);
+	end_app();
+	g_assert_true(home_visible);
+	g_assert_true(player.close_requested);
+	g_assert_false(files.close_requested);
+	if (!GPOINTER_TO_INT(data)) {
+		g_assert_true(browser.close_requested);
+		unmap(&browser);
+	}
+	player.listener->closed(player.data, (void *)&player);
 	g_assert_null(activated);
 	unmap(&files);
+	teardown();
+}
+
+static void test_end_standby(void)
+{
+	struct toplevel browser, player;
+	setup();
+	map_opened(&browser, BROWSER_APP_ID, &player, FLASHLITE_APP_ID);
+	home_visible = true;
+	end_app();
+	g_assert_cmpuint(closes, ==, 0);
+	g_assert_true(home_visible);
+	unmap(&player);
+	unmap(&browser);
 	teardown();
 }
 
@@ -334,27 +383,6 @@ static void test_end_other_app(void)
 	g_assert_false(browser.close_requested);
 	g_assert_true(home_visible);
 	unmap(&app);
-	g_assert_true(home_visible);
-	unmap(&browser);
-	teardown();
-}
-
-static void test_end_flashlite_unresponsive(void)
-{
-	struct toplevel browser, player;
-	setup();
-	map_opened(&browser, BROWSER_APP_ID, &player, FLASHLITE_APP_ID);
-	end_app();
-	g_assert_cmpuint(closes, ==, 1);
-	g_assert_true(player.close_requested);
-	g_assert_false(home_visible);
-
-	/* The player stays active and its closed event has not arrived. */
-	end_app();
-	g_assert_cmpuint(closes, ==, 1);
-	g_assert_false(browser.close_requested);
-	g_assert_true(home_visible);
-	unmap(&player);
 	g_assert_true(home_visible);
 	unmap(&browser);
 	teardown();
@@ -558,13 +586,14 @@ int main(int argc, char **argv)
 	g_test_add_data_func("/window-manager/close/active", GINT_TO_POINTER(0), test_active_close);
 	g_test_add_data_func("/window-manager/close/deactivated", GINT_TO_POINTER(1), test_active_close);
 	g_test_add_func("/window-manager/close/after-switch", test_close_after_switch);
-	g_test_add_data_func("/system-menus/end/flashlite-browser", GINT_TO_POINTER(0),
-			test_end_flashlite_from_browser);
-	g_test_add_data_func("/system-menus/end/flashlite-browser-deactivated", GINT_TO_POINTER(1),
-			test_end_flashlite_from_browser);
-	g_test_add_func("/system-menus/end/flashlite-files", test_end_flashlite_from_files);
+	g_test_add_data_func("/system-menus/end/flashlite-browser", BROWSER_APP_ID, test_end_flashlite);
+	g_test_add_data_func("/system-menus/end/flashlite-files", FILE_MANAGER_APP_ID, test_end_flashlite);
+	g_test_add_data_func("/system-menus/clear/flashlite-browser", BROWSER_APP_ID, test_flashlite_return);
+	g_test_add_data_func("/system-menus/clear/flashlite-files", FILE_MANAGER_APP_ID, test_flashlite_return);
+	g_test_add_data_func("/system-menus/end/flashlite-chain", GINT_TO_POINTER(0), test_flashlite_chain);
+	g_test_add_data_func("/system-menus/end/flashlite-opener-gone", GINT_TO_POINTER(1), test_flashlite_chain);
+	g_test_add_func("/system-menus/end/standby", test_end_standby);
 	g_test_add_func("/system-menus/end/other-app", test_end_other_app);
-	g_test_add_func("/system-menus/end/flashlite-unresponsive", test_end_flashlite_unresponsive);
 	g_test_add_func("/system-menus/switch/reordered", test_switch_reordered);
 	g_test_add_data_func("/system-menus/switch/closed", GINT_TO_POINTER(CLOSED), test_switch_missing);
 	g_test_add_data_func("/system-menus/switch/closing", GINT_TO_POINTER(CLOSING), test_switch_missing);

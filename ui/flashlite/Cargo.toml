@@ -26,3 +26,6 @@ default = ["wayland", "alsa", "dbus"]
 alsa = ["dep:cpal"]
 dbus = ["dep:zbus", "dep:zruntime"]
 wayland = ["dep:wayland-client", "dep:wayland-protocols", "dep:memmap2"]
+
+[patch.crates-io]
+alsa = { path = "../../patches/alsa/src/alsa-0.9.1" }
