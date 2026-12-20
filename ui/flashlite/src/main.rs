@@ -1,5 +1,8 @@
 #[cfg(feature = "alsa")]
 mod audio;
+#[cfg(feature = "alsa")]
+mod audio_suppression;
+mod flashvars;
 mod readback;
 mod wallpaper;
 #[cfg(feature = "wayland")]
@@ -25,13 +28,12 @@ fn main() -> Result<()> {
     let (mut display, mut frames, mut dump, mut scale, mut path) =
         ("wayland".to_string(), None, None, 1u32, None);
     let mut stats = false;
+    let mut flashvars = None;
     let mut wallpaper_path: Option<PathBuf> = None;
     let mut wallpaper_size: Option<(u32, u32)> = None;
     let mut wallpaper_fps = 12u32;
     let mut profile_choice = flashlite::ProfileChoice::Auto;
-    // Audio is opt-in: with no dmix on the phone an open ALSA PCM is exclusive and would
-    // keep ringtones and call audio from opening the device.
-    let mut audio = "none".to_string();
+    let mut audio = if cfg!(feature = "alsa") { "alsa" } else { "none" }.to_string();
     let mut quality: Option<ruffle_render::quality::StageQuality> = None;
     // Flash Lite 1.x content from Japanese phones keeps SWF 5 and older text in
     // Shift_JIS; the desktop players used the system code page.
@@ -55,6 +57,9 @@ fn main() -> Result<()> {
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--flashvars" => {
+                flashvars = Some(args.next().context("--flashvars の値がありません")?);
+            }
             "--legacy-encoding" => {
                 legacy_sjis = match args
                     .next()
@@ -134,7 +139,10 @@ fn main() -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "使い方: flashlite-player [--display wayland|none] [--scale 1|2] [--profile auto|fl11|fl21|fl30|none] [--audio none|alsa[:DEVICE]] [--quality low|medium|high] [--renderer gl|cpu] [--resolution auto|native|stage] [--legacy-encoding sjis|cp1252] [--stats] [--frames N --dump DIR] FILE.swf"
+                    "使い方: flashlite-player [--display wayland|none] [--scale 1|2] [--profile auto|fl11|fl21|fl30|none] [--audio none|alsa[:DEVICE]] [--quality low|medium|high] [--renderer gl|cpu] [--resolution auto|native|stage] [--legacy-encoding sjis|cp1252] [--stats] [--frames N --dump DIR] [--flashvars QUERY] FILE.swf\n\
+                     --audio: 既定は ALSA default（alsa 機能なしのビルド、または待受では無音）。\n\
+                     --flashvars QUERY: URL エンコード済みの名前と値（a=1&b=2）。SWF 本体の文字列と同じく、\n\
+                       SWF 5 以下は Shift_JIS（--legacy-encoding cp1252 なら UTF-8）、SWF 6 以上は UTF-8。"
                 );
                 return Ok(());
             }
@@ -174,6 +182,8 @@ fn main() -> Result<()> {
         scale = 1;
         quality = Some(quality.unwrap_or(ruffle_render::quality::StageQuality::Low));
     }
+    let audio_backend = make_audio(&audio, display == "none")?;
+    let audio_enabled = audio_backend.is_some();
     // An explicit quality (--quality, or [flash] quality= in shell.ini, which the settings
     // app writes) is the user's choice: it is kept even when the content sets its own.
     // Precedence: --quality, then the quality key's choice for this SWF, then the setting.
@@ -183,7 +193,11 @@ fn main() -> Result<()> {
     }
     let locked_quality = quality;
     let start = Instant::now();
-    let movie = movie_from_path(&path, None).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    let mut movie = movie_from_path(&path, None).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    if let Some(vars) = flashvars {
+        let encoding = flashvars::encoding(movie.encoding());
+        movie.append_parameters(flashvars::parse(&vars, encoding));
+    }
     let fps = movie.frame_rate().to_f64();
     let swf_version = movie.version();
     #[cfg_attr(not(feature = "wayland"), allow(unused_variables))]
@@ -235,13 +249,12 @@ fn main() -> Result<()> {
         )
     };
     let mut rgba = vec![0u8; (width * height * 4) as usize];
-    let audio_backend = open_audio(&audio)?;
     let profile_choice = flashlite::resolve(profile_choice, swf_version);
     let requests = flashlite::SharedRequests::default();
     let mut builder = PlayerBuilder::new();
     #[cfg_attr(not(feature = "wayland"), allow(unused_variables))]
     let flash_lite = profile_choice != flashlite::ProfileChoice::None;
-    if let Some(profile) = flashlite::profile(profile_choice, audio_backend.is_some()) {
+    if let Some(profile) = flashlite::profile(profile_choice, audio_enabled) {
         eprintln!(
             "Flash Lite: {profile_choice:?}（SWF {swf_version}）、$version {}",
             profile.version
@@ -471,7 +484,10 @@ fn main() -> Result<()> {
         }
     }
     let frames = frames.context("--frames を指定してください")?;
-    // Without --dump the headless run only measures (no PNG encoding in the loop).
+    // Keep the no-audio benchmark unpaced. With audio, the ALSA callback needs
+    // wall time to consume the samples while the SWF advances.
+    let frame_seconds = 1.0 / fps.clamp(1.0, 120.0);
+    let frame_interval = std::time::Duration::from_secs_f64(frame_seconds);
     if let Some(dump) = &dump {
         std::fs::create_dir_all(dump)?;
     }
@@ -497,7 +513,7 @@ fn main() -> Result<()> {
             }
         }
         p.preload(&mut ExecutionLimit::none());
-        p.tick(FloatDuration::from_secs(1.0 / fps.clamp(1.0, 120.0)));
+        p.tick(FloatDuration::from_secs(frame_seconds));
         keep_quality(&mut p, locked_quality);
         p.render();
         frames_source.read(p.renderer_mut(), |pixels, stride| {
@@ -508,6 +524,7 @@ fn main() -> Result<()> {
                 dst.copy_from_slice(&src[..width as usize * 4]);
             }
         })?;
+        drop(p);
         let elapsed = frame_start.elapsed();
         render_time += elapsed;
         interval_time += elapsed;
@@ -526,23 +543,28 @@ fn main() -> Result<()> {
             interval_max = std::time::Duration::ZERO;
             stats_at = Instant::now();
         }
-        let Some(dump) = &dump else { continue };
-        // PNG stores straight alpha; the render target is premultiplied.
-        for pixel in rgba.chunks_exact_mut(4) {
-            let a = u32::from(pixel[3]);
-            if a != 0 && a != 255 {
-                for c in &mut pixel[..3] {
-                    *c = (u32::from(*c) * 255 / a).min(255) as u8;
+        if let Some(dump) = &dump {
+            // PNG stores straight alpha; the render target is premultiplied.
+            for pixel in rgba.chunks_exact_mut(4) {
+                let a = u32::from(pixel[3]);
+                if a != 0 && a != 255 {
+                    for c in &mut pixel[..3] {
+                        *c = (u32::from(*c) * 255 / a).min(255) as u8;
+                    }
                 }
             }
+            image::save_buffer(
+                dump.join(format!("{i:04}.png")),
+                &rgba,
+                width,
+                height,
+                image::ColorType::Rgba8,
+            )?;
         }
-        image::save_buffer(
-            dump.join(format!("{i:04}.png")),
-            &rgba,
-            width,
-            height,
-            image::ColorType::Rgba8,
-        )?;
+        if audio_enabled {
+            let remaining = (frame_start + frame_interval).saturating_duration_since(Instant::now());
+            wait_for_events(&player, &mut [UNUSED_FD], Some(remaining))?;
+        }
     }
     eprintln!(
         "{} フレーム、動画 {:.2} fps、経過 {:.2} 秒",
@@ -560,26 +582,66 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+const UNUSED_FD: libc::pollfd = libc::pollfd {
+    fd: -1,
+    events: libc::POLLIN,
+    revents: 0,
+};
+
+/// Reserve the last pollfd for audio. Reuse the original frame/input deadline
+/// across audio-only wakeups, including an indefinite compositor wait.
+fn wait_for_events(
+    _player: &std::sync::Mutex<ruffle_core::Player>,
+    fds: &mut [libc::pollfd],
+    timeout: Option<std::time::Duration>,
+) -> std::io::Result<()> {
+    let start = Instant::now();
+    let audio_slot = fds.len() - 1;
+    loop {
+        #[cfg(feature = "alsa")]
+        let (fd, audio_wait) = audio::prepare_wait(&mut _player.lock().unwrap());
+        #[cfg(not(feature = "alsa"))]
+        let (fd, audio_wait) = (-1, None);
+        fds[audio_slot].fd = fd;
+        let remaining = timeout.map(|t| t.saturating_sub(start.elapsed()));
+        let wait = remaining.into_iter().chain(audio_wait).min();
+        let ms = wait.map_or(-1, |d| {
+            d.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32
+        });
+        let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, ms) };
+        if n < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error);
+        }
+        if fds[..audio_slot].iter().any(|fd| fd.revents != 0)
+            || timeout.is_some_and(|t| start.elapsed() >= t)
+        {
+            return Ok(());
+        }
+    }
+}
+
 #[cfg(feature = "alsa")]
-fn open_audio(spec: &str) -> Result<Option<audio::AlsaAudio>> {
+fn make_audio(spec: &str, pace_headless: bool) -> Result<Option<audio::AlsaAudio>> {
     match spec {
         "none" => Ok(None),
         s if s == "alsa" || s.starts_with("alsa:") => {
             let dev = s.strip_prefix("alsa:").unwrap_or("default");
-            match audio::AlsaAudio::open(dev) {
-                Ok(a) => Ok(Some(a)),
-                Err(e) => {
-                    eprintln!("音声を使えません（無音で続けます）: {e:#}");
-                    Ok(None)
-                }
-            }
+            Ok(Some(audio::AlsaAudio::new(
+                dev,
+                pace_headless,
+                audio_suppression::AudioSuppression::start(),
+            )))
         }
         s => bail!("不明な音声出力: {s}"),
     }
 }
 
 #[cfg(not(feature = "alsa"))]
-fn open_audio(spec: &str) -> Result<Option<()>> {
+fn make_audio(spec: &str, _pace_headless: bool) -> Result<Option<()>> {
     match spec {
         "none" => Ok(None),
         s if s == "alsa" || s.starts_with("alsa:") => {

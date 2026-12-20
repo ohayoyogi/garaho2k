@@ -1,0 +1,336 @@
+From dd2017372d264536d6814fb4e942098562cdaae0 Mon Sep 17 00:00:00 2001
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 19:34:42 +0900
+Subject: [PATCH] audio: Support output streams that open on demand
+
+Allow the embedder to reconfigure queued sounds before mixing and omit the output clock while the PCM is closed. Skip a suppressed timeline track without changing animation speed or starting that track again mid-playback.
+---
+ core/src/backend/audio.rs             | 17 ++++-
+ core/src/backend/audio/decoders.rs    |  3 +
+ core/src/backend/audio/mixer.rs       | 94 ++++++++++++++++++++-------
+ core/src/display_object/movie_clip.rs | 53 +++++++++++----
+ 4 files changed, 127 insertions(+), 40 deletions(-)
+
+diff --git a/core/src/backend/audio.rs b/core/src/backend/audio.rs
+index 73b06b5d..91292c8c 100644
+--- a/core/src/backend/audio.rs
++++ b/core/src/backend/audio.rs
+@@ -152,6 +152,18 @@ pub trait AudioBackend: Any {
+     /// Returns `None` if the sound is not/no longer playing
+     fn get_sound_position(&self, instance: SoundInstanceHandle) -> Option<f64>;
+ 
++    /// The position to use as a timeline clock. Backends with a closed output
++    /// can omit this clock while keeping pending sound instances registered.
++    fn get_stream_position(&self, instance: SoundInstanceHandle) -> Option<f64> {
++        self.get_sound_position(instance)
++    }
++
++    /// Whether the host is suppressing timeline audio. A movie clip skips the
++    /// affected stream without using it as a clock or restarting mid-track.
++    fn stream_audio_suppressed(&self) -> bool {
++        false
++    }
++
+     /// Get the duration of a sound.
+     /// Returns `None` if the sound is not registered.
+     fn get_sound_duration(&self, sound: SoundHandle) -> Option<FloatDuration>;
+@@ -297,6 +309,9 @@ impl AudioBackend for NullAudioBackend {
+     fn get_sound_position(&self, _instance: SoundInstanceHandle) -> Option<f64> {
+         Some(0.0)
+     }
++    fn get_stream_position(&self, _instance: SoundInstanceHandle) -> Option<f64> {
++        None
++    }
+     fn get_sound_duration(&self, sound: SoundHandle) -> Option<FloatDuration> {
+         if let Some(sound) = self.sounds.get(sound) {
+             Some(sound.duration)
+@@ -655,7 +670,7 @@ impl<'gc> AudioManager<'gc> {
+                 let clip = instance
+                     .display_object
+                     .and_then(|clip| clip.as_movie_clip())?;
+-                let stream_pos = audio.get_sound_position(instance.instance)?;
++                let stream_pos = audio.get_stream_position(instance.instance)?;
+                 let frame_rate = clip.movie().frame_rate().to_f64();
+ 
+                 // Calculate the difference in time between the owning movie clip and its audio track.
+diff --git a/core/src/backend/audio/decoders.rs b/core/src/backend/audio/decoders.rs
+index 380df739..d4146e20 100644
+--- a/core/src/backend/audio/decoders.rs
++++ b/core/src/backend/audio/decoders.rs
+@@ -43,6 +43,9 @@ pub enum Error {
+ 
+     #[error("Too many sounds are playing")]
+     TooManySounds,
++
++    #[error("Audio output is unavailable")]
++    OutputUnavailable,
+ }
+ 
+ /// An audio decoder. Can be used as an `Iterator` to return stereo sample frames.
+diff --git a/core/src/backend/audio/mixer.rs b/core/src/backend/audio/mixer.rs
+index 67eac572..ad24ad2e 100644
+--- a/core/src/backend/audio/mixer.rs
++++ b/core/src/backend/audio/mixer.rs
+@@ -88,6 +88,8 @@ trait Stream: dasp::signal::Signal<Frame = [i16; 2]> + Send + Sync {
+     /// The sample rate of the underlying audio source of this stream. For example, this will return
+     /// 22050 when playing a 22KHz audio file, even if the output rate is 44KHz.
+     fn source_sample_rate(&self) -> u16;
++
++    fn set_output_sample_rate(&mut self, _sample_rate: u32) {}
+ }
+ 
+ /// A stream that wraps a `Decoder`.
+@@ -251,6 +253,32 @@ impl AudioMixer {
+         }
+     }
+ 
++    /// Whether there are instances left for the output callback to mix.
++    pub fn has_active_sounds(&self) -> bool {
++        !self
++            .sound_instances
++            .lock()
++            .expect("Cannot be called reentrant")
++            .is_empty()
++    }
++
++    /// Configure a new output while the previous proxy is disconnected and
++    /// all queued instances are still at the start of playback.
++    pub fn set_output_format(&mut self, num_channels: u8, sample_rate: u32) {
++        assert!(matches!(num_channels, 1 | 2));
++        self.num_output_channels = num_channels;
++        if self.output_sample_rate != sample_rate {
++            self.output_sample_rate = sample_rate;
++            let mut instances = self
++                .sound_instances
++                .lock()
++                .expect("Cannot be called reentrant");
++            for (_, instance) in instances.iter_mut() {
++                instance.stream.set_output_sample_rate(sample_rate);
++            }
++        }
++    }
++
+     /// Creates a proxy that may be sent to a different thread.
+     pub fn proxy(&self) -> AudioMixerProxy {
+         AudioMixerProxy {
+@@ -374,8 +402,11 @@ impl AudioMixer {
+         // Resample the stream to the output sample rate.
+         let stream = self.make_resampler(stream);
+         if let Some(envelope) = &settings.envelope {
+-            let envelope_signal = EnvelopeSignal::new(&envelope[..], self.output_sample_rate);
+-            Ok(Box::new(MulAmpStream::new(stream, envelope_signal)) as Box<dyn Stream>)
++            Ok(Box::new(MulAmpStream::new(
++                stream,
++                envelope,
++                self.output_sample_rate,
++            )))
+         } else {
+             Ok(Box::new(stream) as Box<dyn Stream>)
+         }
+@@ -608,6 +639,20 @@ impl AudioMixer {
+         Ok(handle)
+     }
+ 
++    /// Issue a distinct, already completed instance for a discarded sound.
++    /// The manager can dispatch its completion without queuing a decoder or
++    /// confusing it with another sound discarded during the same frame.
++    pub fn discard_sound(&mut self, sound: SoundHandle) -> SoundInstanceHandle {
++        let empty = DecoderStream::new(PcmDecoder::new(std::io::empty(), false, 44100, true));
++        let mut instances = self
++            .sound_instances
++            .lock()
++            .expect("Cannot be called reentrant");
++        let handle = instances.insert(SoundInstance::new_sound(sound, Box::new(empty)));
++        instances.remove(handle);
++        handle
++    }
++
+     /// Starts a `Substream` backed audio stream.
+     pub fn start_substream(
+         &mut self,
+@@ -899,6 +944,11 @@ where
+     fn source_sample_rate(&self) -> u16 {
+         self.0.source().source_sample_rate()
+     }
++
++    fn set_output_sample_rate(&mut self, sample_rate: u32) {
++        self.0
++            .set_hz_to_hz(self.source_sample_rate().into(), sample_rate.into());
++    }
+ }
+ 
+ impl<S, I> dasp::signal::Signal for ConverterStream<S, I>
+@@ -920,30 +970,23 @@ where
+ }
+ 
+ /// A stream that multiples a source stream by an amplitude stream to produce an enveloped stream.
+-struct MulAmpStream<S, E>
+-where
+-    S: Stream,
+-    E: dasp::signal::Signal<Frame = [f32; 2]> + Send + Sync,
+-{
++struct MulAmpStream<S> {
+     stream: S,
+-    envelope: E,
++    envelope: EnvelopeSignal,
++    points: swf::SoundEnvelope,
+ }
+ 
+-impl<S, E> MulAmpStream<S, E>
+-where
+-    S: Stream,
+-    E: dasp::signal::Signal<Frame = [f32; 2]> + Send + Sync,
+-{
+-    fn new(stream: S, envelope: E) -> Self {
+-        Self { stream, envelope }
++impl<S: Stream> MulAmpStream<S> {
++    fn new(stream: S, points: &swf::SoundEnvelope, sample_rate: u32) -> Self {
++        Self {
++            stream,
++            envelope: EnvelopeSignal::new(points, sample_rate),
++            points: points.clone(),
++        }
+     }
+ }
+ 
+-impl<S, E> Stream for MulAmpStream<S, E>
+-where
+-    S: Stream,
+-    E: dasp::signal::Signal<Frame = [f32; 2]> + Send + Sync,
+-{
++impl<S: Stream> Stream for MulAmpStream<S> {
+     #[inline]
+     fn source_position(&self) -> u32 {
+         self.stream.source_position()
+@@ -953,13 +996,14 @@ where
+     fn source_sample_rate(&self) -> u16 {
+         self.stream.source_sample_rate()
+     }
++
++    fn set_output_sample_rate(&mut self, sample_rate: u32) {
++        self.stream.set_output_sample_rate(sample_rate);
++        self.envelope = EnvelopeSignal::new(&self.points, sample_rate);
++    }
+ }
+ 
+-impl<S, E> dasp::signal::Signal for MulAmpStream<S, E>
+-where
+-    S: Stream,
+-    E: dasp::signal::Signal<Frame = [f32; 2]> + Send + Sync,
+-{
++impl<S: Stream> dasp::signal::Signal for MulAmpStream<S> {
+     type Frame = [i16; 2];
+ 
+     #[inline]
+diff --git a/core/src/display_object/movie_clip.rs b/core/src/display_object/movie_clip.rs
+index 15d3e97a..afed814d 100644
+--- a/core/src/display_object/movie_clip.rs
++++ b/core/src/display_object/movie_clip.rs
+@@ -199,6 +199,7 @@ pub struct MovieClipData<'gc> {
+     next_avm1_clip: Lock<Option<MovieClip<'gc>>>,
+ 
+     audio_stream: Cell<Option<SoundInstanceHandle>>,
++    skipped_audio_frame: Cell<Option<u16>>,
+ 
+     #[collect(require_static)]
+     clip_event_handlers: OnceCell<Box<[ClipEventHandler]>>,
+@@ -251,6 +252,7 @@ impl<'gc> MovieClipData<'gc> {
+             tag_stream_pos: Cell::new(0),
+             current_frame: Cell::new(0),
+             audio_stream: Cell::new(None),
++            skipped_audio_frame: Cell::new(None),
+             object1: Lock::new(None),
+             object2: Lock::new(None),
+             clip_event_handlers: OnceCell::new(),
+@@ -404,6 +406,7 @@ impl<'gc> MovieClip<'gc> {
+         write.flags.set(MovieClipFlags::PLAYING);
+         write.current_frame.set(0);
+         write.audio_stream.take();
++        write.skipped_audio_frame.take();
+     }
+ 
+     pub fn set_initialized(self) {
+@@ -1414,6 +1417,13 @@ impl<'gc> MovieClip<'gc> {
+         let data = shared.swf_data.clone();
+         let mut reader = data.read_from(self.0.tag_stream_pos.get());
+ 
++        if context.audio.stream_audio_suppressed()
++            && let Some(stream) = self.0.audio_stream.take()
++        {
++            context.stop_sound(stream);
++            self.0.skipped_audio_frame.set(Some(self.0.current_frame()));
++        }
++
+         let tag_callback = |reader: &mut SwfStream<'_>, tag_code| {
+             match tag_code {
+                 TagCode::DoAction => self.do_action(context, reader),
+@@ -1455,6 +1465,10 @@ impl<'gc> MovieClip<'gc> {
+                 }
+                 TagCode::SetBackgroundColor => self.set_background_color(context, reader),
+                 TagCode::StartSound if run_sounds => self.start_sound_1(context, reader),
++                TagCode::SoundStreamHead | TagCode::SoundStreamHead2 => {
++                    self.0.skipped_audio_frame.take();
++                    Ok(())
++                }
+                 TagCode::SoundStreamBlock if run_sounds => self.sound_stream_block(context, reader),
+                 TagCode::ShowFrame => return Ok(ControlFlow::Exit),
+                 _ => Ok(()),
+@@ -3480,6 +3494,7 @@ impl<'gc> MovieClipData<'gc> {
+ 
+     /// Stops the audio stream if one is playing.
+     fn stop_audio_stream(&self, context: &mut UpdateContext<'gc>) {
++        self.skipped_audio_frame.take();
+         if let Some(audio_stream) = self.audio_stream.take() {
+             context.stop_sound(audio_stream);
+         }
+@@ -4624,23 +4639,33 @@ impl<'gc, 'a> MovieClip<'gc> {
+         context: &mut UpdateContext<'gc>,
+         _reader: &mut SwfStream<'a>,
+     ) -> Result<(), Error> {
+-        let audio_stream = self.0.playing().then(|| {
+-            let read = self.0.shared_cell();
+-            if let (Some(stream_info), None) = (&read.audio_stream_info, self.0.audio_stream.get())
+-            {
+-                let mut slice = self.0.shared.get().swf_data.clone();
+-                slice.end = slice.start + self.0.tag_stream_len();
+-                slice.start += self.0.tag_stream_pos.get() as usize;
+-                Some(context.start_stream(self, self.0.current_frame(), slice, stream_info))
+-            } else {
+-                None
+-            }
+-        });
++        if !self.0.playing() || self.0.audio_stream.get().is_some() {
++            return Ok(());
++        }
++        let read = self.0.shared_cell();
++        let Some(stream_info) = &read.audio_stream_info else {
++            return Ok(());
++        };
+ 
+-        if let Some(stream) = audio_stream.flatten() {
+-            self.0.audio_stream.set(stream);
++        let frame = self.0.current_frame();
++        // A run of PCM/ADPCM blocks ends at a gap. MP3 can span gaps with
++        // buffered samples, so keep skipping until a new header or seek.
++        let continuing = self.0.skipped_audio_frame.get().is_some_and(|last| {
++            stream_info.stream_format.compression == swf::AudioCompression::Mp3
++                || frame <= last.saturating_add(1)
++        });
++        if continuing || context.audio.stream_audio_suppressed() {
++            self.0.skipped_audio_frame.set(Some(frame));
++            return Ok(());
+         }
++        self.0.skipped_audio_frame.take();
+ 
++        let mut slice = self.0.shared.get().swf_data.clone();
++        slice.end = slice.start + self.0.tag_stream_len();
++        slice.start += self.0.tag_stream_pos.get() as usize;
++        self.0
++            .audio_stream
++            .set(context.start_stream(self, frame, slice, stream_info));
+         Ok(())
+     }
+ 
+-- 
+2.43.0
+

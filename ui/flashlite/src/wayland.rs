@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
 use flashlite_player::{
-    input::{Key, descriptor, from_keysym, phone_key},
+    input::{Key, SoftRightHold, descriptor, from_keysym, phone_key},
     pacing::FramePacer,
     pixels::{Dirty, Rect, letterbox, letterbox_rect, letterbox_region},
     softkeys::SoftKeys,
@@ -157,6 +157,7 @@ pub struct State {
     /// Each held key that repeats, with its next repeat. Every held key repeats on its
     /// own: games that move a step per key press keep moving while another key is tapped.
     repeat: Vec<(u32, Instant)>,
+    soft_right_hold: SoftRightHold,
     rate: i32,
     delay: i32,
     soft: SoftKeys,
@@ -644,6 +645,7 @@ impl Dispatch<wl_seat::WlSeat, ()> for State {
             } else if let Some(k) = s.keyboard.take() {
                 k.release();
                 s.repeat.clear();
+                s.soft_right_hold.cancel();
             }
         }
     }
@@ -710,6 +712,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                 }
                 s.soft.set_foreground(false);
                 s.repeat.clear();
+                s.soft_right_hold.cancel();
                 s.player
                     .lock()
                     .unwrap()
@@ -729,6 +732,11 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
             } => {
                 let down = v == wl_keyboard::KeyState::Pressed;
                 let sym = s.xkb.sym(key);
+                if down && from_keysym(sym) == Some(Key::PageDown) {
+                    s.soft_right_hold.press(key, Instant::now());
+                } else if !down {
+                    s.soft_right_hold.release(key);
+                }
                 s.key(sym, down);
                 s.repeat.retain(|&(k, _)| k != key);
                 if down && s.rate > 0 && s.xkb.repeats(key) {
@@ -782,6 +790,7 @@ pub fn run(
         player,
         flash_lite,
         repeat: Vec::new(),
+        soft_right_hold: SoftRightHold::default(),
         rate: 25,
         delay: 600,
         soft: SoftKeys::default(),
@@ -826,6 +835,9 @@ pub fn run(
             }
         }
         let now = Instant::now();
+        if s.soft_right_hold.expired(now) {
+            break;
+        }
         s.soft.dispatch(now);
         let period = Duration::from_secs_f64(1.0 / s.rate.clamp(1, 1000) as f64);
         for i in 0..s.repeat.len() {
@@ -867,7 +879,13 @@ pub fn run(
         } else {
             None
         };
-        for t in s.repeat.iter().map(|x| x.1).chain(s.soft.retry_deadline()) {
+        for t in s
+            .repeat
+            .iter()
+            .map(|x| x.1)
+            .chain(s.soft.retry_deadline())
+            .chain(s.soft_right_hold.deadline())
+        {
             let d = t.saturating_duration_since(Instant::now());
             timeout = Some(timeout.map_or(d, |x| x.min(d)));
         }
@@ -891,28 +909,15 @@ pub fn run(
                     events: libc::POLLIN | if want_write { libc::POLLOUT } else { 0 },
                     revents: 0,
                 },
-                libc::pollfd {
-                    fd: -1,
-                    events: 0,
-                    revents: 0,
-                },
+                crate::UNUSED_FD,
+                crate::UNUSED_FD,
             ];
             if let Some((fd, write)) = s.soft.poll_interest() {
                 pfds[1].fd = fd;
                 pfds[1].events = libc::POLLIN | if write { libc::POLLOUT } else { 0 };
             }
-            let ms = timeout.map_or(-1, |d| {
-                d.as_millis()
-                    .saturating_add(u128::from(d.subsec_nanos() % 1_000_000 != 0))
-                    .min(i32::MAX as u128) as i32
-            });
-            let n = unsafe { libc::poll(pfds.as_mut_ptr(), 2, ms) };
-            if n < 0 {
-                drop(guard);
-                if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-                    return Err(std::io::Error::last_os_error().into());
-                }
-            } else if pfds[0].revents & libc::POLLIN != 0 {
+            crate::wait_for_events(&s.player, &mut pfds, timeout)?;
+            if pfds[0].revents & libc::POLLIN != 0 {
                 guard.read()?;
             } else {
                 drop(guard);

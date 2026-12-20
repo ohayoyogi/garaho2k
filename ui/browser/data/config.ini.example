@@ -12,6 +12,8 @@ home=keypad:start
 search-url=https://html.duckduckgo.com/html/?q=%s
 # Empty means a built-in mobile (iPhone Safari) user agent.
 user-agent=
+# Executable for Flash downloads (a name on PATH or a path).
+flash_player=flashlite-run
 # Pages are laid out as if the screen were this many CSS pixels wide, like a
 # phone browser. 0 lays out at the real window width (often too narrow).
 viewport-width=320

@@ -3,7 +3,7 @@
 import os, struct, sys, zlib
 sys.path.insert(0,os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from swfgen.avm1 import disassemble
-NAMES={0:'End',1:'ShowFrame',2:'DefineShape',9:'SetBackgroundColor',12:'DoAction',26:'PlaceObject2',32:'DefineShape3',34:'DefineButton2',36:'DefineBitsLossless2',37:'DefineEditText',39:'DefineSprite'}
+NAMES={0:'End',1:'ShowFrame',2:'DefineShape',9:'SetBackgroundColor',12:'DoAction',14:'DefineSound',15:'StartSound',18:'SoundStreamHead',19:'SoundStreamBlock',26:'PlaceObject2',32:'DefineShape3',34:'DefineButton2',36:'DefineBitsLossless2',37:'DefineEditText',39:'DefineSprite',45:'SoundStreamHead2',56:'ExportAssets'}
 def parse(data):
     if len(data)<8 or data[:3] not in (b'FWS',b'CWS'): raise ValueError('not FWS or CWS')
     version=data[3]; length=struct.unpack_from('<I',data,4)[0]
