@@ -1,0 +1,234 @@
+# Sourced by the UI supervisor: QMI checks around starting ModemManager.
+# Keep qmicli's original output for recovery,
+# and compare route tuples so a different device prefix or order is harmless.
+wms_route_options() {
+	# Match the four WMS enum nicknames printed by qmicli 1.36.
+	awk '
+		/ Got [0-9]+ SMS routes:$/ { expected=$(NF-2) }
+		/^[[:space:]]*Message Type:/ { type=$NF }
+		/^[[:space:]]*Message Class:/ { class=$NF }
+		/^[[:space:]]*Storage Type:/ { storage=$NF }
+		/^[[:space:]]*Receipt Action:/ {
+			action=$NF
+			if (type != "point" || class !~ /^([0-3]|none|cdma)$/ ||
+			    storage !~ /^(none|uim|nv)$/ ||
+			    action !~ /^(discard|store-and-notify|transfer-only|transfer-and-ack|unknown)$/)
+				exit 1
+			print "type=" type ",class=" class ",storage=" storage ",receipt-action=" action
+			count++
+			type=class=storage=""
+		}
+		END { if (!count || count != expected) exit 1 }
+	'
+}
+
+wms_routes() (
+	action=$1
+	# Keep the backup outside the store owned by the UI user.
+	dir=$R/var/lib/bananui-modem
+	umask 077
+	[ ! -L "$dir" ] || exit 1
+	[ "$action" != save ] || mkdir "$dir" 2>/dev/null || [ -d "$dir" ] || exit 1
+	cd "$dir" || exit 1
+	[ "$(pwd -P)" = "$(busybox realpath "$R/var/lib")/bananui-modem" ] &&
+		[ "$(stat -c '%u:%a' .)" = 0:700 ] || exit 1
+	backup=wms-routes.wroomd
+	marker=routes-changed
+	for file in "$backup" "$marker"; do
+		[ ! -L "$file" ] || exit 1
+		[ ! -e "$file" ] ||
+			{ [ -f "$file" ] && [ "$(stat -c '%u:%a:%h' "$file")" = 0:600:1 ]; } || exit 1
+	done
+	# A backup alone is normal after a verified rollback. A marker alone
+	# must never cause the modem's changed routes to become the backup.
+	if [ -f "$backup" ]; then
+		expected=$(wms_route_options < "$backup") || exit 1
+	elif [ -f "$marker" ]; then
+		exit 2
+	fi
+	[ "$action" != check ] || exit 0
+	if [ "$action" = save ]; then
+		if [ ! -f "$backup" ]; then
+			route_tmp=$(mktemp .routes.XXXXXX) || exit 1
+			trap 'rm -f "$route_tmp"' EXIT
+			wms_qmi --wms-get-routes > "$route_tmp" &&
+				wms_route_options < "$route_tmp" > /dev/null &&
+				mv "$route_tmp" "$backup" || exit 1
+		fi
+		# Publish before launching MM so a failed boot cannot lose the rollback.
+		: > "$marker" && sync
+	else
+		[ -f "$marker" ] || exit 0
+		sorted=$(printf '%s\n' "$expected" | sort) || exit 1
+		routes=$(wms_qmi --wms-get-routes) || exit 1
+		actual=$(printf '%s\n' "$routes" | wms_route_options) || exit 1
+		if [ "$(printf '%s\n' "$actual" | sort)" = "$sorted" ]; then
+			# A matching read before any write means the modem kept the routes.
+			rm -f "$marker"
+			exit
+		fi
+		options=$(printf '%s\n' "$expected" | busybox paste -sd , -) || exit 1
+		wms_qmi --device-open-sync --wms-set-routes="$options" > /dev/null || exit 1
+		routes=$(wms_qmi --wms-get-routes) || exit 1
+		actual=$(printf '%s\n' "$routes" | wms_route_options) || exit 1
+		# The modem takes time to persist writes. Check again on the next boot.
+		[ "$(printf '%s\n' "$actual" | sort)" = "$sorted" ]
+	fi
+)
+
+# Publish in one rename. Never reopen a temporary path in the UI directory
+# as root: the UI may have replaced it between creation and use.
+route_status() (
+	if [ -z "$1" ]; then
+		rm -f "$SYS/sms-routes"
+		exit
+	fi
+	uim_log "SMS routes: $1"
+	umask 022
+	set -C
+	file=$(busybox mktemp -u "$SYS/.sms-routes.XXXXXX") || exit 1
+	printf '%s\n' "$1" > "$file" || exit 1
+	mv -fT "$file" "$SYS/sms-routes"
+)
+
+# Both launchers must agree before opening the QMI port through the proxy.
+check_backend() {
+	local binary
+	if [ "$UI_MODEM_BACKEND" = mm ]; then
+		for binary in /usr/sbin/ModemManager /usr/local/sbin/bananui-login1-shim /usr/local/sbin/bananui-mm-net; do
+			[ -f "$R$binary" ] && [ -x "$R$binary" ] && continue
+			uim_kmsg "$binary missing or not executable; using wroomd"
+			UI_MODEM_BACKEND=wroomd
+			break
+		done
+	fi
+	check_routes
+}
+
+# Decide before exporting the backend, so UI clients follow the fallback.
+check_routes() {
+	route_error=
+	local dir=$R/var/lib/bananui-modem
+	[ -e "$dir" ] || [ -L "$dir" ] || return 0
+	if wms_routes check; then
+		return 0
+	elif [ $? = 2 ]; then
+		route_error=backup-missing
+	else
+		route_error=backup-invalid
+	fi
+	UI_MODEM_BACKEND=wroomd
+}
+
+# qmicli --uim-get-card-status on stdin. MM's SIM checks need the primary GW session
+# and a card application that is ready or waiting for PIN/PUK; right after the modem
+# comes up the UIM can still lack both, and MM then gives up with sim-missing.
+# Exit 0 when ready, 3 when no slot holds a usable card (absent or card error),
+# 1 otherwise (still starting, or output not understood).
+uim_card_ready() {
+	awk '
+		/^[[:space:]]*Primary GW:/ { gw = ($0 !~ /session doesn.t exist/) }
+		/^[[:space:]]*Card state:/ {
+			if ($0 ~ /\047present\047/) card = 1
+			else if ($0 ~ /\047(absent|error)\047/) missing = 1
+		}
+		/^[[:space:]]*Application state:/ {
+			if ($0 ~ /\047(ready|pin1-or-upin-pin-required|puk1-or-upin-puk-required)\047/)
+				app = 1
+		}
+		END {
+			if (gw && card && app) exit 0
+			if (missing && !card) exit 3
+			exit 1
+		}
+	'
+}
+
+# The lines of qmicli --uim-get-card-status that the decision uses, on one line.
+# They hold no identifiers (no ICCID, IMSI or AID).
+uim_card_summary() {
+	awk '
+		/^[[:space:]]*(Primary GW|Card state|Application state):/ {
+			sub(/^[[:space:]]*/, ""); gsub(/[[:space:]]+/, " "); out = out (out ? "; " : "") $0
+		}
+		END { print out ? out : "no card status lines" }
+	'
+}
+
+# Overridden by the tests.
+uim_now() {
+	local up idle
+	read -r up idle < /proc/uptime
+	echo "${up%%.*}"
+}
+uim_pause() { sleep 1; }
+uim_kmsg() { echo "kyf31-bananui: $*" > /dev/kmsg; }
+uim_log() {
+	up=$(cut -d ' ' -f 1 /proc/uptime 2> /dev/null) || up=?
+	printf '%s (uptime %s) %s\n' "$(date +%H:%M:%S)" "$up" "$*"
+}
+
+# One card status poll through wms_qmi; same exit codes as uim_card_ready. Logs the
+# summary when it changes, so the log shows how the card came up.
+uim_status() {
+	if status=$(wms_qmi --uim-get-card-status 2> /dev/null); then
+		rc=0
+		printf '%s\n' "$status" | uim_card_ready || rc=$?
+		summary="rc=$rc: $(printf '%s\n' "$status" | uim_card_summary)"
+	else
+		rc=1
+		summary='qmicli --uim-get-card-status failed'
+	fi
+	[ "$summary" = "${uim_last:-}" ] || uim_log "card status $summary"
+	uim_last=$summary
+	return "$rc"
+}
+
+# wait_uim LIMIT ABSENT: poll the card once a second. Exit 0 when it is ready; 3 when
+# it has looked absent (or in error) for ABSENT seconds in a row; 1 after LIMIT
+# seconds otherwise. Right after start-up the modem reports absent or error for a
+# while even with a SIM inserted, so one such answer decides nothing.
+wait_uim() {
+	limit=$1 absent_for=$2
+	start=$(uim_now) absent_since=
+	uim_last=
+	while :; do
+		now=$(uim_now)
+		rc=0
+		uim_status || rc=$?
+		case $rc in
+		0)
+			uim_log "SIM ready after $((now - start)) s"
+			return 0 ;;
+		3)
+			[ -n "$absent_since" ] || absent_since=$now
+			if [ $((now - absent_since)) -ge "$absent_for" ]; then
+				uim_log "no SIM card: absent or card error for $absent_for s"
+				uim_kmsg "no SIM card (absent or card error for $absent_for s)"
+				return 3
+			fi ;;
+		*)
+			absent_since= ;;
+		esac
+		if [ $((now - start)) -ge "$limit" ]; then
+			uim_log "SIM not ready after $limit s"
+			uim_kmsg "SIM not ready after $limit s"
+			return 1
+		fi
+		uim_pause
+	done
+}
+
+# mmcli -m any -K on stdin. Exit 0 for "failed, sim-missing", 1 when the modem got past
+# the SIM checks, 2 while it is still starting (or not there yet).
+mm_sim_state() {
+	awk -F '[[:space:]]*:[[:space:]]*' '
+		$1 == "modem.generic.state" { state = $2 }
+		$1 == "modem.generic.state-failed-reason" { reason = $2 }
+		END {
+			if (state == "failed" && reason == "sim-missing") exit 0
+			if (state == "" || state == "--" || state == "unknown" || state == "initializing") exit 2
+			exit 1
+		}
+	'
+}

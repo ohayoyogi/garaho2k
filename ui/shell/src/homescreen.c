@@ -225,7 +225,7 @@ static void sync_cellular(struct bsh_homescreen *hs)
 	BshCellularManager *cm = bsh_cellular_manager_get_default();
 	g_autoptr(GPtrArray) slots = bsh_cellular_manager_get_sim_slots(cm);
 	/* No wroomd: the radio status poll fills the cellular state. */
-	if (!slots->len) return;
+	if (!slots->len && !bsh_cellular_manager_uses_mm()) return;
 	for (guint i = 0; i < slots->len; i++) {
 		WroomdDBusWroomdSlot *slot = g_ptr_array_index(slots, i);
 		if (!wroomd_dbus_wroomd_slot_get_card_present(slot) ||

@@ -116,12 +116,44 @@ say "modem $(cat $rp/state), sound card: $(cat /proc/asound/card0/id 2>/dev/null
 # Cellular: the modem's QMI control channel (DATA5_CNTL) and its BAM-DMUX data channel only
 # open once a Data Port Mapper client maps them, as netmgrd does on the stock system. Then
 # /dev/wwan0qmi0 (rpmsg_wwan_ctrl) and wwan0 (qcom_bam_dmux, mux channel 0) appear. The modem
-# boots in the 'shutting-down' operating mode, so it is put online to register on the network.
+# boots in the 'shutting-down' operating mode, so choose its radio state before registration.
 # A data call is up to kyf31-wwan.
 for m in qcom_bam_dmux rpmsg_wwan_ctrl; do
 	grep -q "^$m " /proc/modules || insmod /lib/modules/$m.ko 2>/dev/null || say "insmod $m failed"
 done
-qmi() { timeout 20 chroot $R /usr/bin/qmicli "$@" 2>&1; }
+. /bin/kyf31-session
+requested_backend=$UI_MODEM_BACKEND
+# A rollback must leave the QMUX port to wroomd, even when the configured
+# backend was MM. The tools and the UI can live in different roots.
+if [ "$requested_backend" = mm ]; then
+	. /bin/kyf31-wms-routes
+	R=$UI_ROOT check_backend
+fi
+qmi() {
+	if [ "$UI_MODEM_BACKEND" = mm ] && [ -x "$R/usr/sbin/ModemManager" ] &&
+	   [ "$1:$2" = '-d:/dev/wwan0qmi0' ]; then
+		timeout 20 chroot $R /usr/bin/qmicli -p "$@" 2>&1
+	else
+		timeout 20 chroot $R /usr/bin/qmicli "$@" 2>&1
+	fi
+}
+# Match bsh_shell_ini_path: a user file replaces the system file as a whole.
+# Re-read on every port recovery, as the user can change it while running.
+airplane_enabled() {
+	{
+		ui_cat "${XDG_CONFIG_HOME:-$UI_HOME/.config}/bananui/shell.ini" 2>/dev/null ||
+			ui_cat /etc/bananui/shell.ini 2>/dev/null
+	} | awk '
+		{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
+		/^\[/ { radio = ($0 == "[radio]"); next }
+		radio && /^airplane[[:space:]]*=/ {
+			sub(/^[^=]*=[[:space:]]*/, "")
+			on = ($0 == "true" || $0 == "1")
+		}
+		END { exit !on }
+	'
+}
+
 wwan_up() {
 	for i in $(seq 1 30); do
 		qmi -d qrtr://0 --dpm-noop > /dev/null && break
@@ -134,9 +166,13 @@ wwan_up() {
 		sleep 1
 	done
 	[ -e /dev/wwan0qmi0 ] || { say "no /dev/wwan0qmi0"; return 1; }
-	qmi -d /dev/wwan0qmi0 --dms-set-operating-mode=online > /dev/null || say "could not set the modem online"
+	mode=online
+	# Keep the default wroomd path unchanged, including its direct QMI setup.
+	[ "$requested_backend" = mm ] && airplane_enabled && mode=low-power
+	qmi -d /dev/wwan0qmi0 --dms-set-operating-mode="$mode" > /dev/null || say "could not set the modem $mode"
 	qmi -d /dev/wwan0qmi0 --wda-set-data-format="link-layer-protocol=raw-ip" > /dev/null
-	say "QMI on /dev/wwan0qmi0, modem online"
+	say "QMI on /dev/wwan0qmi0, requested $mode"
+	: > /run/kyf31-modem-ready
 }
 [ -n "$rp" ] && [ "$(cat $rp/state)" = running ] && wwan_up
 
@@ -144,7 +180,6 @@ wwan_up() {
 # its mixer settings with it): route it again every time it appears.
 # Tell the user through the shell's notification server (it lights the screen). The session
 # bus address changes every boot, so take it from the running shell.
-. /bin/kyf31-session
 notify_dead() {
 	p=$(pidof bananui-shell) || return 0
 	bus=$(tr '\0' '\n' < /proc/${p%% *}/environ | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p')

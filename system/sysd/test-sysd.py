@@ -83,6 +83,34 @@ class Sysd(unittest.TestCase):
             time.sleep(0.01)
         self.assertEqual(path.read_bytes(), value)
 
+    def test_sms_wake_lock(self):
+        self.start()
+        acquire = self.root / "sys/power/wake_lock"
+        release = self.root / "sys/power/wake_unlock"
+        with self.connect() as client:
+            self.request(client, b"wakelock sms on")
+            self.assertEqual(acquire.read_bytes(), b"bananui-sms 30000000000")
+            # Startup released all locks before the first reply; a regular file
+            # (unlike sysfs) keeps the longer names' tails, so empty it now.
+            release.write_bytes(b"")
+            self.request(client, b"wakelock sms off")
+            self.assertEqual(release.read_bytes(), b"bananui-sms")
+            release.write_bytes(b"")
+            self.request(client, b"wakelock sms on")
+        self.wait_file(release, b"bananui-sms")
+
+    def test_sms_wake_lock_expires(self):
+        self.start()
+        release = self.root / "sys/power/wake_unlock"
+        with self.connect() as client:
+            release.write_bytes(b"")
+            self.request(client, b"wakelock sms on")
+            start = time.monotonic()
+            while release.read_bytes() != b"bananui-sms" and time.monotonic() - start < 33:
+                time.sleep(0.05)
+            self.assertGreaterEqual(time.monotonic() - start, 29)
+            self.assertEqual(release.read_bytes(), b"bananui-sms")
+
     def test_wake_locks_and_disconnect(self):
         proc = self.start()
         acquire = self.root / "sys/power/wake_lock"
@@ -112,7 +140,7 @@ class Sysd(unittest.TestCase):
             try:
                 self.stop(proc)
                 self.assertEqual(os.read(reader, 1024),
-                                 b"bananui-callbananui-low-batteryfeedbackd-vibra")
+                                 b"bananui-callbananui-low-batteryfeedbackd-vibrabananui-sms")
             finally:
                 os.close(reader)
             self.assertEqual(c.recv(1024), b"")

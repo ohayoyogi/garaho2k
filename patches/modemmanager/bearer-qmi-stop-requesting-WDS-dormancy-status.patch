@@ -1,0 +1,41 @@
+From: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 16:39:25 +0900
+Subject: [PATCH] bearer-qmi: stop requesting WDS dormancy status reports
+
+The bearer does not use WDS dormancy status reports. On embedded
+modems, transitions between active and dormant states can frequently
+wake the host during a data connection.
+
+Omit the Dormancy Status TLV from the bearer WDS Set Event Report
+request.
+
+Forwarded: no
+Last-Update: 2026-12-11
+---
+ src/mm-bearer-qmi.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/mm-bearer-qmi.c b/src/mm-bearer-qmi.c
+index cf6c1fcf..3946b793 100644
+--- a/src/mm-bearer-qmi.c
++++ b/src/mm-bearer-qmi.c
+@@ -1508,6 +1508,8 @@ event_report_input_new (gboolean enable)
+ {
+     QmiMessageWdsSetEventReportInput *input;
+ 
++    /* Skip unused dormancy reports, which can frequently wake the host
++     * during a data connection on embedded modems. */
+     input = qmi_message_wds_set_event_report_input_new ();
+     qmi_message_wds_set_event_report_input_set_extended_data_bearer_technology (input, enable, NULL);
+     qmi_message_wds_set_event_report_input_set_limited_data_system_status (input, enable, NULL);
+@@ -1518,7 +1520,6 @@ event_report_input_new (gboolean enable)
+     qmi_message_wds_set_event_report_input_set_data_call_status (input, enable, NULL);
+     qmi_message_wds_set_event_report_input_set_current_data_bearer_technology (input, enable, NULL);
+     qmi_message_wds_set_event_report_input_set_mip_status (input, enable, NULL);
+-    qmi_message_wds_set_event_report_input_set_dormancy_status (input, enable, NULL);
+     qmi_message_wds_set_event_report_input_set_data_bearer_technology (input, enable, NULL);
+     qmi_message_wds_set_event_report_input_set_channel_rate (input, enable, NULL);
+ 
+-- 
+2.43.0
+

@@ -23,9 +23,11 @@ struct bsh_radio_status {
 	guint recheck[2];
 };
 
-/* wroomd owns the modem: the cellular state comes from it (homescreen.c). */
-static gboolean wroomd_present(void)
+/* A D-Bus backend supplies the cellular state to homescreen.c. */
+static gboolean cellular_backend_present(void)
 {
+	if (bsh_cellular_manager_uses_mm())
+		return TRUE;
 	g_autoptr(GPtrArray) slots =
 		bsh_cellular_manager_get_sim_slots(bsh_cellular_manager_get_default());
 	return slots && slots->len;
@@ -78,7 +80,7 @@ static void parse(struct bsh_radio_status *r, const char *out)
 		wifi = percent(number_after(out, "RSSI=", -90), -90, -50);
 	bsh_standby_set_wifi(r->standby, wifi);
 
-	if (wroomd_present())
+	if (cellular_backend_present())
 		return;
 	if (!strstr(out, "modem=1")) {
 		bsh_standby_set_cellular(r->standby, "", -1);
@@ -132,7 +134,7 @@ static void wifi_finished(GObject *source, GAsyncResult *result, gpointer data)
 	if (reply && g_str_has_prefix(reply, "ok wpa_state=COMPLETED "))
 		wifi = percent(number_after(reply, "rssi=", -90), -90, -50);
 	bsh_standby_set_wifi(r->standby, wifi);
-	if (!wroomd_present())
+	if (!cellular_backend_present())
 		bsh_standby_set_cellular(r->standby, "", -1);
 }
 
@@ -151,7 +153,7 @@ static void poll_now(struct bsh_radio_status *r)
 	g_autoptr(GSubprocess) p = g_subprocess_new(
 		G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, &error,
 		"/bin/sh", "-c", script, "sh", r->home_operator ? "1" : "",
-		wroomd_present() ? "1" : "", wifi ? wifi : "", qmux ? qmux : "", NULL);
+		cellular_backend_present() ? "1" : "", wifi ? wifi : "", qmux ? qmux : "", NULL);
 	if (!p) {
 		g_debug("radio status: %s", error->message);
 		return;

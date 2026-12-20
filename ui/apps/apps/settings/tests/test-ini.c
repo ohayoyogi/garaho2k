@@ -1,4 +1,5 @@
 #include "../src/ini.h"
+#include "../src/mm-radio.h"
 #include <glib/gstdio.h>
 #include <errno.h>
 #include <string.h>
@@ -217,11 +218,20 @@ static void defaults_daemon(void)
     g_rmdir(dir);
 }
 
+static void mm_technology(void)
+{
+    guint gsm = 1u << 3, umts = 1u << 9, lte = 1u << 14;
+    g_assert_cmpstr(mm_radio_technology(0), ==, "不明");
+    g_assert_cmpstr(mm_radio_technology(gsm), ==, "GSM");
+    g_assert_cmpstr(mm_radio_technology(gsm | umts), ==, "UMTS");
+    g_assert_cmpstr(mm_radio_technology(gsm | umts | lte), ==, "LTE");
+}
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     g_test_add_func("/ini/preserve-atomic-invalid-new", rewrite);
     g_test_add_func("/defaults/preserve-atomic-apn", defaults);
     g_test_add_func("/defaults/non-root-apn", defaults_daemon);
+    g_test_add_func("/mm/technology", mm_technology);
     return g_test_run();
 }

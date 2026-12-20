@@ -25,6 +25,16 @@ $I -m 644 "$W/dbus/de.abscue.obp.Wroomd.conf" "$R/etc/dbus-1/system.d/de.abscue.
 $I -m 644 "$W/udev/77-wroomd-net-qcom.rules" "$R/etc/udev/rules.d/77-wroomd-net-qcom.rules"
 $I -m 644 "$G2K/boot/device-tools/wroomd.default" "$R/etc/default/wroomd"
 $I -m 755 "$G2K/boot/device-tools/kyf31-wroomd-net" "$R/usr/local/libexec/kyf31-wroomd-net"
+MM=$G2K/system/login1-shim
+if [ -x "$MM/_build-armhf/bananui-login1-shim" ] &&
+   [ -x "$MM/_build-armhf/bananui-mm-net" ] &&
+   [ -f "$MM/org.freedesktop.ModemManager1.service" ]; then
+	$I -m 755 "$MM/_build-armhf/bananui-login1-shim" "$R/usr/local/sbin/bananui-login1-shim"
+	$I -m 755 "$MM/_build-armhf/bananui-mm-net" "$R/usr/local/sbin/bananui-mm-net"
+	$I -m 644 "$MM/org.freedesktop.ModemManager1.service" "$R/usr/local/share/dbus-1/system-services/org.freedesktop.ModemManager1.service"
+else
+	echo "Skipping ModemManager helpers and activation file: incomplete shim build" >&2
+fi
 
 $I -m 755 "$G2K/boot/device-tools/kyf31-sleep-cycle" "$R/usr/local/bin/kyf31-sleep-cycle"
 $I -m 755 "$G2K/boot/initramfs/kyf31-touchwd" "$R/usr/local/sbin/kyf31-touchwd"

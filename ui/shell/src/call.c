@@ -20,6 +20,7 @@
 
 #define LIBFEEDBACK_USE_UNSTABLE_API
 
+#include "cellular_manager.h"
 #include "call.h"
 #include "input_dialog.h"
 
@@ -280,6 +281,13 @@ properties_changed_cb (WroomdDBusWroomdCall *call,
 
 
 static void
+mm_call_notify (WroomdDBusWroomdCall *call, GParamSpec *pspec, BshCall *self)
+{
+  properties_changed_cb (call, NULL, NULL, self);
+}
+
+
+static void
 bsh_call_set_property (GObject *object,
                        guint property_id,
                        const GValue *value,
@@ -290,11 +298,15 @@ bsh_call_set_property (GObject *object,
   switch (property_id) {
   case BSH_CALL_PROP_CALL:
     g_set_object (&self->call, g_value_get_object (value));
-    g_signal_connect_object (self->call,
-                             "g-properties-changed",
-                             G_CALLBACK(properties_changed_cb),
-                             self,
-                             G_CONNECT_DEFAULT);
+    if (G_IS_DBUS_PROXY (self->call))
+      g_signal_connect_object (self->call,
+                               "g-properties-changed",
+                               G_CALLBACK(properties_changed_cb),
+                               self,
+                               G_CONNECT_DEFAULT);
+    else
+      g_signal_connect_object (self->call, "notify",
+                               G_CALLBACK (mm_call_notify), self, 0);
     properties_changed_cb (self->call, NULL, NULL, self);
     break;
   default:
@@ -353,7 +365,7 @@ call_accept_cb (WroomdDBusWroomdCall *call,
                 BshCall              *self)
 {
   g_autoptr(GError) error = NULL;
-  if (!wroomd_dbus_wroomd_call_call_accept_finish (call, res, &error)) {
+  if (!bsh_cellular_manager_action_finish (G_OBJECT (call), res, &error)) {
     g_warning ("Error accepting call: %s", error->message);
   } else {
     g_debug ("Successfully accepted call");
@@ -367,7 +379,7 @@ call_hangup_cb (WroomdDBusWroomdCall *call,
                 BshCall              *self)
 {
   g_autoptr(GError) error = NULL;
-  if (!wroomd_dbus_wroomd_call_call_hangup_finish (call, res, &error)) {
+  if (!bsh_cellular_manager_action_finish (G_OBJECT (call), res, &error)) {
     g_warning ("Error ending call: %s", error->message);
   } else {
     g_debug ("Successfully ended call");
@@ -473,9 +485,9 @@ bsh_call_init (BshCall *self)
 void
 bsh_call_accept (BshCall *self)
 {
-  wroomd_dbus_wroomd_call_call_accept (
+  bsh_cellular_manager_call_action (
     self->call,
-    NULL,
+    TRUE,
     (GAsyncReadyCallback) call_accept_cb,
     self);
 }
@@ -484,9 +496,9 @@ bsh_call_accept (BshCall *self)
 void
 bsh_call_hangup (BshCall *self)
 {
-  wroomd_dbus_wroomd_call_call_hangup (
+  bsh_cellular_manager_call_action (
     self->call,
-    NULL,
+    FALSE,
     (GAsyncReadyCallback) call_hangup_cb,
     self);
 }

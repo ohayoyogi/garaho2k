@@ -65,6 +65,8 @@ rootfs/compare-rootfs.sh t            # 実機の記録（docs/rootfs）と比�
 - **端末ごとのデータ**：ssh のホスト鍵（dropbear が初回に作る）、`/root/.ssh/authorized_keys`、
   Wi-Fi の設定（`/data/local/kyf31/wpa_supplicant.conf`、rootfs の外）、モデムの EFS の写し、
   SMS・通話履歴・連絡先・アラーム（`/var/lib/bananui`、`/var/lib/wroomd`）、machine-id。
+  SMS 経路のバックアップと復元マーカーは、ある場合は次回起動での照合に必要なので、
+  `/var/lib/bananui-modem` を所有者・権限ごと移す（root、ディレクトリ 0700、ファイル 0600）。
   実機に入れるときに、machine-id を `dbus-uuidgen > /etc/machine-id` で作る。
 
 ## まだ無いもの
@@ -73,3 +75,31 @@ rootfs/compare-rootfs.sh t            # 実機の記録（docs/rootfs）と比�
   rootfs を置く空きが無い。入れ替えるときは、上の「端末ごとのデータ」を移す手順と合わせて作る。
 - ビルド用のパッケージを除いた、実機用だけの rootfs（`packages-build.txt`）。除くと、
   それらが依存で入れていた共有ライブラリが足りなくなるので、先に名前で並べる必要がある。
+
+### ModemManager を使う場合
+
+既定のモデムバックエンドは wroomd。ModemManager を使う場合は
+`rootfs/mk-modemmanager.sh` で armhf のパッケージを作り、対象の trixie
+ルートで次の 2 つを同時にインストールする。
+
+```sh
+apt install ./modemmanager_1.24.2-2+kyf31.3_armhf.deb ./libmm-glib0_1.24.2-2+kyf31.3_armhf.deb
+```
+
+`scripts/build-ui.sh` と `scripts/install-rootfs.sh` で shim とネットワーク
+ヘルパーを入れる。後者は D-Bus のサービス定義も配置し、起動順序をブート
+スクリプトに任せる。ビルド成果物がそろっていれば 3 ファイルまとめて
+配置する。システムの `/etc/bananui/shell.ini` に以下を追加して
+再起動すると、有効になる。MM 本体・shim・ネットワークヘルパーのうち
+実行できないものがあれば、wroomd で起動する。
+
+```ini
+[modem]
+backend=mm
+```
+
+wroomd に戻すには `backend=wroomd` に変更して再起動する。元の SMS 経路の
+バックアップと復元マーカーは root 専用（0700）の `/var/lib/bananui-modem`
+に置く。wroomd の起動前に現在の経路を照合し、一致すればマーカーを削除する。
+不一致なら復元・照合し、マーカーを残して次回起動時にも確認する。モデムが
+変更を書き込めるように、復元後は再起動や電源オフまで約 3 分待つ。

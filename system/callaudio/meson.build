@@ -9,3 +9,5 @@ daemon = executable('kyf31-callaudio', ['src/main.c', 'src/alsa.c'], link_with: 
 install_data('de.abscue.obp.CallAudio.conf', install_dir: '/etc/dbus-1/system.d')
 fake = executable('test-callaudio', ['tests/bus.c', 'tests/fake.c'], link_with: core, dependencies: gio)
 test('callaudio-private-bus', find_program('dbus-run-session'), args: ['--', fake, daemon], timeout: 240)
+test('callaudio-rollback', fake, args: ['--rollback-only'])
+test('callaudio-mm-private-bus', find_program('dbus-run-session'), args: ['--', fake, daemon, '--mm'], timeout: 240)

@@ -119,6 +119,14 @@ The top panel shows transmit/receive arrows next to the signal bars while a wroo
 network has an address. The bars themselves are the registration that calls and SMS
 use, so they stay with mobile data off.
 
+With wroomd (the default), the shell still posts each incoming SMS fragment
+directly from MessageReceived. In MM mode only bananui-smsd reads SMS objects.
+The shell lists unacknowledged messages on startup, when the service appears
+and on Stored, then acknowledges successful notifications with MarkNotified.
+A store failure (StoreFailed, or StoreState when the service appears) stays as
+a warning until StoreRecovered or a store that works again.
+Both modes show SMS route warnings until the status file disappears.
+
 The engraved F1/F2/F3 keys send Linux KEY_F5/F6/F7. Each accepts `none` (default),
 `home` (show the standby; the apps keep running), `switcher` (list the running
 apps: the key or Down moves on, Up back, 1-9 or Enter switches, Back closes), or

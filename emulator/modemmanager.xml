@@ -1,0 +1,118 @@
+<!-- ModemManager 1.24.2 interface subset for the emulator. -->
+<node>
+  <interface name="org.freedesktop.ModemManager1.Modem">
+    <method name="Enable">
+      <arg name="enable" type="b" direction="in" />
+    </method>
+    <method name="SetPowerState">
+      <arg name="state" type="u" direction="in" />
+    </method>
+    <property name="Sim" type="o" access="read" />
+    <property name="Bearers" type="ao" access="read" />
+    <property name="Manufacturer" type="s" access="read" />
+    <property name="Model" type="s" access="read" />
+    <property name="Revision" type="s" access="read" />
+    <property name="EquipmentIdentifier" type="s" access="read" />
+    <property name="UnlockRequired" type="u" access="read" />
+    <property name="UnlockRetries" type="a{uu}" access="read" />
+    <property name="State" type="i" access="read" />
+    <property name="StateFailedReason" type="u" access="read" />
+    <property name="AccessTechnologies" type="u" access="read" />
+    <property name="SignalQuality" type="(ub)" access="read" />
+    <property name="OwnNumbers" type="as" access="read" />
+    <property name="PowerState" type="u" access="read" />
+  </interface>
+  <interface name="org.freedesktop.ModemManager1.Modem.Modem3gpp">
+    <property name="RegistrationState" type="u" access="read" />
+    <property name="OperatorCode" type="s" access="read" />
+    <property name="OperatorName" type="s" access="read" />
+  </interface>
+  <interface name="org.freedesktop.ModemManager1.Modem.Simple">
+    <method name="Connect">
+      <arg name="properties" type="a{sv}" direction="in" />
+      <arg name="bearer" type="o" direction="out" />
+    </method>
+    <method name="Disconnect">
+      <arg name="bearer" type="o" direction="in" />
+    </method>
+  </interface>
+  <interface name="org.freedesktop.ModemManager1.Modem.Voice">
+    <method name="DeleteCall">
+      <arg name="path" type="o" direction="in" />
+    </method>
+    <method name="CreateCall">
+      <arg name="properties" type="a{sv}" direction="in" />
+      <arg name="path" type="o" direction="out" />
+    </method>
+    <signal name="CallAdded">
+      <arg name="path" type="o" />
+    </signal>
+    <signal name="CallDeleted">
+      <arg name="path" type="o" />
+    </signal>
+    <property name="EmergencyOnly" type="b" access="read" />
+    <property name="Calls" type="ao" access="read" />
+  </interface>
+  <interface name="org.freedesktop.ModemManager1.Modem.Messaging">
+    <method name="List">
+      <arg name="result" type="ao" direction="out" />
+    </method>
+    <method name="Delete">
+      <arg name="path" type="o" direction="in" />
+    </method>
+    <method name="Create">
+      <arg name="properties" type="a{sv}" direction="in" />
+      <arg name="path" type="o" direction="out" />
+    </method>
+    <signal name="Added">
+      <arg name="path" type="o" />
+      <arg name="received" type="b" />
+    </signal>
+    <property name="Messages" type="ao" access="read" />
+  </interface>
+  <interface name="org.freedesktop.ModemManager1.Sim">
+    <method name="SendPin">
+      <arg name="pin" type="s" direction="in" />
+    </method>
+    <method name="SendPuk">
+      <arg name="puk" type="s" direction="in" />
+      <arg name="pin" type="s" direction="in" />
+    </method>
+    <property name="Active" type="b" access="read" />
+    <property name="SimIdentifier" type="s" access="read" />
+    <property name="Imsi" type="s" access="read" />
+    <property name="OperatorName" type="s" access="read" />
+  </interface>
+  <interface name="org.freedesktop.ModemManager1.Call">
+    <method name="Start" />
+    <method name="Accept" />
+    <method name="Hangup" />
+    <signal name="StateChanged">
+      <arg name="old" type="i" />
+      <arg name="new" type="i" />
+      <arg name="reason" type="u" />
+    </signal>
+    <property name="State" type="i" access="read" />
+    <property name="StateReason" type="i" access="read" />
+    <property name="Direction" type="i" access="read" />
+    <property name="Number" type="s" access="read" />
+  </interface>
+  <interface name="org.freedesktop.ModemManager1.Sms">
+    <method name="Send" />
+    <property name="State" type="u" access="read" />
+    <property name="PduType" type="u" access="read" />
+    <property name="Number" type="s" access="read" />
+    <property name="Text" type="s" access="read" />
+    <property name="Data" type="ay" access="read">
+      <!-- Raw bytes: a bytestring would add a NUL, which MM never sends for a text SMS. -->
+      <annotation name="org.gtk.GDBus.C.ForceGVariant" value="true"/>
+    </property>
+    <property name="Timestamp" type="s" access="read" />
+    <property name="Storage" type="u" access="read" />
+  </interface>
+  <interface name="org.freedesktop.ModemManager1.Bearer">
+    <property name="Interface" type="s" access="read" />
+    <property name="Connected" type="b" access="read" />
+    <property name="Ip4Config" type="a{sv}" access="read" />
+  </interface>
+</node>

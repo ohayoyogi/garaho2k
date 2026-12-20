@@ -2,6 +2,7 @@
 #include "ui.h"
 #include <bananui/systemsoftkeys.h>
 #include "store.h"
+#include "mm.h"
 #include <glib-unix.h>
 #include <locale.h>
 #include <stdarg.h>
@@ -166,10 +167,44 @@ static void dial_done(GObject *source, GAsyncResult *res, gpointer data)
     else { message("発信できません。回線の状態を確認してください"); g_clear_error(&e); }
     refresh();
 }
+static void dial_mm_result(gboolean ok)
+{
+    app.dialing = FALSE;
+    message(ok ? "発信しました" : "発信できません。回線の状態を確認してください");
+    refresh();
+}
+static void call_started(GObject *source, GAsyncResult *result, gpointer data)
+{
+    g_autoptr(GVariant) reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, NULL);
+    dial_mm_result(reply != NULL);
+}
+static void call_created(GObject *source, GAsyncResult *result, gpointer data)
+{
+    GDBusProxy *voice = G_DBUS_PROXY(source);
+    g_autofree char *owner = data;
+    g_autoptr(GVariant) reply = g_dbus_proxy_call_finish(voice, result, NULL);
+    g_autofree char *current_owner = g_dbus_proxy_get_name_owner(voice);
+    if (!reply || g_strcmp0(owner, current_owner) != 0) { dial_mm_result(FALSE); return; }
+    const char *path;
+    g_variant_get(reply, "(&o)", &path);
+    /* The object path is valid only for the service instance that created it. */
+    g_dbus_connection_call(g_dbus_proxy_get_connection(voice), owner, path, MM_CALL, "Start",
+        NULL, G_VARIANT_TYPE_UNIT, G_DBUS_CALL_FLAGS_NO_AUTO_START, 30000, NULL, call_started, NULL);
+}
 static void dial_slot(GDBusProxy *slot)
 {
     if (app.dialing) return;
     app.dialing = TRUE; message("発信しています");
+    if (mm_enabled()) {
+        char *owner = g_dbus_proxy_get_name_owner(slot);
+        if (!owner) { dial_mm_result(FALSE); return; }
+        GVariantBuilder props;
+        g_variant_builder_init(&props, G_VARIANT_TYPE_VARDICT);
+        g_variant_builder_add(&props, "{sv}", "number", g_variant_new_string(app.dial_number));
+        g_dbus_proxy_call(slot, "CreateCall", g_variant_new("(a{sv})", &props),
+            G_DBUS_CALL_FLAGS_NO_AUTO_START, 30000, NULL, call_created, owner);
+        return;
+    }
     g_dbus_proxy_call(slot, "Dial", g_variant_new("(s)", app.dial_number), G_DBUS_CALL_FLAGS_NONE, 30000, NULL, dial_done, NULL);
 }
 static void dial(const char *number)
@@ -182,12 +217,25 @@ static void dial(const char *number)
         }
     }
     g_ptr_array_set_size(app.slots, 0);
+    gboolean mm = mm_enabled();
     if (app.manager) {
         GList *objects = g_dbus_object_manager_get_objects(app.manager);
         for (GList *l = objects; l; l = l->next) {
-            GDBusInterface *iface = g_dbus_object_get_interface(l->data, SLOT);
+            GDBusInterface *iface = g_dbus_object_get_interface(l->data, mm ? MM_VOICE : SLOT);
             if (!iface) continue;
             GDBusProxy *slot = G_DBUS_PROXY(iface);
+            if (mm) {
+                g_autoptr(GDBusInterface) modem = g_dbus_object_get_interface(l->data, MM_MODEM);
+                g_autoptr(GVariant) state = modem ? g_dbus_proxy_get_cached_property(G_DBUS_PROXY(modem), "State") : NULL;
+                g_autoptr(GVariant) unlock = modem ? g_dbus_proxy_get_cached_property(G_DBUS_PROXY(modem), "UnlockRequired") : NULL;
+                g_autoptr(GVariant) sim = modem ? g_dbus_proxy_get_cached_property(G_DBUS_PROXY(modem), "Sim") : NULL;
+                if (state && g_variant_get_int32(state) >= MM_MODEM_ENABLED && unlock && sim &&
+                    !g_str_equal(g_variant_get_string(sim, NULL), "/") &&
+                    g_variant_get_uint32(unlock) == MM_MODEM_UNLOCKED)
+                    g_ptr_array_add(app.slots, slot);
+                else g_object_unref(slot);
+                continue;
+            }
             g_autoptr(GVariant) present = g_dbus_proxy_get_cached_property(slot, "CardPresent");
             g_autoptr(GVariant) lock = g_dbus_proxy_get_cached_property(slot, "Lock");
             g_autoptr(GVariant) priority = g_dbus_proxy_get_cached_property(slot, "Priority");
@@ -309,8 +357,14 @@ static void refresh(void)
     case SLOTS:
         for (guint i = 0; i < app.slots->len; i++) {
             GDBusProxy *slot = g_ptr_array_index(app.slots, i);
-            g_autoptr(GVariant) op = g_dbus_proxy_get_cached_property(slot, "NetworkOperator");
-            row("回線%u\n%s", i + 1, op ? g_variant_get_string(op, NULL) : "通信事業者不明");
+            g_autoptr(GVariant) op = NULL;
+            if (mm_enabled()) {
+                g_autoptr(GDBusInterface) network = g_dbus_object_manager_get_interface(app.manager,
+                    g_dbus_proxy_get_object_path(slot), MM_MODEM ".Modem3gpp");
+                if (network) op = g_dbus_proxy_get_cached_property(G_DBUS_PROXY(network), "OperatorName");
+            } else op = g_dbus_proxy_get_cached_property(slot, "NetworkOperator");
+            const char *name = op ? g_variant_get_string(op, NULL) : "通信事業者不明";
+            row("回線%u\n%s", i + 1, mm_enabled() && !*name ? "通信事業者不明" : name);
         }
         break;
     case FIELD: case VALUE: break;
@@ -478,7 +532,7 @@ int main(int argc, char **argv)
     app.monitor = g_file_monitor_directory(dir, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
     if (app.monitor) g_signal_connect(app.monitor, "changed", G_CALLBACK(file_changed), NULL);
     g_dbus_object_manager_client_new_for_bus(session ? G_BUS_TYPE_SESSION : G_BUS_TYPE_SYSTEM, G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START,
-        SERVICE, ROOT, NULL, NULL, NULL, NULL, manager_ready, NULL);
+        mm_enabled() ? MM : SERVICE, mm_enabled() ? MM_ROOT : ROOT, NULL, NULL, NULL, NULL, manager_ready, NULL);
     g_unix_signal_add(SIGTERM, stop, NULL); g_unix_signal_add(SIGINT, stop, NULL);
     g_main_loop_run(app.loop);
     if (app.editor) { bUnfocusCard(app.wnd, app.editor); bDestroyCard(app.editor); }

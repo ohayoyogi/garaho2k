@@ -26,6 +26,7 @@ G_DECLARE_FINAL_TYPE (BshNotificationManager, bsh_notification_manager,
                       BSH, NOTIFICATION_MANAGER, BshNotifyDBusNotificationsSkeleton)
 
 BshNotificationManager *bsh_notification_manager_new (void);
+void bsh_notification_manager_watch_sms (BshNotificationManager *self, gboolean mm);
 
 /* Active/new notifications, not application unread-message counts. */
 typedef struct {

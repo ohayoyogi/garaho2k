@@ -1,0 +1,18 @@
+<node>
+  <interface name="org.freedesktop.ModemManager1.Modem.Messaging">
+    <method name="List"><arg type="ao" direction="out"/></method>
+    <method name="Delete"><arg type="o" direction="in"/></method>
+    <property name="Messages" type="ao" access="read"/>
+    <signal name="Added"><arg type="o"/><arg type="b"/></signal>
+    <signal name="Deleted"><arg type="o"/></signal>
+  </interface>
+  <interface name="org.freedesktop.ModemManager1.Sms">
+    <property name="State" type="u" access="read"/>
+    <property name="Number" type="s" access="read"/>
+    <property name="Text" type="s" access="read"/>
+    <property name="Timestamp" type="s" access="read"/>
+    <property name="Data" type="ay" access="read">
+      <annotation name="org.gtk.GDBus.C.ForceGVariant" value="true"/>
+    </property>
+  </interface>
+</node>

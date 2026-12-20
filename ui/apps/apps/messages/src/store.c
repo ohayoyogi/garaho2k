@@ -104,20 +104,28 @@ gboolean sms_outgoing(const char *slot, const char *id, const char *number, cons
     }
     close(lock); return ok;
 }
-gboolean sms_receive(const char *slot, const char *number, const char *text, const char *time, guint16 ref, guint8 total, guint8 part, GError **error)
+static gboolean receive(const char *slot, const char *number, const char *text, const char *time, guint16 ref, guint8 total, guint8 part, gboolean mm, char **stored, GError **error)
 {
     int lock = sms_lock("sms.lock", FALSE, error); if (lock < 0) return FALSE;
     g_autoptr(GKeyFile) f = sms_load(error); gboolean ok = FALSE;
     if (!f) { close(lock); return FALSE; }
+    if (stored) *stored = NULL;
     gboolean multi = total > 0 && part > 0 && part <= total;
     // De-duplicate retransmissions, including ones after a multipart message completed.
-    g_autofree char *stamp = g_strdup_printf("%s\n%s\n%s\n%u\n%u\n%u\n%s",slot,number,time,ref,total,part,text);
+    g_autofree char *stamp = g_strdup_printf("%s\n%s\n%s\n%u\n%u\n%u\n%s",mm ? "mm" : slot,number,time,ref,total,part,text);
     g_autofree char *digest = g_compute_checksum_for_string(G_CHECKSUM_SHA256,stamp,-1);
     g_autofree char *hashkey = g_strconcat("seen-",digest,NULL);
     g_auto(GStrv) groups = g_key_file_get_groups(f,NULL);
     char *id = NULL;
     for (guint i=0; groups[i]; i++) {
-        if (g_key_file_has_key(f,groups[i],hashkey,NULL)) { ok = TRUE; goto done; }
+        if (g_key_file_has_key(f,groups[i],hashkey,NULL)) {
+            // MM may offer the same SMS after a failed Delete or a modem restart.
+            // Re-sync before allowing deletion, even if a previous directory fsync failed.
+            ok = !mm || atomic_save(f,error);
+            if (ok && stored && g_key_file_get_boolean(f,groups[i],"notify",NULL))
+                *stored = g_strdup(groups[i]);
+            goto done;
+        }
         if (!multi || g_str_equal(groups[i],"形式")) continue;
         g_autofree char *peer = g_key_file_get_string(f,groups[i],"number",NULL);
         g_autofree char *source = g_key_file_get_string(f,groups[i],"slot",NULL);
@@ -140,18 +148,44 @@ gboolean sms_receive(const char *slot, const char *number, const char *text, con
         g_autofree char *detail=g_strdup_printf("%u/%u通受信",received,total);
         put(f,id,slot,number,body->str,time,"received",received==total ? "received" : "partial",detail); g_string_free(body,TRUE);
     }
-    g_key_file_set_boolean(f,id,hashkey,TRUE); ok=atomic_save(f,error); g_free(id);
+    // Only complete MM messages opt in: wroomd keeps the shell's direct notification.
+    // Old stores have no key and stay quiet.
+    char *status = g_key_file_get_string(f,id,"status",NULL);
+    gboolean complete = mm && g_str_equal(status,"received");
+    g_free(status);
+    if (complete) g_key_file_set_boolean(f,id,"notify",TRUE);
+    g_key_file_set_boolean(f,id,hashkey,TRUE);
+    ok=atomic_save(f,error);
+    if (ok && complete && stored) *stored=g_strdup(id);
+    g_free(id);
 done: close(lock); return ok;
 }
-char *sms_normalize(const char *number)
+gboolean sms_receive(const char *slot, const char *number, const char *text, const char *time, guint16 ref, guint8 total, guint8 part, char **stored, GError **error)
+{
+    return receive(slot,number,text,time,ref,total,part,FALSE,stored,error);
+}
+gboolean sms_receive_mm(const char *slot, const char *number, const char *text, const char *time, char **stored, GError **error)
+{
+    return receive(slot,number,text,time,0,0,0,TRUE,stored,error);
+}
+
+char *sms_address(const char *number)
 {
     GString *s=g_string_new("");
     for (const char *p=number; p && *p; p=g_utf8_next_char(p)) {
         gunichar c=g_utf8_get_char(p); if (c=='-' || c=='(' || c==')' || c==0x2010 || c==0xff0d || g_unichar_isspace(c)) continue;
         g_string_append_unichar(s,c);
     }
-    if (g_str_has_prefix(s->str,"+81")) { g_string_erase(s,0,3); g_string_prepend_c(s,'0'); }
     return g_string_free(s,FALSE);
+}
+char *sms_normalize(const char *number)
+{
+    char *address = sms_address(number);
+    if (g_str_has_prefix(address,"+81")) {
+        address[0] = '0';
+        memmove(address + 1, address + 3, strlen(address + 3) + 1);
+    }
+    return address;
 }
 gboolean sms_change(const char *id, const char *number, gboolean remove, GError **error)
 {
@@ -165,7 +199,11 @@ gboolean sms_change(const char *id, const char *number, gboolean remove, GError 
             g_autofree char *peer=g_key_file_get_string(f,groups[i],"number",NULL); g_autofree char *key=sms_normalize(peer);
             if ((id && g_str_equal(groups[i],id)) || (!id && normalized && g_str_equal(normalized,key))) {
                 if(remove) { g_key_file_remove_group(f,groups[i],NULL); changed=TRUE; }
-                else if(g_key_file_get_boolean(f,groups[i],"unread",NULL)) {g_key_file_set_boolean(f,groups[i],"unread",FALSE);changed=TRUE;}
+                else {
+                    if(g_key_file_get_boolean(f,groups[i],"unread",NULL)) {g_key_file_set_boolean(f,groups[i],"unread",FALSE);changed=TRUE;}
+                    // A message read before the shell showed it needs no popup.
+                    changed |= g_key_file_remove_key(f,groups[i],"notify",NULL);
+                }
             }
         }
         ok=!changed || atomic_save(f,error);
@@ -217,4 +255,33 @@ SmsCount sms_count(const char *text)
     for(const char *p=text;*p;p=g_utf8_next_char(p)) { gunichar ch=g_utf8_get_char(p); guint units=c.gsm && g_utf8_strchr(ext,-1,ch)?2:1; if(in_part+units>multi) {c.parts++;in_part=0;} in_part+=units; }
     if(c.parts>255) c.valid=FALSE;
     return c;
+}
+
+GVariant *sms_unnotified(GError **error)
+{
+    g_autoptr(GKeyFile) f = sms_load(error);
+    if (!f) return NULL;
+    g_autoptr(GPtrArray) list = sms_list(f);
+    GVariantBuilder rows;
+    g_variant_builder_init(&rows, G_VARIANT_TYPE("a(sss)"));
+    for (guint i = list->len; i; i--) {
+        Sms *m = g_ptr_array_index(list, i - 1);
+        if (g_str_equal(m->direction, "received") && m->unread &&
+            g_key_file_get_boolean(f, m->id, "notify", NULL))
+            g_variant_builder_add(&rows, "(sss)", m->id, m->number, m->text);
+    }
+    return g_variant_new("(a(sss))", &rows);
+}
+
+gboolean sms_mark_notified(const char **ids, GError **error)
+{
+    int lock = sms_lock("sms.lock", FALSE, error);
+    if (lock < 0) return FALSE;
+    g_autoptr(GKeyFile) f = sms_load(error);
+    gboolean changed = FALSE;
+    for (guint i = 0; f && ids[i]; i++)
+        changed |= g_key_file_remove_key(f, ids[i], "notify", NULL);
+    gboolean ok = f && (!changed || atomic_save(f, error));
+    close(lock);
+    return ok;
 }

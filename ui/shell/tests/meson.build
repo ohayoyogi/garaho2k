@@ -104,3 +104,12 @@ test('system-menus', system_menus_test)
 sysd_client_test = executable('test-sysd-client', 'test-sysd-client.c', '../src/sysd_client.c',
   include_directories: include_directories('../src'), dependencies: gio)
 test('sysd-client', sysd_client_test)
+
+mm_call_test = executable('mock-mm-call', 'mock-mm-call.c',
+  '../src/cellular_manager.c', '../src/shell_ini.c', generated_dbus_sources, wl_proto_sources, enums,
+  include_directories: include_directories('../src', '../src/dbus', '../protocols'),
+  dependencies: shell_deps,
+  link_args: ['-Wl,--wrap=geteuid', '-Wl,--wrap=g_get_monotonic_time', '-Wl,--wrap=g_timeout_add_seconds'])
+test('mm-cellular-private-bus', mm_call_test, args: ['-p', '/mm/private-bus'], timeout: 30)
+test('mm-login1-control', mm_call_test, args: ['-p', '/mm/power-fifo'])
+test('mm-login1-control-retry', mm_call_test, args: ['-p', '/mm/power-fifo-retry'])

@@ -4,14 +4,18 @@
 # modem, a fake battery and backlight, and a PC keyboard as the keypad. Nothing here
 # touches the host's radios, modem, backlight or power state.
 #
-#   bananui-emu [--headless] [--no-keypad] [--two-windows] [--scale N] [--size WxH] [--compositor phoc|labwc]
+#   bananui-emu [--headless] [--no-keypad] [--two-windows] [--scale N] [--size WxH] [--compositor phoc|labwc] [--modem-backend wroomd|mm]
 #
 # State (settings, messages, contacts) lives in ${BANANUI_EMU_HOME:-~/.local/share/bananui-emu}.
 set -eu
 headless=; no_keypad=; two_windows=; scale=2; size=480x854; compositor=phoc
+backend=${BANANUI_MODEM_BACKEND:-}
 while [ $# -gt 0 ]; do
 	case $1 in
 	--compositor) compositor=$2; shift ;;
+	--modem-backend)
+		case ${2:-} in wroomd|mm) backend=$2 ;; *) echo 'bananui-emu: expected wroomd or mm' >&2; exit 2 ;; esac
+		shift ;;
 	--headless) headless=1 ;;
 	--no-keypad) no_keypad=1 ;;
 	--two-windows) two_windows=1 ;;
@@ -39,7 +43,17 @@ find_bin() {
 	return 1
 }
 shell=$(find_bin bananui-shell) || { echo 'bananui-emu: bananui-shell not found' >&2; exit 1; }
-modem=$(find_bin bananui-emu-modem) || { echo 'bananui-emu: bananui-emu-modem not found' >&2; exit 1; }
+modem_bin=bananui-emu-modem
+event_env=
+case $backend in
+mm)
+	modem_bin=bananui-emu-modem-mm
+	export BANANUI_MODEM_BACKEND=mm
+	event_env='BANANUI_MODEM_BACKEND=mm '
+	;;
+wroomd) export BANANUI_MODEM_BACKEND=wroomd ;;
+esac
+modem=$(find_bin "$modem_bin") || { echo "bananui-emu: $modem_bin not found" >&2; exit 1; }
 
 case $compositor in
 phoc) ;;
@@ -137,7 +151,7 @@ fi
 printf '[core]\nxwayland=false\n\n[output:%s]\nmode=%s\nscale=%s\n' "$output" "$size" "$scale" > "$config"
 
 echo "bananui-emu: state in $home"
-echo "bananui-emu: events: DBUS_SYSTEM_BUS_ADDRESS=\$(cat $runtime/bus) bananui-emu-modem-ctl sms 090-0000-0001 テスト"
+echo "bananui-emu: events: ${event_env}DBUS_SYSTEM_BUS_ADDRESS=\$(cat $runtime/bus) bananui-emu-modem-ctl sms 090-0000-0001 テスト"
 export shell modem config runtime keypad host_runtime host_wayland one_window size scale compositor output
 dbus-run-session -- sh -eu -c '
 printf "%s\n" "$$" > "$runtime/session-pid"
@@ -145,11 +159,14 @@ export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
 printf "%s\n" "$DBUS_SESSION_BUS_ADDRESS" > "$runtime/bus"
 "$modem" > "$runtime/modem.log" 2>&1 &
 pids=$!
+trap '"'"'kill $pids 2>/dev/null || :'"'"' EXIT INT TERM
+if [ "${BANANUI_MODEM_BACKEND:-}" = mm ]; then
+	gdbus wait --system --timeout 5 org.freedesktop.ModemManager1
+fi
 # The phone daemons, when installed: SMS store, call log, location.
 for d in bananui-smsd bananui-calllogd; do
 	if command -v "$d" > /dev/null 2>&1; then "$d" > "$runtime/$d.log" 2>&1 & pids="$pids $!"; fi
 done
-trap '"'"'kill $pids 2>/dev/null || :'"'"' EXIT INT TERM
 start_compositor() {
     if [ "$compositor" = labwc ]; then
         export BANANUI_LABWC_OUTPUT=$output BANANUI_LABWC_SCALE=$scale BANANUI_LABWC_CUSTOM_MODE=$size

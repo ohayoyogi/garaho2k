@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-[ "$(id -u)" -ne 0 ] || { echo '一般ユーザーで実行してください。' >&2; exit 1; }
+[ "$(id -u)" -ne 0 ] || [ "${SHOT_ALLOW_ROOT:-}" = 1 ] || { echo '一般ユーザーで実行してください。' >&2; exit 1; }
 modem=$1; ctl=$2; out=$3
 base=${SHOT_RUNTIME_DIR:?SHOT_RUNTIME_DIRを設定してください}
 mkdir -p -m 700 "$base" "$out"
@@ -28,13 +28,23 @@ exec_status=0
 dbus-run-session -- sh -eu -c '
 export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
 "$modem" > "$out/modem.log" 2>&1 & fixture=$!
+smsd=
+compositor=
+trap '\''kill "$fixture" ${compositor:+"$compositor"} ${smsd:+"$smsd"} 2>/dev/null || :; wait 2>/dev/null || :'\'' EXIT INT TERM
+if [ "${BANANUI_MODEM_BACKEND:-}" = mm ]; then
+    gdbus wait --system --timeout 5 org.freedesktop.ModemManager1
+    export BANANUI_SMS_DIR="$XDG_RUNTIME_DIR/messages"
+    mkdir -p "$BANANUI_SMS_DIR"
+    # MM notifications now depend on the store. Use the fixture bus without kernel wake locks.
+    bananui-smsd --session-bus > "$out/smsd.log" 2>&1 & smsd=$!
+    gdbus wait --session --timeout 5 de.abscue.obp.Messages
+fi
 (
     if [ "$SHOT_COMPOSITOR" = labwc ]; then
         exec labwc -C "$SHOT_COMPOSITOR_CONFIG" -S "$LABWC_SESSION_COMMAND"
     fi
     exec "$SHOT_COMPOSITOR" -C "$SHOT_COMPOSITOR_CONFIG" -E /usr/local/libexec/bananui-shell
 ) > "$out/phoc.log" 2>&1 & compositor=$!
-trap '\''kill "$compositor" "$fixture" 2>/dev/null || :; wait "$compositor" "$fixture" 2>/dev/null || :'\'' EXIT INT TERM
 sleep "${SETTLE:-25}"
 export WAYLAND_DISPLAY=wayland-0
 grim -o HEADLESS-1 "$out/home.png"
@@ -44,5 +54,15 @@ grim -o HEADLESS-1 "$out/sms.png"
 "$ctl" call 090-0000-0001
 sleep 3
 grim -o HEADLESS-1 "$out/call.png"
+if [ "${BANANUI_MODEM_BACKEND:-}" = mm ]; then
+    gdbus call --system --dest org.freedesktop.ModemManager1 \
+        --object-path /org/freedesktop/ModemManager1/Call/1 --method org.freedesktop.ModemManager1.Call.Accept
+    sleep 3
+    grim -o HEADLESS-1 "$out/active-call.png"
+    "$ctl" hangup
+    "$ctl" data on
+    sleep 3
+    grim -o HEADLESS-1 "$out/data.png"
+fi
 ' || exec_status=$?
 exit "$exec_status"
