@@ -38,6 +38,7 @@ shell_sources = files(
   'key_forward.c',
   'key_router.c',
   'screen_record.c',
+  'record_session.c',
   'touchpad.c',
   'sysd_client.c',
   'dialog_input_method.c',

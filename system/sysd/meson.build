@@ -10,3 +10,5 @@ test_apn = executable('test-apn', 'test-apn.c', 'apn.c', 'operations.c')
 test('apn', find_program('sh'), args: ['-c',
   'unshare -Ur true 2>/dev/null || exit 77; d=$(mktemp -d) || exit 1; ' +
   'unshare -Ur "$1" "$d"; rc=$?; rm -rf "$d"; exit $rc', 'sh', test_apn])
+test('record-lock', executable('test-record', 'test-record.c', 'operations.c', 'apn.c',
+  link_args: ['-Wl,--wrap=wake_write']))

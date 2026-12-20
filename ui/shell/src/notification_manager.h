@@ -42,6 +42,8 @@ typedef struct {
 } BshStoredNotification;
 
 void bsh_notification_manager_add_missed_call(BshNotificationManager *self, const char *number);
+void bsh_notification_manager_add_record(BshNotificationManager *self, const char *title,
+                                         const char *text, gboolean popup);
 void bsh_notification_manager_add_battery_warning(BshNotificationManager *self, const char *message);
 
 guint bsh_notification_manager_count(BshNotificationManager *self);

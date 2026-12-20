@@ -190,7 +190,8 @@ make_room (BshNotificationManager *self)
 }
 
 static guint
-add_warning(BshNotificationManager *self, const char *app, const char *message)
+add_notice(BshNotificationManager *self, const char *app, const char *message,
+            const char *body, gboolean popup)
 {
   make_room (self);
   BshStoredNotification *entry = g_new0(BshStoredNotification, 1);
@@ -200,7 +201,11 @@ add_warning(BshNotificationManager *self, const char *app, const char *message)
   entry->app_name = g_strdup(app);
   entry->resident = !strcmp(app, "SMS");
   entry->summary = g_strdup(message);
-  entry->body = g_strdup("");
+  entry->body = g_strdup(body);
+  if (popup) {
+    entry->popup = G_OBJECT(bsh_notification_new(NULL, FALSE));
+    bsh_notification_set(BSH_NOTIFICATION(entry->popup), message, body, "");
+  }
   entry->desktop_entry = g_strdup("");
   entry->actions = g_new0(char *, 1);
   g_ptr_array_insert(self->entries, 0, entry);
@@ -209,10 +214,23 @@ add_warning(BshNotificationManager *self, const char *app, const char *message)
   return id;
 }
 
+static guint
+add_warning(BshNotificationManager *self, const char *app, const char *message)
+{
+  return add_notice(self, app, message, "", FALSE);
+}
+
 void
 bsh_notification_manager_add_battery_warning(BshNotificationManager *self, const char *message)
 {
   add_warning(self, "電池", message);
+}
+
+void
+bsh_notification_manager_add_record(BshNotificationManager *self, const char *title,
+                                    const char *text, gboolean popup)
+{
+  add_notice(self, "録画", title, text, popup);
 }
 
 static void
