@@ -13,6 +13,8 @@ if [ -n "$route_error" ]; then
 		echo "kyf31-bananui: cannot publish $route_error" > /dev/kmsg
 fi
 export BANANUI_MODEM_BACKEND="$UI_MODEM_BACKEND"
+# Bound the shader cache on userdata for UI clients, including software GL.
+export MESA_SHADER_CACHE_MAX_SIZE=32M
 [ -x "$R/usr/local/libexec/bananui-shell" ] || exit 1
 for d in proc sys dev dev/pts; do
 	mkdir -p "$R/$d"

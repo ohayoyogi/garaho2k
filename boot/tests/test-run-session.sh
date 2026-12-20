@@ -16,6 +16,7 @@ export XDG_RUNTIME_DIR=/run/bananui
 cat > "$tmp/bin/stub" <<'STUB'
 #!/bin/sh
 set -eu
+test "${MESA_SHADER_CACHE_MAX_SIZE:-}" = 32M
 name=${0##*/}
 stubs=${0%/*}
 printf '%s\n' "$name" "$@" >> "$trace"
@@ -51,6 +52,7 @@ setsid() {
 
 # Extract the launcher and its selection block so the test runs production code
 # without the boot-time device setup or shutdown handlers.
+sed -n '/ui_exec/q; /^export MESA_SHADER_CACHE_MAX_SIZE=/p' "$script" > "$tmp/cache"
 sed -n '/^compositor=phoc$/,/^# Private FIFO/{ /^# Private FIFO/!p; }' "$script" > "$tmp/select"
 sed -n '/^run_session() {$/,/^}$/p' "$script" > "$tmp/run"
 . "$tmp/run"
@@ -94,6 +96,8 @@ check_phoc() {
 
 for UI_UID in 0 1100; do
 	UI_GID=$UI_UID UI_GROUPS=audio
+	unset MESA_SHADER_CACHE_MAX_SIZE
+	. "$tmp/cache"
 	export LIBSEAT_BACKEND=noop
 	[ "$UI_UID" = 0 ] || LIBSEAT_BACKEND=seatd
 	UI_COMPOSITOR=phoc

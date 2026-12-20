@@ -23,6 +23,7 @@ struct wl_output;
 struct bsh_shell;
 struct bsh_top_panel;
 
+void refresh_top_panel(struct bsh_top_panel *p);
 void unset_top_panel_color(struct bsh_top_panel *p);
 void set_top_panel_color(struct bsh_top_panel *p,
 		double r, double g, double b, double a,

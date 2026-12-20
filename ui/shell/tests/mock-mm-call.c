@@ -9,10 +9,13 @@
 #include "call.h"
 #include "cellular_manager.h"
 #include "homescreen.h"
+#include "manner.h"
 #include "shell.h"
 #include "shell_ini.h"
 #include "sysd_client.h"
 
+#define FEEDBACK "org.sigxcpu.Feedback"
+#define FEEDBACK_PATH "/org/sigxcpu/Feedback"
 #define MM "org.freedesktop.ModemManager1"
 #define ROOT "/org/freedesktop/ModemManager1"
 #define MODEM MM ".Modem"
@@ -29,6 +32,9 @@
 
 static const char xml[] =
   "<node>"
+  "<interface name='" FEEDBACK "'>"
+  "<property name='Profile' type='s' access='read'/>"
+  "</interface>"
   "<interface name='" MANAGER "'>"
   "<method name='GetManagedObjects'><arg type='a{oa{sa{sv}}}' direction='out'/></method>"
   "<signal name='InterfacesAdded'><arg type='o'/><arg type='a{sa{sv}}'/></signal>"
@@ -84,6 +90,7 @@ static const char *const modem_interfaces[] = { MODEM, GPP, VOICE, SIMPLE, NULL 
 typedef struct {
   GDBusConnection *bus;
   GDBusNodeInfo *info;
+  const char *profile;
   const char *path, *apn, *sim_path;
   const char *create_path, *connect_path;
   char *dialed_number;
@@ -173,6 +180,7 @@ get_property (GDBusConnection *bus, const char *sender, const char *path, const 
   const char *calls[] = { mock->call_id ? CALL_PATH : NULL, NULL };
   const char *bearers[] = { mock->listed_bearer ? BEARER_PATH : NULL, NULL };
 
+  if (!strcmp (property, "Profile")) return g_variant_new_string (mock->profile);
   if (!strcmp (property, "State"))
     return g_variant_new_int32 (!strcmp (interface, CALL) ? mock->call_state : mock->state);
   if (!strcmp (property, "StateFailedReason")) return g_variant_new_uint32 (mock->state == -1 ? 2 : 0);
@@ -428,6 +436,78 @@ test_emergency_dial (BshCellularManager *cm, Mock *mock, WroomdDBusWroomdSlot *s
 }
 
 static void
+acquire_feedback_name (Mock *mock)
+{
+  g_autoptr(GError) error = NULL;
+  g_autoptr(GVariant) reply = g_dbus_connection_call_sync (mock->bus, "org.freedesktop.DBus",
+    "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
+    g_variant_new ("(su)", FEEDBACK, 0),
+    G_VARIANT_TYPE ("(u)"), G_DBUS_CALL_FLAGS_NONE, 3000, NULL, &error);
+  g_assert_no_error (error);
+  guint result;
+  g_variant_get (reply, "(u)", &result);
+  g_assert_cmpuint (result, ==, 1);
+}
+
+static void
+set_profile (Mock *mock, const char *profile)
+{
+  mock->profile = profile;
+  changed (mock, FEEDBACK_PATH, FEEDBACK, "Profile");
+  WAIT_FOR (g_str_equal (bsh_manner_profile (), profile));
+}
+
+static void
+expect_audio (int fd, const char *expected)
+{
+  char buf[64];
+  ssize_t n = 0;
+  if (expected) {
+    WAIT_FOR (n > 0 || (n = read (fd, buf, sizeof buf)) > 0);
+    g_assert_cmpmem (buf, n, expected, strlen (expected));
+  }
+  g_assert_cmpint (read (fd, buf, sizeof buf), <=, 0);
+}
+
+static int
+test_profiles (BshCellularManager *cm, Mock *mock, const char *fifo)
+{
+  int fd = open (fifo, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+  g_assert_cmpint (fd, >=, 0);
+  bsh_manner_start (cm, NULL);
+  expect_audio (fd, "manner 0\n"); /* no feedbackd at startup */
+  g_autoptr(GError) error = NULL;
+  g_autoptr(GDBusConnection) first = g_dbus_connection_new_for_address_sync (
+    g_getenv ("DBUS_SESSION_BUS_ADDRESS"),
+    G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT | G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
+    NULL, NULL, &error);
+  g_assert_no_error (error);
+  Mock service = { .bus = first, .info = mock->info, .profile = "full" };
+  guint id = register_interface (&service, FEEDBACK_PATH, FEEDBACK);
+  acquire_feedback_name (&service);
+  expect_audio (fd, "manner 0\n");
+  set_profile (&service, "quiet");
+  expect_audio (fd, "manner 1\n");
+  set_profile (&service, "silent");
+  expect_audio (fd, NULL);
+  g_assert_true (g_dbus_connection_unregister_object (first, id));
+  g_assert_true (g_dbus_connection_close_sync (first, NULL, &error));
+  mock->profile = "silent";
+  register_interface (mock, FEEDBACK_PATH, FEEDBACK);
+  acquire_feedback_name (mock);
+  expect_audio (fd, "manner 1\n"); /* no intervening unmute */
+  bsh_manner_stop ();
+  bsh_manner_start (cm, NULL);
+  expect_audio (fd, "manner 1\n");
+  close (fd);
+  set_profile (mock, "full"); /* no reader for the first attempt */
+  fd = open (fifo, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+  g_assert_cmpint (fd, >=, 0);
+  expect_audio (fd, "manner 0\n");
+  return fd;
+}
+
+static void
 test_modem (void)
 {
   g_autoptr(GError) error = NULL;
@@ -494,10 +574,20 @@ test_modem (void)
   WroomdDBusWroomdSlot *slot = g_ptr_array_index (slots, 0);
   g_assert_true (wroomd_dbus_wroomd_slot_get_card_present (slot));
   g_assert_cmpstr (wroomd_dbus_wroomd_slot_get_lock (slot), ==, "pin");
+  g_autofree char *audio = g_build_filename (g_get_user_config_dir (), "audio-request", NULL);
+  g_assert_cmpint (mkfifo (audio, 0600), ==, 0);
+  int reader = test_profiles (cm, &mock, audio);
   test_emergency_dial (cm, &mock, slot, "112");
+  expect_audio (reader, "manner 1\n");
+  call_state (&mock, 4, 3);
+  WAIT_FOR (!g_strcmp0 (wroomd_dbus_wroomd_call_get_state (displayed_call), "active"));
+  call_state (&mock, 5, 3);
+  WAIT_FOR (!g_strcmp0 (wroomd_dbus_wroomd_call_get_state (displayed_call), "hold"));
+  expect_audio (reader, NULL);
   mock.terminated_at = g_get_monotonic_time ();
   call_state (&mock, 7, 4);
   WAIT_FOR (mock.deleted);
+  expect_audio (reader, "manner 0\n");
   mock.deleted = FALSE;
   mock.outgoing = FALSE;
   g_assert_true (bsh_cellular_manager_set_airplane_mode (cm, TRUE));
@@ -528,6 +618,8 @@ test_modem (void)
     g_assert_cmpint (bsh_cellular_manager_is_modem_locked (cm), ==, mock.lock == 4);
   }
 
+  set_profile (&mock, "quiet");
+  expect_audio (reader, "manner 1\n");
   mock.call_state = 3;
   mock.call_id = register_interface (&mock, CALL_PATH, CALL);
   changed (&mock, mock.path, VOICE, "Calls");
@@ -547,6 +639,13 @@ test_modem (void)
   g_assert_false (wake_lock);
   g_assert_false (mock.deleted);
   WAIT_FOR (mock.deleted);
+
+  expect_audio (reader, NULL);
+  set_profile (&mock, "full");
+  expect_audio (reader, "manner 0\n");
+  bsh_manner_stop ();
+  close (reader);
+  g_unlink (audio);
 
   mock.delay_connect = TRUE;
   g_assert_true (bsh_shell_ini_set ("cellular", "data", "true", &error));
@@ -759,6 +858,8 @@ main (int argc, char **argv)
   g_autofree char *dir = g_dir_make_tmp ("shell-mm-test-XXXXXX", NULL);
   g_assert_nonnull (dir);
   g_setenv ("XDG_CONFIG_HOME", dir, TRUE);
+  g_setenv ("BANANUI_SYS_DIR", dir, TRUE);
+  g_unsetenv ("BANANUI_AUDIO_REQUEST");
   g_autofree char *address = g_strdup_printf ("unix:path=%s/no-bus", dir);
   g_setenv ("DBUS_SYSTEM_BUS_ADDRESS", address, TRUE);
   g_setenv ("DBUS_SESSION_BUS_ADDRESS", address, TRUE);

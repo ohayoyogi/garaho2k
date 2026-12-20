@@ -20,6 +20,7 @@
 #include <string.h>
 #include <bananui/bananui.h>
 #include "top_panel.h"
+#include "manner.h"
 #include "layerwindow.h"
 #include "cellular_manager.h"
 #include "cellular_icon.h"
@@ -45,9 +46,6 @@ struct bsh_top_panel {
 	BshStandby *standby;
 	gulong standby_handler;
 	guint tick;
-	guint feedback_watch, feedback_generation, refs;
-	gboolean destroyed;
-	GDBusProxy *feedback;
 	char *shown_clock, *shown_power;
 	const char *shown_cell, *shown_wifi, *shown_battery, *shown_manner;
 	gulong data_handler;
@@ -138,18 +136,17 @@ static gboolean set_icon(bContent *content, const char **shown, const char *icon
 	return TRUE;
 }
 
-static const char *manner_icon(struct bsh_top_panel *p)
+static const char *manner_icon(void)
 {
- g_autoptr(GVariant) value = p->feedback ? g_dbus_proxy_get_cached_property(p->feedback, "Profile") : NULL;
- if (!value || !g_variant_is_of_type(value, G_VARIANT_TYPE_STRING)) return NULL;
- const char *profile = g_variant_get_string(value, NULL);
+ const char *profile = bsh_manner_profile();
  if (g_str_equal(profile, "quiet")) return "bananui-vibration-symbolic";
  if (g_str_equal(profile, "silent")) return "audio-volume-muted-symbolic";
  return NULL;
 }
 
-static void update_status(struct bsh_top_panel *p)
+void refresh_top_panel(struct bsh_top_panel *p)
 {
+	if (!p) return;
 	g_autoptr(GDateTime) now = g_date_time_new_now_local();
 	g_autofree char *clock = p->standby ? bsh_standby_format_clock(p->standby, now) :
 		g_date_time_format(now, "%H:%M");
@@ -169,7 +166,7 @@ static void update_status(struct bsh_top_panel *p)
 	/* Repaint only what changed. */
 	gboolean icons = set_icon(p->cell, &p->shown_cell, cell_icon(p->standby), ICON_CELL);
 	icons |= set_icon(p->wifi, &p->shown_wifi, wifi_icon(p->standby), ICON_WIFI);
-	icons |= set_icon(p->manner, &p->shown_manner, manner_icon(p), ICON_MANNER);
+	icons |= set_icon(p->manner, &p->shown_manner, manner_icon(), ICON_MANNER);
 	icons |= set_icon(p->battery_icon, &p->shown_battery,
 		p->standby ? bsh_standby_battery_icon(p->standby) : "battery-missing-symbolic", ICON_BATTERY);
 	if (!icons && !g_strcmp0(clock, p->shown_clock) && !g_strcmp0(power, p->shown_power))
@@ -195,18 +192,18 @@ static gboolean clock_tick(gpointer data)
 {
 	struct bsh_top_panel *p = data;
 	p->tick = 0;
-	update_status(p);
+	refresh_top_panel(p);
 	return G_SOURCE_REMOVE;
 }
 
 static void standby_changed(BshStandby *standby, struct bsh_top_panel *p)
 {
-	update_status(p);
+	refresh_top_panel(p);
 }
 
 static void data_changed(GObject *object, GParamSpec *pspec, struct bsh_top_panel *p)
 {
-	update_status(p);
+	refresh_top_panel(p);
 }
 
 void set_top_panel_standby(struct bsh_top_panel *p, BshStandby *standby)
@@ -216,56 +213,7 @@ void set_top_panel_standby(struct bsh_top_panel *p, BshStandby *standby)
 		g_signal_handler_disconnect(p->standby, p->standby_handler);
 	g_set_object(&p->standby, standby);
 	p->standby_handler = standby ? g_signal_connect(standby, "changed", G_CALLBACK(standby_changed), p) : 0;
-	update_status(p);
-}
-
-typedef struct { struct bsh_top_panel *panel; guint generation; } FeedbackPending;
-
-static void clear_feedback(struct bsh_top_panel *p)
-{
- if (p->feedback) g_signal_handlers_disconnect_by_data(p->feedback, p);
- g_clear_object(&p->feedback);
-}
-
-static void feedback_changed(GDBusProxy *proxy, GVariant *changed, GStrv invalidated, gpointer data)
-{
- update_status(data);
-}
-
-static void feedback_ready(GObject *source, GAsyncResult *result, gpointer data)
-{
- FeedbackPending *pending = data;
- struct bsh_top_panel *p = pending->panel;
- g_autoptr(GError) error = NULL;
- GDBusProxy *proxy = g_dbus_proxy_new_finish(result, &error);
- if (!p->destroyed && pending->generation == p->feedback_generation && proxy) {
-  g_set_object(&p->feedback, proxy);
-  g_signal_connect(proxy, "g-properties-changed", G_CALLBACK(feedback_changed), p);
-  update_status(p);
- }
- g_clear_object(&proxy);
- if (--p->refs == 0) g_free(p);
- g_free(pending);
-}
-
-static void feedback_appeared(GDBusConnection *bus, const char *name, const char *owner, gpointer data)
-{
- struct bsh_top_panel *p = data;
- FeedbackPending *pending = g_new0(FeedbackPending, 1);
- pending->panel = p;
- pending->generation = ++p->feedback_generation;
- p->refs++;
- clear_feedback(p);
- g_dbus_proxy_new(bus, G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START, NULL, owner,
-                  "/org/sigxcpu/Feedback", "org.sigxcpu.Feedback", NULL, feedback_ready, pending);
-}
-
-static void feedback_vanished(GDBusConnection *bus, const char *name, gpointer data)
-{
- struct bsh_top_panel *p = data;
- p->feedback_generation++;
- clear_feedback(p);
- update_status(p);
+	refresh_top_panel(p);
 }
 
 struct bsh_top_panel *create_top_panel(struct wl_output *output, int height)
@@ -273,7 +221,6 @@ struct bsh_top_panel *create_top_panel(struct wl_output *output, int height)
 	bBox *boxes[8] = { 0 };
 	struct bsh_top_panel *p = g_malloc0(sizeof(struct bsh_top_panel));
 
-	p->refs = 1;
 	p->wnd = bCreateLayerWindow("bananui-shell top panel",
 			output, 0, height, ZWLR_LAYER_SHELL_V1_LAYER_TOP,
 			0, 0, 0, 0,
@@ -308,22 +255,17 @@ struct bsh_top_panel *create_top_panel(struct wl_output *output, int height)
 		bAddContent(boxes[5], p->wifi = bCreateEmpty());
 	if (boxes[6])
 		bAddContent(boxes[6], p->manner = bCreateEmpty());
-	p->feedback_watch = g_bus_watch_name(G_BUS_TYPE_SESSION, "org.sigxcpu.Feedback",
-		G_BUS_NAME_WATCHER_FLAGS_NONE, feedback_appeared, feedback_vanished, p, NULL);
 	p->data_handler = g_signal_connect(bsh_cellular_manager_get_default(), "notify::data-active",
 					   G_CALLBACK(data_changed), p);
 
 	bRegisterEventHandler(&p->wnd->redraw, top_panel_render, p);
 	bRequestFrame(p->wnd);
-	update_status(p);
+	refresh_top_panel(p);
 	return p;
 }
 
 void destroy_top_panel(struct bsh_top_panel *p)
 {
-	p->destroyed = TRUE;
-	if (p->feedback_watch) g_bus_unwatch_name(p->feedback_watch);
-	clear_feedback(p);
 	if (p->tick) g_source_remove(p->tick);
 	if (p->standby_handler) g_signal_handler_disconnect(p->standby, p->standby_handler);
 	if (p->data_handler) g_signal_handler_disconnect(bsh_cellular_manager_get_default(), p->data_handler);
@@ -332,5 +274,5 @@ void destroy_top_panel(struct bsh_top_panel *p)
 	g_free(p->shown_power);
 	bDestroyWindow(p->wnd);
 	bDestroyCard(p->card);
-	if (--p->refs == 0) g_free(p);
+	g_free(p);
 }
