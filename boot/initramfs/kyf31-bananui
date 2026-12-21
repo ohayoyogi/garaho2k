@@ -145,6 +145,8 @@ stop_ui_user() {
   # display has been off for the configured time (kyf31-subdisplay sleeps a closed
   # phone itself). It returns on a wakeup (a key, the lid, an RTC alarm).
   if [ "$request" = suspend ]; then
+   read -r up _ < /proc/uptime
+   echo "kyf31-bananui: sleep try up=$up" > /dev/kmsg
    # A held wake lock (a call) refuses it; so does a wakeup event after the count is
    # read (wakeup_count handshake). The read itself waits while a wakeup source is
    # active, so check the wake locks first, as kyf31-subdisplay does.
@@ -153,7 +155,12 @@ stop_ui_user() {
     echo "$count" > /sys/power/wakeup_count 2>/dev/null || {
     echo 'kyf31-bananui: suspend refused (busy)' > /dev/kmsg; continue; }
    echo 'kyf31-bananui: suspend' > /dev/kmsg
-   echo freeze > /sys/power/state 2>/dev/null || echo 'kyf31-bananui: suspend refused' > /dev/kmsg
+   # The line after the write shows that this loop got back from the sleep (the
+   # console keeps it when the phone resets right after a wake). up= counts sleeps.
+   rc=0; echo freeze > /sys/power/state 2>/dev/null || rc=$?
+   read -r up _ < /proc/uptime
+   echo "kyf31-bananui: sleep back rc=$rc up=$up" > /dev/kmsg
+   [ "$rc" = 0 ] || echo 'kyf31-bananui: suspend refused' > /dev/kmsg
    continue
   fi
   case "$request" in poweroff|reboot) ;; *) continue ;; esac
