@@ -80,6 +80,23 @@ valid:
     return TRUE;
 }
 
+void wifi_mark_saved(WifiReply *results, const WifiReply *saved)
+{
+    for (unsigned i = 0; i < results->count; i++) {
+        WifiEntry *row = &results->rows[i];
+        for (unsigned j = 0; j < saved->count; j++) {
+            const WifiEntry *network = &saved->rows[j];
+            if (strcmp(row->ssid, network->ssid)) continue;
+            /* Prefer the network in use if the same SSID is saved more than once. */
+            if (!row->saved || network->current) {
+                row->saved = TRUE;
+                row->id = network->id;
+                row->current = network->current;
+            }
+        }
+    }
+}
+
 char *wifi_ssid_label(const char *hex)
 {
     if (!ssid_valid(hex)) return g_strdup("未取得");
@@ -188,13 +205,20 @@ void wifi_execute(WifiAction action, const WifiEntry *entry, char *key, WifiRepl
     case WIFI_RESULTS:
     case WIFI_SAVED:
         reply->result = read_list(fd, action == WIFI_SAVED, reply);
+        if (action == WIFI_RESULTS && reply->result == WIFI_OK) {
+            /* Without the saved list the rows are only shown as unsaved. */
+            g_autofree WifiReply *saved = g_new0(WifiReply, 1);
+            if (read_list(fd, TRUE, saved) == WIFI_OK) wifi_mark_saved(reply, saved);
+        }
         break;
     case WIFI_ADD:
         reply->result = add(fd, entry, key);
         break;
+    case WIFI_SELECT:
     case WIFI_REMOVE:
         if (entry->id < 0) break;
-        snprintf(request, sizeof request, "wifi-remove %d", entry->id);
+        snprintf(request, sizeof request, "wifi-%s %d",
+                 action == WIFI_SELECT ? "select" : "remove", entry->id);
         if (!sysd_exchange(fd, request, message, 6500)) {
             if (!strcmp(message, "ok")) reply->result = WIFI_OK;
             if (!strcmp(message, "err busy")) reply->result = WIFI_BUSY;

@@ -36,6 +36,28 @@ static void entries(void)
     g_assert_false(wifi_parse_entry("ok -42 open f", FALSE, &entry));
 }
 
+static void mark_saved(void)
+{
+    g_autofree WifiReply *results = g_new0(WifiReply, 1);
+    g_autofree WifiReply *saved = g_new0(WifiReply, 1);
+    g_assert_true(wifi_parse_entry("ok -40 psk 41", FALSE, &results->rows[0]));
+    g_assert_true(wifi_parse_entry("ok -50 psk 42", FALSE, &results->rows[1]));
+    g_assert_true(wifi_parse_entry("ok -60 open 43", FALSE, &results->rows[2]));
+    results->count = 3;
+    g_assert_true(wifi_parse_entry("ok 4 disabled 42", TRUE, &saved->rows[0]));
+    g_assert_true(wifi_parse_entry("ok 7 current 42", TRUE, &saved->rows[1]));
+    g_assert_true(wifi_parse_entry("ok 9 - 41", TRUE, &saved->rows[2]));
+    saved->count = 3;
+    wifi_mark_saved(results, saved);
+    g_assert_true(results->rows[0].saved);
+    g_assert_cmpint(results->rows[0].id, ==, 9);
+    g_assert_false(results->rows[0].current);
+    g_assert_true(results->rows[1].saved);
+    g_assert_cmpint(results->rows[1].id, ==, 7);
+    g_assert_true(results->rows[1].current);
+    g_assert_false(results->rows[2].saved);
+}
+
 static void passphrase(void)
 {
     g_assert_true(wifi_key_valid("example-pass-1234"));
@@ -54,6 +76,7 @@ int main(int argc, char **argv)
     g_test_init(&argc, &argv, NULL);
     g_test_add_func("/wifi/current", current);
     g_test_add_func("/wifi/entries", entries);
+    g_test_add_func("/wifi/mark-saved", mark_saved);
     g_test_add_func("/wifi/passphrase", passphrase);
     return g_test_run();
 }

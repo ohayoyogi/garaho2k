@@ -31,7 +31,7 @@
 #define MM_ROOT "/org/freedesktop/ModemManager1"
 enum { MM_DISCONNECTING = 9, MM_CONNECTING = 10, MM_CONNECTED = 11 };
 
-enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO, SLEEP_LID, SLEEP_IDLE, SCALE, CELLULAR, APN, MANNER, PLUGIN, PLUGIN_CHOICE, STANDBY, INPUT, WIFI_SEARCH, WIFI_STORED, WIFI_CONFIRM, WIFI_PASSWORD };
+enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO, SLEEP_LID, SLEEP_IDLE, SCALE, CELLULAR, APN, MANNER, PLUGIN, PLUGIN_CHOICE, STANDBY, INPUT, WIFI_SEARCH, WIFI_STORED, WIFI_MENU, WIFI_CONFIRM, WIFI_PASSWORD };
 static struct {
     AudioPreview preview;
     bWindow *wnd;
@@ -439,11 +439,16 @@ static void wifi_rows(void)
             const WifiEntry *entry = &app.wifi_list.rows[i];
             g_autofree char *name = wifi_ssid_label(entry->ssid);
             if (app.page == WIFI_SEARCH)
-                row("%s・%s  %s", entry->security == WIFI_OPEN ? "開" : "鍵",
+                row("%s・%s  %s", entry->current ? "✓" : entry->saved ? "保存" :
+                    entry->security == WIFI_OPEN ? "開" : "鍵",
                     wifi_signal_label(entry->signal), name);
             else
                 row("%s%s", entry->current ? "✓  " : "", name);
         }
+        break;
+    case WIFI_MENU:
+        row("接続する");
+        row("削除する");
         break;
     case WIFI_CONFIRM:
         row("いいえ");
@@ -592,7 +597,7 @@ static void refresh(void)
         for (guint i = 0; i < app.apps->len; i++) row("%s", g_app_info_get_display_name(g_ptr_array_index(app.apps, i)));
         break;
     case BATTERY: battery_rows(TRUE); break;
-    case WIFI: case WIFI_SEARCH: case WIFI_STORED: case WIFI_CONFIRM:
+    case WIFI: case WIFI_SEARCH: case WIFI_STORED: case WIFI_MENU: case WIFI_CONFIRM:
         wifi_rows(); break;
     case WIFI_PASSWORD:
         break;
@@ -757,12 +762,14 @@ static void wifi_done(GObject *source, GAsyncResult *result, gpointer data)
         return;
     }
     app.wifi_pending = FALSE;
-    if (request->action == WIFI_ADD || request->action == WIFI_REMOVE) {
+    if (request->action == WIFI_ADD || request->action == WIFI_SELECT || request->action == WIFI_REMOVE) {
         if (reply->result == WIFI_OK)
-            message(request->action == WIFI_ADD ? "接続設定を保存しました" : "削除しました");
+            message(request->action == WIFI_ADD ? "接続設定を保存しました" :
+                    request->action == WIFI_SELECT ? "接続先を切り替えました" : "削除しました");
         else
             message(reply->result == WIFI_BUSY ? "処理中です。もう一度お試しください" :
-                    request->action == WIFI_ADD ? "接続設定を保存できません" : "削除できません");
+                    request->action == WIFI_ADD ? "接続設定を保存できません" :
+                    request->action == WIFI_SELECT ? "接続先を切り替えられません" : "削除できません");
         wifi_start(WIFI_CURRENT, NULL, NULL);
     } else {
         app.wifi_list = *reply;
@@ -822,8 +829,9 @@ static void wifi_mutation(WifiAction action, const char *key)
 {
     if (app.page == WIFI_PASSWORD) wifi_close_password();
     app.page = WIFI;
-    app.selected = action == WIFI_REMOVE ? 1 : 0;
-    message(action == WIFI_REMOVE ? "削除しています…" : "接続を設定しています…");
+    app.selected = app.wifi_previous == WIFI_STORED ? 1 : 0;
+    message(action == WIFI_REMOVE ? "削除しています…" : action == WIFI_SELECT ? "接続しています…" :
+            "接続を設定しています…");
     wifi_start(action, &app.wifi_target, key);
     wifi_enter();
     refresh();
@@ -835,8 +843,19 @@ static void wifi_select(void)
     app.wifi_target = app.wifi_list.rows[app.selected];
     app.wifi_previous = app.page;
     app.wifi_previous_selected = app.selected;
-    app.wifi_removing = app.page == WIFI_STORED;
-    if (app.wifi_removing || app.wifi_target.security == WIFI_OPEN) {
+    app.wifi_removing = FALSE;
+    if (app.page == WIFI_STORED) {
+        app.page = WIFI_MENU;
+        app.selected = 0;
+        message("");
+    } else if (app.wifi_target.current) {
+        message("接続中です");
+        return;
+    } else if (app.wifi_target.saved) {
+        /* A saved network needs no password again; choose it at once. */
+        wifi_mutation(WIFI_SELECT, NULL);
+        return;
+    } else if (app.wifi_target.security == WIFI_OPEN) {
         app.page = WIFI_CONFIRM;
         app.selected = 0;
         message("");
@@ -898,10 +917,10 @@ static int keydown(void *param, void *data)
     if (app.page == WIFI_PASSWORD) return wifi_password_key(event);
     if (app.page == WIFI && app.wifi_pending) return 0;
     if ((app.page == WIFI || app.page == WIFI_SEARCH || app.page == WIFI_STORED ||
-         app.page == WIFI_CONFIRM) &&
+         app.page == WIFI_MENU || app.page == WIFI_CONFIRM) &&
         (sym == BANANUI_KEY_SoftRight || sym == XKB_KEY_F2)) sym = BANANUI_KEY_Back;
     if ((app.page == WIFI || app.page == WIFI_SEARCH || app.page == WIFI_STORED ||
-         app.page == WIFI_CONFIRM) && event->is_repeat && sym == XKB_KEY_Return) return 0;
+         app.page == WIFI_MENU || app.page == WIFI_CONFIRM) && event->is_repeat && sym == XKB_KEY_Return) return 0;
     if (app.page == APN) {
         if (event->is_repeat && sym == XKB_KEY_Return) return 0;
         if (!app.input->active && sym == XKB_KEY_Return) {
@@ -922,7 +941,10 @@ static int keydown(void *param, void *data)
             app.wifi_generation++;
             app.wifi_pending = FALSE;
             open_page(WIFI);
-        } else if (app.page == WIFI_CONFIRM) {
+        } else if (app.page == WIFI_CONFIRM && app.wifi_removing) {
+            open_page(WIFI_MENU);
+            app.selected = 1;
+        } else if (app.page == WIFI_CONFIRM || app.page == WIFI_MENU) {
             open_page(app.wifi_previous);
             app.selected = app.wifi_previous_selected;
         }
@@ -942,8 +964,18 @@ static int keydown(void *param, void *data)
             if (wifi_available()) wifi_open_list(n == 0 ? WIFI_SEARCH : WIFI_STORED);
         } else if ((app.page == WIFI_SEARCH || app.page == WIFI_STORED) && sym == XKB_KEY_Return) {
             wifi_select();
+        } else if (app.page == WIFI_MENU && sym == XKB_KEY_Return) {
+            if (n == 0 && app.wifi_target.current) message("接続中です");
+            else if (n == 0) wifi_mutation(WIFI_SELECT, NULL);
+            else {
+                app.wifi_removing = TRUE;
+                open_page(WIFI_CONFIRM);
+            }
         } else if (app.page == WIFI_CONFIRM && sym == XKB_KEY_Return) {
-            if (n == 0) {
+            if (n == 0 && app.wifi_removing) {
+                open_page(WIFI_MENU);
+                app.selected = 1;
+            } else if (n == 0) {
                 open_page(app.wifi_previous);
                 app.selected = app.wifi_previous_selected;
             } else wifi_mutation(app.wifi_removing ? WIFI_REMOVE : WIFI_ADD, NULL);
@@ -1047,12 +1079,12 @@ static int keydown(void *param, void *data)
 static int wifi_render(void)
 {
     gboolean password = app.page == WIFI_PASSWORD;
-    gboolean confirm = app.page == WIFI_CONFIRM;
+    gboolean confirm = app.page == WIFI_CONFIRM || app.page == WIFI_MENU;
     const char *title = app.page == WIFI ? "無線ＬＡＮ" : app.page == WIFI_SEARCH ? "ネットワークを探す" :
-                        app.page == WIFI_STORED ? "保存した接続先" :
+                        app.page == WIFI_STORED ? "保存した接続先" : app.page == WIFI_MENU ? "接続先" :
                         password ? "パスワード" : app.wifi_removing ? "削除しますか？" : "接続しますか？";
     gboolean bar = bSetSystemSoftkeys(app.wnd, password && !app.wifi_input->active ? "保存" : "",
-                                    password || confirm ? "取消" : "戻る", "", "");
+                                    password || app.page == WIFI_CONFIRM ? "取消" : "戻る", "", "");
     const char *help = !password || bar ? "" : app.wifi_input->active ?
         "決定：確定／入力終了　右：取消" : "左：保存  決定：再編集\n右：取消";
     double top = 48, bottom = ui_background(app.wnd, title, help);
@@ -1112,7 +1144,8 @@ static int wifi_render(void)
 static int render(void *param, void *data)
 {
     if (app.page == WIFI || app.page == WIFI_SEARCH || app.page == WIFI_STORED ||
-        app.page == WIFI_CONFIRM || app.page == WIFI_PASSWORD) return wifi_render();
+        app.page == WIFI_MENU || app.page == WIFI_CONFIRM || app.page == WIFI_PASSWORD)
+        return wifi_render();
     static const char *const titles[] = {"設定", "画面とスリープ", "明るさ", "暗くするまで", "消灯するまで", "音量", "キー割り当て", "割り当てる動作", "電池", "無線ＬＡＮ", "端末情報", "閉じたらスリープ", "消灯後にスリープ", "表示サイズ", "モバイルデータ", "APN", "マナーモード", "", "", "待受画面", "文字入力"};
     gboolean system_bar = bSetSystemSoftkeys(app.wnd, app.page == APN && !app.input->active ? "保存" : "", app.page == APN ? "取消" : "", "", "");
     if (app.page == APN) {
