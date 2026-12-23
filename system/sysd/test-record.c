@@ -17,10 +17,11 @@ bool __wrap_wake_write(const char *name, bool hold)
 int main(void)
 {
 	struct client *a = clients, *b = clients + 1;
+	char message[SYSD_REPLY_MAX + 1];
 	a->fd = b->fd = a->wifi.fd = b->wifi.fd = -1;
-	assert(!strcmp(dispatch(a, "wakelock record on"), "ok"));
-	assert(!strcmp(dispatch(b, "wakelock record on"), "ok"));
-	assert(!strcmp(dispatch(a, "wakelock record off"), "ok"));
+	assert(!strcmp(dispatch(a, "wakelock record on", message), "ok"));
+	assert(!strcmp(dispatch(b, "wakelock record on", message), "ok"));
+	assert(!strcmp(dispatch(a, "wakelock record off", message), "ok"));
 	assert(writes == 1);
 	close_client(b);
 	assert(writes == 2);
