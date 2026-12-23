@@ -411,8 +411,10 @@ def move_item(tree, move, owner):
 
 
 def configured_user(data):
+    # Without user= the session starts the default, the UI user, once no UI data is left
+    # under /root (kyf31-session checks that).
     session = False
-    user = "root"
+    user = "default"
     for line in data.splitlines():
         section = re.fullmatch(rb"[ 	]*\[([^]]+)\]\s*", line)
         if section:
@@ -430,14 +432,15 @@ def switch_user(data, target):
         section = re.fullmatch(rb"[ \t]*\[([^]]+)\]\s*", line)
         if section:
             session = section[1] == b"session"
-            if session and target == "bananui" and not inserted:
-                out.extend((line.rstrip(b"\r\n") + b"\n", b"user=bananui\n"))
+            # Write the choice even for root: a missing user= means the UI user.
+            if session and not inserted:
+                out.extend((line.rstrip(b"\r\n") + b"\n", b"user=" + target.encode() + b"\n"))
                 inserted = True
                 continue
         if not (session and re.match(rb"^[ \t]*user\s*=", line)):
             out.append(line)
-    if target == "bananui" and not inserted:
-        out.append(b"\n[session]\nuser=bananui\n")
+    if not inserted:
+        out.append(b"\n[session]\nuser=" + target.encode() + b"\n")
     return b"".join(out)
 
 
@@ -531,7 +534,7 @@ def run(tree, args):
             if pending:
                 print(f"Interrupted switch to {pending['target']}. Run that command again to resume.")
             else:
-                pending = make_plan(tree, "bananui" if selected == "root" else "root", active)
+                pending = make_plan(tree, "root" if selected == "bananui" else "bananui", active)
             for move in pending["moves"][pending["next"]:]:
                 print(f"{move['size']:>12} bytes  {move['src']} -> {move['dst']}")
             info = tree.info(STORE)
@@ -541,7 +544,7 @@ def run(tree, args):
 
         target = args.action
         if pending is None:
-            if target == "bananui" and active and configured_user(config) == "bananui":
+            if target == "bananui" and active and configured_user(config) in ("bananui", "default"):
                 print("Already migrated to bananui.")
                 return
             pending = state["pending"] = make_plan(tree, target, active)

@@ -144,7 +144,7 @@ grep mmcblk0p17 /proc/mounts   # 何も出ないこと
 
 ### 3-4. UI セッションのユーザー切り替え
 
-既定の UI セッションは root です。一般ユーザーで起動するには、UI の rootfs に `kyf31-config` パッケージと上記の UI 一式・追加インストールの内容を配置し、`kyf31-session` を含む initramfs に更新します。`kyf31-config` の `postinst` が `bananui` ユーザー（UID/GID 1100）を作ります。移行ツールには `python3` が必要です。一般ユーザーのセッションは既定で `seatd` を使います。
+既定の UI セッションは一般ユーザー（`bananui`）です。`/etc/bananui/shell.ini` の `[session]` に `user=` が無ければ一般ユーザーで、`user=root` なら root で起動します。ただし `user=` が無くても、root の UI のデータ（`/root/.config/bananui` か `/root/.local/share/bananui-utils`）が残っている間は、データを移すまで root で起動し、その理由をカーネルログに記録します。一般ユーザーで起動するには、UI の rootfs に `kyf31-config` パッケージと上記の UI 一式・追加インストールの内容を配置し、`kyf31-session` を含む initramfs に更新します。`kyf31-config` の `postinst` が `bananui` ユーザー（UID/GID 1100）を作ります。移行ツールには `python3` が必要です。一般ユーザーのセッションは既定で `seatd` を使います。
 
 切り替え前に UI と関連デーモン（`smsd`、`calllogd`、`alarmd`、`umtprd` など）を停止し、UI の rootfs 内で root として実行します。
 
@@ -155,9 +155,9 @@ bananui-session-user bananui
 
 `status` は移行対象と競合を表示します。`bananui` はデータを同じファイルシステム内で移動し、最後に root 所有の `/etc/bananui/shell.ini` に `[session]` の `user=bananui` を設定します。選択は起動時に一度だけ決まるので、再起動して反映します。コンポジターは labwc が既定で、同じ `[session]` セクションに `compositor=phoc` を書くと phoc を使います。これも起動時に決まり、一般ユーザーのセッションでも使えます。labwc や wlr-randr、セッションのファイルが無いときは phoc で起動します。
 
-`seatd` が使えない場合は、同じ `[session]` セクションに `seat=noop` を追加して再起動できます。この場合は `video` と `input` の補助グループでデバイスにアクセスします。`kyf31-session` は `user=bananui` の指定があっても、アカウントやホームの所有者、`setpriv`、`bananui-sysd`、選んだ seat の要件を確認できないと root に戻ります。理由はカーネルログ（`/dev/kmsg`）に記録され、`dmesg | grep kyf31-session` で確認できます。
+`seatd` が使えない場合は、同じ `[session]` セクションに `seat=noop` を追加して再起動できます。この場合は `video` と `input` の補助グループでデバイスにアクセスします。`kyf31-session` は一般ユーザーを選んでいても（`user=bananui` か `user=` なし）、アカウントやホームの所有者、`setpriv`、`bananui-sysd`、選んだ seat の要件を確認できないと root に戻ります。理由はカーネルログ（`/dev/kmsg`）に記録され、`dmesg | grep kyf31-session` で確認できます。
 
-root に切り戻すときも UI と関連デーモンを停止し、同じ rootfs 内で `bananui-session-user root` を実行して再起動します。ツールはジャーナルに沿ってデータを元の場所に戻し、`user=` の設定を取り除きます。緊急時は `/etc/bananui/shell.ini` の `[session]` から `user=` の行を削除して再起動すれば root で起動します。この操作では移行済みのデータとその所有者はそのままです。
+root に切り戻すときも UI と関連デーモンを停止し、同じ rootfs 内で `bananui-session-user root` を実行して再起動します。ツールはジャーナルに沿ってデータを元の場所に戻し、`user=root` を設定します（`user=` が無いと一般ユーザーになるため）。緊急時は `/etc/bananui/shell.ini` の `[session]` を `user=root` にして再起動すれば root で起動します。この操作では移行済みのデータとその所有者はそのままです。
 
 ### 3-5. ランタイムディレクトリとログ
 

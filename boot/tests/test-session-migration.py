@@ -79,7 +79,8 @@ class MigrationTest(unittest.TestCase):
         self.assertTrue((root / "root/.bashrc").is_file())
 
     def assert_root(self, root):
-        self.assertNotIn("user=", (root / MIGRATION.SHELL[1:]).read_text())
+        self.assertIn("user=root\n", (root / MIGRATION.SHELL[1:]).read_text())
+        self.assertNotIn("user=bananui", (root / MIGRATION.SHELL[1:]).read_text())
         self.assertIn("seat=noop\n", (root / MIGRATION.SHELL[1:]).read_text())
         self.assertTrue((root / "root/Pictures/old.jpg").is_file())
         self.assertFalse((root / "home/bananui/Pictures").exists())

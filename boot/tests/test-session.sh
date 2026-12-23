@@ -25,6 +25,7 @@ for f in usr/bin/setpriv usr/sbin/seatd usr/local/sbin/bananui-sysd; do
 	chmod +x "$KYF31_UI_ROOT/$f"
 done
 
+printf '[session]\nuser=root\n' > "$config"
 . "$tmp/session"
 test "$UI_USER:$UI_UID:$UI_GID:$UI_HOME:$UI_SEAT" = root:0:0:/root:noop
 test "$UI_COMPOSITOR" = labwc
@@ -63,7 +64,7 @@ check_selection() {
 # Cover every permutation and subset, with conflicting keys in another section.
 for order in 'user seat compositor' 'user compositor seat' 'seat user compositor' \
 	     'seat compositor user' 'compositor user seat' 'compositor seat user'; do
-	for user in '' bananui; do
+	for user in '' bananui root; do
 		for seat in '' noop; do
 			for compositor in '' labwc phoc; do
 				{
@@ -80,8 +81,8 @@ for order in 'user seat compositor' 'user compositor seat' 'seat user compositor
 						"$([ "$compositor" = phoc ] && echo labwc || echo phoc)"
 				} > "$config"
 				expected_seat=${seat:-seatd}
-				[ -n "$user" ] || expected_seat=noop
-				check_selection "${user:-root}:$expected_seat:${compositor:-labwc}"
+				[ "$user" != root ] || expected_seat=noop
+				check_selection "${user:-bananui}:$expected_seat:${compositor:-labwc}"
 			done
 		done
 	done
@@ -113,4 +114,21 @@ printf '[session]\nuser=bananui\nseat=unknown\ncompositor=labwc\n' > "$config"
 check_selection bananui:seatd:labwc
 printf '[session]\nuser=bananui\nseat=noop\ncompositor=phoc=extra\n' > "$config"
 check_selection bananui:noop:labwc
+
+# Without user= the UI user is the default, unless a root UI's data is still under /root.
+printf '[session]\ncompositor=labwc\n' > "$config"
+check_selection bananui:seatd:labwc
+: > "$config"
+check_selection bananui:seatd:labwc
+for data in .config/bananui .local/share/bananui-utils; do
+	mkdir -p "$KYF31_UI_ROOT/root/$data"
+	: > "$tmp/kmsg"
+	check_selection root:noop:labwc
+	grep -q 'still in /root' "$tmp/kmsg"
+	rm -r "$KYF31_UI_ROOT/root"
+done
+mkdir -p "$KYF31_UI_ROOT/root/.config/bananui"
+printf '[session]\nuser=bananui\n' > "$config"
+check_selection bananui:seatd:labwc
+rm -r "$KYF31_UI_ROOT/root"
 echo "Session selection, cache and fallback passed"
