@@ -153,7 +153,7 @@ bananui-session-user status
 bananui-session-user bananui
 ```
 
-`status` は移行対象と競合を表示します。`bananui` はデータを同じファイルシステム内で移動し、最後に root 所有の `/etc/bananui/shell.ini` に `[session]` の `user=bananui` を設定します。選択は起動時に一度だけ決まるので、再起動して反映します。同じ `[session]` セクションの `compositor=labwc`（labwc の選択）も同じく起動時に決まり、一般ユーザーのセッションでも使えます。
+`status` は移行対象と競合を表示します。`bananui` はデータを同じファイルシステム内で移動し、最後に root 所有の `/etc/bananui/shell.ini` に `[session]` の `user=bananui` を設定します。選択は起動時に一度だけ決まるので、再起動して反映します。コンポジターは labwc が既定で、同じ `[session]` セクションに `compositor=phoc` を書くと phoc を使います。これも起動時に決まり、一般ユーザーのセッションでも使えます。labwc や wlr-randr、セッションのファイルが無いときは phoc で起動します。
 
 `seatd` が使えない場合は、同じ `[session]` セクションに `seat=noop` を追加して再起動できます。この場合は `video` と `input` の補助グループでデバイスにアクセスします。`kyf31-session` は `user=bananui` の指定があっても、アカウントやホームの所有者、`setpriv`、`bananui-sysd`、選んだ seat の要件を確認できないと root に戻ります。理由はカーネルログ（`/dev/kmsg`）に記録され、`dmesg | grep kyf31-session` で確認できます。
 

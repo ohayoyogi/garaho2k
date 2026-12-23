@@ -21,33 +21,35 @@ stat() {
 }
 
 . "$tmp/session"
-test "$UI_MODEM_BACKEND" = wroomd
-printf ' [modem]\r\n backend = mm \r\n[other]\nbackend=wroomd\n' > "$config"
-. "$tmp/session"
-test "$UI_MODEM_BACKEND" = wroomd
-rm "$tmp/backend-cache"
+test "$UI_MODEM_BACKEND" = mm
+printf ' [modem]\r\n backend = wroomd \r\n[other]\nbackend=mm\n' > "$config"
 . "$tmp/session"
 test "$UI_MODEM_BACKEND" = mm
+rm "$tmp/backend-cache"
+. "$tmp/session"
+test "$UI_MODEM_BACKEND" = wroomd
 
-for backend in wroomd unknown mm=extra; do
-	printf '[modem]\nbackend=mm\n[modem]\nbackend=%s\n' "$backend" > "$config"
+# The last key wins; anything but wroomd means the default, MM.
+for case in wroomd:wroomd mm:mm unknown:mm mm=extra:mm wroomd=extra:mm; do
+	printf '[modem]\nbackend=wroomd\n[modem]\nbackend=%s\n' "${case%:*}" > "$config"
 	rm "$tmp/backend-cache"
 	. "$tmp/session"
-	test "$UI_MODEM_BACKEND" = wroomd
+	test "$UI_MODEM_BACKEND" = "${case##*:}"
 done
 
-printf '[modem]\nbackend=mm\n' > "$config"
+# Only a root-owned regular file may choose; otherwise the default applies.
+printf '[modem]\nbackend=wroomd\n' > "$config"
 owner=1100
 rm "$tmp/backend-cache"
 . "$tmp/session"
-test "$UI_MODEM_BACKEND" = wroomd
+test "$UI_MODEM_BACKEND" = mm
 owner=0
 mv "$config" "$tmp/elsewhere"
 ln -s "$tmp/elsewhere" "$config"
 rm "$tmp/backend-cache"
 . "$tmp/session"
-test "$UI_MODEM_BACKEND" = wroomd
-test "$(cat "$tmp/session-cache")" = 'root phoc'
+test "$UI_MODEM_BACKEND" = mm
+test "$(cat "$tmp/session-cache")" = 'root labwc'
 
 # Check the value inherited by daemons when MM is present or absent.
 sed -n '/^ui_runtime$/,/^export BANANUI_MODEM_BACKEND/{p;/^export/q;}' \

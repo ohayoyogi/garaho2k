@@ -119,7 +119,7 @@ The top panel shows transmit/receive arrows next to the signal bars while a wroo
 network has an address. The bars themselves are the registration that calls and SMS
 use, so they stay with mobile data off.
 
-With wroomd (the default), the shell still posts each incoming SMS fragment
+With wroomd (`[modem] backend=wroomd`), the shell still posts each incoming SMS fragment
 directly from MessageReceived. In MM mode only bananui-smsd reads SMS objects.
 The shell lists unacknowledged messages on startup, when the service appears
 and on Stored, then acknowledges successful notifications with MarkNotified.

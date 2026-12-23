@@ -76,11 +76,11 @@ rootfs/compare-rootfs.sh t            # 実機の記録（docs/rootfs）と比�
 - ビルド用のパッケージを除いた、実機用だけの rootfs（`packages-build.txt`）。除くと、
   それらが依存で入れていた共有ライブラリが足りなくなるので、先に名前で並べる必要がある。
 
-### ModemManager を使う場合
+### ModemManager
 
-既定のモデムバックエンドは wroomd。ModemManager を使う場合は
-`rootfs/mk-modemmanager.sh` で armhf のパッケージを作り、対象の trixie
-ルートで次の 2 つを同時にインストールする。
+既定のモデムバックエンドは ModemManager。`rootfs/mk-modemmanager.sh` で
+armhf のパッケージを作り、対象の trixie ルートで次の 2 つを同時に
+インストールする。
 
 ```sh
 apt install ./modemmanager_1.24.2-2+kyf31.3_armhf.deb ./libmm-glib0_1.24.2-2+kyf31.3_armhf.deb
@@ -89,16 +89,18 @@ apt install ./modemmanager_1.24.2-2+kyf31.3_armhf.deb ./libmm-glib0_1.24.2-2+kyf
 `scripts/build-ui.sh` と `scripts/install-rootfs.sh` で shim とネットワーク
 ヘルパーを入れる。後者は D-Bus のサービス定義も配置し、起動順序をブート
 スクリプトに任せる。ビルド成果物がそろっていれば 3 ファイルまとめて
-配置する。システムの `/etc/bananui/shell.ini` に以下を追加して
-再起動すると、有効になる。MM 本体・shim・ネットワークヘルパーのうち
-実行できないものがあれば、wroomd で起動する。
+配置する。MM が既定のバックエンドで、MM 本体・shim・ネットワークヘルパーの
+うち実行できないものがあれば、wroomd で起動する。
+
+wroomd を使うには、システムの `/etc/bananui/shell.ini`（root 所有）に以下を
+追加して再起動する。`backend=mm` に戻すか行を消して再起動すると、MM に戻る。
 
 ```ini
 [modem]
-backend=mm
+backend=wroomd
 ```
 
-wroomd に戻すには `backend=wroomd` に変更して再起動する。元の SMS 経路の
+元の SMS 経路の
 バックアップと復元マーカーは root 専用（0700）の `/var/lib/bananui-modem`
 に置く。wroomd の起動前に現在の経路を照合し、一致すればマーカーを削除する。
 不一致なら復元・照合し、マーカーを残して次回起動時にも確認する。モデムが
