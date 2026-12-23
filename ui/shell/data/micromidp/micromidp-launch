@@ -15,15 +15,14 @@ rt=${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}
 ctl=$rt/micromidp.ctl
 notify=$rt/micromidp.notify
 pidf=$rt/micromidp.pid
-dir=${MICROMIDP_DIR:-/opt/micromidp}
 config=${XDG_CONFIG_HOME:-$HOME/.config}/bananui-utils/runtime.ini
 
 alive() { [ -n "${old:-}" ] && kill -0 "$old" 2>/dev/null && grep -q micromidp "/proc/$old/cmdline" 2>/dev/null; }
 wait_gone() { n=$1; while [ "$n" -gt 0 ] && alive; do sleep 0.1; n=$((n - 1)); done; }
 
-store_dir() {
-    # Match the J2ME manager's [runtime] strings and keep existing owned stores.
-    # A trailing dot keeps command substitution from trimming an escaped newline.
+runtime_value() {
+    # A [runtime] string of the J2ME manager's runtime.ini, unescaped, plus a trailing dot
+    # that keeps command substitution from trimming an escaped newline.
     value=
     if [ -f "$config" ]; then
         value=$(awk -v key="$1" '
@@ -44,8 +43,14 @@ store_dir() {
                 printf "%s.", result
             }
         ' < "$config") || value=
-        value=${value%.}
     fi
+    printf '%s' "${value:-.}"
+}
+
+store_dir() {
+    # Match the J2ME manager's stores and keep existing owned ones.
+    value=$(runtime_value "$1")
+    value=${value%.}
     if [ -z "$value" ]; then
         if [ "$(LC_ALL=C stat -c '%u:%F' -- "$2" 2>/dev/null)" = "$(id -u):directory" ]; then
             value=$2
@@ -56,6 +61,15 @@ store_dir() {
     case $value in /*) ;; *) printf '%s must be absolute\n' "$1" >&2; return 1;; esac
     printf '%s.' "$value"
 }
+
+# The runtime: MICROMIDP_DIR, else the directory of the J2ME manager's executable=, so that
+# both start the same build.
+dir=${MICROMIDP_DIR:-}
+if [ -z "$dir" ]; then
+    exe=$(runtime_value executable)
+    exe=${exe%.}
+    case $exe in /*/micromidp-linuxdev) dir=${exe%/*};; *) dir=/opt/micromidp;; esac
+fi
 
 data=$(store_dir data-dir /tmp/mmdata "${XDG_DATA_HOME:-$HOME/.local/share}") || exit 1
 cache=$(store_dir cache-dir /tmp/mmcache "${XDG_CACHE_HOME:-$HOME/.cache}") || exit 1
@@ -77,6 +91,8 @@ cd "$dir" || exit 1
 # stdout is the notification channel. The FIFO is opened read-write so this never blocks;
 # without the shell's FIFO (feature off), the notifications go to a log like before.
 if [ -p "$notify" ]; then exec 1<>"$notify"; else exec 1>"$rt/micromidp.notify.log"; fi
+# The FM synth voices: Hoshizuna (micro-smaf-synth, MIT) when installed.
+if [ -r hoshizuna.mspf ]; then export VKVM_MSS_PROFILE=${VKVM_MSS_PROFILE:-$PWD/hoshizuna.mspf}; fi
 # fit: fill the window at any output scale (integer leaves borders unless it is 2).
 exec ./micromidp-linuxdev --display wayland --scale fit --keymap keymaps/kyf31.keymap \
     --data "$data" --cache "$cache" --on-exit quit \
