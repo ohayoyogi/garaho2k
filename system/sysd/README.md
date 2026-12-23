@@ -16,8 +16,9 @@ Requests use printable ASCII. Hex fields use lowercase digits.
 | `wifi-result <index>` | `ok <dBm> <security> <ssidhex>` | Reads a zero-based row from that snapshot. Security is `open`, `psk`, `sae`, `eap` or `wep`. The `eap` label also covers unsupported protected modes such as OWE. |
 | `wifi-networks` | `ok <count>` | Stores up to 24 saved networks on this client connection. |
 | `wifi-network <index>` | `ok <id> <flag> <ssidhex>` | Reads a zero-based saved row. The flag is `current`, `disabled` or `-`. |
-| `wifi-add <ssidhex> <keyhex or ->` | `ok <id>` | Adds and configures the new network, selects it, removes older networks with the same SSID, and saves the configuration. `-` requests an open network. Success indicates the configuration was saved. Association and DHCP have their own timing. |
+| `wifi-add <ssidhex> <keyhex or ->` | `ok <id>` | Adds and configures the new network, chooses it as below, removes older networks with the same SSID, and saves the configuration. `-` requests an open network. Success indicates the configuration was saved. Association and DHCP have their own timing. |
 | `wifi-add-sae <ssidhex> <keyhex>` | `ok <id>` | As above, with SAE and required protected management frames. |
+| `wifi-select <id>` | `ok` | Chooses a saved network: gives it a priority above every other saved network, selects it, enables the others again without connecting, and saves the configuration. `err unknown` means no saved network has that ID. |
 | `wifi-remove <id>` | `ok` | Removes a saved network and saves the configuration. |
 
 SSIDs are 1–32 bytes. Passphrases are 8–63 printable ASCII bytes. IDs are

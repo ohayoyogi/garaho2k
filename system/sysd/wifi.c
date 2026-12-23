@@ -138,11 +138,13 @@ const char *wifi_request(struct wifi *wifi, const char *request, const char *loc
 	wifi->legacy = !strcmp(request, "wifi-status");
 	wifi->sae = !strncmp(request, "wifi-add-sae ", 13);
 	wifi->adding = wifi->sae || !strncmp(request, "wifi-add ", 9);
+	wifi->choosing = !strncmp(request, "wifi-select ", 12);
 	wifi->id = -1;
-	wifi->selected = false;
+	wifi->priority = 0;
+	wifi->found = wifi->selected = false;
 	wifi->state = NULL;
 	wifi->ssid[0] = '\0';
-	wifi->replace_count = wifi->replaced = 0;
+	wifi->replace_count = wifi->replaced = wifi->other_count = wifi->visited = 0;
 
 	if (wifi->adding) {
 		const char *ssid = request + (wifi->sae ? 13 : 9);
@@ -154,6 +156,10 @@ const char *wifi_request(struct wifi *wifi, const char *request, const char *loc
 		if (strcmp(key, "-") &&
 		    (!decode_key(key, wifi->key) || strlen(wifi->key) < 8)) goto invalid;
 		if (wifi->sae && !wifi->key[0]) goto invalid;
+		step = WIFI_FIND;
+		command = "LIST_NETWORKS";
+	} else if (wifi->choosing) {
+		if (!number(request + 12, 0, INT_MAX, &wifi->id)) goto invalid;
 		step = WIFI_FIND;
 		command = "LIST_NETWORKS";
 	} else if (!strncmp(request, "wifi-remove ", 12)) {
@@ -266,9 +272,14 @@ static void parse_table(struct wifi *wifi, char *lines, bool scan)
 			if (line || !number(first, 0, INT_MAX, &row.number) ||
 			    !ssid_hex(second, row.ssid)) continue;
 			if (wifi->step == WIFI_FIND) {
-				if (!strcmp(row.ssid, wifi->ssid) &&
-				    wifi->replace_count < sizeof wifi->replace / sizeof *wifi->replace)
-					wifi->replace[wifi->replace_count++] = row.number;
+				if (wifi->adding && !strcmp(row.ssid, wifi->ssid)) {
+					if (wifi->replace_count < sizeof wifi->replace / sizeof *wifi->replace)
+						wifi->replace[wifi->replace_count++] = row.number;
+				} else if (wifi->choosing && row.number == wifi->id) {
+					wifi->found = true;
+				} else if (wifi->other_count < sizeof wifi->others / sizeof *wifi->others) {
+					wifi->others[wifi->other_count++] = row.number;
+				}
 			} else if (wifi->network_count < WIFI_ROWS) {
 				row.flag = strstr(fourth, "[CURRENT]") ? "current" :
 				           strstr(fourth, "[DISABLED]") ? "disabled" : "-";
@@ -300,10 +311,39 @@ const char *wifi_expire(struct wifi *wifi, int64_t now)
 	            wifi->legacy ? "error wifi-timeout" : "err timeout");
 }
 
+/*
+ * A chosen network gets a priority above every other saved network before it is selected.
+ * SELECT_NETWORK disables all the others; they are enabled again without connecting before
+ * the configuration is saved, so they stay usable for automatic connection (and are not
+ * saved as disabled). A scan that the selection started then still prefers the chosen one.
+ */
+static bool next_priority(struct wifi *wifi)
+{
+	char command[64];
+	if (wifi->visited < wifi->other_count) {
+		snprintf(command, sizeof command, "GET_NETWORK %d priority", wifi->others[wifi->visited++]);
+		return send_step(wifi, WIFI_PRIORITY, command);
+	}
+	snprintf(command, sizeof command, "SET_NETWORK %d priority %d", wifi->id,
+	         wifi->priority < INT_MAX ? wifi->priority + 1 : INT_MAX);
+	wifi->visited = 0;
+	return send_step(wifi, WIFI_PRIORITIZE, command);
+}
+
+static bool enable_others_or_save(struct wifi *wifi)
+{
+	char command[64];
+	if (wifi->visited < wifi->other_count) {
+		snprintf(command, sizeof command, "ENABLE_NETWORK %d no-connect", wifi->others[wifi->visited++]);
+		return send_step(wifi, WIFI_ENABLE, command);
+	}
+	return send_step(wifi, WIFI_SAVE, "SAVE_CONFIG");
+}
+
 static bool remove_replaced_or_save(struct wifi *wifi)
 {
 	if (wifi->replaced == wifi->replace_count)
-		return send_step(wifi, WIFI_SAVE, "SAVE_CONFIG");
+		return enable_others_or_save(wifi);
 	char command[32];
 	snprintf(command, sizeof command, "REMOVE_NETWORK %d", wifi->replace[wifi->replaced++]);
 	return send_step(wifi, WIFI_REPLACE, command);
@@ -369,12 +409,22 @@ const char *wifi_read(struct wifi *wifi, int64_t now, char *reply)
 		last[1] = '\0';
 		parse_table(wifi, data + strlen(header), scan);
 		if (wifi->step == WIFI_FIND) {
-			if (send_step(wifi, WIFI_ADD, "ADD_NETWORK")) return NULL;
+			if (wifi->choosing && !wifi->found) return fail(wifi, now, "err unknown");
+			if (wifi->choosing ? next_priority(wifi) : send_step(wifi, WIFI_ADD, "ADD_NETWORK"))
+				return NULL;
 			goto error;
 		}
 		snprintf(reply, SYSD_REPLY_MAX + 1, "ok %zu", scan ? wifi->result_count : wifi->network_count);
 		response = reply;
 		goto done;
+	}
+	case WIFI_PRIORITY: {
+		int priority;
+		if (data[n - 1] == '\n') data[n - 1] = '\0';
+		if (!number(data, INT_MIN, INT_MAX, &priority)) goto error;
+		if (priority > wifi->priority) wifi->priority = priority;
+		if (next_priority(wifi)) return NULL;
+		goto error;
 	}
 	case WIFI_ADD:
 		if (data[n - 1] == '\n') data[n - 1] = '\0';
@@ -414,6 +464,9 @@ const char *wifi_read(struct wifi *wifi, int64_t now, char *reply)
 		}
 		/* fall through */
 	case WIFI_PMF:
+		if (next_priority(wifi)) return NULL;
+		break;
+	case WIFI_PRIORITIZE:
 		snprintf(command, sizeof command, "SELECT_NETWORK %d", wifi->id);
 		if (send_step(wifi, WIFI_SELECT, command)) return NULL;
 		break;
@@ -422,6 +475,9 @@ const char *wifi_read(struct wifi *wifi, int64_t now, char *reply)
 		/* fall through */
 	case WIFI_REPLACE:
 		if (remove_replaced_or_save(wifi)) return NULL;
+		break;
+	case WIFI_ENABLE:
+		if (enable_others_or_save(wifi)) return NULL;
 		break;
 	case WIFI_REMOVE:
 		if (send_step(wifi, WIFI_SAVE, "SAVE_CONFIG")) return NULL;

@@ -26,7 +26,7 @@ def escape(ssid):
 
 class Supplicant:
     def __init__(self):
-        self.networks = {0: {"ssid": SCAN[0][0], "configured": True, "disabled": False}}
+        self.networks = {0: {"ssid": SCAN[0][0], "configured": True, "disabled": False, "priority": 0}}
         self.current = 0
         self.next_id = 1
 
@@ -57,7 +57,7 @@ class Supplicant:
         if request == b"ADD_NETWORK":
             i = self.next_id
             self.next_id += 1
-            self.networks[i] = {"ssid": b"", "configured": False, "disabled": True}
+            self.networks[i] = {"ssid": b"", "configured": False, "disabled": True, "priority": 0}
             return f"{i}\n".encode()
         if request == b"SAVE_CONFIG":
             return OK
@@ -80,8 +80,16 @@ class Supplicant:
                 other["disabled"] = j != i
             self.current = i
             return OK
+        if command == b"GET_NETWORK" and value == b"priority":
+            return b"%d" % net["priority"]
+        if command == b"ENABLE_NETWORK" and value == b"no-connect":
+            net["disabled"] = False
+            return OK
         if command == b"SET_NETWORK":
             field, _, setting = value.partition(b" ")
+            if field == b"priority" and re.fullmatch(rb"-?[0-9]+", setting):
+                net["priority"] = int(setting)
+                return OK
             if field == b"ssid" and re.fullmatch(rb"(?:[0-9a-f]{2}){1,32}", setting):
                 net["ssid"] = bytes.fromhex(setting.decode("ascii"))
                 return OK

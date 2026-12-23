@@ -346,12 +346,16 @@ class Sysd(unittest.TestCase):
         with self.supplicant() as wpa, self.connect() as client, self.connect() as fast:
             client.sendall(b"wifi-add " + name_hex + b" " + passphrase.hex().encode())
             self.wpa_step(wpa, b"LIST_NETWORKS", list_header +
+                          b"1\tExample-1\tany\t[DISABLED]\n" +
                           b"2\t" + encoded + b"\tany\t[CURRENT]\n")
             self.wpa_step(wpa, b"ADD_NETWORK", b"3\n")
             self.wpa_step(wpa, b"SET_NETWORK 3 ssid " + name_hex, b"OK\n")
             self.wpa_step(wpa, b'SET_NETWORK 3 psk "' + passphrase + b'"', b"OK\n")
+            self.wpa_step(wpa, b"GET_NETWORK 1 priority", b"10")
+            self.wpa_step(wpa, b"SET_NETWORK 3 priority 11", b"OK\n")
             self.wpa_step(wpa, b"SELECT_NETWORK 3", b"OK\n")
             self.wpa_step(wpa, b"REMOVE_NETWORK 2", b"OK\n")
+            self.wpa_step(wpa, b"ENABLE_NETWORK 1 no-connect", b"OK\n")
             peer = self.wpa_step(wpa, b"SAVE_CONFIG", None)
             self.request(fast, b"wakelock call on")
             self.request(fast, b"wifi-remove 3", b"err busy")
@@ -369,6 +373,7 @@ class Sysd(unittest.TestCase):
             self.wpa_step(wpa, b"ADD_NETWORK", b"4\n")
             self.wpa_step(wpa, b"SET_NETWORK 4 ssid " + name_hex, b"OK\n")
             self.wpa_step(wpa, b"SET_NETWORK 4 key_mgmt NONE", b"OK\n")
+            self.wpa_step(wpa, b"SET_NETWORK 4 priority 1", b"OK\n")
             self.wpa_step(wpa, b"SELECT_NETWORK 4", b"FAIL\n")
             self.wpa_step(wpa, b"REMOVE_NETWORK 4", b"OK\n")
             self.assertEqual(client.recv(128), b"err configure")
@@ -382,9 +387,36 @@ class Sysd(unittest.TestCase):
             self.wpa_step(wpa, b'SET_NETWORK 5 psk "' + max_key + b'"', b"OK\n")
             self.wpa_step(wpa, b"SET_NETWORK 5 key_mgmt SAE", b"OK\n")
             self.wpa_step(wpa, b"SET_NETWORK 5 ieee80211w 2", b"OK\n")
+            self.wpa_step(wpa, b"SET_NETWORK 5 priority 1", b"OK\n")
             self.wpa_step(wpa, b"SELECT_NETWORK 5", b"OK\n")
             self.wpa_step(wpa, b"SAVE_CONFIG", b"FAIL\n")
             self.assertEqual(client.recv(128), b"err save")
+
+    def test_wifi_select(self):
+        self.start()
+        list_header = b"network id / ssid / bssid / flags\n"
+        rows = (b"0\tExample-0\tany\t[DISABLED]\n1\tExample-1\tany\t[CURRENT]\n" +
+                b"2\tExample-2\tany\t[DISABLED]\n")
+        with self.supplicant() as wpa, self.connect() as client:
+            client.sendall(b"wifi-select 2")
+            self.wpa_step(wpa, b"LIST_NETWORKS", list_header + rows)
+            self.wpa_step(wpa, b"GET_NETWORK 0 priority", b"10\n")
+            self.wpa_step(wpa, b"GET_NETWORK 1 priority", b"-3")
+            self.wpa_step(wpa, b"SET_NETWORK 2 priority 11", b"OK\n")
+            self.wpa_step(wpa, b"SELECT_NETWORK 2", b"OK\n")
+            self.wpa_step(wpa, b"ENABLE_NETWORK 0 no-connect", b"OK\n")
+            self.wpa_step(wpa, b"ENABLE_NETWORK 1 no-connect", b"OK\n")
+            self.wpa_step(wpa, b"SAVE_CONFIG", b"OK\n")
+            self.assertEqual(client.recv(128), b"ok")
+
+            client.sendall(b"wifi-select 7")
+            self.wpa_step(wpa, b"LIST_NETWORKS", list_header + rows)
+            self.assertEqual(client.recv(128), b"err unknown")
+
+            client.sendall(b"wifi-select 0")
+            self.wpa_step(wpa, b"LIST_NETWORKS", list_header + rows)
+            self.wpa_step(wpa, b"GET_NETWORK 1 priority", b"FAIL\n")
+            self.assertEqual(client.recv(128), b"err response")
 
     def test_wifi_validation(self):
         self.start()
@@ -397,6 +429,7 @@ class Sysd(unittest.TestCase):
                 b"wifi-add 41 +", b"wifi-add-sae 41 -", b"wifi-add 41 - extra",
                 b"wifi-remove -1", b"wifi-remove +1", b"wifi-remove 2147483648",
                 b"wifi-remove 1 2", b"wifi-add 41 " + b"61" * 64,
+                b"wifi-select", b"wifi-select -1", b"wifi-select x", b"wifi-select 1 2",
             ):
                 self.request(client, req, b"error invalid")
             wpa.setblocking(False)
@@ -412,6 +445,7 @@ class Sysd(unittest.TestCase):
             self.wpa_step(wpa, b"ADD_NETWORK", b"6\n")
             self.wpa_step(wpa, b"SET_NETWORK 6 ssid 4578616d706c65", b"OK\n")
             self.wpa_step(wpa, b"SET_NETWORK 6 key_mgmt NONE", b"OK\n")
+            self.wpa_step(wpa, b"SET_NETWORK 6 priority 1", b"OK\n")
             self.wpa_step(wpa, b"SELECT_NETWORK 6", b"OK\n")
             self.wpa_step(wpa, b"SAVE_CONFIG", b"OK\n")
             self.request(fast, b"wakelock call on")
