@@ -136,3 +136,31 @@ and notification checks. It uses temporary stores for `bananui-smsd` and
 `bananui-calllogd`, and runs `kyf31-callaudio` with an isolated ALSA configuration.
 
 MIT License (see LICENSE).
+
+### Wi-Fi fixture
+
+`tools/headless/with-fake-wifi.sh COMMAND` starts an in-memory fake
+wpa_supplicant (`tools/headless/fake-wpa.py`, fictional networks only) and
+`bananui-sysd` under a temporary root, then runs COMMAND with
+`BANANUI_SYS_DIR` pointing at that sysd. Install the updated libbananui,
+settings app and `bananui-sysd` first (`WIFI_SYSD` overrides the sysd path).
+
+```sh
+# Interactive: open Settings > 無線ＬＡＮ from the launcher.
+tools/headless/with-fake-wifi.sh bananui-emu --compositor labwc --scale 2.5
+
+# Scripted screenshots: Wi-Fi top page, scan list, open-network confirmation,
+# password entry (masked), save, saved networks and deletion.
+SHOT_COMPOSITOR=labwc SHOT_SCALE=2.5 APP=bananui-settings STEP=5 \
+  tools/headless/with-fake-wifi.sh tools/headless/shot.sh /tmp/wifi \
+  '-k Down -k Down -k Down -k Down -k Down -k Down -k Down -k Return' \
+  '-k Return' '-k Down -k Return' '-k Escape' '-k Down -k Down -k Return' \
+  '-k 2 -k 3 -k 4 -k 5 -k 6 -k 7 -k 8 -k 9' '-k BackSpace' '-k Return' '-k F1' \
+  '-k 9 -k Return' '-k Return' '-k F1' \
+  '-k Down -k Return' '-k Down -k Return' '-k Down -k Return' '-k Return'
+```
+
+The keys assume the stock settings menu (無線ＬＡＮ is the eighth entry). In the
+password editor, Return commits the character being composed and ends input; as
+in the APN editor, the left soft key (F1) then saves and Return edits again. The
+first F1 above is refused (seven characters), the second saves.

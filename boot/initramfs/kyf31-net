@@ -1,11 +1,56 @@
 #!/bin/sh
 # WiFi at boot: wpa_supplicant (from the system rootfs, kyf31-sysroot) on wlan0, then busybox
 # udhcpc with /bin/kyf31-udhcpc. wlan0 shows up once kyf31-modem has started WCNSS.
-# The configuration with the PSK is /data/local/kyf31/wpa_supplicant.conf (mode 600); a
-# copy goes to the chroot's /run (mode 600) since wpa_supplicant runs there.
-R=$(kyf31-sysroot)
-CONF=/data/local/kyf31/wpa_supplicant.conf
 say() { echo "kyf31-net: $*" > /dev/kmsg; }
+
+# Run in a subshell so the private umask and temporary-file trap stay local.
+wifi_prepare_config() (
+	umask 077
+	dir=$1/wifi
+	conf=$dir/wpa_supplicant.conf
+	old=$1/wpa_supplicant.conf
+	[ ! -L "$dir" ] && mkdir -p "$dir" &&
+		chown "$(id -u):$(id -g)" "$dir" && chmod 700 "$dir" &&
+		[ ! -L "$conf" ] || exit 1
+
+	source=$conf
+	if [ ! -e "$conf" ]; then
+		source=/dev/null
+		if [ -e "$old" ]; then
+			[ -f "$old" ] && [ -r "$old" ] || exit 1
+			source=$old
+		fi
+	fi
+	[ "$source" = /dev/null ] || [ -f "$source" ] || exit 1
+
+	ctrl=$(grep -m 1 '^[[:blank:]]*ctrl_interface=' "$source" || true)
+	update=$(grep '^[[:blank:]]*update_config=' "$source" | tail -n 1)
+	case "$update" in
+		*[=]1|*[=]1[[:blank:]]*|*[=]1\#*) writable=1 ;;
+		*) writable=0 ;;
+	esac
+	if [ "$source" = "$conf" ] && [ -n "$ctrl" ] && [ "$writable" = 1 ]; then
+		chown "$(id -u):$(id -g)" "$conf" && chmod 600 "$conf"
+		exit
+	fi
+
+	tmp=$(mktemp "$dir/.wpa.XXXXXX") || exit 1
+	trap 'rm -f "$tmp"' EXIT
+	{
+		[ -n "$ctrl" ] || printf '%s\n' 'ctrl_interface=/run/wpa_supplicant'
+		if [ "$writable" = 0 ]; then
+			printf '%s\n' 'update_config=1'
+			if [ -n "$update" ]; then
+				# A later update_config=0 would override the prepended line.
+				sed '/^[[:blank:]]*update_config=/d' "$source"
+			else
+				cat "$source"
+			fi
+		else
+			cat "$source"
+		fi
+	} > "$tmp" && mv -f "$tmp" "$conf"
+)
 
 grep -q kyf31.nowifi /proc/cmdline && exit 0
 n=0
@@ -14,16 +59,19 @@ while [ ! -e /sys/class/net/wlan0 ]; do
 	[ $n -gt 300 ] && { say "no wlan0 after 300 s"; exit 1; }
 	sleep 1
 done
-[ -r $CONF ] || { say "no $CONF"; exit 1; }
 say "wlan0 after ${n} s"
 
-mkdir -p $R/run/wpa_supplicant
-(umask 077; cp $CONF $R/run/kyf31-wpa.conf)
+R=${R:-$(kyf31-sysroot)}
+DATA=${DATA:-/data/local/kyf31}
+wifi_prepare_config "$DATA" &&
+	mkdir -p "$R/run/wpa_supplicant" "$R/var/lib/kyf31-wifi" &&
+	mount --bind "$DATA/wifi" "$R/var/lib/kyf31-wifi" ||
+	{ say "cannot prepare persistent Wi-Fi configuration"; exit 1; }
 ip link set wlan0 up
 
 start_wpa() {
 	pidof wpa_supplicant > /dev/null && return
-	chroot $R /usr/sbin/wpa_supplicant -B -i wlan0 -c /run/kyf31-wpa.conf -D nl80211 \
+	chroot "$R" /usr/sbin/wpa_supplicant -B -i wlan0 -c /var/lib/kyf31-wifi/wpa_supplicant.conf -D nl80211 \
 		-P /run/wpa_supplicant.pid -f /run/wpa.log && say "wpa_supplicant started"
 }
 start_wpa

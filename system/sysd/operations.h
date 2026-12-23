@@ -4,7 +4,6 @@
 #include <stdbool.h>
 #include <sys/types.h>
 
-#define REQUEST_MAX 128
 #define CONTROL_SOCKET "/run/bananui-sys/control"
 
 extern const char *root;

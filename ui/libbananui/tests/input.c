@@ -1,8 +1,17 @@
 #include <bananui/bananui.h>
 #include <string.h>
 
+static gboolean password_state_reported;
 static void report(bInputMethod *im, bInputMode mode, bInputFlags flags,
-                   const char *text, int cursor, int anchor) { }
+                   const char *text, int cursor, int anchor)
+{
+    if (mode == B_INPUT_MODE_PASSWORD) {
+        g_assert_cmpstr(text, ==, "");
+        g_assert_cmpint(cursor, ==, 0);
+        g_assert_cmpint(anchor, ==, 0);
+        password_state_reported = TRUE;
+    }
+}
 static void im_noop(bInputMethod *im) { }
 static void im_destroy(bInputMethod *im) { }
 static const bInputMethodOps im_ops = { report, im_noop, im_noop, im_destroy };
@@ -86,9 +95,53 @@ static void input(void)
     cairo_surface_destroy(surface);
 }
 
+static int password_changed(void *param, void *data)
+{
+    g_assert_cmpstr(param, ==, data);
+    return 1;
+}
+
+static void password(void)
+{
+    bWindow wnd = { .ops = &wnd_ops };
+    bCard *card = bCreateCard("password test");
+    bInputWidget *inp = bCreateInputWidget("input", B_INPUT_MODE_PASSWORD, B_INPUT_FLAG_NONE);
+    g_assert_nonnull(inp);
+    bAddBox(card->box, inp->box);
+    bFocusCard(&wnd, card);
+    bFocusBox(&wnd, card, inp->box);
+    g_assert_true(password_state_reported);
+
+    char committed[] = "例x";
+    bRegisterEventHandler(&inp->change, password_changed, committed);
+    bInputMethodEvent event = { .commit_string = "例x", .preedit = "a", .preedit_cursor_end = 1 };
+    bTriggerEvent(inp->im->update, &event);
+    g_assert_cmpstr(inp->cont->text, ==, "●●a");
+    g_assert_cmpuint(inp->cont->cursor, ==, 6);
+    g_autofree char *value = bGetInputText(inp);
+    g_assert_cmpstr(value, ==, "例x");
+    bUnregisterEventHandler(&inp->change, password_changed, committed);
+
+    event = (bInputMethodEvent) { .preedit = "pending", .preedit_cursor_end = 7 };
+    bTriggerEvent(inp->im->update, &event);
+    g_assert_cmpstr(inp->cont->text, ==, "●●");
+    event = (bInputMethodEvent) {0};
+    bTriggerEvent(inp->im->update, &event);
+    key(&wnd, XKB_KEY_Left);
+    g_assert_cmpuint(inp->cont->cursor, ==, 3);
+    key(&wnd, XKB_KEY_BackSpace);
+    g_assert_cmpstr(inp->cont->text, ==, "●");
+    bSetInputText(inp, "");
+    for (int i = 0; i < inp->bufsize; i++) g_assert_cmpint(inp->text[i], ==, 0);
+    bUnfocusCard(&wnd, card);
+    bDestroyCard(card);
+    g_free(card);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     g_test_add_func("/input/feature-phone", input);
+    g_test_add_func("/input/password", password);
     return g_test_run();
 }

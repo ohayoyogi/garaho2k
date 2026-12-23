@@ -172,13 +172,14 @@ class Sysd(unittest.TestCase):
             for request in (b"wakelock", b"wakelock call", b" on", b"wakelock call on ",
                             b"wakelock feedback 0", b"wakelock feedback +1",
                             b"wakelock feedback 60001", b"wakelock feedback 9" * 4,
-                            b"wifi-status wlan0", b"airplane 2", b"touchpad 1\n",
+                            b"wifi-status wlan0", b"wifi-unknown", b"airplane 2", b"touchpad 1\n",
                             b"led-grant ", b"apn bad\x00apn", b"apn good\nOTHER=bad",
                             b"apn bad\r", b"apn bad apn", b"apn " + b"x" * 101,
                             b"apn \xc3\xb1", b"apn"):
                 with self.subTest(request=request):
                     self.request(conn, request, b"error invalid")
-            self.request(conn, b"apn " + b"x" * 125, b"error too-long")
+            self.request(conn, b"apn " + b"x" * 252, b"error invalid")
+            self.request(conn, b"apn " + b"x" * 253, b"error too-long")
             self.request(conn, b"apn valid")
             self.assertEqual(conn.send(b""), 0)
             self.assertEqual(conn.recv(1024), b"error invalid")
@@ -254,6 +255,200 @@ class Sysd(unittest.TestCase):
             a.settimeout(32)
             self.assertEqual(a.recv(1024), b"ok")
             self.assertEqual([p.read_bytes() for p in (wlan, bt, other)], [b"0", b"0", b"0"])
+
+    @contextlib.contextmanager
+    def supplicant(self):
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as wpa:
+            wpa.settimeout(2)
+            wpa.bind(str(self.root / "run/wpa_supplicant/wlan0"))
+            yield wpa
+
+    def wpa_step(self, wpa, expected, reply):
+        command, peer = wpa.recvfrom(1024)
+        # Report a generic mismatch so this helper never prints a key.
+        self.assertTrue(command == expected, "unexpected supplicant command")
+        if reply is not None:
+            wpa.sendto(reply, peer)
+        return peer
+
+    def test_wifi_current_and_tables(self):
+        self.start()
+        name = '例 SSID "with space"'
+        name_hex = name.encode().hex().encode()
+        encoded = rb'\xe4\xbe\x8b SSID \"with space\"'
+        scan_header = b"bssid / frequency / signal level / flags / ssid\n"
+        list_header = b"network id / ssid / bssid / flags\n"
+        with self.supplicant() as wpa, self.connect() as client, self.connect() as other:
+            client.sendall(b"wifi-current")
+            self.wpa_step(wpa, b"STATUS", b"ssid=" + encoded + b"\nwpa_state=COMPLETED\n")
+            self.wpa_step(wpa, b"SIGNAL_POLL", b"RSSI=-47\n")
+            self.assertEqual(client.recv(128), b"ok COMPLETED -47 " + name_hex)
+            client.sendall(b"wifi-current")
+            self.wpa_step(wpa, b"STATUS", b"wpa_state=DISCONNECTED\n")
+            self.assertEqual(client.recv(128), b"ok DISCONNECTED -90 -")
+
+            for scan_reply, expected in [(b"OK\n", b"ok"), (b"FAIL-BUSY\n", b"err busy")]:
+                client.sendall(b"wifi-scan")
+                self.wpa_step(wpa, b"SCAN", scan_reply)
+                self.assertEqual(client.recv(128), expected)
+
+            client.sendall(b"wifi-results")
+            stem = b"02:00:00:00:00:01\t2412\t"
+            rows = [
+                stem + b"-66\t[ESS]\t" + encoded,
+                stem + b"-39\t[WPA2-SAE-CCMP][ESS]\t" + encoded,
+                stem + b"-20\t[ESS]\t",
+                stem + b"-40\t[WPA2-EAP-CCMP]\tExample-EAP",
+                stem + b"-41\t[WEP]\tExample-WEP",
+                stem + b"-42\t[WPA2-PSK-CCMP]\tExample-PSK",
+                stem + b"-43\t[ESS]\tExample-Open",
+            ]
+            rows += [stem + f"-{50+i}\t[ESS]\tExample-{i:02}".encode() for i in range(30)]
+            # This extra row looks stronger than all the others, but is incomplete.
+            rows += [stem + b"-1\t[ESS]\tcut-off"]
+            self.wpa_step(wpa, b"SCAN_RESULTS", scan_header + b"\n".join(rows))
+            self.assertEqual(client.recv(128), b"ok 24")
+            self.request(other, b"wifi-result 0", b"err index")
+            self.request(client, b"wifi-result 0", b"ok -39 sae " + name_hex)
+            for i, (rssi, security, label) in enumerate([
+                (-40, b"eap", b"Example-EAP"), (-41, b"wep", b"Example-WEP"),
+                (-42, b"psk", b"Example-PSK"), (-43, b"open", b"Example-Open"),
+                (-50, b"open", b"Example-00"),
+            ], 1):
+                self.request(client, f"wifi-result {i}".encode(),
+                             b"ok %d %s %s" % (rssi, security, label.hex().encode()))
+            self.request(client, b"wifi-result 24", b"err index")
+            self.request(client, b"wifi-result -1", b"err index")
+            # recv(MSG_TRUNC) still exposes complete rows from the first 4096 bytes.
+            client.sendall(b"wifi-results")
+            self.wpa_step(wpa, b"SCAN_RESULTS", scan_header + rows[1] + b"\n" +
+                          stem + b"-1\t[ESS]\t" + b"x" * 4096 + b"\n")
+            self.assertEqual(client.recv(128), b"ok 1")
+            self.request(client, b"wifi-result 1", b"err index")
+
+            client.sendall(b"wifi-networks")
+            networks = [b"3\t" + encoded + b"\tany\t[CURRENT]", b"8\tExample-8\tany\t[DISABLED]"]
+            networks += [f"{i}\tExample-{i}\tany\t".encode() for i in range(10, 38)]
+            self.wpa_step(wpa, b"LIST_NETWORKS", list_header + b"\n".join(networks) + b"\n")
+            self.assertEqual(client.recv(128), b"ok 24")
+            self.request(client, b"wifi-network 0", b"ok 3 current " + name_hex)
+            self.request(client, b"wifi-network 1", b"ok 8 disabled " + b"Example-8".hex().encode())
+            self.request(client, b"wifi-network 2", b"ok 10 - " + b"Example-10".hex().encode())
+            self.request(other, b"wifi-network 0", b"err index")
+
+    def test_wifi_add_remove_and_cleanup(self):
+        self.start()
+        name = '例 SSID "with space"'
+        name_hex = name.encode().hex().encode()
+        list_header = b"network id / ssid / bssid / flags\n"
+        encoded = rb'\xe4\xbe\x8b SSID \"with space\"'
+        passphrase = b'example "pass" \x5c'
+        with self.supplicant() as wpa, self.connect() as client, self.connect() as fast:
+            client.sendall(b"wifi-add " + name_hex + b" " + passphrase.hex().encode())
+            self.wpa_step(wpa, b"LIST_NETWORKS", list_header +
+                          b"1\tExample-1\tany\t[DISABLED]\n" +
+                          b"2\t" + encoded + b"\tany\t[CURRENT]\n")
+            self.wpa_step(wpa, b"ADD_NETWORK", b"3\n")
+            self.wpa_step(wpa, b"SET_NETWORK 3 ssid " + name_hex, b"OK\n")
+            self.wpa_step(wpa, b'SET_NETWORK 3 psk "' + passphrase + b'"', b"OK\n")
+            self.wpa_step(wpa, b"GET_NETWORK 1 priority", b"10")
+            self.wpa_step(wpa, b"SET_NETWORK 3 priority 11", b"OK\n")
+            self.wpa_step(wpa, b"SELECT_NETWORK 3", b"OK\n")
+            self.wpa_step(wpa, b"REMOVE_NETWORK 2", b"OK\n")
+            self.wpa_step(wpa, b"ENABLE_NETWORK 1 no-connect", b"OK\n")
+            peer = self.wpa_step(wpa, b"SAVE_CONFIG", None)
+            self.request(fast, b"wakelock call on")
+            self.request(fast, b"wifi-remove 3", b"err busy")
+            wpa.sendto(b"OK\n", peer)
+            self.assertEqual(client.recv(128), b"ok 3")
+
+            client.sendall(b"wifi-remove 3")
+            self.wpa_step(wpa, b"REMOVE_NETWORK 3", b"OK\n")
+            self.wpa_step(wpa, b"SAVE_CONFIG", b"OK\n")
+            self.assertEqual(client.recv(128), b"ok")
+
+            client.sendall(b"wifi-add " + name_hex + b" -")
+            self.wpa_step(wpa, b"LIST_NETWORKS", list_header +
+                          b"2\t" + encoded + b"\tany\t[CURRENT]\n")
+            self.wpa_step(wpa, b"ADD_NETWORK", b"4\n")
+            self.wpa_step(wpa, b"SET_NETWORK 4 ssid " + name_hex, b"OK\n")
+            self.wpa_step(wpa, b"SET_NETWORK 4 key_mgmt NONE", b"OK\n")
+            self.wpa_step(wpa, b"SET_NETWORK 4 priority 1", b"OK\n")
+            self.wpa_step(wpa, b"SELECT_NETWORK 4", b"FAIL\n")
+            self.wpa_step(wpa, b"REMOVE_NETWORK 4", b"OK\n")
+            self.assertEqual(client.recv(128), b"err configure")
+
+            max_ssid = (b"Example-" + b"X" * 24).hex().encode()
+            max_key = b"example-" + b"a" * 55
+            client.sendall(b"wifi-add-sae " + max_ssid + b" " + max_key.hex().encode())
+            self.wpa_step(wpa, b"LIST_NETWORKS", list_header)
+            self.wpa_step(wpa, b"ADD_NETWORK", b"5\n")
+            self.wpa_step(wpa, b"SET_NETWORK 5 ssid " + max_ssid, b"OK\n")
+            self.wpa_step(wpa, b'SET_NETWORK 5 psk "' + max_key + b'"', b"OK\n")
+            self.wpa_step(wpa, b"SET_NETWORK 5 key_mgmt SAE", b"OK\n")
+            self.wpa_step(wpa, b"SET_NETWORK 5 ieee80211w 2", b"OK\n")
+            self.wpa_step(wpa, b"SET_NETWORK 5 priority 1", b"OK\n")
+            self.wpa_step(wpa, b"SELECT_NETWORK 5", b"OK\n")
+            self.wpa_step(wpa, b"SAVE_CONFIG", b"FAIL\n")
+            self.assertEqual(client.recv(128), b"err save")
+
+    def test_wifi_select(self):
+        self.start()
+        list_header = b"network id / ssid / bssid / flags\n"
+        rows = (b"0\tExample-0\tany\t[DISABLED]\n1\tExample-1\tany\t[CURRENT]\n" +
+                b"2\tExample-2\tany\t[DISABLED]\n")
+        with self.supplicant() as wpa, self.connect() as client:
+            client.sendall(b"wifi-select 2")
+            self.wpa_step(wpa, b"LIST_NETWORKS", list_header + rows)
+            self.wpa_step(wpa, b"GET_NETWORK 0 priority", b"10\n")
+            self.wpa_step(wpa, b"GET_NETWORK 1 priority", b"-3")
+            self.wpa_step(wpa, b"SET_NETWORK 2 priority 11", b"OK\n")
+            self.wpa_step(wpa, b"SELECT_NETWORK 2", b"OK\n")
+            self.wpa_step(wpa, b"ENABLE_NETWORK 0 no-connect", b"OK\n")
+            self.wpa_step(wpa, b"ENABLE_NETWORK 1 no-connect", b"OK\n")
+            self.wpa_step(wpa, b"SAVE_CONFIG", b"OK\n")
+            self.assertEqual(client.recv(128), b"ok")
+
+            client.sendall(b"wifi-select 7")
+            self.wpa_step(wpa, b"LIST_NETWORKS", list_header + rows)
+            self.assertEqual(client.recv(128), b"err unknown")
+
+            client.sendall(b"wifi-select 0")
+            self.wpa_step(wpa, b"LIST_NETWORKS", list_header + rows)
+            self.wpa_step(wpa, b"GET_NETWORK 1 priority", b"FAIL\n")
+            self.assertEqual(client.recv(128), b"err response")
+
+    def test_wifi_validation(self):
+        self.start()
+        with self.supplicant() as wpa, self.connect() as client:
+            for req in (
+                b"wifi-add  -", b"wifi-add 1 -", b"wifi-add FF -", b"wifi-add gg -",
+                b"wifi-add " + b"41" * 33 + b" -", b"wifi-add 41",
+                b"wifi-add 41 616263", b"wifi-add 41 616263646566670a",
+                b"wifi-add 41 616263646566677f", b"wifi-add 41 6162636465666780",
+                b"wifi-add 41 +", b"wifi-add-sae 41 -", b"wifi-add 41 - extra",
+                b"wifi-remove -1", b"wifi-remove +1", b"wifi-remove 2147483648",
+                b"wifi-remove 1 2", b"wifi-add 41 " + b"61" * 64,
+                b"wifi-select", b"wifi-select -1", b"wifi-select x", b"wifi-select 1 2",
+            ):
+                self.request(client, req, b"error invalid")
+            wpa.setblocking(False)
+            with self.assertRaises(BlockingIOError):
+                wpa.recvfrom(1024)
+
+    def test_wifi_mutation_finishes_after_disconnect(self):
+        self.start()
+        with self.supplicant() as wpa, self.connect() as client, self.connect() as fast:
+            client.sendall(b"wifi-add 4578616d706c65 -")
+            self.wpa_step(wpa, b"LIST_NETWORKS", b"network id / ssid / bssid / flags\n")
+            client.close()
+            self.wpa_step(wpa, b"ADD_NETWORK", b"6\n")
+            self.wpa_step(wpa, b"SET_NETWORK 6 ssid 4578616d706c65", b"OK\n")
+            self.wpa_step(wpa, b"SET_NETWORK 6 key_mgmt NONE", b"OK\n")
+            self.wpa_step(wpa, b"SET_NETWORK 6 priority 1", b"OK\n")
+            self.wpa_step(wpa, b"SELECT_NETWORK 6", b"OK\n")
+            self.wpa_step(wpa, b"SAVE_CONFIG", b"OK\n")
+            self.request(fast, b"wakelock call on")
 
     def test_wifi_and_slow_client(self):
         self.start()

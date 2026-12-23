@@ -6,6 +6,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include "../../../system/sysd/client.h"
 #include "sysd_client.h"
 
 static int listen_control(const char *path)
@@ -40,11 +41,12 @@ static int next_client(int listener)
 
 static void expect_request(int fd, const char *command)
 {
-	char request[128];
+	char request[SYSD_REQUEST_MAX];
 	gint64 deadline = g_get_monotonic_time() + 3 * G_USEC_PER_SEC;
 	do {
-		ssize_t n = recv(fd, request, sizeof request, MSG_DONTWAIT);
+		ssize_t n = recv(fd, request, sizeof request, MSG_DONTWAIT | MSG_TRUNC);
 		if (n >= 0) {
+			g_assert_cmpint(n, <=, sizeof request);
 			g_assert_cmpmem(request, n, command, strlen(command));
 			return;
 		}

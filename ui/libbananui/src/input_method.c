@@ -36,6 +36,12 @@ typedef struct bsWaylandInputMethod {
 	int preedit_cursor_begin, preedit_cursor_end;
 } bWaylandInputMethod;
 
+static void clear_ime_text(char *text, gboolean sensitive)
+{
+	if (text && sensitive) explicit_bzero(text, strlen(text));
+	g_free(text);
+}
+
 static void wayland_im_report_saved(bInputMethod *im);
 
 static void text_input_handle_enter(void *data, struct zwp_text_input_v3 *ti,
@@ -74,7 +80,7 @@ static void text_input_handle_preedit_string(void *data,
 	bInputMethod *im = data;
 	bWaylandInputMethod *wim = im->private;
 	g_assert(ti == wim->text_input);
-	g_free(wim->preedit);
+	clear_ime_text(wim->preedit, wim->mode == B_INPUT_MODE_PASSWORD);
 	wim->preedit = g_strdup(text);
 	wim->preedit_cursor_begin = cursor_begin;
 	wim->preedit_cursor_end = cursor_end;
@@ -87,7 +93,7 @@ static void text_input_handle_commit_string(void *data,
 	bInputMethod *im = data;
 	bWaylandInputMethod *wim = im->private;
 	g_assert(ti == wim->text_input);
-	g_free(wim->commit_string);
+	clear_ime_text(wim->commit_string, wim->mode == B_INPUT_MODE_PASSWORD);
 	wim->commit_string = g_strdup(text);
 }
 
@@ -108,8 +114,8 @@ static void text_input_handle_done(void *data,
 	bInputMethod *im = data;
 	bWaylandInputMethod *wim = im->private;
 	bInputMethodEvent ev = {
-		.preedit = wim->preedit,
-		.commit_string = wim->commit_string,
+		.preedit = g_steal_pointer(&wim->preedit),
+		.commit_string = g_steal_pointer(&wim->commit_string),
 		.delete_before = wim->delete_before,
 		.delete_after = wim->delete_after,
 		.preedit_cursor_begin = wim->preedit_cursor_begin,
@@ -117,10 +123,11 @@ static void text_input_handle_done(void *data,
 		.im = im
 	};
 	g_assert(ti == wim->text_input);
-	bTriggerEventSafe(im->update, &im->destroy_guard, &ev);
-	g_clear_pointer(&wim->commit_string, g_free);
-	g_clear_pointer(&wim->preedit, g_free);
+	gboolean sensitive = wim->mode == B_INPUT_MODE_PASSWORD;
 	wim->delete_before = wim->delete_after = 0;
+	bTriggerEventSafe(im->update, &im->destroy_guard, &ev);
+	clear_ime_text((char *)ev.commit_string, sensitive);
+	clear_ime_text((char *)ev.preedit, sensitive);
 }
 
 static const struct zwp_text_input_v3_listener text_input_listener = {
@@ -164,7 +171,8 @@ static void wayland_im_report_saved(bInputMethod *im)
 			break;
 		case B_INPUT_MODE_PASSWORD:
 			purpose = ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_PASSWORD;
-			hint |= ZWP_TEXT_INPUT_V3_CONTENT_HINT_SENSITIVE_DATA;
+			hint |= ZWP_TEXT_INPUT_V3_CONTENT_HINT_SENSITIVE_DATA |
+			        ZWP_TEXT_INPUT_V3_CONTENT_HINT_HIDDEN_TEXT;
 			break;
 		case B_INPUT_MODE_PIN:
 			purpose = ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_PIN;
@@ -196,7 +204,11 @@ static void wayland_im_report(bInputMethod *im, bInputMode mode,
 	g_free(wim->text);
 	wim->mode = mode;
 	wim->flags = flags;
-	if(text && !g_utf8_validate(text, -1, NULL)){
+	if (mode == B_INPUT_MODE_PASSWORD) {
+		wim->text = g_strdup("");
+		wim->cursor = wim->anchor = 0;
+	}
+	else if(text && !g_utf8_validate(text, -1, NULL)){
 		wim->text = NULL;
 		g_warning("Not reporting text because it is invalid UTF-8");
 	}
@@ -285,8 +297,8 @@ static void wayland_im_destroy(bInputMethod *im)
 	bWaylandInputMethod *wim = im->private;
 	zwp_text_input_v3_destroy(wim->text_input);
 	g_free(wim->text);
-	g_free(wim->preedit);
-	g_free(wim->commit_string);
+	clear_ime_text(wim->preedit, wim->mode == B_INPUT_MODE_PASSWORD);
+	clear_ime_text(wim->commit_string, wim->mode == B_INPUT_MODE_PASSWORD);
 	g_free(wim);
 }
 

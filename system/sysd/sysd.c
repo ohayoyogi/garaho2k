@@ -18,8 +18,10 @@
 
 #include "operations.h"
 
+#include "wifi.h"
+#include "client.h"
+
 #define MAX_CLIENTS 16
-#define WIFI_TIMEOUT 1000
 
 enum lock { CALL, BATTERY, FEEDBACK, SMS, RECORD, LOCK_COUNT };
 static const char *const lock_names[] = { "bananui-call", "bananui-low-battery", "feedbackd-vibra", "bananui-sms", "bananui-record" };
@@ -27,13 +29,6 @@ static bool kernel_held[LOCK_COUNT];
 static volatile sig_atomic_t stopping;
 const char *root = "";
 gid_t ui_gid;
-
-struct wifi {
-	int fd;
-	int64_t deadline;
-	char path[sizeof(((struct sockaddr_un *)0)->sun_path)];
-	const char *state;
-};
 
 struct client {
 	int fd;
@@ -76,18 +71,11 @@ static bool sync_lock(enum lock lock)
 	return true;
 }
 
-static void clear_wifi(struct wifi *wifi)
-{
-	if (wifi->fd >= 0) close(wifi->fd);
-	if (wifi->path[0]) unlink(wifi->path);
-	*wifi = (struct wifi){ .fd = -1 };
-}
-
 static void close_client(struct client *c)
 {
 	close(c->fd);
 	c->fd = -1;
-	clear_wifi(&c->wifi);
+	if (!wifi_mutating(&c->wifi)) wifi_clear(&c->wifi);
 	c->feedback_until = c->sms_until = 0;
 	c->dhcp_waiting = false;
 	for (enum lock lock = CALL; lock < LOCK_COUNT; lock++) {
@@ -102,94 +90,6 @@ static void reply(struct client *c, const char *message)
 	/* A client that stops reading cannot hold up any other client. */
 	if (send(c->fd, message, size, MSG_NOSIGNAL) != (ssize_t)size)
 		close_client(c);
-}
-
-static void wifi_start(struct client *c)
-{
-	struct sockaddr_un server = { .sun_family = AF_UNIX }, local = { .sun_family = AF_UNIX };
-	struct wifi *wifi = &c->wifi;
-	int n = snprintf(local.sun_path, sizeof local.sun_path, "%s/%td", wifi_dir, c - clients);
-	if (n < 0 || (size_t)n >= sizeof local.sun_path ||
-	    !rooted_path(server.sun_path, sizeof server.sun_path, "/run/wpa_supplicant/wlan0"))
-		goto fail;
-	wifi->fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-	if (wifi->fd < 0 || bind(wifi->fd, (struct sockaddr *)&local, sizeof local) < 0)
-		goto fail;
-	strcpy(wifi->path, local.sun_path);
-	if (connect(wifi->fd, (struct sockaddr *)&server, sizeof server) < 0 ||
-	    send(wifi->fd, "STATUS", 6, MSG_NOSIGNAL) != 6)
-		goto fail;
-	wifi->deadline = now_ms() + WIFI_TIMEOUT;
-	return;
-fail:
-	clear_wifi(wifi);
-	reply(c, "error wifi-unavailable");
-}
-
-/* Return only known state tokens and a bounded integer, never supplicant text. */
-static const char *wifi_state(const char *data)
-{
-	static const char *const states[] = {
-		"DISCONNECTED", "INACTIVE", "INTERFACE_DISABLED", "SCANNING",
-		"AUTHENTICATING", "ASSOCIATING", "ASSOCIATED", "4WAY_HANDSHAKE",
-		"GROUP_HANDSHAKE", "COMPLETED"
-	};
-	while (*data) {
-		if (!strncmp(data, "wpa_state=", 10)) {
-			data += 10;
-			size_t len = strcspn(data, "\n");
-			for (size_t i = 0; i < sizeof states / sizeof *states; i++)
-				if (strlen(states[i]) == len && !memcmp(data, states[i], len))
-					return states[i];
-			return NULL;
-		}
-		data = strchr(data, '\n');
-		if (!data) break;
-		data++;
-	}
-	return NULL;
-}
-
-static int wifi_rssi(const char *data)
-{
-	while (*data) {
-		if (!strncmp(data, "RSSI=", 5)) {
-			char *end;
-			long val = strtol(data + 5, &end, 10);
-			if (end != data + 5 && (*end == '\n' || !*end) && val >= -200 && val <= 100)
-				return val;
-			break;
-		}
-		data = strchr(data, '\n');
-		if (!data) break;
-		data++;
-	}
-	return -90;
-}
-
-static void wifi_read(struct client *c)
-{
-	struct wifi *wifi = &c->wifi;
-	char data[8192], message[80];
-	const char *response = "error wifi-response";
-	ssize_t n = recv(wifi->fd, data, sizeof data - 1, MSG_TRUNC);
-	if (n > 0 && (size_t)n < sizeof data && !memchr(data, '\0', n)) {
-		data[n] = '\0';
-		if (!wifi->state) {
-			wifi->state = wifi_state(data);
-			if (wifi->state && !strcmp(wifi->state, "COMPLETED") &&
-			    send(wifi->fd, "SIGNAL_POLL", 11, MSG_NOSIGNAL) == 11)
-				return;
-			data[0] = '\0';
-		}
-		if (wifi->state) {
-			snprintf(message, sizeof message, "ok wpa_state=%s rssi=%d",
-			         wifi->state, wifi_rssi(data));
-			response = message;
-		}
-	}
-	clear_wifi(wifi);
-	reply(c, response);
 }
 
 static bool apn_valid(const char *value)
@@ -258,7 +158,7 @@ static void dhcp_tick(int64_t now)
 		dhcp_complete(dhcp_ok ? "ok" : "error dhcp-renew");
 }
 
-static const char *dispatch(struct client *c, const char *request)
+static const char *dispatch(struct client *c, const char *request, char *message)
 {
 	if (!strcmp(request, "wakelock call on")) return set_lock(c, CALL, true);
 	if (!strcmp(request, "wakelock call off")) return set_lock(c, CALL, false);
@@ -272,9 +172,14 @@ static const char *dispatch(struct client *c, const char *request)
 	if (!strcmp(request, "touchpad 0")) return touchpad_set(false);
 	if (!strcmp(request, "touchpad 1")) return touchpad_set(true);
 	if (!strcmp(request, "led-grant")) return led_grant() ? "ok" : "error led-grant";
-	if (!strcmp(request, "wifi-status")) {
-		wifi_start(c);
-		return NULL;
+	if (!strncmp(request, "wifi-", 5)) {
+		char path[sizeof c->wifi.path];
+		int n = snprintf(path, sizeof path, "%s/%td", wifi_dir, c - clients);
+		if (n < 0 || (size_t)n >= sizeof path) return "error wifi-unavailable";
+		bool busy = false;
+		for (size_t i = 0; i < MAX_CLIENTS; i++)
+			busy |= wifi_mutating(&clients[i].wifi);
+		return wifi_request(&c->wifi, request, path, busy, now_ms(), message);
 	}
 	if (!strncmp(request, "apn ", 4)) {
 		if (!apn_valid(request + 4)) return "error invalid";
@@ -303,26 +208,29 @@ static const char *dispatch(struct client *c, const char *request)
 
 static void read_client(struct client *c)
 {
-	char data[REQUEST_MAX + 1];
-	ssize_t n = recv(c->fd, data, REQUEST_MAX, MSG_TRUNC);
+	char data[SYSD_REQUEST_MAX + 1], message[SYSD_REPLY_MAX + 1];
+	ssize_t n = recv(c->fd, data, SYSD_REQUEST_MAX, MSG_TRUNC);
 	if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
 	if (n <= 0) {
 		if (n == 0) reply(c, "error invalid");
 		if (c->fd >= 0) close_client(c);
 		return;
 	}
-	if (n > REQUEST_MAX) {
+	if (n > SYSD_REQUEST_MAX) {
+		explicit_bzero(data, sizeof data);
 		reply(c, "error too-long");
 		return;
 	}
 	for (ssize_t i = 0; i < n; i++) {
 		if ((unsigned char)data[i] < ' ' || (unsigned char)data[i] > '~') {
+			explicit_bzero(data, sizeof data);
 			reply(c, "error invalid");
 			return;
 		}
 	}
 	data[n] = '\0';
-	const char *response = dispatch(c, data);
+	const char *response = dispatch(c, data, message);
+	explicit_bzero(data, sizeof data);
 	if (response) reply(c, response);
 }
 
@@ -337,7 +245,7 @@ static void accept_client(int listener, uid_t uid)
 	    (cred.uid == 0 || cred.uid == uid)) {
 		error = "error busy";
 		for (size_t i = 0; i < MAX_CLIENTS; i++) {
-			if (clients[i].fd >= 0) continue;
+			if (clients[i].fd >= 0 || clients[i].wifi.fd >= 0) continue;
 			clients[i].fd = fd;
 			return;
 		}
@@ -370,11 +278,11 @@ static void loop(int listener, uid_t uid)
 		now = now_ms();
 		for (size_t i = 0; i < MAX_CLIENTS; i++) {
 			struct client *c = &clients[i];
-			if (c->fd < 0) continue;
+			if (c->fd < 0 && c->wifi.fd < 0) continue;
 			short events = fds[1 + 2*i].revents;
 			if (events & (POLLHUP | POLLERR | POLLNVAL)) {
 				close_client(c);
-				continue;
+				if (c->wifi.fd < 0) continue;
 			}
 			if (c->feedback_until && now >= c->feedback_until) {
 				c->feedback_until = 0;
@@ -386,10 +294,16 @@ static void loop(int listener, uid_t uid)
 				c->held[SMS] = false;
 				sync_lock(SMS);
 			}
-			if (c->wifi.deadline && now >= c->wifi.deadline) {
-				clear_wifi(&c->wifi);
-				reply(c, "error wifi-timeout");
-			} else if (fds[2 + 2*i].revents) wifi_read(c);
+			char message[SYSD_REPLY_MAX + 1];
+			const char *response = NULL;
+			if (c->wifi.deadline && now >= c->wifi.deadline)
+				response = wifi_expire(&c->wifi, now);
+			else if (fds[2 + 2*i].revents)
+				response = wifi_read(&c->wifi, now, message);
+			if (response) {
+				if (c->fd >= 0) reply(c, response);
+				else wifi_clear(&c->wifi);
+			}
 			if (c->fd >= 0 && (events & POLLIN)) read_client(c);
 		}
 		dhcp_tick(now);
@@ -490,7 +404,7 @@ int main(int argc, char **argv)
 			wake_write(lock_names[i], false);
 		loop(listener, uid);
 		for (size_t i = 0; i < MAX_CLIENTS; i++)
-			if (clients[i].fd >= 0) clear_wifi(&clients[i].wifi);
+			wifi_clear(&clients[i].wifi);
 		for (enum lock i = CALL; i < LOCK_COUNT; i++)
 			wake_write(lock_names[i], false);
 		unlink(addr.sun_path);

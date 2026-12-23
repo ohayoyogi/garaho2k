@@ -27,11 +27,29 @@
 
 static int inp_handle_update(void *param, void *data);
 
+static gboolean inp_password(const bInputWidget *inp)
+{
+	return inp->mode == B_INPUT_MODE_PASSWORD;
+}
+
+static void inp_clear_preedit(bInputWidget *inp)
+{
+	if (inp_password(inp) && inp->preedit)
+		explicit_bzero(inp->preedit, strlen(inp->preedit));
+	g_clear_pointer(&inp->preedit, g_free);
+}
+
+static int inp_display_offset(const bInputWidget *inp, int offset)
+{
+	return inp_password(inp) ? 3 * g_utf8_strlen(inp->text, offset) : offset;
+}
+
 static void inp_report_state(bInputWidget *inp)
 {
 	if(!inp->im) return;
 	bReportInputMethodState(inp->im, inp->mode, inp->flags,
-			inp->text, inp->cursor, inp->cursor);
+			inp_password(inp) ? "" : inp->text,
+			inp_password(inp) ? 0 : inp->cursor, inp_password(inp) ? 0 : inp->cursor);
 }
 
 static void inp_delete_text(bInputWidget *inp, int new_cursor, unsigned int after)
@@ -44,35 +62,33 @@ static void inp_delete_text(bInputWidget *inp, int new_cursor, unsigned int afte
 	while (end < textlen && (inp->text[end] & 0xc0) == 0x80) end++;
 	/* Move only the remaining suffix, including its terminator. */
 	memmove(inp->text + new_cursor, inp->text + end, textlen - end + 1);
+	if (inp_password(inp))
+		explicit_bzero(inp->text + textlen - (end - new_cursor) + 1, end - new_cursor);
 	inp->cursor = new_cursor;
 	inp->curx = -1; /* invalidate horizontal offset */
 }
 
 static void inp_update(bInputWidget *inp)
 {
-	int text_size = strlen(inp->text), preedit_size = 0;
-	char *displayed_text;
-
-	if(inp->preedit){
-		preedit_size = strlen(inp->preedit);
-	}
-	displayed_text = g_try_malloc((preedit_size + text_size + 1) * sizeof(char));
-	if(displayed_text){
-		int i = text_size + 1;
-		/* Insert preedit string into displayed text at cursor position */
-		while(i > 0){
-			i--;
-			if(i >= inp->cursor){
-				displayed_text[i + preedit_size] = inp->text[i];
-			}
-			else {
-				displayed_text[i] = inp->text[i];
-			}
+	int cursor = inp_display_offset(inp, inp->cursor);
+	int text_size = inp_display_offset(inp, strlen(inp->text));
+	const char *preedit = inp->preedit;
+	/* Only the current multi-tap character may be visible. */
+	if (inp_password(inp) && preedit && g_utf8_strlen(preedit, -1) > 1)
+		preedit = NULL;
+	int preedit_size = preedit ? strlen(preedit) : 0;
+	char *displayed_text = g_try_malloc(preedit_size + text_size + 1);
+	if (displayed_text) {
+		if (inp_password(inp)) {
+			for (int i = 0; i < text_size; i += 3)
+				memcpy(displayed_text + i + (i >= cursor ? preedit_size : 0), "●", 3);
+			displayed_text[text_size + preedit_size] = '\0';
+		} else {
+			memcpy(displayed_text, inp->text, cursor);
+			memcpy(displayed_text + cursor + preedit_size, inp->text + cursor,
+			       text_size - cursor + 1);
 		}
-		if(inp->preedit){
-			memcpy(displayed_text + inp->cursor,
-				inp->preedit, preedit_size);
-		}
+		if (preedit_size) memcpy(displayed_text + cursor, preedit, preedit_size);
 		bSetText(inp->cont, displayed_text);
 		PangoAttrList *attrs = pango_attr_list_new();
 		int begin = CLAMP(inp->preedit_cursor_begin, 0, preedit_size);
@@ -84,7 +100,7 @@ static void inp_update(bInputWidget *inp)
 			/* Unconfirmed text sits on a pale band, underlined; the clause being
 			 * converted is inverted. Both set their own colours, so they read on
 			 * light and dark fields alike. */
-			guint start = inp->cursor, stop = inp->cursor + preedit_size;
+			guint start = cursor, stop = cursor + preedit_size;
 			PangoAttribute *attr[] = {
 				pango_attr_underline_new(PANGO_UNDERLINE_SINGLE),
 				pango_attr_background_new(0xc0c0, 0xd8d8, 0xffff),
@@ -109,11 +125,11 @@ static void inp_update(bInputWidget *inp)
 			}
 		}
 		inp->cont->text_attrs = attrs;
-		inp->cont->cursor = inp->cursor + begin;
+		inp->cont->cursor = cursor + begin;
 		inp->cont->cursor_visible = inp->active &&
 			(!preedit_size || inp->preedit_cursor_begin >= 0);
 		/* The application may prevent the redraw to save resources. */
-		if(bTriggerEvent(inp->change, displayed_text)){
+		if(bTriggerEvent(inp->change, inp_password(inp) ? inp->text : displayed_text)){
 			if(inp->wnd) bRequestFrame(inp->wnd);
 		}
 		g_free(displayed_text);
@@ -127,7 +143,7 @@ static void inp_update_cursor(bInputWidget *inp)
 		inp_update(inp);
 	}
 	else {
-		inp->cont->cursor = inp->cursor;
+		inp->cont->cursor = inp_display_offset(inp, inp->cursor);
 		bRequestFrame(inp->wnd);
 	}
 }
@@ -146,7 +162,7 @@ static void inp_ime_disable(bInputWidget *inp)
 	if(!inp->active) return;
 	g_debug("Disable IME");
 	bDisableInputMethod(inp->im);
-	g_clear_pointer(&inp->preedit, g_free);
+	inp_clear_preedit(inp);
 	inp->active = inp->cont->cursor_visible = 0;
 	inp_update(inp);
 }
@@ -188,38 +204,55 @@ static int inp_navigate_up(bInputWidget *inp)
 {
 	int line, x;
 	if(inp->cursor == 0) return -1;
-	if(bGetLineXAtOffset(inp->cont, inp->cursor, &line, &x) < 0) return -1;
+	if(bGetLineXAtOffset(inp->cont, inp_display_offset(inp, inp->cursor), &line, &x) < 0) return -1;
 	if(line == 0) return 0;
 	if(inp->curx < 0) inp->curx = x;
-	return bGetOffsetAtLineX(inp->cont, line-1, inp->curx);
+	int offset = bGetOffsetAtLineX(inp->cont, line-1, inp->curx);
+	if (offset >= 0 && inp_password(inp))
+		return g_utf8_offset_to_pointer(inp->text, MIN(offset / 3, g_utf8_strlen(inp->text, -1))) - inp->text;
+	return offset;
 }
 
 static int inp_navigate_down(bInputWidget *inp)
 {
 	int line, x;
 	if((unsigned int)inp->cursor >= strlen(inp->text)) return -1;
-	if(bGetLineXAtOffset(inp->cont, inp->cursor, &line, &x) < 0) return -1;
+	if(bGetLineXAtOffset(inp->cont, inp_display_offset(inp, inp->cursor), &line, &x) < 0) return -1;
 	if(line == bGetLastLine(inp->cont)) return strlen(inp->text);
 	if(inp->curx < 0) inp->curx = x;
-	return bGetOffsetAtLineX(inp->cont, line+1, inp->curx);
+	int offset = bGetOffsetAtLineX(inp->cont, line+1, inp->curx);
+	if (offset >= 0 && inp_password(inp))
+		return g_utf8_offset_to_pointer(inp->text, MIN(offset / 3, g_utf8_strlen(inp->text, -1))) - inp->text;
+	return offset;
+}
+
+static gboolean inp_reserve(bInputWidget *inp, int size)
+{
+	if (size < inp->bufsize) return TRUE;
+	int capacity = inp->bufsize;
+	while (size >= capacity) capacity *= 2;
+	char *newtext;
+	if (inp_password(inp)) {
+		newtext = g_try_malloc(capacity);
+		if (!newtext) return FALSE;
+		strcpy(newtext, inp->text);
+		explicit_bzero(inp->text, inp->bufsize);
+		g_free(inp->text);
+	} else {
+		newtext = g_try_realloc(inp->text, capacity);
+		if (!newtext) return FALSE;
+	}
+	inp->text = newtext;
+	inp->bufsize = capacity;
+	return TRUE;
 }
 
 static void inp_insert_text(bInputWidget *inp, const char *new_text)
 {
 	int textlen = strlen(inp->text), i = textlen + 1;
 	int insertlen = strlen(new_text);
-	g_debug("- insert: %s\n", new_text);
-	if (textlen + insertlen >= inp->bufsize) {
-		char *newtext;
-		while (textlen + insertlen >= inp->bufsize)
-			inp->bufsize = inp->bufsize*2;
-		newtext = g_try_realloc(inp->text,
-					inp->bufsize * sizeof(char));
-		if (newtext)
-			inp->text = newtext;
-		else
-			return;
-	}
+	if (!inp_password(inp)) g_debug("- insert: %s\n", new_text);
+	if (!inp_reserve(inp, textlen + insertlen)) return;
 	/* Insert insert string into text */
 	while (i > inp->cursor) {
 		i--;
@@ -321,7 +354,7 @@ static int inp_handle_update(void *param, void *data)
 	g_assert(inp->wnd);
 
 	g_debug("IME update");
-	if (ev->delete_before || ev->delete_after) {
+	if (!inp_password(inp) && (ev->delete_before || ev->delete_after)) {
 		int new_cursor = inp->cursor - ev->delete_before;
 		if (new_cursor < 0)
 			new_cursor = 0;
@@ -330,8 +363,8 @@ static int inp_handle_update(void *param, void *data)
 	if (ev->commit_string)
 		inp_insert_text(inp, ev->commit_string);
 	/* text-input-v3: a done event without a preedit_string clears it */
-	g_debug("- preedit: %s\n", ev->preedit ? ev->preedit : "(none)");
-	g_free(inp->preedit);
+	if (!inp_password(inp)) g_debug("- preedit: %s\n", ev->preedit ? ev->preedit : "(none)");
+	inp_clear_preedit(inp);
 	inp->preedit = g_strdup(ev->preedit);
 	inp->preedit_cursor_begin = ev->preedit_cursor_begin;
 	inp->preedit_cursor_end = ev->preedit_cursor_end;
@@ -382,8 +415,9 @@ static int inp_destroy_handler(void *param, void *data)
 	bClearEvent(&inp->change);
 	g_free(inp->focused_style_name);
 	g_free(inp->style_name);
+	if (inp_password(inp)) explicit_bzero(inp->text, inp->bufsize);
 	g_free(inp->text);
-	g_free(inp->preedit);
+	inp_clear_preedit(inp);
 	g_free(inp);
 	return 1;
 }
@@ -394,7 +428,6 @@ bInputWidget *bCreateInputWidget(const char *style_name,
 {
 	bInputWidget *inp;
 	bBox *content = NULL;
-	g_assert(mode != B_INPUT_MODE_PASSWORD || ("Not implemented" && 0));
 
 	inp = g_new0(bInputWidget, 1);
 	inp->flags = flags;
@@ -438,7 +471,7 @@ bInputWidget *bCreateInputWidget(const char *style_name,
 
 char *bGetInputText(bInputWidget *inp)
 {
-	return g_strdup(inp->cont->text);
+	return g_strdup(inp_password(inp) ? inp->text : inp->cont->text);
 }
 
 int bSetInputText(bInputWidget *inp, const char *text)
@@ -448,14 +481,10 @@ int bSetInputText(bInputWidget *inp, const char *text)
 		g_warning("Invalid UTF-8 string passed to text input");
 		return -1;
 	}
-	if (newsize >= inp->bufsize) {
-		char *newtext;
-		while (newsize >= inp->bufsize)
-			inp->bufsize *= 2;
-		newtext = g_try_realloc(inp->text, inp->bufsize * sizeof(char));
-		if (!newtext)
-			return -1;
-		inp->text = newtext;
+	if (!inp_reserve(inp, newsize)) return -1;
+	if (inp_password(inp) && text != inp->text) {
+		explicit_bzero(inp->text, inp->bufsize);
+		inp_clear_preedit(inp);
 	}
 	strcpy(inp->text, text);
 	if (inp->cursor > newsize) {
