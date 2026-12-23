@@ -12,7 +12,7 @@ import stat
 import sys
 
 ROOT_HOME = "/root"
-UI_HOME = "/home/bananui"
+UI_HOME = "/home/phone"
 JOURNAL = "/var/lib/bananui-session"
 STORE = "/var/lib/bananui"
 SHELL = "/etc/bananui/shell.ini"
@@ -331,7 +331,7 @@ def runtime_source(path, default, legacy):
 def make_plan(tree, target, active):
     plan = Plan(tree)
     paths = {}
-    if target == "bananui":
+    if target == "phone":
         try:
             values = runtime_paths(tree.read(ROOT_HOME + RUNTIME, MAX_CONFIG)[0])
         except Refused as error:
@@ -420,7 +420,7 @@ def configured_user(data):
         if section:
             session = section[1] == b"session"
         if session and re.match(rb"^[ 	]*user\s*=", line):
-            user = "bananui" if line.split(b"=", 1)[1].strip() == b"bananui" else "root"
+            user = "phone" if line.split(b"=", 1)[1].strip() == b"phone" else "root"
     return user
 
 
@@ -445,7 +445,7 @@ def switch_user(data, target):
 
 
 def rewrite(data, target, paths, runtime=False):
-    old, new = (ROOT_HOME, UI_HOME) if target == "bananui" else (UI_HOME, ROOT_HOME)
+    old, new = (ROOT_HOME, UI_HOME) if target == "phone" else (UI_HOME, ROOT_HOME)
     translations = {os.fsencode(k): os.fsencode(v) for k, v in paths.items()}
     if runtime:
         # GKeyFile also permits escaped spaces in explicitly configured paths.
@@ -456,7 +456,7 @@ def rewrite(data, target, paths, runtime=False):
                 line = entry[1] + dest.replace(b"\\", b"\\\\").replace(b" ", b"\\s") + entry[4]
             lines.append(line)
         return b"".join(lines)
-    if target == "bananui":
+    if target == "phone":
         translations.setdefault(b"/tmp/mmdata", os.fsencode(UI_HOME + DATA))
         translations.setdefault(b"/tmp/mmcache", os.fsencode(UI_HOME + CACHE))
     translations[os.fsencode(old + "/")] = os.fsencode(new + "/")
@@ -534,7 +534,7 @@ def run(tree, args):
             if pending:
                 print(f"Interrupted switch to {pending['target']}. Run that command again to resume.")
             else:
-                pending = make_plan(tree, "root" if selected == "bananui" else "bananui", active)
+                pending = make_plan(tree, "root" if selected == "phone" else "phone", active)
             for move in pending["moves"][pending["next"]:]:
                 print(f"{move['size']:>12} bytes  {move['src']} -> {move['dst']}")
             info = tree.info(STORE)
@@ -544,11 +544,11 @@ def run(tree, args):
 
         target = args.action
         if pending is None:
-            if target == "bananui" and active and configured_user(config) in ("bananui", "default"):
-                print("Already migrated to bananui.")
+            if target == "phone" and active and configured_user(config) in ("phone", "default"):
+                print("Already migrated to phone.")
                 return
             pending = state["pending"] = make_plan(tree, target, active)
-            if target == "bananui" and active:
+            if target == "phone" and active:
                 pending["moves"] = active["moves"] + pending["moves"]
                 pending["next"] = len(active["moves"])
                 pending["paths"] = active["paths"] | pending["paths"]
@@ -584,7 +584,7 @@ def run(tree, args):
             save()
         # Publish the selection only after all data and ownership are ready.
         rewrite_file(tree, SHELL, len(EDITS), pending, system=True)
-        state["active"] = pending if target == "bananui" else {}
+        state["active"] = pending if target == "phone" else {}
         state["last"] = pending
         state.pop("pending")
         save()
@@ -593,7 +593,7 @@ def run(tree, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("status", "bananui", "root"))
+    parser.add_argument("action", choices=("status", "phone", "root"))
     parser.add_argument("--root", help="use a disposable test root instead of /")
     args = parser.parse_args()
     if not args.root and os.geteuid() != 0:

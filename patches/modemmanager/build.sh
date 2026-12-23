@@ -48,7 +48,7 @@ printf '\nexecute_after_dh_install:\n\t[ ! -d debian/modemmanager ] || install -
 	'debian/modemmanager/usr/share/dbus-1/system.d/org.freedesktop.ModemManager1.conf' >> debian/rules
 
 DEBEMAIL=noreply@localhost DEBFULLNAME=KYF31 dch -v 1.24.2-2+kyf31.3 --distribution trixie \
-	--force-distribution 'KYF31: backport to trixie; no polkit or journal; generic and qcom-soc plugins only; D-Bus access for root and the bananui group; no WDS dormancy reports; auth after suspend fix from upstream.'
+	--force-distribution 'KYF31: backport to trixie; no polkit or journal; generic and qcom-soc plugins only; D-Bus access for root and the phone group; no WDS dormancy reports; auth after suspend fix from upstream.'
 # Apply the series now and check that our patch is in, rather than trusting the build to do it.
 dpkg-source --before-build .
 grep -q 'Skip unused dormancy reports' src/mm-bearer-qmi.c

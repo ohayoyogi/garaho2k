@@ -10,7 +10,7 @@ USB でつなぐと、PC のファイルマネージャーに KYF31 のファイ
 | KYF31 | `HOME/.local/share/bananui-utils/files`（ファイルアプリのフォルダ。Flash、Videos など） |
 | Pictures | `HOME/Pictures`（カメラの写真） |
 
-HOME は UI セッションのユーザーのホームです（root なら `/root`、一般ユーザーなら `/home/bananui`）。
+HOME は UI セッションのユーザーのホームです（root なら `/root`、一般ユーザーなら `/home/phone`）。
 読み書きできます。umtprd はそのユーザーで動くので、PC から入れたファイルはそのユーザーの所有になり、ファイルアプリでそのまま開けます。
 
 ## しくみ

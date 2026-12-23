@@ -7,36 +7,36 @@ fail() {
 
 session_user() {
 	uid=1100
-	home=/home/bananui
+	home=/home/phone
 	shell=/usr/sbin/nologin
-	group=$(getent group bananui || true)
-	account=$(getent passwd bananui || true)
+	group=$(getent group phone || true)
+	account=$(getent passwd phone || true)
 	other_group=$(getent group "$uid" | cut -d: -f1)
 	other_user=$(getent passwd "$uid" | cut -d: -f1)
-	[ -z "$other_group" ] || [ "$other_group" = bananui ] || fail "gid $uid belongs to $other_group"
-	[ -z "$other_user" ] || [ "$other_user" = bananui ] || fail "uid $uid belongs to $other_user"
+	[ -z "$other_group" ] || [ "$other_group" = phone ] || fail "gid $uid belongs to $other_group"
+	[ -z "$other_user" ] || [ "$other_user" = phone ] || fail "uid $uid belongs to $other_user"
 	if [ -n "$group" ]; then
-		[ "$(printf '%s\n' "$group" | cut -d: -f3)" = "$uid" ] || fail "bananui group must have gid $uid"
+		[ "$(printf '%s\n' "$group" | cut -d: -f3)" = "$uid" ] || fail "phone group must have gid $uid"
 	fi
 	if [ -n "$account" ]; then
 		case "$(printf '%s\n' "$account" | cut -d: -f3-)" in
 			"$uid:$uid:"*":$home:"*) ;;
-			*) fail "bananui account must use uid/gid $uid and home $home" ;;
+			*) fail "phone account must use uid/gid $uid and home $home" ;;
 		esac
 	fi
-	[ ! -L "$home" ] || fail "bananui home is a symlink"
+	[ ! -L "$home" ] || fail "phone home is a symlink"
 	if [ -e "$home" ]; then
-		[ -d "$home" ] || fail "bananui home is not a directory"
+		[ -d "$home" ] || fail "phone home is not a directory"
 		case "$(stat -c %u "$home")" in
 			0|"$uid") ;;
-			*) fail "bananui home belongs to another user" ;;
+			*) fail "phone home belongs to another user" ;;
 		esac
 	fi
-	[ -n "$group" ] || groupadd -g "$uid" bananui
+	[ -n "$group" ] || groupadd -g "$uid" phone
 	if [ -z "$account" ]; then
-		useradd -u "$uid" -g "$uid" -G audio -d "$home" -M -s "$shell" -p '!' bananui
+		useradd -u "$uid" -g "$uid" -G audio -d "$home" -M -s "$shell" -p '!' phone
 	else
-		usermod -L -s "$shell" -a -G audio bananui
+		usermod -L -s "$shell" -a -G audio phone
 	fi
 	# setpriv starts the session directly, so the account needs no login shell.
 	install -d -o "$uid" -g "$uid" -m 0700 "$home"

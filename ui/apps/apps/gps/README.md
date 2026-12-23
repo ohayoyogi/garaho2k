@@ -34,7 +34,7 @@ UI は `XDG_RUNTIME_DIR=/run/bananui /usr/local/bin/bananui-gps`。
 ## D-Bus
 
 システムバスのサービス名・インターフェースは `de.abscue.obp.Location`、
-オブジェクトは `/de/abscue/obp/Location` です。サービスの所有は root に許可し、呼び出しは root と一般ユーザーの `bananui` に許可します。
+オブジェクトは `/de/abscue/obp/Location` です。サービスの所有は root に許可し、呼び出しは root と一般ユーザーの `phone` に許可します。
 
 `Start()` は呼び出し元の一意なバス名に参照を１個追加します。
 `Stop()` は同じ利用者の参照を１個減らします（０個なら何もしません）。
