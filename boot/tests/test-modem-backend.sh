@@ -8,7 +8,7 @@ export KYF31_UI_ROOT=$tmp/ui
 mkdir -p "$KYF31_UI_ROOT/etc/bananui"
 config=$KYF31_UI_ROOT/etc/bananui/shell.ini
 sed -e "s|/run/kyf31-session|$tmp/session-cache|g" \
-	-e "s|/run/kyf31-modem-backend|$tmp/backend-cache|g" \
+	-e "s|/run/kyf31-modem-backend|$tmp/backend-cache|g" -e "s|/dev/kmsg|$tmp/kmsg|g" \
 	"$here/../initramfs/kyf31-session" > "$tmp/session"
 
 # Emulate ownership independently of the test runner's uid.

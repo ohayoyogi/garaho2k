@@ -26,7 +26,7 @@ def write(root, path, content):
 
 
 def fixture(root):
-    for path in ("root", "home/bananui", "tmp", "var/lib/bananui"):
+    for path in ("root", "home/phone", "tmp", "var/lib/bananui"):
         (root / path).mkdir(parents=True)
     write(root, MIGRATION.SHELL, "[session]\nseat=noop\n[display]\nscale=2\n")
     write(root, "/root/.config/bananui/home.ini", "[home]\nwallpaper=/root/Pictures/old.jpg\n")
@@ -65,24 +65,25 @@ class MigrationTest(unittest.TestCase):
         return out.getvalue(), err.getvalue()
 
     def assert_user(self, root):
-        self.assertIn("user=bananui\n", (root / MIGRATION.SHELL[1:]).read_text())
-        self.assertTrue((root / "home/bananui/Pictures/old.jpg").is_file())
+        self.assertIn("user=phone\n", (root / MIGRATION.SHELL[1:]).read_text())
+        self.assertTrue((root / "home/phone/Pictures/old.jpg").is_file())
         self.assertFalse((root / "root/Pictures").exists())
-        self.assertEqual((root / ("home/bananui" + MIGRATION.DATA + "/suite")).read_text(), "saved")
-        self.assertIn("data-dir=/home/bananui" + MIGRATION.DATA,
-                      (root / ("home/bananui" + MIGRATION.RUNTIME)).read_text())
-        self.assertIn("wallpaper=/home/bananui/Pictures/old.jpg",
-                      (root / "home/bananui/.config/bananui/home.ini").read_text())
-        self.assertIn("/home/bananui/Downloads/",
-                      (root / "home/bananui/.cache/flashlite-player/quality").read_text())
+        self.assertEqual((root / ("home/phone" + MIGRATION.DATA + "/suite")).read_text(), "saved")
+        self.assertIn("data-dir=/home/phone" + MIGRATION.DATA,
+                      (root / ("home/phone" + MIGRATION.RUNTIME)).read_text())
+        self.assertIn("wallpaper=/home/phone/Pictures/old.jpg",
+                      (root / "home/phone/.config/bananui/home.ini").read_text())
+        self.assertIn("/home/phone/Downloads/",
+                      (root / "home/phone/.cache/flashlite-player/quality").read_text())
         self.assertTrue((root / "root/.ssh/keys").is_file())
         self.assertTrue((root / "root/.bashrc").is_file())
 
     def assert_root(self, root):
-        self.assertNotIn("user=", (root / MIGRATION.SHELL[1:]).read_text())
+        self.assertIn("user=root\n", (root / MIGRATION.SHELL[1:]).read_text())
+        self.assertNotIn("user=phone", (root / MIGRATION.SHELL[1:]).read_text())
         self.assertIn("seat=noop\n", (root / MIGRATION.SHELL[1:]).read_text())
         self.assertTrue((root / "root/Pictures/old.jpg").is_file())
-        self.assertFalse((root / "home/bananui/Pictures").exists())
+        self.assertFalse((root / "home/phone/Pictures").exists())
         self.assertEqual((root / "tmp/mmdata/suite").read_text(), "saved")
         self.assertIn("data-dir=/tmp/mmdata", (root / ("root" + MIGRATION.RUNTIME)).read_text())
         self.assertIn("wallpaper=/root/Pictures/old.jpg",
@@ -93,28 +94,28 @@ class MigrationTest(unittest.TestCase):
         src = self.root / "root/Pictures/old.jpg"
         original = src.stat().st_ino
         status, _ = self.run_migration("status")
-        self.assertIn("5 bytes  /root/Pictures -> /home/bananui/Pictures", status)
+        self.assertIn("5 bytes  /root/Pictures -> /home/phone/Pictures", status)
         self.assertFalse((self.root / MIGRATION.JOURNAL[1:]).exists())
-        (self.root / "home/bananui/Pictures").mkdir()
-        self.run_migration("bananui")
+        (self.root / "home/phone/Pictures").mkdir()
+        self.run_migration("phone")
         self.assert_user(self.root)
-        self.assertEqual((self.root / "home/bananui/Pictures/old.jpg").stat().st_ino, original)
-        write(self.root, "/home/bananui/Pictures/new.jpg", "new")
-        write(self.root, "/home/bananui/Downloads/download", "new")
-        write(self.root, "/home/bananui/.ssh/keys", "stay")
+        self.assertEqual((self.root / "home/phone/Pictures/old.jpg").stat().st_ino, original)
+        write(self.root, "/home/phone/Pictures/new.jpg", "new")
+        write(self.root, "/home/phone/Downloads/download", "new")
+        write(self.root, "/home/phone/.ssh/keys", "stay")
         self.run_migration("root")
         self.assert_root(self.root)
         self.assertEqual(src.stat().st_ino, original)
         self.assertTrue((self.root / "root/Pictures/new.jpg").exists())
         self.assertTrue((self.root / "root/Downloads/download").exists())
-        self.assertEqual((self.root / "home/bananui/.ssh/keys").read_text(), "stay")
+        self.assertEqual((self.root / "home/phone/.ssh/keys").read_text(), "stay")
         self.assertEqual((self.root / MIGRATION.JOURNAL[1:]).stat().st_mode & 0o777, 0o700)
 
     def test_conflicts_leave_data_untouched(self):
         for path in ("Pictures", ".config/bananui"):
-            write(self.root, f"/home/bananui/{path}/existing", "keep")
+            write(self.root, f"/home/phone/{path}/existing", "keep")
         with self.assertRaisesRegex(MIGRATION.Refused, r"(?s)config/bananui.*Pictures"):
-            self.run_migration("bananui")
+            self.run_migration("phone")
         self.assertTrue((self.root / "root/Pictures/old.jpg").exists())
         self.assertTrue((self.root / "tmp/mmdata/suite").exists())
         self.assertFalse((self.root / MIGRATION.JOURNAL[1:]).exists())
@@ -122,7 +123,7 @@ class MigrationTest(unittest.TestCase):
     def test_two_j2me_stores_conflict(self):
         newer = write(self.root, "/root" + MIGRATION.DATA + "/suite", "also saved")
         with self.assertRaisesRegex(MIGRATION.Refused, r"/j2me: destination exists"):
-            self.run_migration("bananui")
+            self.run_migration("phone")
         self.assertEqual(newer.read_text(), "also saved")
         self.assertTrue((self.root / "tmp/mmdata/suite").exists())
 
@@ -135,10 +136,10 @@ class MigrationTest(unittest.TestCase):
               "[runtime]\ndata-dir=/root/.local/share/bananui-utils/custom\ncache-dir=/tmp/mmcache\n")
         origin = "/root/.local/share/bananui-utils/custom/suite"
         inode = write(self.root, origin, "saved").stat().st_ino
-        self.run_migration("bananui")
+        self.run_migration("phone")
         self.assert_user_data_for_configured_path()
         self.assertIn("cache-dir=/tmp/mmcache",
-                      (self.root / ("home/bananui" + MIGRATION.RUNTIME)).read_text())
+                      (self.root / ("home/phone" + MIGRATION.RUNTIME)).read_text())
         write(self.root, "/tmp/mmcache/new", "new")
         self.run_migration("root")
         self.assertEqual((self.root / origin[1:]).stat().st_ino, inode)
@@ -157,11 +158,11 @@ class MigrationTest(unittest.TestCase):
               f"[runtime]\ndata-dir={origin}\ncache-dir={absent}\n")
         source = write(self.root, origin + "/suite", "saved")
         inode = source.stat().st_ino
-        self.run_migration("bananui")
+        self.run_migration("phone")
         self.assert_user_data_for_configured_path()
         self.assertIn(f"cache-dir={absent}\n",
-                      (self.root / ("home/bananui" + MIGRATION.RUNTIME)).read_text())
-        self.assertFalse((self.root / "home/bananui/Downloads/custom").exists())
+                      (self.root / ("home/phone" + MIGRATION.RUNTIME)).read_text())
+        self.assertFalse((self.root / "home/phone/Downloads/custom").exists())
         self.run_migration("root")
         self.assertEqual(source.stat().st_ino, inode)
         self.assertIn(f"data-dir={origin}\n",
@@ -172,49 +173,49 @@ class MigrationTest(unittest.TestCase):
         write(self.root, "/proc/self/mountinfo",
               "1 0 1:1 / / rw - ext4 /dev/test rw\n"
               "2 1 1:1 /bind /root/Pictures rw - ext4 /dev/test rw\n"
-              "3 1 1:1 /bind /home/bananui/.cache rw - ext4 /dev/test rw\n"
+              "3 1 1:1 /bind /home/phone/.cache rw - ext4 /dev/test rw\n"
               "4 1 1:1 /bind /root/Videos/clips\\040today rw - ext4 /dev/test rw\n"
               "5 1 1:1 /bind /root/.config/bananui-utils rw - ext4 /dev/test rw\n"
-              "6 1 1:1 /bind /home/bananui/Videos rw - ext4 /dev/test rw\n")
+              "6 1 1:1 /bind /home/phone/Videos rw - ext4 /dev/test rw\n")
         before = (self.root / MIGRATION.SHELL[1:]).read_bytes()
         with self.assertRaises(MIGRATION.Refused) as error:
-            self.run_migration("bananui")
-        for path in ("/root/Pictures", "/home/bananui/.cache", "/root/Videos/clips today",
-                     "/root/.config/bananui-utils", "/home/bananui/Videos"):
+            self.run_migration("phone")
+        for path in ("/root/Pictures", "/home/phone/.cache", "/root/Videos/clips today",
+                     "/root/.config/bananui-utils", "/home/phone/Videos"):
             self.assertIn(f"mount point: {path}\n", str(error.exception) + "\n")
         self.assertEqual((self.root / MIGRATION.SHELL[1:]).read_bytes(), before)
         self.assertTrue((self.root / "root/.config/bananui/home.ini").is_file())
         self.assertTrue((self.root / "tmp/mmdata/suite").is_file())
         self.assertFalse((self.root / MIGRATION.JOURNAL[1:]).exists())
-        self.assertEqual(list((self.root / "home/bananui").iterdir()), [])
+        self.assertEqual(list((self.root / "home/phone").iterdir()), [])
 
     def assert_user_data_for_configured_path(self):
-        self.assertEqual((self.root / ("home/bananui" + MIGRATION.DATA + "/suite")).read_text(),
+        self.assertEqual((self.root / ("home/phone" + MIGRATION.DATA + "/suite")).read_text(),
                          "saved")
-        self.assertIn("data-dir=/home/bananui" + MIGRATION.DATA,
-                      (self.root / ("home/bananui" + MIGRATION.RUNTIME)).read_text())
+        self.assertIn("data-dir=/home/phone" + MIGRATION.DATA,
+                      (self.root / ("home/phone" + MIGRATION.RUNTIME)).read_text())
 
     def test_symlink_parent_refused_and_targets_untouched(self):
-        self.run_migration("bananui")
-        hidden = self.root / "home/bananui/.config"
+        self.run_migration("phone")
+        hidden = self.root / "home/phone/.config"
         hidden.rename(hidden.with_name("private"))
         hidden.symlink_to(self.root / "etc", target_is_directory=True)
         with self.assertRaises(OSError):
             self.run_migration("root")
-        self.assertTrue((self.root / "home/bananui/Pictures/old.jpg").exists())
+        self.assertTrue((self.root / "home/phone/Pictures/old.jpg").exists())
         self.assertTrue((self.root / "etc/bananui/shell.ini").is_file())
 
     def test_linked_configs_and_hard_links_skipped(self):
-        target = write(self.root, "/etc/outside", "/home/bananui/SECRET")
-        self.run_migration("bananui")
-        home = self.root / "home/bananui/.config/bananui/home.ini"
+        target = write(self.root, "/etc/outside", "/home/phone/SECRET")
+        self.run_migration("phone")
+        home = self.root / "home/phone/.config/bananui/home.ini"
         home.unlink()
         home.symlink_to(target)
-        os.link(target, self.root / "home/bananui/Pictures/link")
+        os.link(target, self.root / "home/phone/Pictures/link")
         _, err = self.run_migration("root")
         self.assertIn("skipping linked or non-regular file /root/.config/bananui/home.ini", err)
         self.assertIn("skipping hard-linked file /root/Pictures/link", err)
-        self.assertEqual(target.read_text(), "/home/bananui/SECRET")
+        self.assertEqual(target.read_text(), "/home/phone/SECRET")
         self.assertTrue((self.root / "root/.config/bananui/home.ini").is_symlink())
 
     def test_refuses_running_services(self):
@@ -224,17 +225,17 @@ class MigrationTest(unittest.TestCase):
         (proc / "comm").write_text("bananui-calllog\n")
         (proc / "status").write_text("Uid:\t1100\t1100\t1100\t1100\n")
         with self.assertRaisesRegex(MIGRATION.Refused, r"services first"):
-            self.run_migration("bananui")
+            self.run_migration("phone")
 
     def test_interrupt_after_every_write_both_directions(self):
         original = MIGRATION.Tree.replace
-        for action, check in (("bananui", self.assert_user), ("root", self.assert_root)):
+        for action, check in (("phone", self.assert_user), ("root", self.assert_root)):
             for step in range(1, 64):
                 with self.subTest(action=action, step=step), tempfile.TemporaryDirectory() as tmp:
                     root = Path(tmp)
                     fixture(root)
                     if action == "root":
-                        self.run_migration("bananui", root)
+                        self.run_migration("phone", root)
                     calls = 0
 
                     def stop_at(tree, path, *args):
@@ -259,13 +260,13 @@ class MigrationTest(unittest.TestCase):
 
     def test_interrupt_after_every_rename_before_journaling(self):
         original = MIGRATION.Tree.inspect
-        for action, check in (("bananui", self.assert_user), ("root", self.assert_root)):
+        for action, check in (("phone", self.assert_user), ("root", self.assert_root)):
             for step in range(1, 64):
                 with self.subTest(action=action, step=step), tempfile.TemporaryDirectory() as tmp:
                     root = Path(tmp)
                     fixture(root)
                     if action == "root":
-                        self.run_migration("bananui", root)
+                        self.run_migration("phone", root)
                     calls = 0
 
                     def stop_at(tree, path, info, owner=None):
@@ -291,11 +292,11 @@ class MigrationTest(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("TEST_SESSION_MOUNTS"), "run under unshare -Urm")
     def test_different_filesystem(self):
-        mount = self.root / "home/bananui"
+        mount = self.root / "home/phone"
         subprocess.run(["mount", "-n", "-t", "tmpfs", "tmpfs", str(mount)], check=True)
         self.addCleanup(subprocess.run, ["umount", "-n", str(mount)], check=True)
         with self.assertRaisesRegex(MIGRATION.Refused, r"different filesystems"):
-            self.run_migration("bananui")
+            self.run_migration("phone")
         self.assertTrue((self.root / "root/Pictures/old.jpg").exists())
 
 

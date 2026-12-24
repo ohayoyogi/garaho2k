@@ -1,8 +1,8 @@
 # KYF31: this file overrides feedbackd's rule of the same name. The stock
 # indicator and torch rules must not change the charging trigger at startup.
 ACTION=="remove", GOTO="kyf31_feedbackd_end"
-SUBSYSTEM=="input", KERNEL=="event*", SUBSYSTEMS=="input", ATTRS{name}=="pm8xxx_vib_ffmemless", GROUP="bananui", MODE="0660", ENV{FEEDBACKD_TYPE}="vibra", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", SUBSYSTEMS=="input", ATTRS{name}=="pm8xxx_vib_ffmemless", GROUP="phone", MODE="0660", ENV{FEEDBACKD_TYPE}="vibra", TAG+="uaccess"
 # The gpio-keys node has only SW_LID. The separate matrix keypad stays private.
-SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_SWITCH}=="1", DRIVERS=="gpio-keys", GROUP="bananui", MODE="0660"
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_SWITCH}=="1", DRIVERS=="gpio-keys", GROUP="phone", MODE="0660"
 SUBSYSTEM=="leds", KERNEL=="rgb:indicator", ENV{FEEDBACKD_TYPE}="led", TAG+="uaccess"
 LABEL="kyf31_feedbackd_end"

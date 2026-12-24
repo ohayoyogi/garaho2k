@@ -18,7 +18,11 @@ ui_read_session() {
 			values[key]=val
 		}
 		END {
-			print (values["user"] == "bananui" ? "bananui" : "root"),
+			# No user= means the default, the UI user; any other value means root.
+			# Test membership first: reading values["user"] would create it.
+			user = "default"
+			if ("user" in values) user = values["user"] == "phone" ? "phone" : "root"
+			print user,
 			      (values["seat"] == "noop" ? "noop" : "seatd"),
 			      (values["compositor"] == "phoc" ? "phoc" : "labwc")
 		}
@@ -58,12 +62,12 @@ ui_select() {
 	if [ -L "$UI_ROOT/etc/bananui/shell.ini" ] ||
 	   [ "$(stat -c %u "$UI_ROOT/etc/bananui/shell.ini")" != 0 ]; then
 		reason='system shell.ini must be owned by root'
-	elif ! awk -F: '$1 == "bananui" && $3 == 1100 && $4 == 1100 && $6 == "/home/bananui" { ok=1 }
+	elif ! awk -F: '$1 == "phone" && $3 == 1100 && $4 == 1100 && $6 == "/home/phone" { ok=1 }
 		END { exit !ok }' "$UI_ROOT/etc/passwd"; then
-		reason='missing passwd entry for bananui (1100:1100)'
-	elif [ -L "$UI_ROOT/home/bananui" ] || [ ! -d "$UI_ROOT/home/bananui" ] ||
-	     [ "$(stat -c %u "$UI_ROOT/home/bananui")" != 1100 ]; then
-		reason='missing home owned by bananui'
+		reason='missing passwd entry for phone (1100:1100)'
+	elif [ -L "$UI_ROOT/home/phone" ] || [ ! -d "$UI_ROOT/home/phone" ] ||
+	     [ "$(stat -c %u "$UI_ROOT/home/phone")" != 1100 ]; then
+		reason='missing home owned by phone'
 	elif [ ! -x "$UI_ROOT/usr/bin/setpriv" ]; then
 		reason='missing setpriv'
 	elif [ "$selection" = seatd ] && [ ! -x "$UI_ROOT/usr/sbin/seatd" ]; then
@@ -85,16 +89,24 @@ ui_select() {
 	fi
 }
 
+# A root UI keeps its data under /root until bananui-session-user moves it. Starting
+# the default UI user before that would show an empty home.
+ui_root_data() {
+	[ -e "$UI_ROOT/root/.config/bananui" ] || [ -e "$UI_ROOT/root/.local/share/bananui-utils" ]
+}
+
 ui_session_file=/run/kyf31-session
 if [ ! -e "$ui_session_file" ]; then
 	# init calls us before starting the workers. Publish atomically even if
 	# two manually started services happen to call us at the same time.
-	ui_settings=$(ui_read_session) || ui_settings='root seatd labwc'
+	ui_settings=$(ui_read_session) || ui_settings='default seatd labwc'
 	read -r ui_user ui_seat ui_compositor <<EOF
 $ui_settings
 EOF
 	ui_selection=root
-	if [ "$ui_user" = bananui ]; then
+	if [ "$ui_user" = default ] && ui_root_data; then
+		echo "kyf31-session: UI data is still in /root (run bananui-session-user phone); using root" > /dev/kmsg
+	elif [ "$ui_user" != root ]; then
 		ui_selection=$(ui_select "$ui_seat")
 	fi
 	ui_session_tmp=$(mktemp /run/kyf31-session.XXXXXX)
@@ -106,7 +118,7 @@ read -r UI_SEAT UI_COMPOSITOR < "$ui_session_file"
 UI_COMPOSITOR=${UI_COMPOSITOR:-phoc}
 case "$UI_SEAT" in
 seatd|noop)
-	UI_USER=bananui UI_UID=1100 UI_GID=1100 UI_HOME=/home/bananui UI_GROUPS=audio
+	UI_USER=phone UI_UID=1100 UI_GID=1100 UI_HOME=/home/phone UI_GROUPS=audio
 	[ "$UI_SEAT" != noop ] || UI_GROUPS=audio,video,input
 	;;
 *)
