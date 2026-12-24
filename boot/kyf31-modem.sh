@@ -180,18 +180,52 @@ wwan_up() {
 # its mixer settings with it): route it again every time it appears.
 # Tell the user through the shell's notification server (it lights the screen). The session
 # bus address changes every boot, so take it from the running shell.
-notify_dead() {
-	p=$(pidof bananui-shell) || return 0
+notifications() {
+	p=$(pidof bananui-shell) || return 1
 	bus=$(tr '\0' '\n' < /proc/${p%% *}/environ | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p')
-	[ -n "$bus" ] || return 0
+	[ -n "$bus" ] || return 1
 	# Keep the old system-root lookup when the shell runs as root.
 	[ "$UI_UID" != 0 ] || local UI_ROOT=$R
 	ui_exec /usr/bin/env DBUS_SESSION_BUS_ADDRESS="$bus" /usr/bin/gdbus call --session \
 		--dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
-		--method org.freedesktop.Notifications.Notify "モデム" 0 "" "モデムが停止しました" \
-		"再起動すると戻ります" "[]" \
-		"{'urgency': <byte 2>, 'resident': <true>}" 0 > /dev/null 2>&1 ||
-		say "could not show the modem notification"
+		--method "org.freedesktop.Notifications.$@" 2> /dev/null
+}
+# The marker holds the notification's id, so that it can be closed when the modem is back.
+notify_dead() {
+	reply=$(notifications Notify "モデム" 0 "" "モデムが停止しました" "再起動すると戻ります" "[]" \
+		"{'urgency': <byte 2>, 'resident': <true>}" 0) ||
+		{ say "could not show the modem notification"; return 0; }
+	echo "$reply" | sed -n 's/^(uint32 \([0-9]*\),)$/\1/p' > /run/kyf31-modem-dead
+}
+close_dead() {
+	id=$(cat /run/kyf31-modem-dead 2>/dev/null)
+	[ -z "$id" ] || notifications CloseNotification "$id" > /dev/null || true
+}
+# A failed recovery leaves the modem offline for good (a restart fails MPSS authentication
+# until the phone reboots) and keeps the SoC out of vmin. A recovery that works is offline
+# too, but only for a few seconds between stopping and starting the modem (even when it
+# crashes again while starting), so only an offline that lasts $dead_after seconds counts.
+# Say so once and leave a marker for the UI; take both back when the modem returns.
+# $1: the remoteproc state, $2: seconds since boot (counting sleep).
+dead_after=60
+check_dead() {
+	if [ "$1" = offline ]; then
+		[ -n "$offline_since" ] || offline_since=$2
+		if [ $dead = 0 ] && [ $(($2 - offline_since)) -ge $dead_after ]; then
+			dead=1
+			say "modem offline after a crash: reboot to get it back"
+			: > /run/kyf31-modem-dead
+			notify_dead
+		fi
+	else
+		offline_since=
+		if [ $dead = 1 ]; then
+			dead=0
+			say "modem back ($1)"
+			close_dead
+			rm -f /run/kyf31-modem-dead
+		fi
+	fi
 }
 if [ "$1" != "--no-watch" ] && ! [ -e /run/kyf31-modem-watch ]; then
 	mkdir -p /run
@@ -199,18 +233,9 @@ if [ "$1" != "--no-watch" ] && ! [ -e /run/kyf31-modem-watch ]; then
 		echo $$ > /run/kyf31-modem-watch
 		had=0
 		dead=0
+		offline_since=
 		while true; do
-			# A failed recovery leaves the modem offline for good (a restart fails MPSS
-			# authentication until the phone reboots) and keeps the SoC out of vmin.
-			# Say so once and leave a marker for the UI.
-			if [ -n "$rp" ] && [ "$(cat $rp/state)" = offline ]; then
-				[ $dead = 0 ] && say "modem offline after a crash: reboot to get it back" &&
-					: > /run/kyf31-modem-dead && notify_dead
-				dead=1
-			elif [ $dead = 1 ]; then
-				dead=0
-				rm -f /run/kyf31-modem-dead
-			fi
+			[ -z "$rp" ] || check_dead "$(cat $rp/state)" "$(cut -d. -f1 /proc/uptime)"
 			# Save the latest modem crash dump (~85 MB of modem memory, gzip) with the
 			# kernel log, for working out why it crashed; writing to "data" frees it.
 			for d in /sys/class/devcoredump/devcd*; do
