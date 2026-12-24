@@ -22,7 +22,7 @@
 ### ホスト構文チェック・設定パッケージ
 ```sh
 make check
-make device-config   # out/debs/kyf31-config_1.0_all.deb を生成
+make device-config   # out/debs/kyf31-config_1.0_all.deb を生成（KYF39 向けは DEVICE=kyf39）
 ```
 
 ### UI スタック & システムデーモン

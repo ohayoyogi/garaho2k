@@ -10,7 +10,7 @@ help:
 	@echo "  make ui              - Build & install Meson UI/system components inside trixie armhf chroot"
 	@echo "  make ui-test         - Build, run Meson unit tests, and install inside trixie armhf chroot"
 	@echo "  make debs            - Build Debian packages (kyf31-config, libbananui, shell, apps) in trixie chroot"
-	@echo "  make device-config   - Build kyf31-config_1.0_all.deb on host (requires only dpkg-deb)"
+	@echo "  make device-config   - Build kyf31-config_1.0_all.deb on host (requires only dpkg-deb; DEVICE=kyf31|kyf39)"
 	@echo "  make prepare-ruffle  - Clone/reset Ruffle base in ui/ruffle-player and apply patches/ruffle/*.patch"
 	@echo "  make flashlite       - Cross-build ui/flashlite (Flash Lite player) via tools/scripts/rust_cross.sh"
 	@echo "  make standby         - Generate original Flash Lite standby SWFs in ui/flashlite-standby"
@@ -38,7 +38,7 @@ debs:
 
 device-config:
 	mkdir -p "$(OUT_DIR)/debs"
-	sh ./rootfs/mk-kyf31-config.sh "$(OUT_DIR)/debs"
+	DEVICE=$(DEVICE) sh ./rootfs/mk-kyf31-config.sh "$(OUT_DIR)/debs"
 
 prepare-ruffle:
 	sh ./patches/ruffle/prepare.sh
