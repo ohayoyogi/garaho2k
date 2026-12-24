@@ -79,7 +79,7 @@ start_wpa
 # udhcpc stays in the foreground and renews; restart it (and wpa_supplicant) if they die
 (
 	while true; do
-		udhcpc -f -i wlan0 -s /bin/kyf31-udhcpc -t 20 -T 3 -A 10 -x hostname:kyf31 \
+		udhcpc -f -i wlan0 -s /bin/kyf31-udhcpc -t 20 -T 3 -A 10 -x hostname:$(hostname) \
 			> /dev/null 2>&1
 		sleep 5
 	done
