@@ -203,13 +203,29 @@ static int sleep_allowed(void){
  if(ok&&!glob("/proc/[0-9]*/comm",0,NULL,&g))for(size_t i=0;i<g.gl_pathc;i++)if(!readstr(g.gl_pathv[i],b,sizeof b)&&!strncmp(b,"kyf31-pix",9))ok=0;
  globfree(&g);return ok;
 }
+/* One line per step in the kernel log, so a reset right after a wake shows whether
+ * this process got back from the state write (the console keeps it; the kmsg
+ * file on /data can lose its tail). The BOOTTIME seconds count across sleeps. */
+static int kmsgfd = -2;
+static unsigned sleepseq;
+static void kmark(const char *what, int r, int err) {
+ if (kmsgfd == -2) kmsgfd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC | O_NONBLOCK);
+ if (kmsgfd < 0) return;
+ struct timespec t; clock_gettime(CLOCK_BOOTTIME, &t);
+ char l[128];
+ int n = snprintf(l, sizeof l, "subdisplay: sleep %u %s r=%d e=%d bt=%lld.%03ld\n",
+                  sleepseq, what, r, err, (long long)t.tv_sec, t.tv_nsec / 1000000);
+ if (n > 0 && write(kmsgfd, l, (size_t)n) < 0) {}
+}
 /* s2idle with the wakeup_count handshake: a wake event since the read aborts it. */
 static int suspend_now(void){
+ sleepseq++; kmark("try", 0, 0);
  char b[32];if(readstr("/sys/power/wakeup_count",b,sizeof b))return -1;
  int fd=open("/sys/power/wakeup_count",O_WRONLY|O_CLOEXEC);if(fd<0)return -1;
  int r=write(fd,b,strlen(b))==(ssize_t)strlen(b)?0:-1;close(fd);if(r)return -1;
  fd=open("/sys/power/state",O_WRONLY|O_CLOEXEC);if(fd<0)return -1;
- r=write(fd,"freeze",6)==6?0:-1;close(fd);return r;
+ r=write(fd,"freeze",6)==6?0:-1;int err=r?errno:0;close(fd);
+ kmark("back", r, err); return r;
 }
 /* Seconds from closing to sleep: [power] suspend-on-close in the UI's shell.ini
  * (the user's file if it exists, else the system one; as bananui-shell reads it).
