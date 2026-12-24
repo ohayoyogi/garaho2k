@@ -21,8 +21,7 @@ SYS_DIR = os.environ.get("BANANUI_SYS_DIR") or (
 )
 FIFO = os.environ.get("BANANUI_POWER_REQUEST") or f"{SYS_DIR}/power-request"
 RTC = "/sys/class/rtc/rtc0"
-BMS = "/sys/class/power_supply/pm8916-bms-vm"
-USB = "/sys/class/power_supply/smb1357/online"
+PS = "/sys/class/power_supply"
 BUSYBOX = "/proc/1/root/bin/busybox"
 # RPM sleep stats (see kyf31-deep-sleep notes): vmin count, accumulated 19.2 MHz ticks.
 VMIN_COUNT, VMIN_LO, VMIN_HI = 0x29DBD4, 0x29DBE8, 0x29DBEC
@@ -34,6 +33,23 @@ def rd(path, default=""):
             return f.read().strip()
     except OSError:
         return default
+
+
+def supplies(kind):
+    """Power supplies of a type: by type, as the charger is smb1357 on the KYF31 and
+    smb347-usb on the KYF39."""
+    try:
+        names = sorted(os.listdir(PS))
+    except OSError:
+        return []
+    return [f"{PS}/{n}" for n in names if rd(f"{PS}/{n}/type") in kind]
+
+
+BMS = (supplies(("Battery",)) or [f"{PS}/pm8916-bms-vm"])[0]
+
+
+def usb_online():
+    return "1" if any(rd(f"{p}/online") == "1" for p in supplies(("USB", "Mains"))) else "0"
 
 
 def devmem(addr):
@@ -169,7 +185,7 @@ def main():
             if stop:
                 break
             wdt.feed()
-            usb = rd(USB) == "1"
+            usb = usb_online() == "1"
             if a.unplugged_sleep and not usb:
                 secs = round(random.uniform(*rng(a.unplugged_sleep)))
             else:
@@ -209,7 +225,7 @@ def main():
                 "irq": rd("/sys/power/pm_wakeup_irq", "-"),
                 "vmin_n": vc1 - vc0, "vmin_s": round((vt1 - vt0) / 19.2e6, 1),
                 "mv": [mv0, int(rd(f"{BMS}/voltage_now", "0")) // 1000],
-                "cap": rd(f"{BMS}/capacity"), "usb": rd(USB),
+                "cap": rd(f"{BMS}/capacity"), "usb": usb_online(),
                 "modem": modem_state(), "crashes": crash_count() - crashes0,
                 "wroomd": subprocess.run(["pidof", "wroomd"], capture_output=True).returncode == 0,
             }

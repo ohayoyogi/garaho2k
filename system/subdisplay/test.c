@@ -107,7 +107,20 @@ int main(void){
  assert(!raise(SIGTERM));retry_display(&d,&delay,&previous);
  assert(d.fd==-1&&delay==2&&stop);fail_ioctl=0;
  assert(!sigprocmask(SIG_SETMASK,&previous,NULL));
+ /* Power supplies by type (KYF31 smb1357, KYF39 smb347-usb) */
+ {char ps[]="/tmp/subdisplay-ps-XXXXXX";assert(mkdtemp(ps));char p[512];
+  const char *files[][3]={{"pm8916-bms-vm","type","Battery"},{"pm8916-bms-vm","capacity","64"},
+   {"pm8916-bms-vm","status","Discharging"},{"smb347-usb","type","USB"},{"smb347-usb","status","Charging"}};
+  for(size_t i=0;i<sizeof files/sizeof *files;i++){
+   snprintf(p,sizeof p,"%s/%s",ps,files[i][0]);mkdir(p,0755);
+   snprintf(p,sizeof p,"%s/%s/%s",ps,files[i][0],files[i][1]);FILE *f=fopen(p,"w");assert(f);fprintf(f,"%s\n",files[i][2]);fclose(f);}
+  setenv("BANANUI_POWER_SUPPLY_DIR",ps,1);assert(battery()==64);assert(charging()==1);
+  snprintf(p,sizeof p,"%s/smb347-usb/status",ps);FILE *f=fopen(p,"w");assert(f);fputs("Not charging\n",f);fclose(f);assert(charging()==0);
+  snprintf(p,sizeof p,"%s/pm8916-bms-vm/present",ps);f=fopen(p,"w");assert(f);fputs("0\n",f);fclose(f);assert(battery()==-1);
+  setenv("BANANUI_POWER_SUPPLY_DIR","/nonexistent",1);assert(battery()==-1&&charging()==0);unsetenv("BANANUI_POWER_SUPPLY_DIR");
+  char cmd[600];snprintf(cmd,sizeof cmd,"rm -rf %s",ps);assert(!system(cmd));}
  puts("PASS: shell.ini override, owner, links, openat2 fallback, regular file and size checks");
  puts("PASS: resources NULL EFAULT regression, capacity, driver selection, pending SIGTERM, retry release");
- puts("PASS: CRTC on/off, fb blank, lid state, padded pitch, dirty framebuffer");return 0;
+ puts("PASS: CRTC on/off, fb blank, lid state, padded pitch, dirty framebuffer");
+ puts("PASS: battery and charger found by power supply type");return 0;
 }

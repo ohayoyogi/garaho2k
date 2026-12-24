@@ -41,10 +41,12 @@ fi
 say "system rootfs $R"
 
 # The indicator LED on the lid shows the charger: orange while charging, green when full
-# (the power supply's own LED trigger; nothing to run)
+# (the power supply's own LED trigger; nothing to run). It is named after the charger:
+# smb1357-... on the KYF31, smb347-usb-... on the KYF39.
 for l in /sys/class/leds/rgb:indicator; do
-	grep -q smb1357-charging-orange-full-green $l/trigger 2>/dev/null &&
-		echo smb1357-charging-orange-full-green > $l/trigger
+	t=$(tr ' ' '\n' < $l/trigger 2>/dev/null | tr -d '[]' | grep -e '-charging-orange-full-green$' |
+		awk '/-usb-/ { u = $0 } !f { f = $0 } END { print u ? u : f }')
+	[ -z "$t" ] || echo "$t" > $l/trigger
 done
 
 # Timezone (JST) for the chroot; the initramfs has TZ in its environment

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <glob.h>
@@ -55,15 +56,33 @@ static int capacity(const char *b) {
  char *end; errno=0; long n=strtol(b,&end,10);
  return errno||end==b||*end||n<0||n>100?-1:(int)n;
 }
-static int battery(void) {
- char b[64]; if(readstr("/sys/class/power_supply/pm8916-bms-vm/capacity",b,sizeof b))return -1;
- return capacity(b);
+/* Power supplies by type, not by name: the KYF31 has pm8916-bms-vm and smb1357, the KYF39
+   pm8916-bms-vm and smb347-usb. BANANUI_POWER_SUPPLY_DIR replaces the class for tests. */
+static const char *supply_dir(void) {
+ const char *d=getenv("BANANUI_POWER_SUPPLY_DIR");return d&&*d?d:"/sys/class/power_supply";
 }
+static int supply(const char *dir,const char *name,const char *attr,char *b,size_t n) {
+ char p[512];if(snprintf(p,sizeof p,"%s/%s/%s",dir,name,attr)>=(int)sizeof p)return -1;
+ return readstr(p,b,n);
+}
+/* The first present Battery's capacity. */
+static int battery(void) {
+ const char *dir=supply_dir();DIR *d=opendir(dir);struct dirent *e;int bat=-1;char b[64];
+ while(d&&bat<0&&(e=readdir(d))){
+  if(e->d_name[0]=='.'||supply(dir,e->d_name,"type",b,sizeof b)||strcmp(b,"Battery"))continue;
+  if(!supply(dir,e->d_name,"present",b,sizeof b)&&!strcmp(b,"0"))continue;
+  if(!supply(dir,e->d_name,"capacity",b,sizeof b))bat=capacity(b);
+ }
+ if(d)closedir(d);
+ return bat;
+}
+/* Any supply reporting Charging: the charger on both phones. */
 static int charging(void) {
- glob_t g={0};int yes=0; char b[80];
- if(!glob("/sys/class/power_supply/smb1357*/status",0,NULL,&g))
-  for(size_t i=0;i<g.gl_pathc;i++)if(!readstr(g.gl_pathv[i],b,sizeof b)&&!strcmp(b,"Charging"))yes=1;
- globfree(&g);return yes;
+ const char *dir=supply_dir();DIR *d=opendir(dir);struct dirent *e;int yes=0;char b[80];
+ while(d&&!yes&&(e=readdir(d)))
+  if(e->d_name[0]!='.'&&!supply(dir,e->d_name,"status",b,sizeof b)&&!strcmp(b,"Charging"))yes=1;
+ if(d)closedir(d);
+ return yes;
 }
 static void render(time_t now,int bat,int charge) {
  struct tm t; char b[40]; gmtime_r(&now,&t); /* Caller supplies UTC epoch + JST offset. */
