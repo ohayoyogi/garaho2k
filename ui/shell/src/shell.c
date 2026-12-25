@@ -23,7 +23,6 @@
 #include "screen_record.h"
 
 #include <bananui/bananui.h>
-#include <libcallaudio.h>
 #include <libfeedback.h>
 #include <stdio.h>
 #include <errno.h>
@@ -740,7 +739,6 @@ int main(int argc, char **argv)
 	default_shell = &shell;
 
 	lfb_init ("de.abscue.obp.Bananui.Shell", NULL);
-	call_audio_init (NULL);
 
 	bDefaultTheme(bLoadScript("themes/shell.ipt"));
 

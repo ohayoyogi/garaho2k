@@ -26,7 +26,6 @@
 
 #include <bananui/bananui.h>
 #include <libfeedback.h>
-#include "call_counter.h"
 #include "shell.h"
 #include "slot_dialog.h"
 #include "layerwindow.h"
@@ -330,7 +329,6 @@ bsh_call_dispose (GObject *object)
   if (self->call) post_missed_call(self);
   g_clear_pointer (&self->sk, bDestroySoftkeyPanel);
   g_clear_object (&self->call);
-  callcounter_decrease ();
   g_clear_pointer (&self->wnd, bDestroyWindow);
   g_clear_pointer (&self->card, bDestroyCard);
 
@@ -477,7 +475,6 @@ bsh_call_init (BshCall *self)
   self->audio_watch = g_bus_watch_name (g_getenv ("BANANUI_CALLAUDIO_SESSION_BUS") ? G_BUS_TYPE_SESSION : G_BUS_TYPE_SYSTEM,
                                        "de.abscue.obp.CallAudio", G_BUS_NAME_WATCHER_FLAGS_NONE,
                                        audio_appeared, audio_vanished, self, NULL);
-  callcounter_increase ();
   bsh_shell_wake (bsh_shell_get_default ());
 }
 
