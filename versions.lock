@@ -8,7 +8,7 @@ LINUX_REPO="https://github.com/ohayoyogi/linux.git"
 LINUX_KYF31_BRANCH="kyf31"
 LINUX_KYF31_COMMIT="caa4d326cc4bbfdd1417199b9cb6647664458134"
 LINUX_KYF39_BRANCH="kyf39"
-LINUX_KYF39_COMMIT="06354a6515f472d034d2c564c5298b9ef2475033"
+LINUX_KYF39_COMMIT="7f004dede44b6db5cc652d5c19d09f7fae99c4a1"
 
 # Second-stage bootloader (lk2nd with ext4 /cache boot & AVB1 signing helpers)
 LK2ND_REPO="https://github.com/ohayoyogi/lk2nd.git"
