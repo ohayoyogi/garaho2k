@@ -2,6 +2,7 @@
 #include <bananui/systemsoftkeys.h>
 #include "ini.h"
 #include "mm-radio.h"
+#include "shortcuts.h"
 #include "audio.h"
 #include "../../sys-dir.h"
 #include "preview.h"
@@ -72,8 +73,8 @@ static const struct { const char *key, *label; gboolean fallback; } standby_swit
     {"status-line", "回線名（画面上部）", TRUE},
 };
 #define STANDBY_SECONDS G_N_ELEMENTS(standby_switches)
-static const char *const key_names[] = {"f1", "f2", "f3", "side"};
-static const char *const key_labels[] = {"F1", "F2", "F3", "側面キー"};
+static const Shortcut *key_rows[SHORTCUT_COUNT];
+static int key_count;
 
 static const char *env_path(const char *name, const char *fallback)
 {
@@ -122,14 +123,15 @@ static void reload_shell(void)
     g_action_group_activate_action(actions, "reload-config", NULL);
     g_object_unref(actions); g_object_unref(bus);
 }
-static gboolean save(const char *path, const char *group, const char *key, const char *value)
+static gboolean save_result(const char *path, gboolean ok)
 {
-    GError *error = NULL;
-    gboolean ok = ini_set(path, group, key, value, &error);
     message(ok ? "保存しました" : "保存できません。設定ファイルを確認してください");
-    g_clear_error(&error);
     if (ok && g_str_equal(path, app.shell)) reload_shell();
     return ok;
+}
+static gboolean save(const char *path, const char *group, const char *key, const char *value)
+{
+    return save_result(path, ini_set(path, group, key, value, NULL));
 }
 static char *current_scale(void)
 {
@@ -164,25 +166,7 @@ static gboolean restart_ui(gpointer data)
     g_main_loop_quit(app.loop);
     return G_SOURCE_REMOVE;
 }
-static char *shortcut(int key)
-{
-    GKeyFile *file = load(app.shell);
-    char *value = g_key_file_get_string(file, "shortcuts", key_names[key], NULL);
-    if (!value) value = g_key_file_get_string(file, "keys", key_names[key], NULL);
-    g_key_file_unref(file);
-    return value ? value : g_strdup(key == 0 ? "home" : "none");
-}
-static char *action_name(const char *value)
-{
-    if (g_str_equal(value, "home")) return g_strdup("ホーム");
-    if (g_str_equal(value, "switcher")) return g_strdup("アプリ切替");
-    if (g_str_has_prefix(value, "launch:")) {
-        GDesktopAppInfo *info = g_desktop_app_info_new(value + 7);
-        char *label = g_strdup(info ? g_app_info_get_display_name(G_APP_INFO(info)) : "未登録のアプリ");
-        g_clear_object(&info); return label;
-    }
-    return g_strdup("何もしない");
-}
+
 static void brightness_rows(void)
 {
     const char *root = env_path("BANANUI_BACKLIGHT_DIR", "/sys/class/backlight");
@@ -588,13 +572,21 @@ static void refresh(void)
         g_key_file_unref(file);
         row("ミュート\n%s", muted ? "入" : "切"); break;
     }
-    case KEYS:
-        for (int i = 0; i < 4; i++) {
-            g_autofree char *value = shortcut(i); g_autofree char *label = action_name(value);
-            row("%s\n%s", key_labels[i], label);
-        } break;
+    case KEYS: {
+        g_autoptr(GKeyFile) file = load(app.shell);
+        for (int i = 0; i < key_count; i++) {
+            const Shortcut *slot = key_rows[i];
+            g_autofree char *value = shortcut_read(file, slot);
+            g_autofree char *label = action_name(value);
+            row("%s\n%s%s", slot->label, label, slot->standby ? "（待受で有効）" : "");
+        }
+        break;
+    }
     case ACTIONS:
-        row("ホーム"); row("アプリ切替"); row("何もしない");
+        for (guint i = 0; i < G_N_ELEMENTS(shortcut_actions); i++) {
+            g_autofree char *label = action_name(shortcut_actions[i]);
+            row("%s", label);
+        }
         for (guint i = 0; i < app.apps->len; i++) row("%s", g_app_info_get_display_name(g_ptr_array_index(app.apps, i)));
         break;
     case BATTERY: battery_rows(TRUE); break;
@@ -1065,12 +1057,15 @@ static int keydown(void *param, void *data)
                 g_key_file_unref(file);
                 preview_schedule(&app.preview, n, value, muted);
             } else { message("保存できません。設定ファイルを確認してください"); g_clear_error(&error); }
-        } else if (app.page == KEYS && sym == XKB_KEY_Return) { app.key = n; open_page(ACTIONS); }
+        } else if (app.page == KEYS && n < key_count && sym == XKB_KEY_Return) { app.key = n; open_page(ACTIONS); }
         else if (app.page == ACTIONS && sym == XKB_KEY_Return) {
-            static const char *const fixed[] = { "home", "switcher", "none" };
-            g_autofree char *value = n < 3 ? g_strdup(fixed[n]) :
-                g_strconcat("launch:", g_app_info_get_id(g_ptr_array_index(app.apps, n - 3)), NULL);
-            if (save(app.shell, "shortcuts", key_names[app.key], value)) { app.page = KEYS; app.selected = app.key; }
+            const int fixed = G_N_ELEMENTS(shortcut_actions);
+            g_autofree char *value = n < fixed ? g_strdup(shortcut_actions[n]) :
+                g_strconcat("launch:", g_app_info_get_id(g_ptr_array_index(app.apps, n - fixed)), NULL);
+            if (save_result(app.shell, shortcut_save(app.shell, key_rows[app.key], value))) {
+                app.page = KEYS;
+                app.selected = app.key;
+            }
         }
         refresh();
     }
@@ -1207,6 +1202,7 @@ static gint compare_apps(gconstpointer a, gconstpointer b)
 int main(int argc, char **argv)
 {
     if (argc == 3 && g_str_equal(argv[1], "--volume-preview")) return preview_child(argv[2]);
+    key_count = shortcut_list(key_rows);
     preview_init(&app.preview);
     signal(SIGPIPE, SIG_IGN);
     app.loop = g_main_loop_new(NULL, FALSE);
