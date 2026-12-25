@@ -15,6 +15,17 @@ MSM8909 世代の後継ガラホ向けターゲット定義ディレクトリで
 | GPT (p1〜p18) | `boot`=p10, `cache`=p17, `userdata`=p18 | 同一 LBA (`boot`=p10, `cache`=p17, `userdata`=p18) |
 | ブートローダ署名 | AVB1 (`avb1_sign.py`) | AVB1 (`avb1_sign.py` 同一鍵) |
 
+## KYF31 と共通のコード
+
+機種名ではなく、機能や種類で見分けている部分です。KYF39 のために分岐を足す必要はありません。
+
+- 電池と充電器：`power_supply` の `type`（Battery / USB / Mains）で探します。KYF31 の `smb1357` と KYF39 の `smb347-usb` のどちらでも動きます（サブ画面の時計、設定アプリ、`kyf31-sleep-cycle`）。
+- 充電 LED：`rgb:indicator` のトリガーのうち、`*-charging-orange-full-green` の名前のものを選びます（USB の充電器を優先）。
+- WCNSS の較正データ：`/system/etc/firmware/wlan/prima` に無ければ `/system/etc/wifi` から取ります（KYF39 では前者が絶対パスのリンクのため）。
+- ホスト名：DT の `kyocera,<機種>` から付けます。
+- キー：`ui/libbananui/data/devices/kyocera,kyf39.ini`（DT の compatible で選ばれます）。
+- ビルド：`make kernel|cache-payload|lk2nd|device-config DEVICE=kyf39` と `boot/mk-boot.sh kyf39`。設定パッケージは、`config-pkg/` に置いたファイルだけを KYF31 のものと差し替えます。
+
 ## ブートローダ・DTB 参照先（`versions.lock`）
 
 - **Linux カーネル / DTS**: `LINUX_KYF39_BRANCH` = `kyf39` (`06354a6515f472d034d2c564c5298b9ef2475033`, `qcom-msm8909-kyocera-kyf39.dts`)

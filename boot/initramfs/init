@@ -28,7 +28,9 @@ say() {
 	echo "kyf31-init: $*" > /dev/tty0 2>/dev/null
 }
 
-hostname kyf31
+# The model from the DT (kyocera,kyf31 or kyocera,kyf39) names the host
+model=$(tr '\0' '\n' < /proc/device-tree/compatible 2>/dev/null | sed -n 's/^kyocera,//p' | head -n 1)
+hostname ${model:-kyf31}
 say "started, kernel $(cat /proc/sys/kernel/osrelease)"
 
 # USB gadget: NCM network + ACM serial

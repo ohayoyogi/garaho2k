@@ -74,7 +74,10 @@ if [ ! -e $FW/wlan/prima/WCNSS_qcom_wlan_nv.bin ]; then
 	mkdir -p $FW/wlan/prima /mnt/system
 	for f in /firmware/image/*; do ln -sf $f $FW/; done
 	if mount -t ext4 -o ro $(part system) /mnt/system; then
-		cp /mnt/system/etc/firmware/wlan/prima/WCNSS_qcom_wlan_nv.bin $FW/wlan/prima/
+		nv=/mnt/system/etc/firmware/wlan/prima/WCNSS_qcom_wlan_nv.bin
+		# on the KYF39 that is an absolute link to /system/etc/wifi, dangling here
+		[ -e $nv ] || nv=/mnt/system/etc/wifi/WCNSS_qcom_wlan_nv.bin
+		cp $nv $FW/wlan/prima/ || say "no WCNSS calibration on the system partition"
 		for f in venus.mbn a300_pm4.fw a300_pfp.fw; do
 			cp /mnt/system/etc/firmware/$f $FW/ || say "no $f on the system partition"
 		done

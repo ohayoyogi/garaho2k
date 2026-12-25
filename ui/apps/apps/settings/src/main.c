@@ -223,7 +223,8 @@ static void battery_rows(gboolean detail)
                 if (*temp == '-' || g_ascii_isdigit(*temp)) row("温度　%.1f ℃", g_ascii_strtod(temp, NULL) / 10.0);
                 else row("温度　取得できません");
             }
-        } else if (detail && g_str_equal(name, "smb1357")) {
+        } else if (detail && (g_str_equal(type, "USB") || g_str_equal(type, "Mains"))) {
+            /* The charger: smb1357 on the KYF31, smb347-usb on the KYF39 */
             g_autofree char *online = read_value(base, "online");
             row("充電器　%s", g_str_equal(online, "1") ? "接続中" : g_str_equal(online, "0") ? "未接続" : "不明");
             row("充電器の状態　%s", jp);

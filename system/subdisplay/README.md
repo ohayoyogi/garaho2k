@@ -10,7 +10,9 @@ font, image codec or timezone database required. Run in the initramfs namespace.
 - Discover SW_LID without grabbing input, query its initial/current state;
   unknown lid means blank. Requery after queued events, including SYN_DROPPED.
 - UTC epoch plus 9 hours gives JST independently of local timezone settings.
-  Battery capacity is from pm8916-bms-vm; `+` means smb1357 reports Charging.
+  Battery capacity is from the first present power supply of type Battery
+  (pm8916-bms-vm); `+` means a supply reports Charging (the charger: smb1357,
+  on the KYF39 smb347-usb). `BANANUI_POWER_SUPPLY_DIR` replaces the class in tests.
 - Poll until the next wall-clock minute or lid/power-supply uevent. No frame
   updates while open. Missing display/lid is retried once per second.
 - Closing shows the clock for 10 s, the side key (`pm8941_resin`, KEY_CAMERA)
