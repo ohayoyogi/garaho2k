@@ -94,6 +94,11 @@ route_status() (
 # Both launchers must agree before opening the QMI port through the proxy.
 check_backend() {
 	local binary
+	# No daemon uses the modem: leave its SMS routes alone.
+	if [ "$UI_MODEM_BACKEND" = none ]; then
+		route_error=
+		return 0
+	fi
 	if [ "$UI_MODEM_BACKEND" = mm ]; then
 		for binary in /usr/sbin/ModemManager /usr/local/sbin/bananui-login1-shim /usr/local/sbin/bananui-mm-net; do
 			[ -f "$R$binary" ] && [ -x "$R$binary" ] && continue

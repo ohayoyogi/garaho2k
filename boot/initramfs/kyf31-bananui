@@ -523,7 +523,7 @@ if [ "$UI_MODEM_BACKEND" = mm ]; then
 		trap 'rmdir /run/kyf31-modem-start.lock' EXIT
 		supervise_mm
 	) >> "$LOG/mm-start.log" 2>&1 &
-elif [ -x "$R/usr/local/bin/wroomd" ] && ! pidof wroomd > /dev/null; then
+elif [ "$UI_MODEM_BACKEND" = wroomd ] && [ -x "$R/usr/local/bin/wroomd" ] && ! pidof wroomd > /dev/null; then
 	if [ -z "$route_error" ] && [ -f "$R/var/lib/bananui-modem/routes-changed" ]; then
 		(
 			mkdir /run/kyf31-modem-start.lock 2>/dev/null || exit 0

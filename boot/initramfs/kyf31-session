@@ -48,7 +48,13 @@ ui_modem_backend_file=/run/kyf31-modem-backend
 if [ ! -e "$ui_modem_backend_file" ]; then
 	# ModemManager unless the administrator chose wroomd. kyf31-wms-routes still falls
 	# back to wroomd when MM or its helpers are missing.
-	ui_backend=$(ui_read_modem_backend) || ui_backend=mm
+	# kyf31.nocell (a phone without a SIM): none. No daemon drives the modem, which
+	# runs for sound and Wi-Fi only and stays in low power.
+	if grep -qw kyf31.nocell /proc/cmdline 2>/dev/null; then
+		ui_backend=none
+	else
+		ui_backend=$(ui_read_modem_backend) || ui_backend=mm
+	fi
 	ui_backend_tmp=$(mktemp /run/kyf31-modem-backend.XXXXXX)
 	printf '%s\n' "$ui_backend" > "$ui_backend_tmp"
 	ln "$ui_backend_tmp" "$ui_modem_backend_file" 2>/dev/null || true

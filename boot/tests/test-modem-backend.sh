@@ -9,7 +9,8 @@ mkdir -p "$KYF31_UI_ROOT/etc/bananui"
 config=$KYF31_UI_ROOT/etc/bananui/shell.ini
 sed -e "s|/run/kyf31-session|$tmp/session-cache|g" \
 	-e "s|/run/kyf31-modem-backend|$tmp/backend-cache|g" -e "s|/dev/kmsg|$tmp/kmsg|g" \
-	"$here/../initramfs/kyf31-session" > "$tmp/session"
+	-e "s|/proc/cmdline|$tmp/cmdline|g" "$here/../initramfs/kyf31-session" > "$tmp/session"
+: > "$tmp/cmdline"
 
 # Emulate ownership independently of the test runner's uid.
 owner=0
@@ -50,6 +51,15 @@ rm "$tmp/backend-cache"
 . "$tmp/session"
 test "$UI_MODEM_BACKEND" = mm
 test "$(cat "$tmp/session-cache")" = 'root labwc'
+# kyf31.nocell wins over the configuration: no daemon drives the modem.
+echo 'panic=5 kyf31.nocell' > "$tmp/cmdline"
+rm "$tmp/backend-cache"
+. "$tmp/session"
+test "$UI_MODEM_BACKEND" = none
+: > "$tmp/cmdline"
+rm "$tmp/backend-cache"
+. "$tmp/session"
+test "$UI_MODEM_BACKEND" = mm
 
 # Check the value inherited by daemons when MM is present or absent.
 sed -n '/^ui_runtime$/,/^export BANANUI_MODEM_BACKEND/{p;/^export/q;}' \
@@ -65,6 +75,13 @@ UI_MODEM_BACKEND=mm
 . "$tmp/export-backend"
 sh -ec 'test "$BANANUI_MODEM_BACKEND" = wroomd'
 test -s "$tmp/kmsg"
+# none needs no MM and does not fall back to wroomd, even with broken SMS routes.
+mkdir "$R/var" "$R/var/lib" "$R/var/lib/bananui-modem"
+UI_MODEM_BACKEND=none
+. "$tmp/export-backend"
+sh -ec 'test "$BANANUI_MODEM_BACKEND" = none'
+test -z "$route_error"
+rm -r "$R/var"
 mkdir -p "$R/usr/sbin" "$R/usr/local/sbin"
 touch "$R/usr/sbin/ModemManager"
 chmod +x "$R/usr/sbin/ModemManager"
@@ -156,4 +173,14 @@ for seat in root seatd; do
 	fi
 	. "$tmp/up"
 	check_mode default-wroomd online
+	# kyf31.nocell: low power even with airplane mode off, without the MM proxy.
+	printf '[radio]\nairplane=false\n' > "$user"
+	UI_MODEM_BACKEND=none
+	. "$tmp/up"
+	test "$UI_MODEM_BACKEND" = none
+	if grep -q 'qmicli -p ' "$tmp/qmi"; then exit 1; fi
+	check_mode nocell low-power
+	had=1
+	. "$tmp/recover"
+	check_mode nocell-recovery low-power
 done
