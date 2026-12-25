@@ -99,7 +99,7 @@ Ubuntu 24.04では、次の開発用依存と、事前にインストールし�
 sudo apt-get install build-essential pkg-config meson ninja-build \
   libglib2.0-dev libcairo2-dev libpango1.0-dev libwayland-dev \
   wayland-protocols libxkbcommon-dev libgdk-pixbuf-2.0-dev \
-  libgnome-desktop-3-dev libcallaudio-dev libfeedback-dev \
+  libgnome-desktop-3-dev libfeedback-dev \
   libanthy-dev librsvg2-dev fonts-noto-cjk dbus-x11
 meson setup build
 meson compile -C build
