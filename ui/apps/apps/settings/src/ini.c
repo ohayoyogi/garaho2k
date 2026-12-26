@@ -8,7 +8,7 @@
 #include <string.h>
 
 /* Lock the stable companion file: locking the replaced inode is insufficient. */
-gboolean ini_set_many(const char *path, const char *group, const char *const *keys, const char *const *values, gsize count, GError **error)
+static gboolean ini_update(const char *path, const char *group, const char *const *keys, const char *const *values, gsize count, const char *alias, GError **error)
 {
     g_autofree char *dir = g_path_get_dirname(path);
     g_autofree char *lock = g_strconcat(path, ".lock", NULL);
@@ -25,6 +25,10 @@ gboolean ini_set_many(const char *path, const char *group, const char *const *ke
     } else {
         g_clear_error(&local);
         for (gsize i = 0; i < count; i++) g_key_file_set_string(file, group, keys[i], values[i]);
+        if (alias) {
+            g_key_file_remove_key(file, "shortcuts", alias, NULL);
+            g_key_file_remove_key(file, "keys", alias, NULL);
+        }
         gsize len;
         g_autofree char *data = g_key_file_to_data(file, &len, error);
         struct stat st;
@@ -39,6 +43,16 @@ gboolean ini_set_many(const char *path, const char *group, const char *const *ke
 fail:
     g_set_error_literal(error, G_FILE_ERROR, g_file_error_from_errno(errno), "設定ファイルを保存できません");
     return FALSE;
+}
+
+gboolean ini_set_many(const char *path, const char *group, const char *const *keys, const char *const *values, gsize count, GError **error)
+{
+    return ini_update(path, group, keys, values, count, NULL, error);
+}
+
+gboolean ini_set_shortcut(const char *path, const char *name, const char *alias, const char *value, GError **error)
+{
+    return ini_update(path, "shortcuts", &name, &value, 1, alias, error);
 }
 
 gboolean ini_set(const char *path, const char *group, const char *key, const char *value, GError **error)

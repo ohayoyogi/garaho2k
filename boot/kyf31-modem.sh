@@ -1,6 +1,7 @@
 #!/bin/sh
 # Start the KYF31's modem and WCNSS under mainline Linux (the bring-up initramfs, busybox sh).
-# init runs it at boot unless the kernel command line has kyf31.nomodem.
+# init runs it at boot unless the kernel command line has kyf31.nomodem. With kyf31.nocell
+# the modem runs for sound and Wi-Fi only, in low power, and no daemon drives it (backend none).
 # The modem firmware also provides the QDSP6 audio services, so this is what brings up sound.
 #
 #   - the modem partition (FAT, firmware in image/) is mounted read-only on /firmware
@@ -172,6 +173,9 @@ wwan_up() {
 	mode=online
 	# Keep the default wroomd path unchanged, including its direct QMI setup.
 	[ "$requested_backend" = mm ] && airplane_enabled && mode=low-power
+	# kyf31.nocell: no daemon will take the modem out of low power. The ports are still
+	# mapped: until then the modem never sleeps and the SoC never reaches RPM vmin.
+	[ "$requested_backend" = none ] && mode=low-power
 	qmi -d /dev/wwan0qmi0 --dms-set-operating-mode="$mode" > /dev/null || say "could not set the modem $mode"
 	qmi -d /dev/wwan0qmi0 --wda-set-data-format="link-layer-protocol=raw-ip" > /dev/null
 	say "QMI on /dev/wwan0qmi0, requested $mode"

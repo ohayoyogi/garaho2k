@@ -10,7 +10,7 @@ DEV=${1:-kyf31}
 case $DEV in
 	# The command lines of the /cache payloads that run on the phones.
 	kyf31) sfx=; append='console=tty0 pd_ignore_unused loglevel=7 ignore_loglevel lk2nd.pass-ramoops panic=5' ;;
-	kyf39) sfx=-kyf39; append='console=tty0 clk_ignore_unused pd_ignore_unused loglevel=7 ignore_loglevel lk2nd.pass-ramoops panic=5 kyf31.nomodem' ;;
+	kyf39) sfx=-kyf39; append='console=tty0 clk_ignore_unused pd_ignore_unused loglevel=7 ignore_loglevel lk2nd.pass-ramoops panic=5 kyf31.nocell' ;;
 	*) echo "unknown device $DEV" >&2; exit 2 ;;
 esac
 KB=${KBUILD:-$M/build$sfx}

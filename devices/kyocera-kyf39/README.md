@@ -28,6 +28,28 @@ MSM8909 世代の後継ガラホ向けターゲット定義ディレクトリで
 
 ## ブートローダ・DTB 参照先（`versions.lock`）
 
-- **Linux カーネル / DTS**: `LINUX_KYF39_BRANCH` = `kyf39` (`06354a6515f472d034d2c564c5298b9ef2475033`, `qcom-msm8909-kyocera-kyf39.dts`)
-  - **実機検証済み DT 注意点**: `&pm8916_l17` の電圧は PM8916 PLDO の 12.5 mV 刻み（純正 `qcom,init-voltage = <0x2e593c>`）に合わせ、`regulator-min/max-microvolt = <3037500>;` を指定すること（`<3040000>` では `qcom_rpm_smd_regulator` が `-EINVAL` で失敗する）。
+- **Linux カーネル / DTS**: `LINUX_KYF39_BRANCH` = `kyf39`（`qcom-msm8909-kyocera-kyf39.dts`）。公開の `kyf31` に、L17 の電圧の修正と SMB358 の充電制御を足したもの
+  - `&pm8916_l17` は PM8916 PLDO の 12.5 mV 刻みに合わせて `3037500` uV（`3040000` では `qcom_rpm_smd_regulator` が `-EINVAL` で失敗する）
+  - SMB358 は `summit,keep-config`：IC の設定はブートローダが残した値（4.2 V / 450 mA）のまま使い、ドライバは充電の許可と温度だけを扱う。`devices/msm8909/kernel.config` の `CONFIG_CHARGER_SMB347=y` と `CONFIG_GENERIC_ADC_THERMAL=y` が要る（KYF31 の DT には該当するノードが無いので、KYF31 では何もしない）
 - **lk2nd**: `LK2ND_KYF39_BRANCH` = `kyf39` (`37f279ff81633109673f9f408186c87add5c307f`, `msm8909-kyocera-kyf39.dts`)
+
+## 作り方
+
+```sh
+make kernel DEVICE=kyf39
+make rootfs-init KBUILD=$PWD/boot/build-kyf39
+make initramfs KBUILD=$PWD/boot/build-kyf39
+make cache-payload DEVICE=kyf39    # boot/out/extlinux-kyf39.tar.gz（kyf31.nocell 付き）
+make lk2nd DEVICE=kyf39            # boot/out/lk2nd-kyf39/lk2nd-kyf39-signed.img
+make device-config DEVICE=kyf39    # KYF39 の shell.ini を入れた kyf31-config
+```
+
+## SIM なしで使う（`kyf31.nocell`）
+
+KYF39 の /cache の起動オプションには `kyf31.nocell` が付きます。モデムのファームウェアは音声（QDSP6）と Wi-Fi のために動かしますが、低電力（機内モードと同じ）のままにし、ModemManager、bananui-mm-net、wroomd を起動しません（モデムの backend は `none`）。モデムのポートは割り当てるので、モデムは眠り、SoC は RPM vmin まで下がります。
+
+## 充電とスリープ
+
+- 電池が 12〜42 ℃のときだけ充電します。スリープ中も充電を続け、ケーブルがある間は 60 秒ごとに起きて温度を確かめます。
+- スリープ中にケーブルを挿すと、充電 IC の STAT（GPIO 58）で起きます。
+- 状態は `smb347-usb`（type USB）と `pm8916-bms-vm`（Battery）に出ます。

@@ -226,9 +226,8 @@ bool im_shortcut_key(struct bsh_input_method *im, uint32_t key, bool down)
 	if (key == KEY_CAMERA && !homescreen_is_active(bsh_shell_get_default()->homescreen) &&
 	    action && g_str_has_prefix(action, "launch:") &&
 	    window_manager_app_active(bsh_shell_get_default()->window_manager, action + 7)) return false;
-	/* The camera uses the side key as its shutter. */
+	/* The camera uses the side key as its shutter, whatever the key is set to. */
 	if (key == KEY_CAMERA && !homescreen_is_active(bsh_shell_get_default()->homescreen) &&
-	    action && g_str_equal(action, "manner") &&
 	    (window_manager_app_active(bsh_shell_get_default()->window_manager, "kyf31-camera.desktop") ||
 	     window_manager_app_active(bsh_shell_get_default()->window_manager, "org.bananui.Camera.desktop")))
 		return false;
