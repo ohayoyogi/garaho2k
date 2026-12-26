@@ -93,7 +93,8 @@ cd "$dir" || exit 1
 if [ -p "$notify" ]; then exec 1<>"$notify"; else exec 1>"$rt/micromidp.notify.log"; fi
 # The FM synth voices: Hoshizuna (micro-smaf-synth, MIT) when installed.
 if [ -r hoshizuna.mspf ]; then export VKVM_MSS_PROFILE=${VKVM_MSS_PROFILE:-$PWD/hoshizuna.mspf}; fi
+# bar: the shell always shows the soft key bar, so the Canvas gets that row too.
 # fit: fill the window at any output scale (integer leaves borders unless it is 2).
-exec ./micromidp-linuxdev --display wayland --scale fit --keymap keymaps/kyf31.keymap \
+exec ./micromidp-linuxdev --display wayland --softkeys bar --scale fit --keymap keymaps/kyf31.keymap \
     --data "$data" --cache "$cache" --on-exit quit \
     --input "cmd:$ctl" "$@" 2>"$rt/micromidp.log"

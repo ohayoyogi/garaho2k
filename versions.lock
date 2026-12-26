@@ -19,8 +19,8 @@ LK2ND_KYF39_COMMIT="37f279ff81633109673f9f408186c87add5c307f"
 
 # J2ME / MIDP / KDDI KJX runtime (built with VKVM_SYNTH=mss)
 MICROMIDP_REPO="https://github.com/ohayoyogi/micromidp.git"
-MICROMIDP_BRANCH="feat/systembar-full-canvas"
-MICROMIDP_COMMIT="5e64e50b5b345b10ce4bfd9fbbd65beaff13ee85"
+MICROMIDP_BRANCH="main"
+MICROMIDP_COMMIT="1691c9df239dee993d2fa42464fc18ea472472f9"
 
 # Lightweight microcontroller-oriented SMAF software synthesizer used by microMIDP
 MICRO_SMAF_SYNTH_REPO="https://github.com/ohayoyogi/micro-smaf-synth.git"
