@@ -14,7 +14,7 @@ static void profile(void)
         expected = "side mail mail-long browser browser-long";
     if (g_str_equal(model, "kyf31")) {
         const char *labels[] = {"F1", "F1 長押し", "F2", "F2 長押し", "F3", "F3 長押し",
-            "側面キー", "メール", "メール長押し", "ブラウザ", "ブラウザ長押し"};
+            "側面キー", "メール（待受）", "メール長押し（待受）", "ブラウザ（待受）", "ブラウザ長押し（待受）"};
         g_assert_cmpint(count, ==, SHORTCUT_COUNT);
         for (int i = 0; i < count; i++) g_assert_cmpstr(rows[i]->label, ==, labels[i]);
     }
@@ -76,9 +76,30 @@ static void labels(void)
     const char *expected[] = {"ホーム", "アプリ切替", "マナーモード", "録画の開始・停止", "何もしない",
         "タッチパッド", "メッセージ表示", "不明な設定", "不明な設定", "不明な設定"};
     for (guint i = 0; i < G_N_ELEMENTS(values); i++) {
-        if (i < 5) g_assert_cmpstr(shortcut_actions[i], ==, values[i]);
         g_autofree char *label = action_name(values[i]);
         g_assert_cmpstr(label, ==, expected[i]);
+    }
+}
+
+static void choices(void)
+{
+    const char *fixed[] = {"home", "switcher", "manner", "record", "touchpad", "none"};
+    const char *apps[] = {"a.desktop", "b.desktop", NULL};
+    const struct { const char *current; int selected; gboolean extra; } cases[] = {
+        {"home", 0, FALSE}, {"touchpad", 4, FALSE}, {"none", 5, FALSE}, {"launch:b.desktop", 7, FALSE},
+        {"toast:hello", 0, TRUE}, {"launch:gone.desktop", 0, TRUE}, {"other", 0, TRUE},
+    };
+    for (guint i = 0; i < G_N_ELEMENTS(cases); i++) {
+        int selected = -1;
+        g_autoptr(GPtrArray) list = shortcut_choices(cases[i].current, apps, &selected);
+        guint first = cases[i].extra ? 1 : 0;
+        g_assert_cmpint(selected, ==, cases[i].selected);
+        /* Confirming without moving keeps the value. */
+        g_assert_cmpstr(g_ptr_array_index(list, selected), ==, cases[i].current);
+        g_assert_cmpuint(list->len, ==, G_N_ELEMENTS(fixed) + 2 + first);
+        for (guint j = 0; j < G_N_ELEMENTS(fixed); j++)
+            g_assert_cmpstr(g_ptr_array_index(list, first + j), ==, fixed[j]);
+        g_assert_cmpstr(g_ptr_array_index(list, list->len - 1), ==, "launch:b.desktop");
     }
 }
 
@@ -89,5 +110,6 @@ int main(int argc, char **argv)
     g_test_add_func("/shortcuts/profile", profile);
     g_test_add_func("/shortcuts/aliases", aliases);
     g_test_add_func("/shortcuts/labels", labels);
+    g_test_add_func("/shortcuts/choices", choices);
     return g_test_run();
 }

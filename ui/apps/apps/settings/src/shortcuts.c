@@ -11,10 +11,10 @@ static const Shortcut slots[] = {
     {"user3", "user3", "f3", "F3", FALSE},
     {"user3", "user3-long", "f3-long", "F3 長押し", FALSE},
     {"side", "side", NULL, "側面キー", FALSE},
-    {"mail", "mail", NULL, "メール", TRUE},
-    {"mail", "mail-long", NULL, "メール長押し", TRUE},
-    {"browser", "browser", NULL, "ブラウザ", TRUE},
-    {"browser", "browser-long", NULL, "ブラウザ長押し", TRUE},
+    {"mail", "mail", NULL, "メール（待受）", TRUE},
+    {"mail", "mail-long", NULL, "メール長押し（待受）", TRUE},
+    {"browser", "browser", NULL, "ブラウザ（待受）", TRUE},
+    {"browser", "browser-long", NULL, "ブラウザ長押し（待受）", TRUE},
 };
 G_STATIC_ASSERT(G_N_ELEMENTS(slots) == SHORTCUT_COUNT);
 
@@ -52,7 +52,20 @@ gboolean shortcut_save(const char *path, const Shortcut *slot, const char *value
     return ini_set_shortcut(path, slot->name, slot->alias, value, NULL);
 }
 
-const char *const shortcut_actions[] = {"home", "switcher", "manner", "record", "none"};
+static const char *const actions[] = {"home", "switcher", "manner", "record", "touchpad", "none"};
+
+GPtrArray *shortcut_choices(const char *current, const char *const *app_ids, int *selected)
+{
+    GPtrArray *choices = g_ptr_array_new_with_free_func(g_free);
+    for (guint i = 0; i < G_N_ELEMENTS(actions); i++) g_ptr_array_add(choices, g_strdup(actions[i]));
+    for (; app_ids && *app_ids; app_ids++) g_ptr_array_add(choices, g_strconcat("launch:", *app_ids, NULL));
+    guint index = 0;
+    /* A value the list lacks (toast:, an app that is gone) stays choosable, or it would be lost. */
+    if (!g_ptr_array_find_with_equal_func(choices, current, g_str_equal, &index))
+        g_ptr_array_insert(choices, 0, g_strdup(current));
+    *selected = index;
+    return choices;
+}
 
 char *action_name(const char *value)
 {

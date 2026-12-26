@@ -75,6 +75,7 @@ static const struct { const char *key, *label; gboolean fallback; } standby_swit
 #define STANDBY_SECONDS G_N_ELEMENTS(standby_switches)
 static const Shortcut *key_rows[SHORTCUT_COUNT];
 static int key_count;
+static GPtrArray *key_choices;
 
 static const char *env_path(const char *name, const char *fallback)
 {
@@ -578,16 +579,15 @@ static void refresh(void)
             const Shortcut *slot = key_rows[i];
             g_autofree char *value = shortcut_read(file, slot);
             g_autofree char *label = action_name(value);
-            row("%s\n%s%s", slot->label, label, slot->standby ? "（待受で有効）" : "");
+            row("%s\n%s", slot->label, label);
         }
         break;
     }
     case ACTIONS:
-        for (guint i = 0; i < G_N_ELEMENTS(shortcut_actions); i++) {
-            g_autofree char *label = action_name(shortcut_actions[i]);
+        for (guint i = 0; i < key_choices->len; i++) {
+            g_autofree char *label = action_name(g_ptr_array_index(key_choices, i));
             row("%s", label);
         }
-        for (guint i = 0; i < app.apps->len; i++) row("%s", g_app_info_get_display_name(g_ptr_array_index(app.apps, i)));
         break;
     case BATTERY: battery_rows(TRUE); break;
     case WIFI: case WIFI_SEARCH: case WIFI_STORED: case WIFI_MENU: case WIFI_CONFIRM:
@@ -902,6 +902,20 @@ static void open_page(enum Page page)
     if (page == MANNER) feedback_update();
     if (page == WIFI) wifi_enter();
 }
+static void open_actions(void)
+{
+    g_autoptr(GKeyFile) file = load(app.shell);
+    g_autofree char *current = shortcut_read(file, key_rows[app.key]);
+    g_autoptr(GPtrArray) ids = g_ptr_array_new();
+    for (guint i = 0; i < app.apps->len; i++)
+        g_ptr_array_add(ids, (gpointer)g_app_info_get_id(g_ptr_array_index(app.apps, i)));
+    g_ptr_array_add(ids, NULL);
+    int selected;
+    g_clear_pointer(&key_choices, g_ptr_array_unref);
+    key_choices = shortcut_choices(current, (const char *const *)ids->pdata, &selected);
+    open_page(ACTIONS);
+    app.selected = selected;
+}
 static int keydown(void *param, void *data)
 {
     bKeyEvent *event = param;
@@ -1057,11 +1071,9 @@ static int keydown(void *param, void *data)
                 g_key_file_unref(file);
                 preview_schedule(&app.preview, n, value, muted);
             } else { message("保存できません。設定ファイルを確認してください"); g_clear_error(&error); }
-        } else if (app.page == KEYS && n < key_count && sym == XKB_KEY_Return) { app.key = n; open_page(ACTIONS); }
+        } else if (app.page == KEYS && n < key_count && sym == XKB_KEY_Return) { app.key = n; open_actions(); }
         else if (app.page == ACTIONS && sym == XKB_KEY_Return) {
-            const int fixed = G_N_ELEMENTS(shortcut_actions);
-            g_autofree char *value = n < fixed ? g_strdup(shortcut_actions[n]) :
-                g_strconcat("launch:", g_app_info_get_id(g_ptr_array_index(app.apps, n - fixed)), NULL);
+            const char *value = g_ptr_array_index(key_choices, n);
             if (save_result(app.shell, shortcut_save(app.shell, key_rows[app.key], value))) {
                 app.page = KEYS;
                 app.selected = app.key;
@@ -1255,6 +1267,7 @@ int main(int argc, char **argv)
     g_clear_object(&app.modems);
     g_source_remove(timer); g_clear_object(&app.feedback); bDestroyWindow(app.wnd);
     g_main_loop_unref(app.loop); g_ptr_array_unref(app.rows); g_ptr_array_unref(app.apps);
+    g_clear_pointer(&key_choices, g_ptr_array_unref);
     g_ptr_array_unref(app.home_pages); g_ptr_array_unref(app.plugin_stack); g_ptr_array_unref(app.values); g_ptr_array_unref(app.labels); g_ptr_array_unref(app.plugins);
     g_free(app.shell); g_free(app.system_shell); g_free(app.wroomd); g_free(app.audio); g_free(app.status); g_free(app.home);
     return 0;

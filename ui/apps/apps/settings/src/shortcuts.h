@@ -10,5 +10,6 @@ typedef struct {
 int shortcut_list(const Shortcut **rows);
 char *shortcut_read(GKeyFile *file, const Shortcut *slot);
 gboolean shortcut_save(const char *path, const Shortcut *slot, const char *value);
-extern const char *const shortcut_actions[5];
+/* The values to choose from for a key set to current, and the row current is on. */
+GPtrArray *shortcut_choices(const char *current, const char *const *app_ids, int *selected);
 char *action_name(const char *value);
