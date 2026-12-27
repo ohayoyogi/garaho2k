@@ -24,7 +24,7 @@ MICROMIDP_COMMIT="1691c9df239dee993d2fa42464fc18ea472472f9"
 
 # Lightweight microcontroller-oriented SMAF software synthesizer used by microMIDP
 MICRO_SMAF_SYNTH_REPO="https://github.com/ohayoyogi/micro-smaf-synth.git"
-MICRO_SMAF_SYNTH_COMMIT="e4ff549"
+MICRO_SMAF_SYNTH_COMMIT="3ba5cd9e4eb412c8cee0d72a4591e6d1d691eb36"
 
 # Kyocera EDL flashing tool (unmodified upstream)
 KEDL_REPO="https://github.com/sonic011gamer/kedl.git"
