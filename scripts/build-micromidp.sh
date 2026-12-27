@@ -19,7 +19,10 @@ scripts/build-phoneme-linux.sh
 # exported, not a make argument: make 4.3 does not pass command-line variables to \$(shell)
 export PKG_CONFIG_LIBDIR=/usr/lib/arm-linux-gnueabihf/pkgconfig:/usr/share/pkgconfig
 make -C targets/linuxdev RUNNER_ARCH=armhf LINUX_BUILD_ROOT='$B/linux' LINUXDEV_BUILD_ROOT='$B/linuxdev' \
-	WAYLAND=1 VKVM_SYNTH=mss runtime"
+	WAYLAND=1 VKVM_SYNTH=mss runtime
+# micromidp does not ship a Japanese font; without lib/unifont.hex only Latin text is drawn.
+# unifont_jp.hex has the Japanese glyph shapes, unifont.hex the Chinese ones.
+install -m 644 /usr/share/unifont/unifont_jp.hex '$B/linuxdev/armhf/runtime/lib/unifont.hex'"
 RT=$B/linuxdev/armhf/runtime
 ls -l "$RT/micromidp-linuxdev"
 [ "${1:-}" != --no-install ] || exit 0
