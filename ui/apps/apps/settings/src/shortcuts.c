@@ -57,7 +57,10 @@ static const char *const actions[] = {"home", "switcher", "manner", "record", "t
 GPtrArray *shortcut_choices(const char *current, const char *const *app_ids, int *selected)
 {
     GPtrArray *choices = g_ptr_array_new_with_free_func(g_free);
-    for (guint i = 0; i < G_N_ELEMENTS(actions); i++) g_ptr_array_add(choices, g_strdup(actions[i]));
+    for (guint i = 0; i < G_N_ELEMENTS(actions); i++) {
+        if (g_str_equal(actions[i], "touchpad") && bDeviceLacks("touchpad")) continue;
+        g_ptr_array_add(choices, g_strdup(actions[i]));
+    }
     for (; app_ids && *app_ids; app_ids++) g_ptr_array_add(choices, g_strconcat("launch:", *app_ids, NULL));
     guint index = 0;
     /* A value the list lacks (toast:, an app that is gone) stays choosable, or it would be lost. */
@@ -65,6 +68,13 @@ GPtrArray *shortcut_choices(const char *current, const char *const *app_ids, int
         g_ptr_array_insert(choices, 0, g_strdup(current));
     *selected = index;
     return choices;
+}
+
+gboolean app_offered(GAppInfo *app)
+{
+    g_autofree char *part = G_IS_DESKTOP_APP_INFO(app) ?
+        g_desktop_app_info_get_string(G_DESKTOP_APP_INFO(app), "X-Bananui-Requires") : NULL;
+    return g_app_info_should_show(app) && !bDeviceLacks(part);
 }
 
 char *action_name(const char *value)

@@ -235,7 +235,7 @@ shoot() {
 	sp=
 	while IFS= read -r l; do log "shot: $l"; done < $out
 	if [ $ok = 0 ] && [ -s "$L$tmp" ]; then
-		name=KYF31_$(date +%Y%m%d_%H%M%S).jpg
+		name=${UI_MODEL}_$(date +%Y%m%d_%H%M%S).jpg
 		if deliver_photo "$name" < "$L$tmp"; then
 			st "done $id $PICS/$name"
 		else

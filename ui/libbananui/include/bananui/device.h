@@ -18,5 +18,11 @@ const bDevice *bDeviceGet(void);
 const char *bDeviceGetString(const char *group, const char *key);
 bDeviceRole bDeviceKeyRole(unsigned int code);
 gboolean bDeviceRoleMatches(bDeviceRole role, unsigned int code);
+/* Whether the profile says the phone lacks a part ([parts] NAME=false). A profile that
+ * does not mention the part hides nothing. Inline, so that it adds no symbol. */
+static inline gboolean bDeviceLacks(const char *part)
+{
+ return part && !g_strcmp0(bDeviceGetString("parts", part), "false");
+}
 G_END_DECLS
 #endif

@@ -2,8 +2,9 @@
 # mmdebstrap customize hook for mk-rootfs.sh: runs on the host with the rootfs at $1.
 set -eu
 T=$1
-echo kyf31 > "$T/etc/hostname"
-grep -q ' kyf31$' "$T/etc/hosts" || printf '127.0.1.1\tkyf31\n' >> "$T/etc/hosts"
+name=${DEVICE:-kyf31}
+echo "$name" > "$T/etc/hostname"
+grep -q " $name\$" "$T/etc/hosts" || printf '127.0.1.1\t%s\n' "$name" >> "$T/etc/hosts"
 # The phone runs on JST; kyf31-sntp in the initramfs sets the clock.
 ln -sf /usr/share/zoneinfo/Asia/Tokyo "$T/etc/localtime"
 echo Asia/Tokyo > "$T/etc/timezone"

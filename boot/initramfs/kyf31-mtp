@@ -66,12 +66,13 @@ grep -q kyf31.nomtp /proc/cmdline && exit 0
 	{ insmod /lib/modules/usb_f_fs.ko 2>/dev/null; mkdir $F 2>/dev/null; } ||
 	{ say "no FunctionFS in the kernel"; state error; exit 0; }
 
-# Keep a root-owned copy of the template with this session's storage paths.
+# Keep a root-owned copy of the template with this session's storage paths and the phone's
+# name (the template says KYF31).
 # Root MTP may still use the older system chroot.
 UI_ROOT=$R
 conf=/run/kyf31-umtprd.conf
 if ! ui_exec /bin/mkdir -p "$UI_HOME/.local/share/bananui-utils/files" "$UI_HOME/Pictures" ||
-   ! (umask 022; sed "/^storage /s|\"/root/|\"$UI_HOME/|" "$R/etc/umtprd/umtprd.conf" > "$R$conf"); then
+   ! (umask 022; sed "/^storage /s|\"/root/|\"$UI_HOME/|; s|\"KYF31\"|\"$UI_MODEL\"|" "$R/etc/umtprd/umtprd.conf" > "$R$conf"); then
 	say "could not prepare MTP storage"
 	state error
 	exit 1

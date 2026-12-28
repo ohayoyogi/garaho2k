@@ -1222,7 +1222,7 @@ int main(int argc, char **argv)
     app.apps = g_ptr_array_new_with_free_func(g_object_unref);
     GList *apps = g_app_info_get_all();
     for (GList *it = apps; it; it = it->next)
-        if (g_app_info_should_show(it->data) && g_app_info_get_id(it->data)) g_ptr_array_add(app.apps, g_object_ref(it->data));
+        if (app_offered(it->data) && g_app_info_get_id(it->data)) g_ptr_array_add(app.apps, g_object_ref(it->data));
     g_list_free_full(apps, g_object_unref);
     g_ptr_array_sort(app.apps, compare_apps);
     char *user = g_build_filename(g_get_user_config_dir(), "bananui", "shell.ini", NULL);

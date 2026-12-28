@@ -59,8 +59,8 @@ pub fn profile(choice: ProfileChoice, audio: bool) -> Option<FlashLiteProfile> {
     let mut p = FlashLiteProfile {
         version: version.into(),
         capabilities_version: caps_version.into(),
-        os: "KYF31".into(),
-        manufacturer: "KYF31".into(),
+        os: crate::device::model().into(),
+        manufacturer: crate::device::model().into(),
         ..Default::default()
     };
     p.capabilities.insert("_capLoadData".into(), 1.0);
