@@ -4,14 +4,15 @@
 # with the phone's manifest. Each step logs to out/logs/NN-step.log; a step that fails stops
 # the run. Run again with FROM=step to continue from a step, or ONLY="step ..." to run some.
 #   build-all.sh            steps: env rootfs ui wroomd flashlite mesa micromidp libcamera
-#                                  install kernel initramfs payload lk2nd compare
-# Takes hours under qemu (rootfs with feedbackd, the UI, wroomd and Mesa build natively).
+#                                  kernel install initramfs payload lk2nd compare
+# Takes hours under qemu (rootfs with feedbackd, labwc and ModemManager, the UI, wroomd and
+# Mesa build natively).
 set -eu
 G2K=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$G2K"
 L=$G2K/out/logs
 mkdir -p "$L"
-STEPS="env rootfs ui wroomd flashlite mesa micromidp libcamera install kernel initramfs payload lk2nd compare"
+STEPS="env rootfs ui wroomd flashlite mesa micromidp libcamera kernel install initramfs payload lk2nd compare"
 run() {
 	case $1 in
 		env) tools/scripts/mk-build-env.sh ;;
@@ -40,5 +41,6 @@ for s in $STEPS; do
 	if ! run "$s" > "$log" 2>&1; then
 		echo "FAILED: $s (see $log)"; tail -20 "$log"; exit 1
 	fi
+	s_last=$s
 done
-tail -1 "$L"/*-compare.log
+[ "${s_last:-}" != compare ] || tail -1 "$log"

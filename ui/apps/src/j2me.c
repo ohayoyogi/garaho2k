@@ -221,11 +221,35 @@ static char *store_dir(char *configured, const char *legacy, const char *base)
   return g_build_filename(base, "bananui-utils", "j2me", NULL);
 }
 
+/* Without a runtime.ini, use the runtime scripts/build-micromidp.sh installs, started as
+ * micromidp-launch starts it. */
+static gboolean config_default(GKeyFile *file)
+{
+  const char *dir = g_getenv("BANANUI_MICROMIDP_DIR");
+  if (!dir || !*dir) dir = "/opt/micromidp";
+  static const char *const paths[][2] = {
+    { "executable", "micromidp-linuxdev" }, { "lib-dir", "lib" },
+    { "keymap", "keymaps/kyf31.keymap" }, { "launcher", "micromidp-launch" },
+  };
+  for (guint i = 0; i < G_N_ELEMENTS(paths); i++) {
+    g_autofree char *path = g_build_filename(dir, paths[i][1], NULL);
+    if (!g_file_test(path, G_FILE_TEST_EXISTS)) return FALSE;
+    g_key_file_set_string(file, "runtime", paths[i][0], path);
+  }
+  g_key_file_set_string(file, "runtime", "scale", "fit");
+  return TRUE;
+}
+
 gboolean bu_j2me_config_load(BuJ2meConfig *config, GError **error)
 {
   g_autofree char *path = g_build_filename(g_get_user_config_dir(), "bananui-utils", "runtime.ini", NULL);
   g_autoptr(GKeyFile) file = g_key_file_new();
-  if (!g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, error)) return FALSE;
+  g_autoptr(GError) missing = NULL;
+  if (!g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, &missing) &&
+      !(g_error_matches(missing, G_FILE_ERROR, G_FILE_ERROR_NOENT) && config_default(file))) {
+    g_propagate_error(error, g_steal_pointer(&missing));
+    return FALSE;
+  }
   config->executable = g_key_file_get_string(file, "runtime", "executable", NULL);
   config->lib_dir = g_key_file_get_string(file, "runtime", "lib-dir", NULL);
   config->data_dir = store_dir(g_key_file_get_string(file, "runtime", "data-dir", NULL),

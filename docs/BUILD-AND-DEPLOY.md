@@ -58,7 +58,8 @@ make standby
 
 ### Debian `trixie` `armhf` rootfs の再生成
 ```sh
-# mmdebstrap + rootfs/packages.txt + パッチ済み feedbackd + 設定パッケージ
+# mmdebstrap + rootfs/packages.txt + パッチ済み feedbackd・labwc・ModemManager + 設定パッケージ
+# 初回は 3 つのパッケージも作る（ModemManager は qemu 下で 1 時間以上）。rootfs/out/ に残り、次からは再利用
 make rootfs
 # 既存の feedbackd .deb がある場合は FEEDBACKD_DEBS=/path/to/debs を指定して再ビルドを省略可能
 ```
@@ -85,14 +86,14 @@ make libcamera                    # boot/src/libcamera-armhf.tgz
   - `kyf31-services` は起動時に常にループバック（`lo`）を上げます。**USB telnet** はパスワードなしで root シェルを開くため、[`kyf31-usbtelnet`](../boot/device-tools/kyf31-usbtelnet.c) は `usb0` に待ち受けを限定し、ソケットフィルタで実際の受信デバイスを確認します。接続元のアドレスも USB ホストに割り当てたものに限ります。フィルタを設定できないときは待ち受けません。
   - **更新時**は手順 1 から作り直し、`/init`、`kyf31-usbtelnet`、`kyf31-services` を含む initramfs を一緒に更新してください。古い `/init` が `telnetd` を直接起動すると、端末内からも root シェルに接続できます。`kyf31-services` は旧形式を見つけるとカーネルログに警告を出し、起動を続けます。
 - **`lk2nd`**: [`boot/build-lk2nd.sh`](../boot/build-lk2nd.sh)。署名鍵は lk2nd リポジトリの `certs/`（AOSP テスト鍵）。
-- **rootfs への追加インストール**: [`scripts/install-rootfs.sh`](../scripts/install-rootfs.sh) が Flash Lite、wroomd、端末用スクリプト、ブラウザのラッパと設定、libcamera、`kyf31-isdbt`、セッションのデータ移行ツール `/usr/local/sbin/bananui-session-user` を rootfs に入れます。
+- **rootfs への追加インストール**: [`scripts/install-rootfs.sh`](../scripts/install-rootfs.sh) が Flash Lite、wroomd、端末用スクリプト、ブラウザのラッパと設定、libcamera、Java アプリの起動用ファイル、録画に音を入れるための `snd-aloop` と ALSA の設定、ワンセグ用の `spidev`、`kyf31-isdbt`、セッションのデータ移行ツール `/usr/local/sbin/bananui-session-user` を rootfs に入れます。`snd-aloop` と `spidev` はカーネルのビルドから取ります（`KBUILD` で指定、省略時は `boot/build`）。
 
 ### 一括ビルドと実機との比較
 [`scripts/build-all.sh`](../scripts/build-all.sh) は、ビルド環境の作成から実機マニフェストとの比較までを順に実行します（qemu 下で数時間）。
 
 ```sh
 tools/scripts/mk-build-env.sh     # (build-all の env 段) Debian 12 chroot、Rust、JDK 8 を versions.lock の版で作成
-scripts/build-all.sh              # env rootfs ui wroomd flashlite mesa micromidp libcamera install kernel initramfs payload lk2nd compare
+scripts/build-all.sh              # env rootfs ui wroomd flashlite mesa micromidp libcamera kernel install initramfs payload lk2nd compare
 FROM=mesa scripts/build-all.sh    # 途中から再開
 ONLY="ui install compare" scripts/build-all.sh   # 指定した段だけ
 ```

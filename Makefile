@@ -45,6 +45,7 @@ prepare-ruffle:
 
 flashlite:
 	@test -e ui/ruffle-player/.git || sh ./patches/ruffle/prepare.sh
+	@sh ./patches/alsa/fetch.sh || echo 'alsa crate not downloaded: the cargo cache must have it' >&2
 	./tools/scripts/rust_cross.sh 'make -C /work/garaho2k/ui/flashlite'
 
 standby:

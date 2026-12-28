@@ -18,4 +18,6 @@ extracts the cached archive, applies the patch and checks any existing tree
 for changes. To use a different registry cache, pass the path to the original
 `alsa-0.9.1.crate` as its only argument. The resulting `src/alsa-0.9.1` is
 ignored by git and selected by `ui/flashlite/Cargo.toml`. Move it aside to
-regenerate it after changing the patch. No network access is needed.
+regenerate it after changing the patch. Without a cached archive, as in a new
+workspace, it uses the one `fetch.sh` downloads to `dl/`. `make flashlite` runs
+`fetch.sh` on the host first, as the build chroot has no curl.

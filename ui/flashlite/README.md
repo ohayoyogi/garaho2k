@@ -4,7 +4,7 @@ KYF31 向けの Ruffle ベース Flash Lite プレーヤーです。Wayland の�
 
 ## ビルド
 
-以下は `ui/flashlite` で実行します。Ruffle の準備後、Cargo を直接使う場合は最初に `../../patches/alsa/prepare.sh` で crates.io のキャッシュから alsa 0.9.1 を展開します。パッチとライセンスは [SERIES.md](../../patches/alsa/SERIES.md) を参照してください。`make` はこの準備も行います。
+以下は `ui/flashlite` で実行します。Ruffle の準備後、Cargo を直接使う場合は最初に `../../patches/alsa/prepare.sh` で crates.io のキャッシュから alsa 0.9.1 を展開します（キャッシュが無ければ、先にホストで `../../patches/alsa/fetch.sh` を実行します）。パッチとライセンスは [SERIES.md](../../patches/alsa/SERIES.md) を参照してください。`make` はこの準備も行います。
 
 ```sh
 ../../patches/alsa/prepare.sh
