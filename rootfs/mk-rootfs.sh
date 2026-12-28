@@ -12,7 +12,7 @@
 # kyf31-tools build chroot has both:
 #   kyf31-tools/scripts/mm_chroot.sh --root '<this repo>/rootfs/mk-rootfs.sh OUT.tar'
 #
-# Usage: mk-rootfs.sh OUT.tar
+# Usage: [DEVICE=kyf39] mk-rootfs.sh OUT.tar       (default kyf31; picks the config package)
 # Env:   SNAPSHOT=YYYYMMDDTHHMMSSZ  take trixie as it was then (see mirror.sh). Not needed:
 #                                   the tested versions are a record, not a requirement.
 #        MIRROR=URL                 another Debian mirror.
@@ -26,6 +26,7 @@ set -eu
 [ $# -eq 1 ] || { echo "usage: $0 OUT.tar" >&2; exit 2; }
 R=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 OUT=$1
+export DEVICE="${DEVICE:-kyf31}"
 . "$R/mirror.sh"
 
 FB=${FEEDBACKD_DEBS:-$R/out/feedbackd}

@@ -96,9 +96,11 @@ tools/scripts/mk-build-env.sh     # (build-all の env 段) Debian 12 chroot、R
 scripts/build-all.sh              # env rootfs ui wroomd flashlite mesa micromidp libcamera kernel install initramfs payload lk2nd compare
 FROM=mesa scripts/build-all.sh    # 途中から再開
 ONLY="ui install compare" scripts/build-all.sh   # 指定した段だけ
+DEVICE=kyf39 scripts/build-all.sh # KYF39 向け（省略時は kyf31）
 ```
 
 - 各段のログは `out/logs/NN-段.log`。
+- `DEVICE` で変わるのは、設定パッケージ、カーネル、`/cache` の一式、`lk2nd` です。rootfs のツリーはワークスペースに 1 つなので、機種ごとに `G2K_WORKSPACE` を分けてください。`DEVICE=kyf39` では、実機との比較（compare）は行いません（マニフェストが KYF31 のもののため）。
 - rootfs 段は `BUILD_TREE=1` で作ります。ヘッダとコンパイラを残し、[`rootfs/packages-buildtree.txt`](../rootfs/packages-buildtree.txt) の開発パッケージを加えたビルド用ツリーです（端末に入れる rootfs ではありません）。
 - 最後の [`scripts/compare-deployed.sh`](../scripts/compare-deployed.sh) は [`docs/rootfs/deployed-manifest-20261207.txt`](rootfs/deployed-manifest-20261207.txt) と md5 を比べ、`SAME`/`DIFF`/`MISSING` を出します。ビルドパスや最適化レベルの違いでも `DIFF` になるため、実機との差は `nm -D` やカーネルの `.config` で確認します。
 - 2026-12-10 の確認結果（新規ワークスペースでの通しビルド）: カーネル `.config` は実機と同一、`micromidp` はバイト一致。`extlinux.conf` と `initramfs` のスクリプトは一致。DTB の差は公開カーネルに含めない 2 点（DEBUG の sleep-trace ノード、OV8858 の link-frequencies）のみ。
