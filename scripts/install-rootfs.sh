@@ -3,9 +3,9 @@
 # ($G2K_WORKSPACE/rootfs-trixie-armhf), after they have been built:
 #   ui/flashlite (make flashlite), system/wroomd (make wroomd) and its configuration,
 #   boot/device-tools/kyf31-isdbt (built here, in the rootfs), kyf31-sleep-cycle,
-#   kyf31-touchwd, the KYF31 browser launcher and config, libcamera (make libcamera), the
-#   Java shortcut's launcher, and from the kernel build (KBUILD=DIR, default boot/build)
-#   snd-aloop with its ALSA config (sound in screen recordings) and spidev (the KYF31's 1seg).
+#   kyf31-touchwd, the browser launcher and config (devices/common/browser), libcamera
+#   (make libcamera), the Java shortcut's launcher, and from the kernel build
+#   (KBUILD=DIR, default boot/build) snd-aloop with its ALSA config (sound in screen recordings) and spidev (the KYF31's 1seg).
 # Mesa and micromidp install themselves (patches/mesa/build.sh, scripts/build-micromidp.sh).
 set -eu
 G2K=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -41,9 +41,9 @@ fi
 $I -m 755 "$G2K/boot/device-tools/kyf31-sleep-cycle" "$R/usr/local/bin/kyf31-sleep-cycle"
 $I -m 755 "$G2K/boot/initramfs/kyf31-touchwd" "$R/usr/local/sbin/kyf31-touchwd"
 
-$I -m 755 "$G2K/devices/kyocera-kyf31/session/bananui-session-user" "$R/usr/local/sbin/bananui-session-user"
+$I -m 755 "$G2K/devices/common/session/bananui-session-user" "$R/usr/local/sbin/bananui-session-user"
 
-B=$G2K/devices/kyocera-kyf31/browser
+B=$G2K/devices/common/browser
 $I -m 755 "$B/keypad-browser-kyf31" "$R/usr/local/bin/keypad-browser-kyf31"
 $I -m 644 "$B/config.ini" "$R/opt/keypad-browser/etc/xdg/keypad-browser/config.ini"
 for f in keypad-browser-kyf31 io.github.keypad_browser.KeypadBrowser; do

@@ -18,7 +18,7 @@ rootfs/compare-rootfs.sh t            # 実機の記録（docs/rootfs）と比�
 |---|---|
 | `mk-rootfs.sh OUT.tar` | 全体。feedbackd が無ければ先に作り、kyf31-config を作ってから mmdebstrap |
 | `mk-feedbackd.sh [OUT]` | Debian の feedbackd 0.8.2-1 のソースに `../feedback/debian-patches` を当てて armhf の .deb を作る（使い捨ての chroot、qemu で 20 分ほど） |
-| `[DEVICE=kyf39] mk-kyf31-config.sh [OUT]` | `kyf31-config_1.0_all.deb`。中身は下の表。`devices/kyocera-DEVICE/config-pkg` に同じパスのファイルがあればそちらを入れ、feedbackd のテーマは `kyocera,DEVICE.json` の名前で入れる |
+| `[DEVICE=kyf39] mk-kyf31-config.sh [OUT]` | `kyf31-config_1.0_all.deb`。中身は下の表。`devices/common` のファイルを入れ、`devices/kyocera-DEVICE` に同じパスのファイルがあればそちらを使う。feedbackd のテーマは `kyocera,DEVICE.json` の名前で入れる |
 | `customize.sh` | mmdebstrap の customize hook。ホスト名 `kyf31`、時間帯 Asia/Tokyo、空の machine-id、sources.list |
 | `compare-rootfs.sh TREE` | TREE のパッケージ一覧と、パッケージに属さないファイルを作り、実機の記録と比べる（版は比べない） |
 | `packages.txt` | 入れるパッケージ。実機の `apt-mark showmanual` から feedbackd の 3 つを抜き、udev を足したもの |
@@ -37,19 +37,21 @@ rootfs/compare-rootfs.sh t            # 実機の記録（docs/rootfs）と比�
 
 ## kyf31-config パッケージ
 
+元のパスは、書いていないものは `../devices/common/` から。
+
 | 置き場所 | 元 |
 |---|---|
-| `/etc/bananui/shell.ini` | `kyf31-config/etc/bananui/shell.ini`（実機のもの。機内モードだけ off にした） |
-| `/etc/bananui/home.ini` | `kyf31-config/etc/bananui/home.ini`（実機のもの） |
-| `/etc/bananui/input-method.ini` | `kyf31-config/etc/bananui/input-method.ini`（右ソフトキーで後変換） |
-| `/etc/gai.conf` | `kyf31-config/gai.conf`（IPv4 を優先）を `/etc/gai.conf.kyf31` に置き、`/etc/gai.conf` はそれへの symlink。Debian のものは `/etc/gai.conf.debian` に divert |
-| `/etc/umtprd/umtprd.conf` | `../initramfs/umtprd.conf`。gai.conf と同じく `.kyf31` と symlink |
-| `/etc/libinput/local-overrides.quirks` | `../initramfs/local-overrides.quirks` |
-| `/etc/asound.conf` | `../feedback/sound/asound.conf` |
-| `/etc/udev/rules.d/90-feedbackd.rules` | `../feedback/udev/90-feedbackd.rules` |
-| `/etc/udev/rules.d/80-bananui-touchpad-off.rules` | `kyf31-config/`（bananui-shell の `data/` の写し） |
-| `/usr/share/feedbackd/themes/kyocera,kyf31.json` | `../feedback/themes/kyf31.json` |
-| `/usr/local/share/dbus-1/services/org.sigxcpu.Feedback.service` | `../feedback/sound/`（feedbackd を KYF31_SOUND=ring で起動） |
+| `/etc/bananui/shell.ini` | `../devices/kyocera-DEVICE/config-pkg/etc/bananui/shell.ini`（機種ごと。KYF31 のものは実機のもので、機内モードだけ off にした） |
+| `/etc/bananui/home.ini` | `config-pkg/etc/bananui/home.ini`（実機のもの） |
+| `/etc/bananui/input-method.ini` | `config-pkg/etc/bananui/input-method.ini`（右ソフトキーで後変換） |
+| `/etc/gai.conf` | `config-pkg/gai.conf`（IPv4 を優先）を `/etc/gai.conf.kyf31` に置き、`/etc/gai.conf` はそれへの symlink。Debian のものは `/etc/gai.conf.debian` に divert |
+| `/etc/umtprd/umtprd.conf` | `../boot/initramfs/umtprd.conf`。gai.conf と同じく `.kyf31` と symlink |
+| `/etc/libinput/local-overrides.quirks` | `../boot/initramfs/local-overrides.quirks` |
+| `/etc/asound.conf` | `../patches/feedbackd/sound/asound.conf` |
+| `/etc/udev/rules.d/90-feedbackd.rules` | `udev/90-feedbackd.rules` |
+| `/etc/udev/rules.d/80-bananui-touchpad-off.rules` | `config-pkg/`（bananui-shell の `data/` の写し） |
+| `/usr/share/feedbackd/themes/kyocera,DEVICE.json` | `feedbackd/theme.json` |
+| `/usr/local/share/dbus-1/services/org.sigxcpu.Feedback.service` | `../patches/feedbackd/sound/`（feedbackd を KYF31_SOUND=ring で起動） |
 
 `/etc` のファイルは conffile なので、実機で書き換えた設定はパッケージの更新で消えない。
 

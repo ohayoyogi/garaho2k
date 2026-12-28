@@ -45,7 +45,7 @@ work/settings-daemons
 for comp in $COMPONENTS; do
 	[ -f "$G2K/$comp/meson.build" ] || continue
 	bdir="$G2K/$comp/_build-$BUILD_SUFFIX"
-	# The browser lives in its own prefix on the phone (devices/kyocera-kyf31/browser).
+	# The browser lives in its own prefix on the phone (devices/common/browser).
 	prefix=$PREFIX
 	[ "$comp" != ui/browser ] || prefix=${BROWSER_PREFIX:-/opt/keypad-browser}
 	# The ISDB-T TV app (ffmpeg) is built for the phone only.

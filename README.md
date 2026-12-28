@@ -22,8 +22,9 @@ garaho2k/
 ├── boot/                      # initramfs, ブートイメージ作成, モデム/音声/カメラ/ワンセグ等の端末補助ツール
 ├── rootfs/                    # mmdebstrap による Debian trixie armhf rootfs 再現レシピ・設定パッケージ生成
 ├── devices/                   # SoC・端末別の宣言的設定とカーネル設定
+│   ├── common/                # 両機種で使う設定（ブラウザ・セッション・udev・feedbackd テーマ・config-pkg の共通分）
 │   ├── msm8909/               # 実機稼働 #99 カーネルの .config (kernel.config)
-│   ├── kyocera-kyf31/         # KYF31 向け bananui 設定・udev・feedbackd テーマ
+│   ├── kyocera-kyf31/         # KYF31 向けの差分（shell.ini のキー割り当て）
 │   └── kyocera-kyf39/         # KYF39 向けハードウェア差分・DTS/lk2nd 参照定義
 ├── system/                    # ハードウェア・通信デーモン群
 │   ├── wroomd/                # QMI/QMUX モデム・SMS・モバイルデータ管理デーモン (Rust)

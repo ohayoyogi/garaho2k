@@ -10,7 +10,7 @@
 |---|---|---|
 | `boot/` | `initramfs` スクリプト、ブートイメージ作成、モデム・音声・カメラ・ワンセグ等の端末側補助ツール | リポジトリ内各ファイル表記に従う |
 | `rootfs/` | `mmdebstrap` による Debian 13 `trixie` `armhf` rootfs 再現レシピと設定パッケージ生成スクリプト | 同上 |
-| `devices/` | SoC 共通カーネル設定 (`msm8909/kernel.config`) と端末別定義 (`kyocera-kyf31/`, `kyocera-kyf39/`) | 同上 |
+| `devices/` | 両機種で使う設定 (`common/`)、SoC 共通カーネル設定 (`msm8909/kernel.config`)、端末別の差分 (`kyocera-kyf31/`, `kyocera-kyf39/`) | 同上 |
 | `tools/` | ホスト側 chroot ラッパ、AVB1 署名、KEDL 書き込み、画面キャプチャ・テスト支援スクリプト | 同上 |
 | `system/wroomd/` | QMI/QMUX モデム・SMS・モバイルデータ管理デーモン (Rust) | `GPL-3.0-or-later` (`COPYING.md`) |
 | `system/callaudio/` | VoLTE 通話音声ルーティングデーモン (C) | 各ファイル・ライセンス表記に従う |
@@ -61,7 +61,7 @@
 
 | `garaho2k/` パス | 旧リポジトリ | 取り込み元ブランチ |
 |---|---|---|
-| `boot/`, `rootfs/`, `docs/`, `patches/feedbackd/`, `devices/kyocera-kyf31/` | `kyf31-mainline` | `docs-reproduce` |
+| `boot/`, `rootfs/`, `docs/`, `patches/feedbackd/`, `devices/common/`, `devices/kyocera-kyf31/` | `kyf31-mainline` | `docs-reproduce` |
 | `tools/` | `kyf31-tools` | `main`（+ `rust_cross.sh`, `amd64_chroot.sh`） |
 | `system/wroomd/` | `wroomd` | `powersave-restart` |
 | `system/callaudio/` | `callaudio` | `main` |
