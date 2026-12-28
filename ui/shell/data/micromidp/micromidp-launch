@@ -91,8 +91,6 @@ cd "$dir" || exit 1
 # stdout is the notification channel. The FIFO is opened read-write so this never blocks;
 # without the shell's FIFO (feature off), the notifications go to a log like before.
 if [ -p "$notify" ]; then exec 1<>"$notify"; else exec 1>"$rt/micromidp.notify.log"; fi
-# The FM synth voices: Hoshizuna (micro-smaf-synth, MIT) when installed.
-if [ -r hoshizuna.mspf ]; then export VKVM_MSS_PROFILE=${VKVM_MSS_PROFILE:-$PWD/hoshizuna.mspf}; fi
 # bar: the shell always shows the soft key bar, so the Canvas gets that row too.
 # fit: fill the window at any output scale (integer leaves borders unless it is 2).
 exec ./micromidp-linuxdev --display wayland --softkeys bar --scale fit --keymap keymaps/kyf31.keymap \
