@@ -4,7 +4,7 @@
 #   ui/flashlite (make flashlite), system/wroomd (make wroomd) and its configuration,
 #   boot/device-tools/kyf31-isdbt (built here, in the rootfs), kyf31-sleep-cycle,
 #   kyf31-touchwd, the KYF31 browser launcher and config, libcamera (make libcamera), the
-#   launcher of the Java MIDlet, and from the kernel build (KBUILD=DIR, default boot/build)
+#   Java shortcut's launcher, and from the kernel build (KBUILD=DIR, default boot/build)
 #   snd-aloop with its ALSA config (sound in screen recordings) and spidev (the KYF31's 1seg).
 # Mesa and micromidp install themselves (patches/mesa/build.sh, scripts/build-micromidp.sh).
 set -eu

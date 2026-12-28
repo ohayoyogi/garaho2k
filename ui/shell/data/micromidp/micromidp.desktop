@@ -2,8 +2,9 @@
 Type=Application
 Name=Javaアプリ
 Icon=applications-games
-Exec=/opt/micromidp/micromidp-launch planetjump.jar
-Path=/opt/micromidp
+# Shortcuts (F2, the standby) return to the running MIDlet, whose window has the app id
+# "micromidp", and otherwise open the J2ME manager. The app list shows the manager only.
+Exec=bananui-j2me
+StartupWMClass=org.bananui.J2ME
 Terminal=false
-# F2 and the standby start this MIDlet directly; the app list shows the J2ME manager only.
 NoDisplay=true
