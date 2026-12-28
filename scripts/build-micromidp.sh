@@ -2,7 +2,8 @@
 # Fetch the pinned micromidp and micro-smaf-synth (versions.lock), build the Linux phoneME
 # stack with the KDDI profile and the Wayland frontend with the FM synth (VKVM_SYNTH=mss) in
 # the Debian build chroot, and install the runtime as /opt/micromidp in the trixie rootfs,
-# where ui/shell's micromidp-launch looks for it.
+# where ui/shell's micromidp-launch looks for it. planetjump.jar, the sample MIDlet that
+# micromidp.desktop starts, goes with it.
 #   build-micromidp.sh [--no-install]     source: work/micromidp, build: work/micromidp/build-kyf31
 # Needs JDK 8 at $G2K_WORKSPACE/tools/jdk8 (tools/scripts/mk-build-env.sh jdk8).
 set -eu
@@ -22,7 +23,9 @@ make -C targets/linuxdev RUNNER_ARCH=armhf LINUX_BUILD_ROOT='$B/linux' LINUXDEV_
 	WAYLAND=1 VKVM_SYNTH=mss runtime
 # micromidp does not ship a Japanese font; without lib/unifont.hex only Latin text is drawn.
 # unifont_jp.hex has the Japanese glyph shapes, unifont.hex the Chinese ones.
-install -m 644 /usr/share/unifont/unifont_jp.hex '$B/linuxdev/armhf/runtime/lib/unifont.hex'"
+install -m 644 /usr/share/unifont/unifont_jp.hex '$B/linuxdev/armhf/runtime/lib/unifont.hex'
+scripts/build-content.sh"
+ls -l "$S/out/planetjump.jar"
 RT=$B/linuxdev/armhf/runtime
 ls -l "$RT/micromidp-linuxdev"
 [ "${1:-}" != --no-install ] || exit 0
@@ -31,6 +34,7 @@ sudo rm -rf "$R/opt/micromidp.new"
 sudo mkdir -p "$R/opt"
 sudo cp -a "$RT" "$R/opt/micromidp.new"
 sudo install -m 755 "$G2K/ui/shell/data/micromidp/micromidp-launch" "$R/opt/micromidp.new/micromidp-launch"
+sudo install -m 644 "$S/out/planetjump.jar" "$R/opt/micromidp.new/planetjump.jar"
 sudo chown -R 0:0 "$R/opt/micromidp.new"
 sudo rm -rf "$R/opt/micromidp"
 sudo mv "$R/opt/micromidp.new" "$R/opt/micromidp"
