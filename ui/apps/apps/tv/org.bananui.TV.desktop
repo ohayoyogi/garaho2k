@@ -4,3 +4,5 @@ Name=テレビ
 Icon=video-display
 Exec=bananui-tv
 Terminal=false
+# Hidden on a phone without this part (libbananui device profile, [parts])
+X-Bananui-Requires=tv

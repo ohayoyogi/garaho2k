@@ -5,7 +5,8 @@
 #
 # Usage: [DEVICE=kyf39] mk-kyf31-config.sh [OUT]       (default: kyf31, rootfs/out)
 # The common files are in devices/common. A file of the same path in
-# devices/kyocera-DEVICE replaces the common one; shell.ini exists only per device.
+# devices/kyocera-DEVICE replaces the common one; shell.ini exists only per device, and
+# the touch sensor's udev rule only for a phone that has one.
 # The feedbackd theme is installed under the device's compatible.
 set -eu
 umask 022
@@ -35,7 +36,9 @@ put 644 "$(cfg config-pkg/etc/bananui/shell.ini)" etc/bananui/shell.ini
 put 644 "$(cfg config-pkg/etc/bananui/input-method.ini)" etc/bananui/input-method.ini
 put 644 "$(cfg config-pkg/etc/bananui/home.ini)" etc/bananui/home.ini
 put 644 "$(cfg config-pkg/gai.conf)" etc/gai.conf.kyf31
-put 644 "$(cfg config-pkg/80-bananui-touchpad-off.rules)" etc/udev/rules.d/80-bananui-touchpad-off.rules
+# Only for a phone with a touch sensor under the keypad
+f=config-pkg/80-bananui-touchpad-off.rules
+[ ! -e "$D/$f" ] || put 644 "$D/$f" etc/udev/rules.d/80-bananui-touchpad-off.rules
 put 644 "$M/boot/initramfs/umtprd.conf" etc/umtprd/umtprd.conf.kyf31
 put 644 "$M/boot/initramfs/local-overrides.quirks" etc/libinput/local-overrides.quirks
 put 644 "$M/patches/feedbackd/sound/asound.conf" etc/asound.conf

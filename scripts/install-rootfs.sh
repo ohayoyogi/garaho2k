@@ -13,6 +13,9 @@ K=${G2K_WORKSPACE:-$(cd "$G2K/.." && pwd)}
 R=$K/rootfs-trixie-armhf
 [ -d "$R/usr/local" ] || { echo "no rootfs at $R" >&2; exit 1; }
 I="sudo install -D"
+# DEVICE=kyf39 leaves out what only the KYF31 has: the 1seg tuner and the keypad touch sensor
+DEVICE=${DEVICE:-kyf31}
+case $DEVICE in kyf31|kyf39) ;; *) echo "unknown device $DEVICE" >&2; exit 2 ;; esac
 
 FL=$G2K/ui/flashlite
 $I -m 755 "$FL/target/armv7-unknown-linux-gnueabihf/release/flashlite-player" "$R/usr/local/bin/flashlite-player"
@@ -39,7 +42,7 @@ else
 fi
 
 $I -m 755 "$G2K/boot/device-tools/kyf31-sleep-cycle" "$R/usr/local/bin/kyf31-sleep-cycle"
-$I -m 755 "$G2K/boot/initramfs/kyf31-touchwd" "$R/usr/local/sbin/kyf31-touchwd"
+[ $DEVICE != kyf31 ] || $I -m 755 "$G2K/boot/initramfs/kyf31-touchwd" "$R/usr/local/sbin/kyf31-touchwd"
 
 $I -m 755 "$G2K/devices/common/session/bananui-session-user" "$R/usr/local/sbin/bananui-session-user"
 
@@ -60,7 +63,9 @@ else
 	echo "no snd-aloop in $KB: screen recordings will have no sound (make kernel first)" >&2
 fi
 # kyf31-isdbt loads it from here when the TV starts.
-if [ -f "$KB/drivers/spi/spidev.ko" ]; then
+if [ $DEVICE != kyf31 ]; then
+	:
+elif [ -f "$KB/drivers/spi/spidev.ko" ]; then
 	$I -m 644 "$KB/drivers/spi/spidev.ko" "$R/usr/local/lib/kyf31-isdbt/spidev.ko"
 else
 	echo "no spidev in $KB: 1seg will not work (make kernel first)" >&2
@@ -69,9 +74,11 @@ fi
 LC=$G2K/boot/src/libcamera-armhf.tgz
 [ ! -f "$LC" ] || sudo tar -C "$R/usr/local" --no-same-owner -xzf "$LC"
 
+isdbt=
+[ $DEVICE != kyf31 ] || isdbt='make -C /work/garaho2k/boot/device-tools/kyf31-isdbt kyf31-isdbt
+install -m 755 /work/garaho2k/boot/device-tools/kyf31-isdbt/kyf31-isdbt /usr/local/bin/kyf31-isdbt'
 "$G2K/tools/scripts/trixie_chroot.sh" "set -e
-make -C /work/garaho2k/boot/device-tools/kyf31-isdbt kyf31-isdbt
-install -m 755 /work/garaho2k/boot/device-tools/kyf31-isdbt/kyf31-isdbt /usr/local/bin/kyf31-isdbt
+$isdbt
 /usr/local/bin/mimeinfo-cache /usr/local/share/applications
 ldconfig"
 echo "installed into $R"

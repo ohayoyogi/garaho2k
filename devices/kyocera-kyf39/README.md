@@ -24,6 +24,8 @@ MSM8909 世代の後継ガラホ向けターゲット定義ディレクトリで
 - WCNSS の較正データ：`/system/etc/firmware/wlan/prima` に無ければ `/system/etc/wifi` から取ります（KYF39 では前者が絶対パスのリンクのため）。
 - ホスト名：DT の `kyocera,<機種>` から付けます。
 - キー：`ui/libbananui/data/devices/kyocera,kyf39.ini`（DT の compatible で選ばれます）。
+- 部品の有無：同じファイルの `[parts]` に書きます。`false` の部品が要るアプリ（`.desktop` の `X-Bananui-Requires`）と設定は、メニューやキー割り当てに出ません。KYF39 では `tv`（ワンセグ）と `touchpad`（キー面タッチ）が `false` です。
+- 機種名：USB の製品名、MTP の名前、写真のファイル名、Flash Lite が返す機種名は、DT の `kyocera,<機種>` から付けます。
 - ビルド：`make kernel|cache-payload|lk2nd|device-config DEVICE=kyf39` と `boot/mk-boot.sh kyf39`。設定パッケージは、`devices/common/` の設定に、このディレクトリの `config-pkg/` のファイルを足したものです。同じパスのファイルがあれば、こちらを使います。
 
 ## ブートローダ・DTB 参照先（`versions.lock`）

@@ -1,4 +1,5 @@
 #include "../src/shortcuts.h"
+#include <gio/gdesktopappinfo.h>
 #include <glib/gstdio.h>
 
 static const Shortcut *rows[SHORTCUT_COUNT];
@@ -83,10 +84,17 @@ static void labels(void)
 
 static void choices(void)
 {
-    const char *fixed[] = {"home", "switcher", "manner", "record", "touchpad", "none"};
+    /* The touchpad is offered unless the profile says there is none, and a value already
+     * set stays choosable. */
+    gboolean touch = !g_str_equal(g_getenv("TEST_MODEL"), "kyf39");
+    const char *with[] = {"home", "switcher", "manner", "record", "touchpad", "none"};
+    const char *without[] = {"home", "switcher", "manner", "record", "none"};
+    const char **fixed = touch ? with : without;
+    guint fixed_count = touch ? G_N_ELEMENTS(with) : G_N_ELEMENTS(without);
     const char *apps[] = {"a.desktop", "b.desktop", NULL};
     const struct { const char *current; int selected; gboolean extra; } cases[] = {
-        {"home", 0, FALSE}, {"touchpad", 4, FALSE}, {"none", 5, FALSE}, {"launch:b.desktop", 7, FALSE},
+        {"home", 0, FALSE}, {"touchpad", touch ? 4 : 0, !touch}, {"none", touch ? 5 : 4, FALSE},
+        {"launch:b.desktop", touch ? 7 : 6, FALSE},
         {"toast:hello", 0, TRUE}, {"launch:gone.desktop", 0, TRUE}, {"other", 0, TRUE},
     };
     for (guint i = 0; i < G_N_ELEMENTS(cases); i++) {
@@ -96,10 +104,27 @@ static void choices(void)
         g_assert_cmpint(selected, ==, cases[i].selected);
         /* Confirming without moving keeps the value. */
         g_assert_cmpstr(g_ptr_array_index(list, selected), ==, cases[i].current);
-        g_assert_cmpuint(list->len, ==, G_N_ELEMENTS(fixed) + 2 + first);
-        for (guint j = 0; j < G_N_ELEMENTS(fixed); j++)
+        g_assert_cmpuint(list->len, ==, fixed_count + 2 + first);
+        for (guint j = 0; j < fixed_count; j++)
             g_assert_cmpstr(g_ptr_array_index(list, first + j), ==, fixed[j]);
         g_assert_cmpstr(g_ptr_array_index(list, list->len - 1), ==, "launch:b.desktop");
+    }
+}
+
+/* The TV needs its tuner; an app that names no part is always offered. */
+static void parts(void)
+{
+    const struct { const char *line; gboolean offered; } cases[] = {
+        {"", TRUE}, {"X-Bananui-Requires=tv\n", !g_str_equal(g_getenv("TEST_MODEL"), "kyf39")},
+        {"X-Bananui-Requires=unknown\n", TRUE}, {"NoDisplay=true\n", FALSE},
+    };
+    for (guint i = 0; i < G_N_ELEMENTS(cases); i++) {
+        g_autofree char *text = g_strconcat("[Desktop Entry]\nType=Application\nName=A\nExec=/bin/sh\n", cases[i].line, NULL);
+        g_autoptr(GKeyFile) file = g_key_file_new();
+        g_assert_true(g_key_file_load_from_data(file, text, -1, G_KEY_FILE_NONE, NULL));
+        g_autoptr(GDesktopAppInfo) app = g_desktop_app_info_new_from_keyfile(file);
+        g_assert_nonnull(app);
+        g_assert_cmpint(app_offered(G_APP_INFO(app)), ==, cases[i].offered);
     }
 }
 
@@ -111,5 +136,6 @@ int main(int argc, char **argv)
     g_test_add_func("/shortcuts/aliases", aliases);
     g_test_add_func("/shortcuts/labels", labels);
     g_test_add_func("/shortcuts/choices", choices);
+    g_test_add_func("/shortcuts/parts", parts);
     return g_test_run();
 }

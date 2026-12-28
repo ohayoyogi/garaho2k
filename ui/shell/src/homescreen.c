@@ -1049,6 +1049,14 @@ static void app_create_widgets(struct app_list_app *app, bBox *row)
 	bAddContent(iconbox, icon);
 }
 
+/* An app is offered unless it needs a part this phone lacks (X-Bananui-Requires). */
+static gboolean app_offered(GAppInfo *app)
+{
+	g_autofree char *part = G_IS_DESKTOP_APP_INFO(app) ?
+		g_desktop_app_info_get_string(G_DESKTOP_APP_INFO(app), "X-Bananui-Requires") : NULL;
+	return g_app_info_should_show(app) && !bDeviceLacks(part);
+}
+
 /* The ids of the apps to show, in order. GLib hides an app whose Exec program is not
  * installed, and installing that program later (after its desktop file) changes no
  * desktop file, so the monitor never fires for it. */
@@ -1057,7 +1065,7 @@ static char *applist_ids(void)
 	GList *apps = g_app_info_get_all();
 	GString *ids = g_string_new(NULL);
 	for (GList *app = apps; app; app = app->next) {
-		if (g_app_info_should_show(G_APP_INFO(app->data)))
+		if (app_offered(G_APP_INFO(app->data)))
 			g_string_append_printf(ids, "%s\n", g_app_info_get_id(G_APP_INFO(app->data)));
 	}
 	g_list_free_full(apps, g_object_unref);
@@ -1081,7 +1089,7 @@ static void regenerate_applist(GAppInfoMonitor *monitor,
 	hs->applist_ids = applist_ids();
 	apps = g_app_info_get_all();
 	for (app = apps; app; app = app->next) {
-		if (!g_app_info_should_show(G_APP_INFO(app->data)))
+		if (!app_offered(G_APP_INFO(app->data)))
 			continue;
 		if (!page) {
 			page = g_new0(struct app_list_page, 1);
