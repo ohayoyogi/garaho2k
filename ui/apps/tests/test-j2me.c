@@ -332,6 +332,49 @@ static void write_runtime(const char *body)
   g_assert_true(g_file_set_contents(path, text, -1, NULL));
 }
 
+/* Without a runtime.ini the installed runtime is used, and only a complete one. */
+static void test_config_default(void)
+{
+  BuJ2meConfig c = { 0 };
+  g_autoptr(GError) error = NULL;
+  g_autofree char *dir = g_dir_make_tmp("j2me-runtime-XXXXXX", &error);
+  g_assert_no_error(error);
+  g_autofree char *exe = g_build_filename(dir, "micromidp-linuxdev", NULL);
+  g_autofree char *launcher = g_build_filename(dir, "micromidp-launch", NULL);
+  g_autofree char *lib = g_build_filename(dir, "lib", NULL);
+  g_autofree char *maps = g_build_filename(dir, "keymaps", NULL);
+  g_autofree char *keymap = g_build_filename(maps, "kyf31.keymap", NULL);
+  g_autofree char *ini = g_build_filename(g_get_user_config_dir(), "bananui-utils", "runtime.ini", NULL);
+  g_unlink(ini);
+  g_setenv("BANANUI_MICROMIDP_DIR", dir, TRUE);
+  g_assert_cmpint(g_mkdir(lib, 0700), ==, 0);
+  g_assert_cmpint(g_mkdir(maps, 0700), ==, 0);
+  g_assert_true(g_file_set_contents(exe, "", 0, NULL));
+  g_assert_true(g_file_set_contents(keymap, "", 0, NULL));
+  g_assert_cmpint(g_chmod(exe, 0700), ==, 0);
+  g_assert_false(bu_j2me_config_load(&c, &error));
+  g_assert_error(error, G_FILE_ERROR, G_FILE_ERROR_NOENT);
+  g_clear_error(&error);
+  g_assert_true(g_file_set_contents(launcher, "", 0, NULL));
+  g_assert_cmpint(g_chmod(launcher, 0700), ==, 0);
+  g_assert_true(bu_j2me_config_load(&c, &error));
+  g_assert_no_error(error);
+  g_assert_cmpstr(c.executable, ==, exe);
+  g_assert_cmpstr(c.lib_dir, ==, lib);
+  g_assert_cmpstr(c.keymap, ==, keymap);
+  g_assert_cmpstr(c.launcher, ==, launcher);
+  g_assert_cmpstr(c.scale, ==, "fit");
+  bu_j2me_config_clear(&c);
+  /* A runtime.ini is used as it is. */
+  write_runtime("");
+  g_assert_true(bu_j2me_config_load(&c, &error));
+  g_assert_cmpstr(c.executable, ==, "/bin/sh");
+  g_assert_null(c.launcher);
+  bu_j2me_config_clear(&c);
+  g_unsetenv("BANANUI_MICROMIDP_DIR");
+  g_unlink(exe); g_unlink(launcher); g_unlink(keymap); g_rmdir(maps); g_rmdir(lib); g_rmdir(dir);
+}
+
 /* screen/scale in [runtime], per-suite [app:NAME] overrides, and rejected values. */
 static void test_config_display(void)
 {
@@ -368,6 +411,7 @@ static void test_config_display(void)
 int main(int argc, char **argv)
 {
   g_test_init(&argc, &argv, G_TEST_OPTION_ISOLATE_DIRS, NULL);
+  g_test_add_func("/j2me/config/default", test_config_default);
   g_test_add_func("/j2me/config/display", test_config_display);
   g_test_add_func("/j2me/list/valid", test_parse_valid);
   g_test_add_func("/j2me/list/incomplete", test_parse_incomplete);

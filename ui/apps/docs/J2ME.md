@@ -22,6 +22,8 @@ runtime 本体と MIDP 資材を用意し、実行ファイルは起動可能に
 
 `$XDG_CONFIG_HOME/bananui-utils/runtime.ini` に `[runtime]` セクションを作ります。`XDG_CONFIG_HOME` が未設定なら `~/.config` を使います。
 
+ファイルが無く、`/opt/micromidp` に micromidp が入っていれば（`scripts/build-micromidp.sh`）、それを使います。このときの設定は、`executable`、`lib-dir`、`keymap`（`kyf31.keymap`）、`launcher`（`micromidp-launch`）がそのディレクトリのもので、`scale=fit` です。ファイルがあるときは書いた値だけを使い、足りない項目をこの既定で補うことはありません。
+
 ```ini
 [runtime]
 executable=/absolute/path/to/micromidp-linuxdev
