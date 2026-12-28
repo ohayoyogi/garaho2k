@@ -78,9 +78,10 @@ rootfs/compare-rootfs.sh t            # 実機の記録（docs/rootfs）と比�
 
 ### ModemManager
 
-既定のモデムバックエンドは ModemManager。`rootfs/mk-modemmanager.sh` で
-armhf のパッケージを作り、対象の trixie ルートで次の 2 つを同時に
-インストールする。
+既定のモデムバックエンドは ModemManager。`mk-rootfs.sh` が
+`rootfs/mk-modemmanager.sh` で armhf のパッケージを作り、rootfs に入れる
+（labwc も `rootfs/mk-labwc.sh` で同じ）。すでにある rootfs に入れるときは、
+対象の trixie ルートで次の 2 つを同時にインストールする。
 
 ```sh
 apt install ./modemmanager_1.24.2-2+kyf31.3_armhf.deb ./libmm-glib0_1.24.2-2+kyf31.3_armhf.deb

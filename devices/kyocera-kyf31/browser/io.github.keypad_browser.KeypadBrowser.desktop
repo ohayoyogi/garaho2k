@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Desktop Entry]
+Type=Application
+Name[ja]=キーパッドブラウザ
+Name=Keypad Browser
+Comment[ja]=携帯電話のキーでウェブを見る
+Comment=Browse the web with a phone keypad
+Exec=/usr/local/bin/keypad-browser-kyf31 %U
+Icon=web-browser
+Terminal=false
+Categories=Network;WebBrowser;
+StartupNotify=true
+# Only names the running window, which the shell looks up by app id.
+NoDisplay=true

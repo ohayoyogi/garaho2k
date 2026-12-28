@@ -3,7 +3,9 @@
 # ($G2K_WORKSPACE/rootfs-trixie-armhf), after they have been built:
 #   ui/flashlite (make flashlite), system/wroomd (make wroomd) and its configuration,
 #   boot/device-tools/kyf31-isdbt (built here, in the rootfs), kyf31-sleep-cycle,
-#   kyf31-touchwd, the KYF31 browser launcher and config, libcamera (make libcamera).
+#   kyf31-touchwd, the KYF31 browser launcher and config, libcamera (make libcamera), the
+#   launcher of the Java MIDlet, the standby movies, and what gives screen recordings sound:
+#   snd-aloop from the kernel build (KBUILD=DIR, default boot/build) and its ALSA config.
 # Mesa and micromidp install themselves (patches/mesa/build.sh, scripts/build-micromidp.sh).
 set -eu
 G2K=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -44,6 +46,22 @@ $I -m 755 "$G2K/devices/kyocera-kyf31/session/bananui-session-user" "$R/usr/loca
 B=$G2K/devices/kyocera-kyf31/browser
 $I -m 755 "$B/keypad-browser-kyf31" "$R/usr/local/bin/keypad-browser-kyf31"
 $I -m 644 "$B/config.ini" "$R/opt/keypad-browser/etc/xdg/keypad-browser/config.ini"
+for f in keypad-browser-kyf31 io.github.keypad_browser.KeypadBrowser; do
+	$I -m 644 "$B/$f.desktop" "$R/usr/local/share/applications/$f.desktop"
+done
+$I -m 644 "$G2K/ui/shell/data/micromidp/micromidp.desktop" "$R/usr/local/share/applications/micromidp.desktop"
+for f in "$G2K"/ui/flashlite-standby/standby/*.swf; do
+	$I -m 644 "$f" "$R/usr/local/share/bananui/standby/${f##*/}"
+done
+
+# kyf31-bananui loads snd-aloop only with both files there, and only for this kernel release.
+KB=${KBUILD:-$G2K/boot/build}
+if [ -f "$KB/sound/drivers/snd-aloop.ko" ] && [ -f "$KB/include/config/kernel.release" ]; then
+	$I -m 644 "$KB/sound/drivers/snd-aloop.ko" "$R/usr/local/lib/modules/$(cat "$KB/include/config/kernel.release")/snd-aloop.ko"
+	$I -m 644 "$G2K/boot/device-tools/kyf31-audio-tee.conf" "$R/usr/local/share/kyf31/kyf31-audio-tee.conf"
+else
+	echo "no snd-aloop in $KB: screen recordings will have no sound (make kernel first)" >&2
+fi
 
 LC=$G2K/boot/src/libcamera-armhf.tgz
 [ ! -f "$LC" ] || sudo tar -C "$R/usr/local" --no-same-owner -xzf "$LC"
