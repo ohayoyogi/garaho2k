@@ -3,6 +3,10 @@
 UI_ROOT=${KYF31_UI_ROOT:-/data/local/trixie}
 UI_SYS_DIR=/run/bananui-sys
 UI_LOG_DIR=/var/log/bananui
+# The phone's name for people (USB, photo names), from the DT: KYF31 or KYF39
+UI_MODEL=$(cat "${KYF31_DT_COMPATIBLE:-/proc/device-tree/compatible}" 2>/dev/null |
+	tr '\0' '\n' | sed -n 's/^kyocera,//p' | head -n 1 | tr a-z A-Z)
+UI_MODEL=${UI_MODEL:-KYF31}
 
 ui_read_session() {
 	awk '

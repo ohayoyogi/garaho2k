@@ -73,6 +73,6 @@ mmdebstrap --mode=root --architectures=armhf --variant=minbase \
 	--include="$PKGS" \
 	--customize-hook="copy-in $D /tmp" \
 	--customize-hook="chroot \"\$1\" sh -eu -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/${D##*/}/*.deb && rm -rf /tmp/${D##*/}'" \
-	--customize-hook="sh $R/customize.sh \"\$1\"" \
+	--customize-hook="DEVICE=$DEVICE sh $R/customize.sh \"\$1\"" \
 	trixie "$OUT" "deb $MIRROR_URL trixie main"
 ls -l "$OUT"

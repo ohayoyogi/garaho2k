@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::OnceLock;
 
 /// Frontend services required by Flash Lite FSCommand2 implementations.
 pub trait DeviceInfo {
@@ -35,6 +36,23 @@ pub fn vibrate_pattern(on_ms: u32, off_ms: u32, repeat: u32) -> Pattern {
         }
     }
     p
+}
+
+/// The phone's name from the device tree, as movies ask for it: KYF31 or KYF39.
+pub fn model() -> &'static str {
+    static MODEL: OnceLock<String> = OnceLock::new();
+    MODEL.get_or_init(|| {
+        model_from(&std::fs::read("/proc/device-tree/compatible").unwrap_or_default())
+    })
+}
+
+/// KYF31 where the device tree names no Kyocera phone (a PC).
+fn model_from(compatible: &[u8]) -> String {
+    compatible
+        .split(|&b| b == 0)
+        .filter_map(|s| std::str::from_utf8(s).ok()?.strip_prefix("kyocera,"))
+        .find(|s| !s.is_empty())
+        .map_or_else(|| "KYF31".into(), str::to_ascii_uppercase)
 }
 
 #[derive(Default)]
@@ -92,10 +110,10 @@ impl DeviceInfo for Kyf31Device {
         }
     }
     fn platform(&self) -> &str {
-        "KYF31"
+        model()
     }
     fn device(&self) -> &str {
-        "KYF31"
+        model()
     }
     fn language(&self) -> &str {
         "ja"
@@ -328,6 +346,14 @@ async fn read_mm(conn: &zbus::Connection) -> Option<(Option<u8>, Option<String>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_comes_from_the_device_tree() {
+        assert_eq!(model_from(b"kyocera,kyf39\0qcom,msm8909\0"), "KYF39");
+        assert_eq!(model_from(b"kyocera,kyf31\0qcom,msm8909\0"), "KYF31");
+        assert_eq!(model_from(b""), "KYF31");
+        assert_eq!(model_from(b"raspberrypi,4\0\xff\0"), "KYF31");
+    }
 
     #[test]
     fn pattern_repeats_without_trailing_pause() {

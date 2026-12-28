@@ -40,9 +40,9 @@ echo 0x18d1 > $G/idVendor
 echo 0xd001 > $G/idProduct
 mkdir -p $G/strings/0x409
 echo "Kyocera" > $G/strings/0x409/manufacturer
-echo "KYF31 mainline" > $G/strings/0x409/product
+echo "$(echo ${model:-kyf31} | tr a-z A-Z) mainline" > $G/strings/0x409/product
 cat /proc/device-tree/serial-number > $G/strings/0x409/serialnumber 2>/dev/null ||
-	echo "kyf31" > $G/strings/0x409/serialnumber
+	echo "${model:-kyf31}" > $G/strings/0x409/serialnumber
 mkdir -p $G/functions/ncm.usb0 $G/functions/acm.usb0
 mkdir -p $G/configs/c.1/strings/0x409
 echo "NCM + ACM" > $G/configs/c.1/strings/0x409/configuration
