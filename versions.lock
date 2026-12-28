@@ -20,11 +20,11 @@ LK2ND_KYF39_COMMIT="37f279ff81633109673f9f408186c87add5c307f"
 # J2ME / MIDP / KDDI KJX runtime (built with VKVM_SYNTH=mss)
 MICROMIDP_REPO="https://github.com/ohayoyogi/micromidp.git"
 MICROMIDP_BRANCH="main"
-MICROMIDP_COMMIT="02a08ba0a4bb1c4d88abece05b69579cabe277cf"
+MICROMIDP_COMMIT="40cc9b10875b9730783313172d3e504fd7bced94"
 
 # Lightweight microcontroller-oriented SMAF software synthesizer used by microMIDP
 MICRO_SMAF_SYNTH_REPO="https://github.com/ohayoyogi/micro-smaf-synth.git"
-MICRO_SMAF_SYNTH_COMMIT="3ba5cd9e4eb412c8cee0d72a4591e6d1d691eb36"
+MICRO_SMAF_SYNTH_COMMIT="f91b193c12b74954eb71f573a40a9c68ea600224"
 
 # Kyocera EDL flashing tool (unmodified upstream)
 KEDL_REPO="https://github.com/sonic011gamer/kedl.git"
