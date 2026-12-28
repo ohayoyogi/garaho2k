@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-SOURCE = Path(__file__).resolve().parents[2] / "devices/kyocera-kyf31/session/bananui-session-user"
+SOURCE = Path(__file__).resolve().parents[2] / "devices/common/session/bananui-session-user"
 LOADER = importlib.machinery.SourceFileLoader("migration", str(SOURCE))
 SPEC = importlib.util.spec_from_loader(LOADER.name, LOADER)
 MIGRATION = importlib.util.module_from_spec(SPEC)

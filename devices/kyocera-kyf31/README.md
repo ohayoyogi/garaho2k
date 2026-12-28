@@ -13,11 +13,9 @@ Garaho2k のリファレンス実機ターゲットです。
 
 ## ディレクトリ構成
 
-- `config-pkg/`: Debian 設定パッケージ `kyf31-config` のソース（`rootfs/mk-kyf31-config.sh` が参照）
-  - `etc/bananui/{shell,home,input-method}.ini`: ホーム画面・ソフトキー・かなマルチタップ設定
-  - `80-bananui-touchpad-off.rules`: タッチクルーザー無効化ルール
-- `feedbackd/kyocera,kyf31.json`: RGB 通知 LED・バイブレータ・効果音の feedbackd テーマ
-- `udev/90-feedbackd.rules`: LED / 振動デバイスの権限設定
+- `config-pkg/etc/bananui/shell.ini`: ホーム画面・待ち受けのキー割り当て（刻印 F1〜F3 を使う）。設定パッケージ `kyf31-config` に入る
+
+KYF39 と共通の設定は [`../common/`](../common/README.md) にあります。
 
 ## ブートローダ・DTB 参照先（`versions.lock`）
 

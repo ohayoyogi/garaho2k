@@ -20,9 +20,9 @@ for package do
   done
 done
 # Install the override before dpkg so the vendor rule cannot claim the LEDs.
-dev="$root/../../devices/kyocera-kyf31"
+dev="$root/../../devices/common"
 for item in "$dev/udev/90-feedbackd.rules:etc/udev/rules.d/90-feedbackd.rules" \
-    "$dev/feedbackd/kyocera,kyf31.json:usr/share/feedbackd/themes/kyocera,kyf31.json" \
+    "$dev/feedbackd/theme.json:usr/share/feedbackd/themes/kyocera,kyf31.json" \
     "$root/sound/asound.conf:etc/asound.conf" \
     "$root/sound/org.sigxcpu.Feedback.service:usr/local/share/dbus-1/services/org.sigxcpu.Feedback.service"; do
   source=${item%%:*}
