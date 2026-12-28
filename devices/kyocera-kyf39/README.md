@@ -37,6 +37,8 @@ MSM8909 世代の後継ガラホ向けターゲット定義ディレクトリで
 ## 作り方
 
 ```sh
+DEVICE=kyf39 G2K_WORKSPACE=... scripts/build-all.sh   # rootfs も含めて全部。以下は個別に作るとき
+make rootfs DEVICE=kyf39
 make kernel DEVICE=kyf39
 make rootfs-init KBUILD=$PWD/boot/build-kyf39
 make initramfs KBUILD=$PWD/boot/build-kyf39

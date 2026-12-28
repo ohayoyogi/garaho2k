@@ -24,7 +24,7 @@ help:
 	@echo "  make mesa            - Build the A304 Mesa in the trixie rootfs, install /usr/local/mesa-a304"
 	@echo "  make micromidp       - Build micromidp (KDDIP, mss synth), install /opt/micromidp in the rootfs"
 	@echo "  make libcamera       - Cross-build libcamera with patches/libcamera (boot/src/libcamera-armhf.tgz)"
-	@echo "  make rootfs          - Build reproducible Debian trixie armhf rootfs tarball via mm_chroot.sh"
+	@echo "  make rootfs          - Build reproducible Debian trixie armhf rootfs tarball via mm_chroot.sh (DEVICE=kyf31|kyf39)"
 	@echo "  make check           - Validate shell script syntax and device-config packaging on host"
 
 ui:
@@ -87,7 +87,7 @@ initramfs:
 
 rootfs:
 	mkdir -p "$(OUT_DIR)"
-	./tools/scripts/mm_chroot.sh --root '$(if $(BUILD_TREE),BUILD_TREE=1 )/work/garaho2k/rootfs/mk-rootfs.sh /work/garaho2k/out/rootfs-trixie-armhf.tar'
+	./tools/scripts/mm_chroot.sh --root 'DEVICE=$(DEVICE) $(if $(BUILD_TREE),BUILD_TREE=1 )/work/garaho2k/rootfs/mk-rootfs.sh /work/garaho2k/out/rootfs-trixie-armhf.tar'
 
 check:
 	@echo "Checking shell scripts..."

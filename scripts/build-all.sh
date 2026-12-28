@@ -1,8 +1,10 @@
 #!/bin/sh
-# Build everything the KYF31 runs from this repository and versions.lock, in order, into a
+# Build everything the phone runs from this repository and versions.lock, in order, into a
 # workspace (G2K_WORKSPACE, default: the directory above garaho2k), then compare the result
 # with the phone's manifest. Each step logs to out/logs/NN-step.log; a step that fails stops
 # the run. Run again with FROM=step to continue from a step, or ONLY="step ..." to run some.
+# DEVICE=kyf39 builds for the KYF39 (default kyf31): its config package, kernel, /cache
+# payload and lk2nd. The rootfs tree is the workspace's only one: use one device per workspace.
 #   build-all.sh            steps: env rootfs ui wroomd flashlite mesa micromidp libcamera
 #                                  kernel install initramfs payload lk2nd compare
 # Takes hours under qemu (rootfs with feedbackd, labwc and ModemManager, the UI, wroomd and
@@ -12,6 +14,13 @@ G2K=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$G2K"
 L=$G2K/out/logs
 mkdir -p "$L"
+DEVICE=${DEVICE:-kyf31}
+case $DEVICE in
+	kyf31) export KBUILD="${KBUILD:-$G2K/boot/build}" ;;
+	kyf39) export KBUILD="${KBUILD:-$G2K/boot/build-kyf39}" ;;
+	*) echo "unknown device $DEVICE" >&2; exit 2 ;;
+esac
+export DEVICE
 STEPS="env rootfs ui wroomd flashlite mesa micromidp libcamera kernel install initramfs payload lk2nd compare"
 run() {
 	case $1 in
@@ -28,7 +37,8 @@ run() {
 		initramfs) make rootfs-init initramfs ;;
 		payload) make cache-payload ;;
 		lk2nd) make lk2nd ;;
-		compare) scripts/compare-deployed.sh ;;
+		# The manifest was taken from a KYF31.
+		compare) if [ $DEVICE = kyf31 ]; then scripts/compare-deployed.sh; else echo "no manifest for $DEVICE"; fi ;;
 	esac
 }
 n=0 started=${FROM:+0}
