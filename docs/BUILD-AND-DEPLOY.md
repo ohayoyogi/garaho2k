@@ -86,7 +86,7 @@ make libcamera                    # boot/src/libcamera-armhf.tgz
   - `kyf31-services` は起動時に常にループバック（`lo`）を上げます。**USB telnet** はパスワードなしで root シェルを開くため、[`kyf31-usbtelnet`](../boot/device-tools/kyf31-usbtelnet.c) は `usb0` に待ち受けを限定し、ソケットフィルタで実際の受信デバイスを確認します。接続元のアドレスも USB ホストに割り当てたものに限ります。フィルタを設定できないときは待ち受けません。
   - **更新時**は手順 1 から作り直し、`/init`、`kyf31-usbtelnet`、`kyf31-services` を含む initramfs を一緒に更新してください。古い `/init` が `telnetd` を直接起動すると、端末内からも root シェルに接続できます。`kyf31-services` は旧形式を見つけるとカーネルログに警告を出し、起動を続けます。
 - **`lk2nd`**: [`boot/build-lk2nd.sh`](../boot/build-lk2nd.sh)。署名鍵は lk2nd リポジトリの `certs/`（AOSP テスト鍵）。
-- **rootfs への追加インストール**: [`scripts/install-rootfs.sh`](../scripts/install-rootfs.sh) が Flash Lite、wroomd、端末用スクリプト、ブラウザのラッパと設定、libcamera、Java アプリの起動用ファイル、待ち受け SWF、録画に音を入れるための `snd-aloop`（カーネルのビルドから。`KBUILD` で指定、省略時は `boot/build`）と ALSA の設定、`kyf31-isdbt`、セッションのデータ移行ツール `/usr/local/sbin/bananui-session-user` を rootfs に入れます。
+- **rootfs への追加インストール**: [`scripts/install-rootfs.sh`](../scripts/install-rootfs.sh) が Flash Lite、wroomd、端末用スクリプト、ブラウザのラッパと設定、libcamera、Java アプリの起動用ファイル、録画に音を入れるための `snd-aloop` と ALSA の設定、ワンセグ用の `spidev`、`kyf31-isdbt`、セッションのデータ移行ツール `/usr/local/sbin/bananui-session-user` を rootfs に入れます。`snd-aloop` と `spidev` はカーネルのビルドから取ります（`KBUILD` で指定、省略時は `boot/build`）。
 
 ### 一括ビルドと実機との比較
 [`scripts/build-all.sh`](../scripts/build-all.sh) は、ビルド環境の作成から実機マニフェストとの比較までを順に実行します（qemu 下で数時間）。
