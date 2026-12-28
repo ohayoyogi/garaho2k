@@ -8,7 +8,7 @@ LINUX_REPO="https://github.com/ohayoyogi/linux.git"
 LINUX_KYF31_BRANCH="kyf31"
 LINUX_KYF31_COMMIT="f76f32f8fe8b4eca4d30d7bf5928f68a33169c1d"
 LINUX_KYF39_BRANCH="kyf39"
-LINUX_KYF39_COMMIT="6dbc1009d1d15eaf9139beb662b72ebf13d8b05d"
+LINUX_KYF39_COMMIT="2157c15ecb52040998bec036207a4c5be2c1d442"
 
 # Second-stage bootloader (lk2nd with ext4 /cache boot & AVB1 signing helpers)
 LK2ND_REPO="https://github.com/ohayoyogi/lk2nd.git"
@@ -20,7 +20,7 @@ LK2ND_KYF39_COMMIT="37f279ff81633109673f9f408186c87add5c307f"
 # J2ME / MIDP / KDDI KJX runtime (built with VKVM_SYNTH=mss)
 MICROMIDP_REPO="https://github.com/ohayoyogi/micromidp.git"
 MICROMIDP_BRANCH="main"
-MICROMIDP_COMMIT="1691c9df239dee993d2fa42464fc18ea472472f9"
+MICROMIDP_COMMIT="02a08ba0a4bb1c4d88abece05b69579cabe277cf"
 
 # Lightweight microcontroller-oriented SMAF software synthesizer used by microMIDP
 MICRO_SMAF_SYNTH_REPO="https://github.com/ohayoyogi/micro-smaf-synth.git"

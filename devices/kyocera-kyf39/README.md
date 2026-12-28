@@ -28,9 +28,10 @@ MSM8909 世代の後継ガラホ向けターゲット定義ディレクトリで
 
 ## ブートローダ・DTB 参照先（`versions.lock`）
 
-- **Linux カーネル / DTS**: `LINUX_KYF39_BRANCH` = `kyf39`（`qcom-msm8909-kyocera-kyf39.dts`）。公開の `kyf31` に、L17 の電圧の修正と SMB358 の充電制御を足したもの
+- **Linux カーネル / DTS**: `LINUX_KYF39_BRANCH` = `kyf39`（`qcom-msm8909-kyocera-kyf39.dts`）。公開の `kyf31` に、L17 の電圧の修正、SMB358 の充電制御、通知 LED の電源の設定を足したもの
   - `&pm8916_l17` は PM8916 PLDO の 12.5 mV 刻みに合わせて `3037500` uV（`3040000` では `qcom_rpm_smd_regulator` が `-EINVAL` で失敗する）
   - SMB358 は `summit,keep-config`：IC の設定はブートローダが残した値（4.2 V / 450 mA）のまま使い、ドライバは充電の許可と温度だけを扱う。`devices/msm8909/kernel.config` の `CONFIG_CHARGER_SMB347=y` と `CONFIG_GENERIC_ADC_THERMAL=y` が要る（KYF31 の DT には該当するノードが無いので、KYF31 では何もしない）
+  - LV5216 の `sanyo,rgb-led-on-vled`：通知 LED（充電ランプ）は、昇圧した電源（VLED）が無いと光らない。KYF31 の LED は無しで光るので、KYF31 の DT には付けない
 - **lk2nd**: `LK2ND_KYF39_BRANCH` = `kyf39` (`37f279ff81633109673f9f408186c87add5c307f`, `msm8909-kyocera-kyf39.dts`)
 
 ## 作り方
