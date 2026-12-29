@@ -1,0 +1,4 @@
+# PACKAGE  PATH-PATTERN  REASON
+# What scripts/check-deb-footprint.py accepts in packages that a .deb of ours brings along.
+libvdpau1  /etc/vdpau_wrapper.cfg  read only by programs that use this video library
+locales    /etc/locale.alias       names for languages; the languages of the PC stay as they are

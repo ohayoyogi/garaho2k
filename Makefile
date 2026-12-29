@@ -113,4 +113,6 @@ check:
 	done
 	@echo "Testing kyf31-config .deb build..."
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; sh ./rootfs/mk-kyf31-config.sh "$$tmp" >/dev/null && test -f "$$tmp"/kyf31-config_*_all.deb
+	@echo "Testing the rules for packages for PCs..."
+	@python3 scripts/test-deb-footprint.py 2>&1 | tail -n 1 | grep -qx OK
 	@echo "All host checks passed."
