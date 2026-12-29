@@ -29,7 +29,7 @@
                     └─▶ /data/local/trixie (p18): Debian 13 armhf + Garaho2k UI
 ```
 
-- `lk2nd` を一度 `boot` に入れることで、カーネル・DTB・initramfs の更新はすべて OS から書き込み可能な `/cache/extlinux/` の差し替えだけで完結します（旧版は `/cache/extlinux.prev` に退避）。
+- `lk2nd` を一度 `boot` に入れることで、カーネル・DTB・initramfs の更新はすべて `/cache/extlinux/` 直下に世代名付きの通常ファイルを配置し、`extlinux.conf` を1回の rename で置換して切り替えます。前世代は同じディレクトリの `extlinux.conf.prev` とその参照ファイルで保持します。
 - **重要制約**: `lk2nd` の ext4 リーダはジャーナル回復（`EXT3_FEATURE_INCOMPAT_RECOVER`）を行わないため、`/cache`（`mmcblk0p17`）は書き込み後に必ずアンマウントしてから再起動します。
 
 ---

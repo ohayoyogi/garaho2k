@@ -137,13 +137,56 @@ python3 tools/scripts/kyf31_mlsh.py 'uname -a; tr "\0" " " < /proc/device-tree/m
 
 ### 3-3. `/data/local/trixie` と `/cache/extlinux` の配置
 1. Debian `trixie` `armhf` rootfs と Garaho2k ユーザランドを `/data/local/trixie`、背面サブ画面デーモンを `/data/local/kyf31/kyf31-subdisplay` に配置します。
-2. `/cache`（`mmcblk0p17`）に `extlinux/{extlinux.conf,zImage-dtb,<device>.dtb,initramfs.cpio.gz}` を配置します（[`boot/standalone/out/install-cache.sh`](../boot/standalone/out/install-cache.sh) 参照）。
-3. **再起動前の必須確認**: `/cache` を必ずアンマウントし、`s_feature_incompat` の `RECOVER` ビット（`0x4`）が立っていないことを確認してから再起動します。
+2. 初回は対象機種の起動確認済みの `extlinux/{extlinux.conf,zImage-dtb,<device>.dtb,initramfs.cpio.gz}` を `/cache` に配置します。以降の更新は既存の有効な設定を前提とします。
+3. **再起動前に必ず** `/cache`（`mmcblk0p17`）を正常にアンマウントし、ext4 の `RECOVER` が残っていないことを確認します。lk2nd はジャーナルを回復できません。
+
+#### 通常の更新
+
+USB ネットワークの telnet とファイル転送を使います。payload の転送には Wi-Fi SSH も必要です。次は KYF31 の例です。機種を確認し、更新中は電源メニューを操作しないでください。
 
 ```sh
-sync && umount /mnt/cache && sync
-grep mmcblk0p17 /proc/mounts   # 何も出ないこと
+sh boot/mk-cache-payload.sh kyf31
+installer=boot/standalone/out/install-cache.sh
+"$installer" status
+"$installer" boot/out/extlinux-kyf31.tar.gz
+"$installer" status
 ```
+
+PC 側は `/data/local/kyf31/deploy/` 配下に処理ごとのディレクトリを作り、端末側の `sh cache-update.sh` の終了値を返します。端末側は転送した tar の SHA-256 を確認し、`/run/kyf31-cache.lock` を取得してから未マウントの cache を `/run/kc` にマウントします。`status` のときだけ読み取り専用（`-o ro`）です。空き容量の事前判定は各ファイルの展開後のサイズを KiB 単位で切り上げ、合計に 256 KiB を加えた概算です。展開時には新世代全体が入る空きが必要です。
+
+`/cache/.kyf31-update/` で必須の4ファイル、`SHA256SUMS` と設定を検証します。DTB の機種が端末の `/proc/device-tree/compatible` と違うとき、または機種が分からないときは、設定を変えずに 14 で止まります（`rollback` も同じ）。そのあと、同期した起動ファイルを `extlinux/` 直下の通常ファイルに移します。世代名は tar の SHA-256 の先頭16桁を使い、設定の `linux`、`initrd`、`fdt` だけを書き換えます。現設定を `extlinux.conf.prev` に保存してから、同一ファイルシステム上の1回の rename で `extlinux.conf` を置換します。初回更新では元の素の名前が前世代です。切り替え後は両設定が参照しない管理対象ファイルを削除します。旧方式の `/cache/extlinux.prev/` は容量不足時も自動削除しません。
+
+#### 終了値と失敗時の確認
+
+| 終了値 | 意味と対処 |
+|---|---|
+| 0 | 処理完了。端末側の `unmounted` 表示を確認します。 |
+| 2 / 10 | 引数不正 / tar の読み込み・転送チェック失敗。入力を確認します。 |
+| 11 / 12 | ロック競合・終了処理中 / デバイス不明、既存マウント、マウント失敗。ほかの処理の終了を確認します。 |
+| 13 / 14 | 容量・作業領域不足 / 展開、チェックサム、設定、参照ファイルの検証失敗、別の機種の一式。直前のログで対象を確認します。 |
+| 15 / 16 | 書き込み・切り替え失敗 / 後始末・同期失敗。切り替え済みの場合もあるので `status` で確認します。 |
+| 17 | アンマウント失敗または残存の疑い。**再起動禁止**。 |
+| 18 | シグナルで中断。マウントと選択世代を確認します。 |
+| 124 / 125 | 通信タイムアウト / 終了マーカー受信前の切断など。端末での完了は不明です。 |
+
+`kyf31_mlsh: remote command failed with status N` は端末コマンドの終了値です。転送やスクリプト自体の検証で失敗した場合は更新処理に入っていないこともあります。**中断・通信断・アンマウント失敗時は再起動しないでください。** 端末シェルで `cat /proc/mounts` を読み、全マウント先と処理中のプロセスを確認します。使用中の処理が終わってから、例えば更新用のマウントが残っていれば `sync && umount /run/kc && sync` を実行します。失敗や別のマウント先に残存があれば停止します。強制終了でロックだけが残った場合は、所有処理の終了と未マウントを確認してから `rmdir /run/kyf31-cache.lock` します。
+
+#### 前世代への復帰と RAM 起動
+
+通常起動できなければ、lk2nd の待機状態から 3-2 の `fastboot boot <boot-image.img>` で同じ機種の既知の正常なイメージを RAM 起動し、USB 接続と `/data` を確認します。PC から次を実行します。通常起動中でも同じ操作ができます。
+
+```sh
+installer=boot/standalone/out/install-cache.sh
+"$installer" status
+# previous が目的の世代である場合のみ実行
+"$installer" rollback
+"$installer" status
+python3 tools/scripts/kyf31_mlsh.py 'cat /proc/mounts'
+```
+
+`rollback` は両設定の参照先が空でない通常ファイルであることを確かめ、現設定と前設定を入れ替えます。前設定保存直後の中断では両設定が同じになることがあります。復帰先がなければ、現設定が有効な状態で既知の正常な payload を再適用します。最後に `current`、正常なアンマウント、全マウント先で cache が残っていないことを確認してから再起動します。
+
+通常の診断は `/data/local/kyf31/bootlog/current` と過去3回分に保存します。cache への保存は pstore、sleep-trace・PMIC watchdog の履歴、userdata 未マウント、`kyf31.logreboot` の場合に限ります。ただし、再起動の後は前回のカーネルログが pstore に残るので、**cache に書くことが多くなります**。書くのは起動の約 20 秒後です。その間に電源が切れると lk2nd が cache を読めなくなるおそれがあるので、起動後 1 分ほどは電池を外したり、強制的に電源を切ったりしないでください。ロックを5秒待っても取れない場合やアンマウント失敗時はログにエラーを残し、自動再起動を中止します。
 
 ### 3-4. UI セッションのユーザー切り替え
 
