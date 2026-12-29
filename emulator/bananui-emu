@@ -81,7 +81,8 @@ if [ -z "$headless" ] && [ -z "$no_keypad" ]; then
 	keypad=$(find_bin bananui-emu-keypad) || { echo "bananui-emu: bananui-emu-keypad not found" >&2; exit 1; }
 fi
 home=${BANANUI_EMU_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/bananui-emu}
-mkdir -p "$home/config/bananui" "$home/data" "$home/state"
+mkdir -p "$home/config/bananui" "$home/data" "$home/state" "$home/home/Pictures" "$home/home/Videos"
+home=$(cd "$home" && pwd -P)
 # The settings start as the phone's (from the package, or from the source tree).
 devices=$here/../devices
 for f in home.ini input-method.ini shell.ini; do
@@ -111,10 +112,17 @@ runtime=$(mktemp -d "$host_runtime/bananui-emu.XXXXXX")
 chmod 700 "$runtime"
 session_pid=
 cleanup() {
+    trap '' INT TERM
     if [ -f "$runtime/session-pid" ]; then
         kill "$(cat "$runtime/session-pid")" 2>/dev/null || :
     fi
-    [ -z "$session_pid" ] || kill "$session_pid" 2>/dev/null || :
+    if [ -n "$session_pid" ]; then
+        # dbus-run-session stops its bus only when the session ends by itself, and with the
+        # bus go the services that it started. Killed first, it would leave them behind.
+        n=0
+        while kill -0 "$session_pid" 2>/dev/null && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+        kill "$session_pid" 2>/dev/null || :
+    fi
     rm -rf "$runtime"
 }
 trap cleanup EXIT INT TERM
@@ -130,7 +138,11 @@ printf '200\n' > "$runtime/backlight/panel/brightness"
 printf '200\n' > "$runtime/backlight/panel/actual_brightness"
 
 export XDG_RUNTIME_DIR="$runtime" XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data"
-export XDG_STATE_HOME="$home/state"
+export XDG_STATE_HOME="$home/state" XDG_CACHE_HOME="$home/home/.cache"
+# The phone's home directory is the emulator's own, not the user's: its Pictures and Videos
+# are what the phone's programs show and change. X11 looks for its key in the real one.
+export XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}"
+export HOME="$home/home"
 export XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 export BANANUI_DEVICE_PROFILE="$data/emulator.ini"
 export BANANUI_RFKILL_DIR= BANANUI_BACKLIGHT_DIR="$runtime/backlight"
@@ -188,7 +200,26 @@ fi
 echo "bananui-emu: state in $home"
 echo "bananui-emu: events: ${event_env}DBUS_SYSTEM_BUS_ADDRESS=\$(cat $runtime/bus) bananui-emu-modem-ctl sms 090-0000-0001 テスト"
 export sysd shell modem runtime keypad host_runtime host_wayland one_window size scale output
-dbus-run-session -- sh -eu -c '
+# Everything below, with all it starts, can change files only in the state and runtime
+# directories and /tmp (dbus-daemon and wf-recorder use it), and can read only programs and
+# system files besides (confine.c).
+set -- -w "$home" -w "$runtime" -w /tmp
+for d in null zero full tty ptmx pts shm dri snd; do set -- "$@" -w "/dev/$d"; done
+for d in /usr /bin /sbin /lib /lib64 /etc /opt /var /proc /sys /dev/random /dev/urandom \
+		/run/dbus /run/systemd /run/udev "$XAUTHORITY"; do
+	set -- "$@" -r "$d"
+done
+# Run from the source tree
+[ ! -d "$here/../devices/common" ] || set -- "$@" -r "$here/.."
+if confine=$(find_bin bananui-emu-confine) && "$confine" --check 2>/dev/null; then
+	set -- "$confine" "$@" --
+else
+	echo 'bananui-emu: this system cannot limit file access (no Landlock)' >&2
+	echo 'bananui-emu: the phone still uses its own home directory' >&2
+	set --
+fi
+cd "$home/home"
+"$@" dbus-run-session -- sh -eu -c '
 printf "%s\n" "$$" > "$runtime/session-pid"
 export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
 printf "%s\n" "$DBUS_SESSION_BUS_ADDRESS" > "$runtime/bus"
@@ -244,6 +275,8 @@ if [ -n "$keypad" ]; then
         fi
         ( export XDG_RUNTIME_DIR="$host_runtime" WAYLAND_DISPLAY="$host_wayland" BANANUI_EMU_TARGET="$runtime/wayland-0"
           unset WLR_BACKENDS WLR_RENDERER WLR_LIBINPUT_NO_DEVICES
+          # dconf would use the runtime directory of the desktop, which is out of reach.
+          export GSETTINGS_BACKEND=memory
           if [ -n "$one_window" ]; then export BANANUI_EMU_ONE_WINDOW=1; else unset BANANUI_EMU_ONE_WINDOW; fi
           "$keypad" ) &
         pids="$pids $!"
