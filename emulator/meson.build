@@ -14,7 +14,8 @@ test('private-bus', bus_test, args: [modem, ctl], timeout: 180)
 test('private-bus-mm', bus_test, args: [mm, ctl, 'mm'], timeout: 180)
 install_data('bananui-emu', install_dir: get_option('bindir'), install_mode: 'rwxr-xr-x')
 emu_data = get_option('datadir') / 'bananui-emu'
-install_data('data/emulator.ini', 'data/shell.ini', install_dir: emu_data)
+install_data('data/emulator.ini', 'data/shell.ini', 'data/merge-settings.awk', install_dir: emu_data)
+test('settings', find_program('tests/settings.sh'))
 # The phone's own settings; data/shell.ini has only what differs on a PC.
 install_data('../devices/common/config-pkg/etc/bananui/home.ini',
   '../devices/common/config-pkg/etc/bananui/input-method.ini',
