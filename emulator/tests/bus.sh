@@ -199,15 +199,17 @@ fi
 
 # Only the status bar and the operator's name: the notices further down grow with each
 # missed call and message.
-capture() { grim -g '0,0 640x100' "$tmp/current.png"; }
+capture() { grim -g '0,0 240x60' "$tmp/current.png"; }
 frame_matches() { capture && cmp -s "$tmp/current.png" "$tmp/$1.png"; }
 frame_differs() { capture && ! cmp -s "$tmp/current.png" "$tmp/$1.png"; }
 "$ctl" signal 4
-if [ -n "$shell" ] && command -v phoc >/dev/null && command -v grim >/dev/null &&
+if [ -n "$shell" ] && command -v labwc >/dev/null && command -v wlr-randr >/dev/null && command -v grim >/dev/null &&
         command -v dbus-monitor >/dev/null; then
     unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET
     export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
-    start_client phoc phoc -C "$here/../../tools/headless/phoc-headless.ini" -E "$shell"
+    export BANANUI_LABWC_OUTPUT=HEADLESS-1 BANANUI_LABWC_SCALE=2
+    export BANANUI_LABWC_CUSTOM_MODE=480x854 BANANUI_LABWC_SHELL="$shell"
+    start_client labwc "$here/../../ui/shell/data/labwc/run.sh"
     gdbus wait --session --timeout 15 org.freedesktop.Notifications
     export WAYLAND_DISPLAY=wayland-0
     wait_for capture
@@ -224,7 +226,7 @@ if [ -n "$shell" ] && command -v phoc >/dev/null && command -v grim >/dev/null &
 else
     shell=
     if [ "$(id -u)" -ne 0 ]; then
-        echo 'SKIP: bananui-shell, phoc, grim or dbus-monitor unavailable'
+        echo 'SKIP: bananui-shell, labwc, wlr-randr, grim or dbus-monitor unavailable'
     fi
 fi
 

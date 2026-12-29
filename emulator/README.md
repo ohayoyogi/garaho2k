@@ -1,6 +1,6 @@
 # bananui emulator
 
-Run the bananui feature-phone UI (labwc or phoc + bananui-shell + apps) in a window on an ordinary
+Run the bananui feature-phone UI (labwc + bananui-shell + apps) in a window on an ordinary
 Linux desktop, for people without the phone. A fake modem stands in for wroomd or ModemManager, and the
 battery and backlight are fake too; nothing touches the host's radios, modem or power.
 
@@ -14,14 +14,13 @@ bananui-emu --two-windows   # nested screen and keypad in separate windows
 bananui-emu --no-keypad     # nested screen only
 bananui-emu --scale 1       # change the phone UI scale
 bananui-emu --headless      # no window, for scripted screenshots (grim -o HEADLESS-1)
-bananui-emu --compositor phoc
 bananui-emu --modem-backend wroomd
 ```
 
-The defaults are the phone's: a fake ModemManager and labwc. `--modem-backend` exports
-`BANANUI_MODEM_BACKEND` for the entire session, including apps; you can also set that
-variable before launch. As on the phone, phoc takes over when labwc cannot run the session.
-labwc needs `-S` and the input method protocol, which 0.7.1 (Ubuntu 24.04) does not have.
+The compositor is labwc, as on the phone, and the modem a fake ModemManager.
+`--modem-backend` exports `BANANUI_MODEM_BACKEND` for the entire session, including apps;
+you can also set that variable before launch. labwc has to be 0.8 or later, for `-S` and the
+input method protocol; the Ubuntu package brings the phone's.
 
 Settings, messages and contacts are kept in `~/.local/share/bananui-emu`
 (`BANANUI_EMU_HOME` to change). The device profile is `emulator.ini`.
@@ -107,10 +106,9 @@ BANANUI_MODEM_BACKEND=mm SHOT_RUNTIME_DIR=/tmp/emu-shot \
 
 The script captures home, SMS, incoming call, active call and data screens. It
 requires `bananui-smsd` for MM notifications. The generic `tools/headless/shot.sh` also starts
-the installed MM mock when `BANANUI_MODEM_BACKEND=mm` is set. Both use labwc unless
-`SHOT_COMPOSITOR=phoc` is set, and start it with `ui/shell/data/labwc/run.sh`, like bananui-emu.
+the installed MM mock when `BANANUI_MODEM_BACKEND=mm` is set. Both use labwc and start it with `ui/shell/data/labwc/run.sh`, like bananui-emu.
 
-Set `SHOT_ALLOW_ROOT=1` for `tests/shot.sh` in a chroot where phoc cannot allocate
+Set `SHOT_ALLOW_ROOT=1` for `tests/shot.sh` in a chroot where labwc cannot allocate
 buffers as a normal user.
 
 ## bananui-emu-modem
@@ -145,7 +143,7 @@ meson install -C _build
 ```
 
 The `private-bus-mm` test also runs installed clients when available. Run it as
-an unprivileged user with `phoc`, `grim` and `dbus-monitor` for the shell screen
+an unprivileged user with `labwc`, `wlr-randr`, `grim` and `dbus-monitor` for the shell screen
 and notification checks. It uses temporary stores for `bananui-smsd` and
 `bananui-calllogd`, and runs `kyf31-callaudio` with an isolated ALSA configuration.
 

@@ -9,7 +9,11 @@
 #
 # Everything lives in its own prefix, away from the host's programs. The shell lists every
 # application in XDG_DATA_DIRS, so the launcher script shows it only that prefix.
-# The compositor is phoc: labwc, the phone's, is too old in Ubuntu 24.04.
+# The phone's labwc and a few libraries are in there too: Ubuntu 24.04's labwc is too old, and
+# these packages bring other programs along (docs/PACKAGING.md).
+#
+# The package gets into out/debs only if scripts/check-deb-footprint.py finds that it leaves
+# the rest of the PC alone.
 #
 # Usage: ./scripts/build-emulator-deb.sh
 set -eu
@@ -23,7 +27,11 @@ if [ "${1:-}" != --in-chroot ]; then
 		librsvg2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev libgtk-4-dev
 		libgnome-desktop-3-dev libfeedback-dev libanthy-dev libgsound-dev
 		libglib2.0-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev
-		libswresample-dev libasound2-dev"
+		libswresample-dev libasound2-dev
+		patch libexpat1-dev libffi-dev libdrm-dev libpixman-1-dev libinput-dev libudev-dev
+		libseat-dev libdisplay-info-dev hwdata libxml2-dev libpng-dev libxcb1-dev
+		libxcb-dri3-dev libxcb-present-dev libxcb-render0-dev libxcb-render-util0-dev
+		libxcb-shm0-dev libxcb-xfixes0-dev libxcb-xinput-dev"
 	packages=$(echo $packages)
 	if [ ! -e "$tree" ]; then
 		command -v mmdebstrap >/dev/null || { echo "install mmdebstrap on the host first" >&2; exit 1; }
@@ -39,8 +47,28 @@ if [ "${1:-}" != --in-chroot ]; then
 	# The version follows the commit; a later commit is a newer package.
 	version=0.1.0+git$(git -C "$G2K" log -1 --format=%cd.%h --date=format:%Y%m%d%H%M%S)
 	[ -z "$(git -C "$G2K" status --porcelain)" ] || version=$version+local
-	AMD64_ROOTFS=$tree exec "$G2K/tools/scripts/amd64_chroot.sh" --user \
+	. "$G2K/versions.lock"
+	sources=$G2K/out/sources
+	unchecked=$G2K/out/emulator-deb
+	mkdir -p "$sources" "$unchecked"
+	for v in LABWC_ORIG WLROOTS_ORIG WLROOTS_DEBIAN WAYLAND_ORIG; do
+		eval "url=\$$v sha=\$${v}_SHA256"
+		f=$sources/${url##*/}
+		[ -f "$f" ] || { curl -fsSL --retry 3 -o "$f.part" "$url" && mv "$f.part" "$f"; }
+		echo "$sha  $f" | sha256sum -c --quiet
+	done
+	deb=garaho2k-emulator_$version~ubuntu24.04_amd64.deb
+	AMD64_ROOTFS=$tree "$G2K/tools/scripts/amd64_chroot.sh" --user \
 		"/work/garaho2k/scripts/build-emulator-deb.sh --in-chroot '$version~ubuntu24.04'"
+	echo "=== Checking what it adds to a PC ==="
+	python3 "$G2K/scripts/check-deb-footprint.py" "$unchecked/$deb" || {
+		echo "not put into out/debs: $unchecked/$deb" >&2
+		exit 1
+	}
+	rm -f "$G2K"/out/debs/garaho2k-emulator_*_amd64.deb
+	mv "$unchecked/$deb" "$G2K/out/debs/"
+	echo "=== $G2K/out/debs/$deb ==="
+	exit 0
 fi
 
 version=$2
@@ -52,7 +80,8 @@ stage=$work/stage	# everything, with headers
 root=$work/debian/$name	# what goes into the package
 mkdir -p "$work/pc" "$root/DEBIAN" "$root$prefix" "$root/usr/bin" "$root/usr/share/doc/$name"
 
-export PKG_CONFIG_PATH=$work/pc LDFLAGS="-Wl,-rpath,$prefix/lib"
+# The old kind of rpath, which also covers what the libraries in there need themselves.
+export PKG_CONFIG_PATH=$work/pc LDFLAGS="-Wl,--disable-new-dtags,-rpath,$prefix/lib"
 for comp in ui/libbananui ui/shell ui/apps ui/clock system/sysd emulator; do
 	echo "=== Building $comp ==="
 	opts=
@@ -72,6 +101,11 @@ for comp in ui/libbananui ui/shell ui/apps ui/clock system/sysd emulator; do
 	done
 done
 
+echo "=== Building labwc ==="
+mkdir "$work/labwc"
+"$G2K/patches/labwc/build-private.sh" "$G2K/out/sources" "$prefix" "$stage" "$work/labwc" \
+	> "$work/log" 2>&1 || { tail -n 40 "$work/log" >&2; exit 1; }
+
 # Without the headers, the toolkit's examples and the phone's session files.
 cp -a "$stage$prefix"/. "$root$prefix/"
 cd "$root$prefix"
@@ -79,7 +113,13 @@ rm -rf include lib/pkgconfig lib/libigi.a lib/libbananui2.so etc share/wayland-s
 rm -f bin/bananui-uitest bin/bananui-menutest bin/bananui-session bin/inputdlg-client \
 	share/applications/de.abscue.obp.Bananui.UITest.desktop \
 	share/applications/de.abscue.obp.Bananui.MenuTest.desktop
-# Icons and phoc's GSettings schemas are looked up in XDG_DATA_DIRS too.
+# Ubuntu's own builds of these. Their packages recommend feedbackd (a service and udev rules)
+# and, through anthy-common, kasumi (an application in the menu).
+lib=/usr/lib/x86_64-linux-gnu
+cp -L $lib/libfeedback-0.0.so.0 $lib/libanthy.so.1 $lib/libanthydic.so.1 lib/
+mkdir -p share/anthy
+cp /usr/share/anthy/anthy.dic share/anthy/
+# Icons and GSettings schemas are looked up in XDG_DATA_DIRS too.
 ln -s /usr/share/icons share/icons
 ln -s /usr/share/glib-2.0 share/glib-2.0
 cat > "$root/usr/bin/bananui-emu" <<EOT
@@ -103,12 +143,23 @@ ln -s "../lib/$name/bin/bananui-emu-modem-ctl" "$root/usr/bin/bananui-emu-modem-
 		done
 	done
 	printf '\n===== system/sysd =====\n\nGPL-3.0-or-later\n'
+	. "$G2K/versions.lock"
+	printf '\n===== bin/labwc =====\n\nGPL-2.0-only, with wlroots and wayland (MIT) inside. Built from\n'
+	printf '%s\n' "$LABWC_ORIG" "$WLROOTS_ORIG" "$WLROOTS_DEBIAN" "$WAYLAND_ORIG"
+	echo 'with patches/labwc of the repository above.'
+	for p in libfeedback-0.0-0 libanthy1t64 anthy-common; do
+		printf '\n===== %s %s, from Ubuntu 24.04 =====\n\n' "$p" \
+			"$(dpkg-query -W -f '${Version}' "$p")"
+		cat "/usr/share/doc/$p/copyright"
+	done
 } > "$root/usr/share/doc/$name/copyright"
 
 # Library dependencies from the programs themselves.
 cd "$work"
 printf 'Source: %s\n\nPackage: %s\nArchitecture: amd64\n' "$name" "$name" > debian/control
 find "$root$prefix/bin" "$root$prefix/sbin" "$root$prefix/lib" "$root$prefix/libexec" -type f | while read -r f; do
+	# Not Ubuntu's copies: they need only each other, libc and glib.
+	case $f in */libanthy*|*/libfeedback*) continue ;; esac
 	[ "$(head -c 4 "$f" | tail -c 3)" != ELF ] || echo "$f"
 done > elf
 libs=$(xargs dpkg-shlibdeps -O --ignore-missing-info -l"$root$prefix/lib" < elf 2>"$work/log" |
@@ -122,15 +173,14 @@ Maintainer: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
 Section: utils
 Priority: optional
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: $libs, phoc, dbus-daemon, libglib2.0-bin, python3, xkb-data, anthy, adwaita-icon-theme, fonts-noto-cjk
-Recommends: alsa-utils, ffmpeg, wf-recorder
+Depends: $libs, wlr-randr, dbus-daemon, libglib2.0-bin, python3, xkb-data, adwaita-icon-theme, fonts-noto-cjk
+Recommends: alsa-utils
+Suggests: ffmpeg, wf-recorder
 Description: Garaho2k phone interface in a window on a PC
  Runs the interface of Garaho2k, a Linux system for Japanese feature phones, on
  an ordinary desktop: the screen and the phone's keys in one window, with a fake
  modem and battery. It does not use the network, the modem or the power settings
  of the PC. Start it with "bananui-emu".
 EOT
-deb=$G2K/out/debs/${name}_${version}_amd64.deb
-rm -f "$G2K/out/debs/${name}"_*_amd64.deb
-dpkg-deb --root-owner-group -Zxz --build "$root" "$deb" >/dev/null
-echo "=== $deb ==="
+dpkg-deb --root-owner-group -Zxz --build "$root" \
+	"$G2K/out/emulator-deb/${name}_${version}_amd64.deb" >/dev/null

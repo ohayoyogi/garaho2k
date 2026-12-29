@@ -75,3 +75,15 @@ JDK8_SHA256="9c70e102f527ac674ac2fe9c7d47b9a04e2d19842ba5ab8e9b33f368bbadfaea"
 # scripts/build-ui.sh into work/settings-daemons
 SETTINGS_DAEMONS_REPO="https://git.abscue.de/obp/bananui/settings-daemons.git"
 SETTINGS_DAEMONS_COMMIT="1c573ec37ea550fb6162d60135d95690dd074976"
+
+# The Debian 13 versions of the phone's labwc and what it is built with, for the copy in the
+# emulator's Ubuntu package (patches/labwc/build-private.sh). Same labwc version as
+# patches/labwc/build.sh.
+LABWC_ORIG="http://deb.debian.org/debian/pool/main/l/labwc/labwc_0.8.3.orig.tar.gz"
+LABWC_ORIG_SHA256="746be2ff2d0c0c0b795c97fa24c7058f75586685c88a1194c243b6a846f938a5"
+WLROOTS_ORIG="http://deb.debian.org/debian/pool/main/w/wlroots/wlroots_0.18.2.orig.tar.bz2"
+WLROOTS_ORIG_SHA256="a28061f7778f28f7be377fd4d6f0ebd58cb2a63b52460e9fde28e2ab43e80cab"
+WLROOTS_DEBIAN="http://deb.debian.org/debian/pool/main/w/wlroots/wlroots_0.18.2-3.debian.tar.xz"
+WLROOTS_DEBIAN_SHA256="4f8f1dc33b20e98ecb39667138faf31b700d72f3e327b54c869ed4db5d245056"
+WAYLAND_ORIG="http://deb.debian.org/debian/pool/main/w/wayland/wayland_1.23.1.orig.tar.gz"
+WAYLAND_ORIG_SHA256="158ec49af498f2558c7fbf7e8b070d010d4e270cc6076003a18a6c813f87e244"

@@ -4,16 +4,15 @@
 # modem, a fake battery and backlight, and a PC keyboard as the keypad. Nothing here
 # touches the host's radios, modem, backlight or power state.
 #
-#   bananui-emu [--headless] [--no-keypad] [--two-windows] [--scale N] [--size WxH] [--compositor phoc|labwc] [--modem-backend wroomd|mm]
+#   bananui-emu [--headless] [--no-keypad] [--two-windows] [--scale N] [--size WxH] [--modem-backend wroomd|mm]
 #
 # State (settings, messages, contacts) lives in ${BANANUI_EMU_HOME:-~/.local/share/bananui-emu}.
 set -eu
-headless=; no_keypad=; two_windows=; scale=2; size=480x854; compositor=
-# ModemManager and labwc, as on the phone (boot/initramfs/kyf31-session)
+headless=; no_keypad=; two_windows=; scale=2; size=480x854
+# ModemManager, as on the phone (boot/initramfs/kyf31-session)
 backend=${BANANUI_MODEM_BACKEND:-mm}
 while [ $# -gt 0 ]; do
 	case $1 in
-	--compositor) compositor=$2; shift ;;
 	--modem-backend)
 		case ${2:-} in wroomd|mm) backend=$2 ;; *) echo 'bananui-emu: expected wroomd or mm' >&2; exit 2 ;; esac
 		shift ;;
@@ -64,26 +63,15 @@ for d in "$here/../ui/shell/data/labwc" "$here/../share/bananui/labwc" \
 		break
 	fi
 done
-missing=
+[ -n "$labwc_run" ] || { echo 'bananui-emu: labwc session files not found' >&2; exit 1; }
+# The phone's compositor. The Ubuntu package has its own, first in PATH.
 for binary in labwc wlr-randr; do
-	command -v "$binary" >/dev/null || missing="$missing $binary"
+	command -v "$binary" >/dev/null || { echo "bananui-emu: $binary not found" >&2; exit 1; }
 done
-[ -n "$labwc_run" ] || missing="$missing session-files"
-# Ubuntu 24.04 has labwc 0.7.1, without -S and the input method protocol.
-[ -n "$missing" ] || labwc --help 2>&1 | grep -q -e --session || missing=' a-newer-labwc'
-case $compositor in
-phoc) ;;
-labwc)
-	[ -z "$missing" ] || { echo "bananui-emu: not found for labwc:$missing" >&2; exit 1; } ;;
-'')
-	# Like the phone: phoc when labwc is not complete.
-	compositor=labwc
-	if [ -n "$missing" ]; then
-		echo "bananui-emu: not found for labwc:$missing; using phoc" >&2
-		compositor=phoc
-	fi ;;
-*) echo "bananui-emu: unknown compositor $compositor" >&2; exit 2 ;;
-esac
+if ! labwc --help 2>&1 | grep -q -e --session; then
+	echo 'bananui-emu: this labwc is too old (0.8 or later is needed)' >&2
+	exit 1
+fi
 export labwc_run BANANUI_LABWC_SHELL=$shell
 
 host_runtime=${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}
@@ -158,16 +146,17 @@ if [ -z "${BANANUI_SYS_DIR:-}" ]; then
 	sysd=$(find_bin bananui-sysd) || echo 'bananui-emu: bananui-sysd not found; recording is off' >&2
 	export sysroot BANANUI_SYS_DIR="$sysroot/run"
 fi
-# No mouse pointer on the phone's screen: an empty cursor for labwc (Xcursor file with one
-# transparent pixel).
-mkdir -p "$runtime/icons/none/cursors"
-{
-	printf 'Xcur\020\0\0\0\0\0\001\0\001\0\0\0'
-	printf '\002\0\375\377\030\0\0\0\034\0\0\0'
-	printf '\044\0\0\0\002\0\375\377\030\0\0\0\001\0\0\0'
-	printf '\001\0\0\0\001\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0'
-} > "$runtime/icons/none/cursors/default"
-cp "$runtime/icons/none/cursors/default" "$runtime/icons/none/cursors/left_ptr"
+# No mouse pointer on the phone's screen until the mouse moves there (patches/labwc).
+export LABWC_HIDE_CURSOR_AT_START=1
+# Kana-kanji conversion: the package's dictionary if it has one, and what it learns stays
+# with the emulator instead of ~/.anthy.
+for d in "$here/../share/anthy" /usr/share/anthy; do
+	[ -f "$d/anthy.dic" ] || continue
+	mkdir -p "$home/data/anthy"
+	printf 'HOME %s\nANTHYDIR %s/\nDIC_FILE %s/anthy.dic\n' "$home/data/anthy" "$d" "$d" > "$runtime/anthy-conf"
+	export BANANUI_ANTHY_CONF="$runtime/anthy-conf"
+	break
+done
 # The phone daemons keep their stores in /var/lib/bananui; keep them with the emulator.
 mkdir -p "$home/data/bananui"
 export BANANUI_SMS_DIR="$home/data/bananui" BANANUI_CONTACTS_DIR="$home/data/bananui"
@@ -175,7 +164,6 @@ export XKB_DEFAULT_LAYOUT=bananui-emu XKB_DEFAULT_RULES=evdev
 export WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
 unset DISPLAY_SCALE 2>/dev/null || :
 
-config=$runtime/phoc.ini
 one_window=
 if [ -z "$headless" ] && [ -z "$no_keypad" ] && [ -z "$two_windows" ]; then
 	[ -n "$host_wayland" ] || [ -n "${DISPLAY:-}" ] || { echo "bananui-emu: no desktop (WAYLAND_DISPLAY or DISPLAY); use --headless" >&2; exit 1; }
@@ -196,11 +184,10 @@ else
 	echo 'bananui-emu: no desktop (WAYLAND_DISPLAY or DISPLAY); use --headless' >&2
 	exit 1
 fi
-printf '[core]\nxwayland=false\n\n[output:%s]\nmode=%s\nscale=%s\n' "$output" "$size" "$scale" > "$config"
 
 echo "bananui-emu: state in $home"
 echo "bananui-emu: events: ${event_env}DBUS_SYSTEM_BUS_ADDRESS=\$(cat $runtime/bus) bananui-emu-modem-ctl sms 090-0000-0001 テスト"
-export sysd shell modem config runtime keypad host_runtime host_wayland one_window size scale compositor output
+export sysd shell modem runtime keypad host_runtime host_wayland one_window size scale output
 dbus-run-session -- sh -eu -c '
 printf "%s\n" "$$" > "$runtime/session-pid"
 export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
@@ -222,12 +209,8 @@ for d in bananui-smsd bananui-calllogd; do
 	if command -v "$d" > /dev/null 2>&1; then "$d" > "$runtime/$d.log" 2>&1 & pids="$pids $!"; fi
 done
 start_compositor() {
-    if [ "$compositor" = labwc ]; then
-        export BANANUI_LABWC_OUTPUT=$output BANANUI_LABWC_SCALE=$scale BANANUI_LABWC_CUSTOM_MODE=$size
-        XCURSOR_PATH=$runtime/icons XCURSOR_THEME=none "$labwc_run" &
-    else
-        phoc -C "$config" -E "$shell" &
-    fi
+    export BANANUI_LABWC_OUTPUT=$output BANANUI_LABWC_SCALE=$scale BANANUI_LABWC_CUSTOM_MODE=$size
+    "$labwc_run" &
     compositor_pid=$!
     pids="$pids $compositor_pid"
 }
@@ -255,7 +238,6 @@ if [ -n "$keypad" ]; then
             else
                 echo "bananui-emu: 切り替え先のデスクトップがありません" >&2; exit 1
             fi
-            printf "[core]\nxwayland=false\n\n[output:%s]\nmode=%s\nscale=%s\n" "$output" "$size" "$scale" > "$config"
             start_compositor
             while [ ! -S "$runtime/wayland-0" ] && kill -0 "$compositor_pid" 2>/dev/null; do sleep 0.1; done
             one_window=

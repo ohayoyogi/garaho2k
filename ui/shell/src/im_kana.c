@@ -463,6 +463,10 @@ static bool im_anthy_ensure_context(struct bsh_input_method *im)
 {
 	struct im_kana *k = im->kana;
 	if (!k->anthy_initialized) {
+		/* A dictionary of its own (the emulator's package); unset on the phone. */
+		const char *conf = g_getenv("BANANUI_ANTHY_CONF");
+		if (conf && *conf)
+			anthy_conf_override("CONFFILE", conf);
 		if (anthy_init() < 0) {
 			g_warning("Could not initialize Anthy; kana input remains available");
 			return false;

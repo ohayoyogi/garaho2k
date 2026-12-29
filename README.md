@@ -51,6 +51,7 @@ garaho2k/
 詳細な設計・手順・構成は以下を参照してください：
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Garaho2k の全体設計と技術選定
 - [`docs/BUILD-AND-DEPLOY.md`](docs/BUILD-AND-DEPLOY.md) — ビルド・実機配置・検証手順
+- [`docs/PACKAGING.md`](docs/PACKAGING.md) — PC に入れるパッケージのルール
 - [`docs/REPOSITORY-LAYOUT.md`](docs/REPOSITORY-LAYOUT.md) — ディレクトリ構成・外部リポジトリ・パッチ列・ライセンス一覧
 
 ---
@@ -97,9 +98,11 @@ sudo apt install ./out/debs/garaho2k-emulator_*_amd64.deb
 bananui-emu
 ```
 
-終わるときは、起動した端末で Ctrl+C を押します。設定やメッセージは `~/.local/share/bananui-emu` に残ります。
+終わるときは、起動した端末で Ctrl+C を押します。設定やメッセージは `~/.local/share/bananui-emu` に残ります。画面の録画（F5）を使うときは、`sudo apt install ffmpeg wf-recorder` も実行します。
 
-deb を作るには `git`、`make`、`sudo`、`mmdebstrap` が必要です。初回だけ、ビルド用の Ubuntu の環境（約 1.1 GB）を `garaho2k` の隣に作ります。
+deb が PC に足すのは、エミュレータと、それが使うライブラリだけです。ログイン画面やほかのアプリの設定は変えません（[ルール](docs/PACKAGING.md)）。消すときは `sudo apt autoremove garaho2k-emulator` です。
+
+deb を作るには `git`、`make`、`sudo`、`mmdebstrap` が必要です。初回だけ、ビルド用とチェック用の Ubuntu の環境（合わせて約 1.5 GB）を `garaho2k` の隣に作ります。
 
 | 電話のキー | PC のキー |
 |---|---|

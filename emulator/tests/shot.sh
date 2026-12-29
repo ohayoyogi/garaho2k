@@ -12,15 +12,9 @@ mkdir -p "$runtime/config/bananui"
 printf '[power]\ndim-after=0\nblank-after=0\nsuspend-after-blank=0\n' > "$runtime/config/bananui/shell.ini"
 export XDG_RUNTIME_DIR="$runtime" XDG_CONFIG_HOME="$runtime/config" XDG_STATE_HOME="$runtime/state"
 export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 BANANUI_RFKILL_DIR= XDG_DATA_DIRS=/usr/local/share:/usr/share
-# labwc, as on the phone; SHOT_COMPOSITOR=phoc for the other one
-export SHOT_COMPOSITOR=${SHOT_COMPOSITOR:-labwc}
-if [ "$SHOT_COMPOSITOR" = labwc ]; then
-	export SHOT_LABWC=$here/../../ui/shell/data/labwc/run.sh XKB_DEFAULT_LAYOUT=us
-	export BANANUI_LABWC_OUTPUT=HEADLESS-1 BANANUI_LABWC_SCALE=${SHOT_SCALE:-2}
-	export BANANUI_LABWC_CUSTOM_MODE=480x854
-else
-	export SHOT_COMPOSITOR_CONFIG=${SHOT_COMPOSITOR_CONFIG:-$here/../../tools/headless/phoc-headless.ini}
-fi
+export SHOT_LABWC=$here/../../ui/shell/data/labwc/run.sh XKB_DEFAULT_LAYOUT=us
+export BANANUI_LABWC_OUTPUT=HEADLESS-1 BANANUI_LABWC_SCALE=${SHOT_SCALE:-2}
+export BANANUI_LABWC_CUSTOM_MODE=480x854
 export modem ctl out
 exec_status=0
 dbus-run-session -- sh -eu -c '
@@ -37,12 +31,7 @@ if [ "${BANANUI_MODEM_BACKEND:-}" = mm ]; then
     bananui-smsd --session-bus > "$out/smsd.log" 2>&1 & smsd=$!
     gdbus wait --session --timeout 5 de.abscue.obp.Messages
 fi
-(
-    if [ "$SHOT_COMPOSITOR" = labwc ]; then
-        exec "$SHOT_LABWC"
-    fi
-    exec "$SHOT_COMPOSITOR" -C "$SHOT_COMPOSITOR_CONFIG" -E /usr/local/libexec/bananui-shell
-) > "$out/phoc.log" 2>&1 & compositor=$!
+"$SHOT_LABWC" > "$out/labwc.log" 2>&1 & compositor=$!
 sleep "${SETTLE:-25}"
 export WAYLAND_DISPLAY=wayland-0
 grim -o HEADLESS-1 "$out/home.png"
