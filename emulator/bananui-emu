@@ -115,12 +115,18 @@ cleanup() {
         # dbus-run-session stops its bus only when the session ends by itself, and with the
         # bus go the services that it started. Killed first, it would leave them behind.
         n=0
-        while kill -0 "$session_pid" 2>/dev/null && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+        while kill -0 "$session_pid" 2>/dev/null && [ "$n" -lt 50 ]; do
+            sleep 0.1
+            n=$((n + 1))
+            # Ended while starting: the session writes its number only now.
+            [ ! -s "$runtime/session-pid" ] || kill "$(cat "$runtime/session-pid")" 2>/dev/null || :
+        done
         kill "$session_pid" 2>/dev/null || :
     fi
     rm -rf "$runtime"
 }
-trap cleanup EXIT HUP INT TERM
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 
 # A fake battery and backlight, so that the status bar and settings have something to show.
 mkdir -p "$runtime/power/battery" "$runtime/backlight/panel"

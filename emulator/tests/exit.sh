@@ -83,6 +83,16 @@ for signal in HUP INT TERM; do
 	wait "$pid" || :
 	nothing_left "$signal"
 done
+# A signal while it starts, before the session has told its process number
+for delay in 0.01 0.02 0.03 0.04 0.05 0.1; do
+	for signal in HUP INT; do
+		start --headless
+		sleep "$delay"
+		kill -s "$signal" -- "-$pid" 2> /dev/null || kill -s "$signal" "$pid"
+		wait "$pid" || :
+		nothing_left "$signal after $delay s"
+	done
+done
 closes() {
 	what=$1; shift
 	start "$@"
