@@ -28,19 +28,44 @@ cat > "$t/bin/stand-in" << 'EOF'
 case "$*" in *--help*) echo '  -S, --session'; exit 0 ;; esac
 exec sleep 60
 EOF
-chmod +x "$t/bin/stand-in"
-for f in bananui-shell bananui-emu-modem bananui-smsd labwc wlr-randr; do
+# The compositor only has its socket; of the windows, the one named in CLOSE is closed.
+cat > "$t/bin/labwc" << 'EOF'
+#!/bin/sh
+case "$*" in *--help*) echo '  -S, --session'; exit 0 ;; esac
+exec python3 -c 'import os, socket, time
+s = socket.socket(socket.AF_UNIX); s.bind(os.environ["XDG_RUNTIME_DIR"] + "/wayland-0"); time.sleep(60)'
+EOF
+cat > "$t/bin/bananui-emu-keypad" << 'EOF'
+#!/bin/sh
+case ${1:-window} in
+--probe) exit 0 ;;
+--wait-closed) [ "$CLOSE" = screen ] || exec sleep 60 ;;
+window) [ "$CLOSE" = keys ] || exec sleep 60 ;;
+esac
+sleep 3
+EOF
+chmod +x "$t/bin/stand-in" "$t/bin/labwc" "$t/bin/bananui-emu-keypad"
+for f in bananui-shell bananui-emu-modem bananui-smsd wlr-randr; do
 	ln -s stand-in "$t/bin/$f"
 done
 ln -s "$(readlink -f "$confine")" "$t/bin/bananui-emu-confine"
 
+start() {
+	env --default-signal=INT PATH="$t/bin:$PATH" HOME="$t/home" XDG_RUNTIME_DIR="$t/run" \
+		XDG_DATA_HOME= BANANUI_EMU_HOME= BANANUI_SYS_DIR="$t/run" WAYLAND_DISPLAY=none \
+		setsid "$here/../bananui-emu" --modem-backend wroomd "$@" > "$t/log" 2>&1 &
+	pid=$!
+}
+nothing_left() {
+	sleep 0.5
+	left=$(ours; ls "$t/run")
+	[ -z "$left" ] || { printf 'left after %s:\n%s\n' "$1" "$left" >&2; exit 1; }
+	echo "$1 OK"
+}
 for signal in HUP INT TERM; do
 	# The whole process group, as a terminal does it. A shell started in the background
 	# ignores INT, so setsid makes a new group and env resets the signal.
-	env --default-signal=INT PATH="$t/bin:$PATH" HOME="$t/home" XDG_RUNTIME_DIR="$t/run" \
-		XDG_DATA_HOME= BANANUI_EMU_HOME= BANANUI_SYS_DIR="$t/run" \
-		setsid "$here/../bananui-emu" --headless --modem-backend wroomd > "$t/log" 2>&1 &
-	pid=$!
+	start --headless
 	n=0
 	until ours | grep -q dbus-daemon && [ -s "$t"/run/bananui-emu.*/session-pid ]; do
 		n=$((n + 1))
@@ -56,8 +81,23 @@ for signal in HUP INT TERM; do
 	[ ! -s "$t/group" ] || { echo "in the terminal's process group:" >&2; cat "$t/group" >&2; exit 1; }
 	kill -s "$signal" -- "-$pid"
 	wait "$pid" || :
-	sleep 0.5
-	left=$(ours; ls "$t/run")
-	[ -z "$left" ] || { printf 'left after %s:\n%s\n' "$signal" "$left" >&2; exit 1; }
-	echo "$signal OK"
+	nothing_left "$signal"
 done
+closes() {
+	what=$1; shift
+	start "$@"
+	n=0
+	while kill -0 "$pid" 2> /dev/null; do
+		n=$((n + 1))
+		[ "$n" -lt 150 ] || { cat "$t/log" >&2; echo "goes on after: $what" >&2; exit 1; }
+		sleep 0.1
+	done
+	wait "$pid" || :
+	nothing_left "$what"
+}
+CLOSE=keys; export CLOSE
+closes 'closed window'
+closes 'closed keys of two windows' --two-windows
+CLOSE=screen
+closes 'closed screen of two windows' --two-windows
+closes 'closed screen without keys' --no-keypad

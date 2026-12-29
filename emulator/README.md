@@ -50,6 +50,9 @@ keypad; PC keys while the window has focus send the same phone keys. The screen 
 does not respond to clicks. If screencopy is unavailable, the launcher falls back to
 two windows. In two-window mode, focus the keypad window to forward PC keys.
 
+Closing the window ends the emulator; of two windows, closing either one does. Ctrl+C in the
+terminal and closing the terminal end it as well. Nothing keeps running.
+
 ### Keys
 
 | Phone key (also on the on-screen keypad) | PC key |
