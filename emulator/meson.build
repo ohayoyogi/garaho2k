@@ -5,6 +5,8 @@ dbus = gnome.gdbus_codegen('mock-wroomd', 'wroomd.xml', interface_prefix: 'de.ab
 modem = executable('bananui-emu-modem', 'modem.c', dbus, dependencies: gio, install: true)
 mm_dbus = gnome.gdbus_codegen('mock-mm', 'modemmanager.xml', interface_prefix: 'org.freedesktop.ModemManager1.', namespace: 'MockMm')
 mm = executable('bananui-emu-modem-mm', 'modem-mm.c', mm_dbus, dependencies: gio, install: true)
+confine = executable('bananui-emu-confine', 'confine.c', install: true)
+test('confine', find_program('tests/confine.sh'), args: [confine])
 install_data('bananui-emu-modem-ctl', install_dir: get_option('bindir'), install_mode: 'rwxr-xr-x')
 bus_test = find_program('tests/bus.sh')
 ctl = meson.current_source_dir() / 'bananui-emu-modem-ctl'

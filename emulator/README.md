@@ -25,6 +25,13 @@ input method protocol; the Ubuntu package brings the phone's.
 Settings, messages and contacts are kept in `~/.local/share/bananui-emu`
 (`BANANUI_EMU_HOME` to change). The device profile is `emulator.ini`.
 
+The phone's home directory is `home/` in there, not the user's: its `Pictures` and `Videos`
+are the ones the phone's programs show. With Landlock (Linux 5.13 or later, on by default in
+Ubuntu and Debian) `bananui-emu-confine` also keeps every program of the emulator from opening
+or changing files outside the state directory, its runtime directory, `/tmp` and a few devices; programs
+and system files are read-only. To give the phone a file, copy it into the state
+directory.
+
 The settings start as the phone's: `home.ini` and `input-method.ini` from `devices/common`,
 and the KYF31's `shell.ini` with the values in `data/shell.ini` put in (no blanking, and a
 message for the keys whose programs are not here). They are copied once: remove
