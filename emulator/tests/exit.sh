@@ -44,8 +44,14 @@ window) [ "$CLOSE" = keys ] || exec sleep 60 ;;
 esac
 sleep 3
 EOF
-chmod +x "$t/bin/stand-in" "$t/bin/labwc" "$t/bin/bananui-emu-keypad"
-for f in bananui-shell bananui-emu-modem bananui-smsd wlr-randr; do
+# One that starts something which hangs and does not listen to TERM
+cat > "$t/bin/bananui-smsd" << 'EOF'
+#!/bin/sh
+(trap '' TERM; exec sleep 60) &
+exec sleep 60
+EOF
+chmod +x "$t/bin/stand-in" "$t/bin/labwc" "$t/bin/bananui-emu-keypad" "$t/bin/bananui-smsd"
+for f in bananui-shell bananui-emu-modem wlr-randr; do
 	ln -s stand-in "$t/bin/$f"
 done
 ln -s "$(readlink -f "$confine")" "$t/bin/bananui-emu-confine"
@@ -84,7 +90,7 @@ for signal in HUP INT TERM; do
 	nothing_left "$signal"
 done
 # A signal while it starts, before the session has told its process number
-for delay in 0.01 0.02 0.03 0.04 0.05 0.1; do
+for delay in 0.005 0.01 0.015 0.02 0.025 0.03 0.04 0.05 0.1; do
 	for signal in HUP INT; do
 		start --headless
 		sleep "$delay"

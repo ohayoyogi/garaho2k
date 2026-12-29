@@ -36,6 +36,11 @@ Only the contents and names of files are protected. Landlock does not cover perm
 and extended attributes, so a program inside could still change those of the user's files. The
 phone's own programs have no operation that does.
 
+The sockets of the desktop stay reachable: the display, the session bus and the sound server.
+Those run outside the limits, so a program that speaks to them directly could have them record
+sound or make a file. J2ME programs cannot open such a socket. The limits are there against
+mistakes, not against a hostile program.
+
 The settings start as the phone's: `home.ini` and `input-method.ini` from `devices/common`,
 and the KYF31's `shell.ini` with the values in `data/shell.ini` put in (no blanking, and a
 message for the keys whose programs are not here). They are copied once: remove

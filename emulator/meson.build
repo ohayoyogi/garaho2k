@@ -7,7 +7,7 @@ mm_dbus = gnome.gdbus_codegen('mock-mm', 'modemmanager.xml', interface_prefix: '
 mm = executable('bananui-emu-modem-mm', 'modem-mm.c', mm_dbus, dependencies: gio, install: true)
 confine = executable('bananui-emu-confine', 'confine.c', install: true)
 test('confine', find_program('tests/confine.sh'), args: [confine])
-test('exit', find_program('tests/exit.sh'), args: [confine], timeout: 120)
+test('exit', find_program('tests/exit.sh'), args: [confine], timeout: 240)
 install_data('bananui-emu-modem-ctl', install_dir: get_option('bindir'), install_mode: 'rwxr-xr-x')
 bus_test = find_program('tests/bus.sh')
 ctl = meson.current_source_dir() / 'bananui-emu-modem-ctl'

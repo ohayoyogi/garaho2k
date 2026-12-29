@@ -103,30 +103,47 @@ done
 rm -rf "$home/config/xkb"
 cp -R "$data/xkb" "$home/config/xkb"
 
-runtime=$(mktemp -d "$host_runtime/bananui-emu.XXXXXX")
-chmod 700 "$runtime"
+runtime=
 session_pid=
+# The processes of the emulator's own session (setsid, below)
+session_processes() {
+    cat /proc/[0-9]*/stat 2>/dev/null |
+        awk -v session="$session_pid" '{ pid = $1; sub(/^.*\) /, ""); if ($4 == session) print pid }'
+}
+# Wait until they have all ended, at most $1 tenths of a second.
+session_ended() {
+    n=0
+    while [ -n "$(session_processes)" ]; do
+        [ "$n" -lt "$1" ] || return 1
+        sleep 0.1
+        n=$((n + 1))
+    done
+}
 cleanup() {
     trap '' HUP INT TERM
-    if [ -f "$runtime/session-pid" ]; then
-        kill "$(cat "$runtime/session-pid")" 2>/dev/null || :
-    fi
+    [ -n "$runtime" ] || return 0
     if [ -n "$session_pid" ]; then
         # dbus-run-session stops its bus only when the session ends by itself, and with the
         # bus go the services that it started. Killed first, it would leave them behind.
         n=0
         while kill -0 "$session_pid" 2>/dev/null && [ "$n" -lt 50 ]; do
+            # Ended while starting, the session writes its number only now.
+            [ ! -s "$runtime/session-pid" ] || kill "$(cat "$runtime/session-pid")" 2>/dev/null || :
             sleep 0.1
             n=$((n + 1))
-            # Ended while starting: the session writes its number only now.
-            [ ! -s "$runtime/session-pid" ] || kill "$(cat "$runtime/session-pid")" 2>/dev/null || :
         done
-        kill "$session_pid" 2>/dev/null || :
+        # Programs end with the phone's screen, and may have something to save. One that hangs,
+        # such as a Java program whose sound the PC does not take, is stopped.
+        session_ended 20 || kill $(session_processes) 2>/dev/null || :
+        session_ended 10 || kill -9 $(session_processes) 2>/dev/null || :
     fi
     rm -rf "$runtime"
 }
+# Before the directory is there, so that a signal finds either none or its name.
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
+runtime=$(mktemp -d "$host_runtime/bananui-emu.XXXXXX")
+chmod 700 "$runtime"
 
 # A fake battery and backlight, so that the status bar and settings have something to show.
 mkdir -p "$runtime/power/battery" "$runtime/backlight/panel"
