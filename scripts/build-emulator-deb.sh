@@ -9,7 +9,7 @@
 #
 # Everything lives in its own prefix, away from the host's programs. The shell lists every
 # application in XDG_DATA_DIRS, so the launcher script shows it only that prefix.
-# --compositor labwc needs a newer labwc than Ubuntu 24.04 has.
+# The compositor is phoc: labwc, the phone's, is too old in Ubuntu 24.04.
 #
 # Usage: ./scripts/build-emulator-deb.sh
 set -eu
@@ -18,18 +18,22 @@ G2K=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 if [ "${1:-}" != --in-chroot ]; then
 	K=${G2K_WORKSPACE:-$(cd "$G2K/.." && pwd)}
 	tree=$K/rootfs-noble-amd64
-	if [ ! -e "$tree/.garaho2k-ready" ]; then
+	packages="meson ninja-build gcc dpkg-dev pkgconf gettext python3
+		libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev
+		librsvg2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev libgtk-4-dev
+		libgnome-desktop-3-dev libfeedback-dev libanthy-dev libgsound-dev
+		libglib2.0-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev
+		libswresample-dev libasound2-dev"
+	packages=$(echo $packages)
+	if [ ! -e "$tree" ]; then
 		command -v mmdebstrap >/dev/null || { echo "install mmdebstrap on the host first" >&2; exit 1; }
-		[ ! -e "$tree" ] || { echo "$tree is incomplete: remove it and run this again" >&2; exit 1; }
 		m=${UBUNTU_MIRROR:-http://archive.ubuntu.com/ubuntu}
-		sudo mmdebstrap --mode=root --variant=minbase --include="$(echo \
-			meson ninja-build gcc dpkg-dev pkgconf gettext python3 \
-			libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev \
-			librsvg2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev libgtk-4-dev \
-			libgnome-desktop-3-dev libfeedback-dev libanthy-dev libgsound-dev \
-			libglib2.0-dev)" \
+		sudo mmdebstrap --mode=root --variant=minbase --include="$packages" \
 			noble "$tree" "deb $m noble main universe" "deb $m noble-updates main universe"
-		sudo touch "$tree/.garaho2k-ready"
+		echo "$packages" | sudo tee "$tree/.garaho2k-packages" >/dev/null
+	elif [ "$(cat "$tree/.garaho2k-packages" 2>/dev/null)" != "$packages" ]; then
+		echo "$tree is incomplete or older than this script: remove it and run this again" >&2
+		exit 1
 	fi
 	mkdir -p "$G2K/out/debs"
 	# The version follows the commit; a later commit is a newer package.
@@ -49,11 +53,12 @@ root=$work/debian/$name	# what goes into the package
 mkdir -p "$work/pc" "$root/DEBIAN" "$root$prefix" "$root/usr/bin" "$root/usr/share/doc/$name"
 
 export PKG_CONFIG_PATH=$work/pc LDFLAGS="-Wl,-rpath,$prefix/lib"
-for comp in ui/libbananui ui/shell ui/apps ui/clock emulator; do
+for comp in ui/libbananui ui/shell ui/apps ui/clock system/sysd emulator; do
 	echo "=== Building $comp ==="
 	opts=
 	# The shell's own status icons, which the phone keeps in the Adwaita directory.
 	[ "$comp" != ui/shell ] || opts=-Dcellular_icon_dir=$prefix/share/pixmaps
+	[ "$comp" != ui/apps ] || opts=-Dvideo=enabled
 	# werror: Ubuntu's compiler adds warnings that Debian's does not have.
 	{
 		meson setup "$work/build/$comp" "$G2K/$comp" --prefix="$prefix" --libdir=lib \
@@ -97,12 +102,13 @@ ln -s "../lib/$name/bin/bananui-emu-modem-ctl" "$root/usr/bin/bananui-emu-modem-
 			break
 		done
 	done
+	printf '\n===== system/sysd =====\n\nGPL-3.0-or-later\n'
 } > "$root/usr/share/doc/$name/copyright"
 
 # Library dependencies from the programs themselves.
 cd "$work"
 printf 'Source: %s\n\nPackage: %s\nArchitecture: amd64\n' "$name" "$name" > debian/control
-find "$root$prefix/bin" "$root$prefix/lib" "$root$prefix/libexec" -type f | while read -r f; do
+find "$root$prefix/bin" "$root$prefix/sbin" "$root$prefix/lib" "$root$prefix/libexec" -type f | while read -r f; do
 	[ "$(head -c 4 "$f" | tail -c 3)" != ELF ] || echo "$f"
 done > elf
 libs=$(xargs dpkg-shlibdeps -O --ignore-missing-info -l"$root$prefix/lib" < elf 2>"$work/log" |
@@ -117,6 +123,7 @@ Section: utils
 Priority: optional
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: $libs, phoc, dbus-daemon, libglib2.0-bin, python3, xkb-data, anthy, adwaita-icon-theme, fonts-noto-cjk
+Recommends: alsa-utils, ffmpeg, wf-recorder
 Description: Garaho2k phone interface in a window on a PC
  Runs the interface of Garaho2k, a Linux system for Japanese feature phones, on
  an ordinary desktop: the screen and the phone's keys in one window, with a fake

@@ -148,7 +148,7 @@ export BANANUI_BACKLIGHT_DIR="$tmp/backlight" BANANUI_DEVICE_PROFILE="$here/../d
 mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/bananui" "$BANANUI_SMS_DIR" "$BANANUI_SYS_DIR" \
     "$BANANUI_POWER_SUPPLY_DIR" "$BANANUI_BACKLIGHT_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
-cp "$here/../data/shell.ini" "$XDG_CONFIG_HOME/bananui/"
+printf '[power]\ndim-after=0\nblank-after=0\nsuspend-after-blank=0\n' > "$XDG_CONFIG_HOME/bananui/shell.ini"
 # Freeze the clock and backdrop so the modem is the only visual change.
 printf '[home]\nclock-format=12:00\ndate=false\nstatus-line=true\nwallpaper-animation=none\n' > "$XDG_CONFIG_HOME/bananui/home.ini"
 
@@ -197,7 +197,9 @@ else
     echo 'SKIP: kyf31-callaudio unavailable'
 fi
 
-capture() { grim -o HEADLESS-1 "$tmp/current.png"; }
+# Only the status bar and the operator's name: the notices further down grow with each
+# missed call and message.
+capture() { grim -g '0,0 640x100' "$tmp/current.png"; }
 frame_matches() { capture && cmp -s "$tmp/current.png" "$tmp/$1.png"; }
 frame_differs() { capture && ! cmp -s "$tmp/current.png" "$tmp/$1.png"; }
 "$ctl" signal 4
@@ -309,7 +311,7 @@ grep -q "InterfacesRemoved.*$root/Modem/1" "$tmp/swap-signals.log"
 MM_TEST
 fi
 exec dbus-run-session -- sh -eu -c '
-unset BANANUI_MODEM_BACKEND
+export BANANUI_MODEM_BACKEND=wroomd
 export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
 export XDG_STATE_HOME=$(mktemp -d)
 "$modem" & pid=$!

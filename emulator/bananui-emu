@@ -8,8 +8,9 @@
 #
 # State (settings, messages, contacts) lives in ${BANANUI_EMU_HOME:-~/.local/share/bananui-emu}.
 set -eu
-headless=; no_keypad=; two_windows=; scale=2; size=480x854; compositor=phoc
-backend=${BANANUI_MODEM_BACKEND:-}
+headless=; no_keypad=; two_windows=; scale=2; size=480x854; compositor=
+# ModemManager and labwc, as on the phone (boot/initramfs/kyf31-session)
+backend=${BANANUI_MODEM_BACKEND:-mm}
 while [ $# -gt 0 ]; do
 	case $1 in
 	--compositor) compositor=$2; shift ;;
@@ -36,45 +37,54 @@ done
 find_bin() {
 	for c in "$@"; do
 		command -v "$c" 2>/dev/null && return 0
-		for d in "$here" /usr/local/libexec /usr/libexec; do
+		for d in "$here" "$here/../libexec" "$here/../sbin" /usr/local/libexec /usr/local/sbin /usr/libexec; do
 			[ -x "$d/$c" ] && { echo "$d/$c"; return 0; }
 		done
 	done
 	return 1
 }
 shell=$(find_bin bananui-shell) || { echo 'bananui-emu: bananui-shell not found' >&2; exit 1; }
-modem_bin=bananui-emu-modem
 event_env=
 case $backend in
-mm)
-	modem_bin=bananui-emu-modem-mm
-	export BANANUI_MODEM_BACKEND=mm
-	event_env='BANANUI_MODEM_BACKEND=mm '
+mm) modem_bin=bananui-emu-modem-mm ;;
+wroomd)
+	modem_bin=bananui-emu-modem
+	event_env='BANANUI_MODEM_BACKEND=wroomd '
 	;;
-wroomd) export BANANUI_MODEM_BACKEND=wroomd ;;
+*) echo 'bananui-emu: expected wroomd or mm' >&2; exit 2 ;;
 esac
+export BANANUI_MODEM_BACKEND=$backend
 modem=$(find_bin "$modem_bin") || { echo "bananui-emu: $modem_bin not found" >&2; exit 1; }
 
+labwc_run=
+for d in "$here/../ui/shell/data/labwc" "$here/../share/bananui/labwc" \
+		/usr/local/share/bananui/labwc /usr/share/bananui/labwc; do
+	if [ -r "$d/rc.xml" ] && [ -x "$d/start.sh" ] && [ -x "$d/run.sh" ]; then
+		labwc_run=$d/run.sh
+		break
+	fi
+done
+missing=
+for binary in labwc wlr-randr; do
+	command -v "$binary" >/dev/null || missing="$missing $binary"
+done
+[ -n "$labwc_run" ] || missing="$missing session-files"
+# Ubuntu 24.04 has labwc 0.7.1, without -S and the input method protocol.
+[ -n "$missing" ] || labwc --help 2>&1 | grep -q -e --session || missing=' a-newer-labwc'
 case $compositor in
 phoc) ;;
 labwc)
-	for binary in labwc wlr-randr; do
-		command -v "$binary" >/dev/null || { echo "bananui-emu: $binary not found" >&2; exit 1; }
-	done
-	labwc_dir=
-	for d in "$here/../ui/shell/data/labwc" "$here/../share/bananui/labwc" \
-			/usr/local/share/bananui/labwc /usr/share/bananui/labwc; do
-		if [ -r "$d/rc.xml" ] && [ -x "$d/start.sh" ]; then
-			labwc_dir=$d
-			break
-		fi
-	done
-	[ -n "$labwc_dir" ] || { echo "bananui-emu: labwc session files not found" >&2; exit 1; }
-	export labwc_dir BANANUI_LABWC_START=$labwc_dir/start.sh BANANUI_LABWC_SHELL=$shell
-	export LABWC_SESSION_COMMAND="sh -c 'exec \"\$BANANUI_LABWC_START\"'"
-	;;
+	[ -z "$missing" ] || { echo "bananui-emu: not found for labwc:$missing" >&2; exit 1; } ;;
+'')
+	# Like the phone: phoc when labwc is not complete.
+	compositor=labwc
+	if [ -n "$missing" ]; then
+		echo "bananui-emu: not found for labwc:$missing; using phoc" >&2
+		compositor=phoc
+	fi ;;
 *) echo "bananui-emu: unknown compositor $compositor" >&2; exit 2 ;;
 esac
+export labwc_run BANANUI_LABWC_SHELL=$shell
 
 host_runtime=${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}
 host_wayland=${WAYLAND_DISPLAY:-}
@@ -84,8 +94,26 @@ if [ -z "$headless" ] && [ -z "$no_keypad" ]; then
 fi
 home=${BANANUI_EMU_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/bananui-emu}
 mkdir -p "$home/config/bananui" "$home/data" "$home/state"
-for f in shell.ini home.ini; do
-	[ -f "$home/config/bananui/$f" ] || cp "$data/$f" "$home/config/bananui/$f"
+# The settings start as the phone's (from the package, or from the source tree).
+devices=$here/../devices
+for f in home.ini input-method.ini shell.ini; do
+	[ ! -f "$home/config/bananui/$f" ] || continue
+	src=$data/phone/$f
+	[ -f "$src" ] || src=$devices/common/config-pkg/etc/bananui/$f
+	[ -f "$src" ] || src=$devices/kyocera-kyf31/config-pkg/etc/bananui/$f
+	if [ "$f" = shell.ini ]; then
+		# Put the values of the emulator's own file into the sections of the phone's.
+		awk '
+			/^\[/ { section = $0 }
+			{ key = $0; sub(/[[:space:]]*=.*/, "", key); known = /^[a-z]/ && index($0, "=") }
+			NR == FNR { if (known) value[section, key] = $0; next }
+			known && (section, key) in value { print value[section, key]; next }
+			{ print }
+		' "$data/$f" "$src" > "$home/config/bananui/$f.new"
+		mv "$home/config/bananui/$f.new" "$home/config/bananui/$f"
+	else
+		cp "$src" "$home/config/bananui/$f"
+	fi
 done
 # libxkbcommon reads $XDG_CONFIG_HOME/xkb before the system tree: the keypad layout.
 rm -rf "$home/config/xkb"
@@ -120,6 +148,26 @@ export BANANUI_DEVICE_PROFILE="$data/emulator.ini"
 export BANANUI_RFKILL_DIR= BANANUI_BACKLIGHT_DIR="$runtime/backlight"
 export BANANUI_TEST_POWER_SUPPLY_DIR="$runtime/power" BANANUI_POWER_SUPPLY_DIR="$runtime/power"
 export BANANUI_WIFI_IFACE=none
+# The phone's system daemon, on a scratch tree instead of the PC's /sys and /run. A caller
+# may have its own (tools/headless/with-fake-wifi.sh).
+sysd=
+if [ -z "${BANANUI_SYS_DIR:-}" ]; then
+	sysroot=$runtime/system
+	mkdir -p "$sysroot/run" "$sysroot/sys/power"
+	touch "$sysroot/sys/power/wake_lock" "$sysroot/sys/power/wake_unlock"
+	sysd=$(find_bin bananui-sysd) || echo 'bananui-emu: bananui-sysd not found; recording is off' >&2
+	export sysroot BANANUI_SYS_DIR="$sysroot/run"
+fi
+# No mouse pointer on the phone's screen: an empty cursor for labwc (Xcursor file with one
+# transparent pixel).
+mkdir -p "$runtime/icons/none/cursors"
+{
+	printf 'Xcur\020\0\0\0\0\0\001\0\001\0\0\0'
+	printf '\002\0\375\377\030\0\0\0\034\0\0\0'
+	printf '\044\0\0\0\002\0\375\377\030\0\0\0\001\0\0\0'
+	printf '\001\0\0\0\001\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0'
+} > "$runtime/icons/none/cursors/default"
+cp "$runtime/icons/none/cursors/default" "$runtime/icons/none/cursors/left_ptr"
 # The phone daemons keep their stores in /var/lib/bananui; keep them with the emulator.
 mkdir -p "$home/data/bananui"
 export BANANUI_SMS_DIR="$home/data/bananui" BANANUI_CONTACTS_DIR="$home/data/bananui"
@@ -152,13 +200,19 @@ printf '[core]\nxwayland=false\n\n[output:%s]\nmode=%s\nscale=%s\n' "$output" "$
 
 echo "bananui-emu: state in $home"
 echo "bananui-emu: events: ${event_env}DBUS_SYSTEM_BUS_ADDRESS=\$(cat $runtime/bus) bananui-emu-modem-ctl sms 090-0000-0001 テスト"
-export shell modem config runtime keypad host_runtime host_wayland one_window size scale compositor output
+export sysd shell modem config runtime keypad host_runtime host_wayland one_window size scale compositor output
 dbus-run-session -- sh -eu -c '
 printf "%s\n" "$$" > "$runtime/session-pid"
 export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
 printf "%s\n" "$DBUS_SESSION_BUS_ADDRESS" > "$runtime/bus"
 "$modem" > "$runtime/modem.log" 2>&1 &
 pids=$!
+if [ -n "$sysd" ]; then
+	"$sysd" --uid "$(id -u)" --socket /run/control --root "$sysroot" > "$runtime/sysd.log" 2>&1 &
+	pids="$pids $!"
+	n=0
+	while [ ! -S "$BANANUI_SYS_DIR/control" ] && [ "$n" -lt 30 ]; do sleep 0.1; n=$((n + 1)); done
+fi
 trap '"'"'kill $pids 2>/dev/null || :'"'"' EXIT INT TERM
 if [ "${BANANUI_MODEM_BACKEND:-}" = mm ]; then
 	gdbus wait --system --timeout 5 org.freedesktop.ModemManager1
@@ -170,7 +224,7 @@ done
 start_compositor() {
     if [ "$compositor" = labwc ]; then
         export BANANUI_LABWC_OUTPUT=$output BANANUI_LABWC_SCALE=$scale BANANUI_LABWC_CUSTOM_MODE=$size
-        labwc -C "$labwc_dir" -S "$LABWC_SESSION_COMMAND" &
+        XCURSOR_PATH=$runtime/icons XCURSOR_THEME=none "$labwc_run" &
     else
         phoc -C "$config" -E "$shell" &
     fi
@@ -178,6 +232,12 @@ start_compositor() {
     pids="$pids $compositor_pid"
 }
 start_compositor
+# Alarms, without the wakeup from sleep, which needs a privilege.
+if command -v bananui-alarmd > /dev/null 2>&1; then
+	WAYLAND_DISPLAY=wayland-0 bananui-alarmd --no-wake --store "$BANANUI_SMS_DIR/alarms.ini" \
+		> "$runtime/bananui-alarmd.log" 2>&1 &
+	pids="$pids $!"
+fi
 if [ -n "$keypad" ]; then
     while [ ! -S "$runtime/wayland-0" ] && kill -0 "$compositor_pid" 2>/dev/null; do sleep 0.1; done
     if [ -S "$runtime/wayland-0" ]; then
