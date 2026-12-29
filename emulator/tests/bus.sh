@@ -148,7 +148,7 @@ export BANANUI_BACKLIGHT_DIR="$tmp/backlight" BANANUI_DEVICE_PROFILE="$here/../d
 mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/bananui" "$BANANUI_SMS_DIR" "$BANANUI_SYS_DIR" \
     "$BANANUI_POWER_SUPPLY_DIR" "$BANANUI_BACKLIGHT_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
-cp "$here/../data/shell.ini" "$XDG_CONFIG_HOME/bananui/"
+printf '[power]\ndim-after=0\nblank-after=0\nsuspend-after-blank=0\n' > "$XDG_CONFIG_HOME/bananui/shell.ini"
 # Freeze the clock and backdrop so the modem is the only visual change.
 printf '[home]\nclock-format=12:00\ndate=false\nstatus-line=true\nwallpaper-animation=none\n' > "$XDG_CONFIG_HOME/bananui/home.ini"
 
@@ -197,15 +197,19 @@ else
     echo 'SKIP: kyf31-callaudio unavailable'
 fi
 
-capture() { grim -o HEADLESS-1 "$tmp/current.png"; }
+# Only the status bar and the operator's name: the notices further down grow with each
+# missed call and message.
+capture() { grim -g '0,0 240x60' "$tmp/current.png"; }
 frame_matches() { capture && cmp -s "$tmp/current.png" "$tmp/$1.png"; }
 frame_differs() { capture && ! cmp -s "$tmp/current.png" "$tmp/$1.png"; }
 "$ctl" signal 4
-if [ -n "$shell" ] && command -v phoc >/dev/null && command -v grim >/dev/null &&
+if [ -n "$shell" ] && command -v labwc >/dev/null && command -v wlr-randr >/dev/null && command -v grim >/dev/null &&
         command -v dbus-monitor >/dev/null; then
     unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET
     export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
-    start_client phoc phoc -C "$here/../../tools/headless/phoc-headless.ini" -E "$shell"
+    export BANANUI_LABWC_OUTPUT=HEADLESS-1 BANANUI_LABWC_SCALE=2
+    export BANANUI_LABWC_CUSTOM_MODE=480x854 BANANUI_LABWC_SHELL="$shell"
+    start_client labwc "$here/../../ui/shell/data/labwc/run.sh"
     gdbus wait --session --timeout 15 org.freedesktop.Notifications
     export WAYLAND_DISPLAY=wayland-0
     wait_for capture
@@ -222,7 +226,7 @@ if [ -n "$shell" ] && command -v phoc >/dev/null && command -v grim >/dev/null &
 else
     shell=
     if [ "$(id -u)" -ne 0 ]; then
-        echo 'SKIP: bananui-shell, phoc, grim or dbus-monitor unavailable'
+        echo 'SKIP: bananui-shell, labwc, wlr-randr, grim or dbus-monitor unavailable'
     fi
 fi
 
@@ -309,7 +313,7 @@ grep -q "InterfacesRemoved.*$root/Modem/1" "$tmp/swap-signals.log"
 MM_TEST
 fi
 exec dbus-run-session -- sh -eu -c '
-unset BANANUI_MODEM_BACKEND
+export BANANUI_MODEM_BACKEND=wroomd
 export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
 export XDG_STATE_HOME=$(mktemp -d)
 "$modem" & pid=$!

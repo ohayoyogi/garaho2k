@@ -51,6 +51,7 @@ garaho2k/
 詳細な設計・手順・構成は以下を参照してください：
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Garaho2k の全体設計と技術選定
 - [`docs/BUILD-AND-DEPLOY.md`](docs/BUILD-AND-DEPLOY.md) — ビルド・実機配置・検証手順
+- [`docs/PACKAGING.md`](docs/PACKAGING.md) — PC に入れるパッケージのルール
 - [`docs/REPOSITORY-LAYOUT.md`](docs/REPOSITORY-LAYOUT.md) — ディレクトリ構成・外部リポジトリ・パッチ列・ライセンス一覧
 
 ---
@@ -76,12 +77,50 @@ make debs
 make prepare-ruffle
 make flashlite
 
-# PC デスクトップ向けエミュレータのビルド (amd64 chroot)
-make emulator
+# PC デスクトップ向けエミュレータの deb (Ubuntu 24.04 用。使い方は次の節)
+make emulator-deb
 
 # Debian trixie armhf rootfs アーカイブの再生成
 make rootfs
 ```
+
+---
+
+## PC でエミュレータを試す
+
+実機がなくても、Linux のデスクトップで待ち受けやアプリを動かせます。画面と電話のキーが 1 つのウィンドウに出ます。モデムと電池は模擬なので、実際の通信はしません。
+
+Ubuntu 24.04（amd64）で、`garaho2k` の中で次を実行します。
+
+```sh
+make emulator-deb       # deb を作る（受け取った deb を入れるなら不要）
+sudo apt install ./out/debs/garaho2k-emulator_*_amd64.deb
+bananui-emu
+```
+
+終わるときは、起動した端末で Ctrl+C を押します。設定やメッセージは `~/.local/share/bananui-emu` に残ります。画面の録画（F5）を使うときは、`sudo apt install ffmpeg wf-recorder` も実行します。
+
+deb が PC に足すのは、エミュレータと、それが使うライブラリだけです。ログイン画面やほかのアプリの設定は変えません（[ルール](docs/PACKAGING.md)）。消すときは `sudo apt autoremove garaho2k-emulator` です。
+
+deb を作るには `git`、`make`、`sudo`、`mmdebstrap` が必要です。初回だけ、ビルド用とチェック用の Ubuntu の環境（合わせて約 1.5 GB）を `garaho2k` の隣に作ります。
+
+| 電話のキー | PC のキー |
+|---|---|
+| 十字キー / 決定 | 矢印 / Enter |
+| 左右のソフトキー | F1 / F2 |
+| メール / ブラウザ | F3 / F4 |
+| クリア | BackSpace |
+| 通話 / 終話（待ち受けに戻る） | F9 / F10 |
+| 0〜9 | 数字キー |
+| `*` / `#` | F11 / F12（テンキーの `*` / `/` でも可） |
+
+2 ウィンドウでの表示、着信や SMS の模擬など、ほかの使い方は [`emulator/README.md`](emulator/README.md) を参照してください。
+
+### 制限
+
+- 動作を確かめたのは、画面を出さない Wayland の環境での表示と、PC のキー操作です。GNOME や KDE などの実際のデスクトップ、ウィンドウのキーのマウス操作、X11、音は未確認です。
+- テレビ、ブラウザ、Flash の待ち受け、J2ME の実行環境は含まれません。
+- キーの割り当てと待ち受けは KYF31 の設定から始まります。前の版を使ったことがある場合は、`~/.local/share/bananui-emu/config/bananui` を消すと新しい設定になります。
 
 ---
 
