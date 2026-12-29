@@ -40,6 +40,8 @@ static GtkWidget *canvas;
 static struct zwlr_screencopy_manager_v1 *capture_manager;
 static struct zwlr_screencopy_frame_v1 *capture_frame;
 static struct wl_output *output;
+static uint32_t output_id;
+static gboolean output_gone;
 static struct wl_shm *shm;
 static gboolean one_window;
 static cairo_surface_t *screen;
@@ -121,12 +123,12 @@ static void disconnect_target(void) {
 static void global(void *data, struct wl_registry *reg, uint32_t id, const char *iface, uint32_t version) {
  (void)data; (void)version;
  if (!strcmp(iface, zwlr_screencopy_manager_v1_interface.name) && version>=2 && !capture_manager) capture_manager=wl_registry_bind(reg,id,&zwlr_screencopy_manager_v1_interface,2);
- if (!strcmp(iface, wl_output_interface.name) && !output) output=wl_registry_bind(reg,id,&wl_output_interface,1);
+ if (!strcmp(iface, wl_output_interface.name) && !output) { output=wl_registry_bind(reg,id,&wl_output_interface,1); output_id=id; }
  if (!strcmp(iface, wl_shm_interface.name) && !shm) shm=wl_registry_bind(reg,id,&wl_shm_interface,1);
  if (!strcmp(iface, wl_seat_interface.name) && !seat) seat=wl_registry_bind(reg,id,&wl_seat_interface,1);
  if (!strcmp(iface, zwp_virtual_keyboard_manager_v1_interface.name) && !manager) manager=wl_registry_bind(reg,id,&zwp_virtual_keyboard_manager_v1_interface,1);
 }
-static void global_remove(void *data, struct wl_registry *reg, uint32_t id) { (void)data; (void)reg; (void)id; }
+static void global_remove(void *data, struct wl_registry *reg, uint32_t id) { (void)data; (void)reg; if (output && id==output_id) output_gone=TRUE; }
 static const struct wl_registry_listener registry_listener={global,global_remove};
 static gboolean display_ready(gint fd, GIOCondition condition, gpointer data) {
  (void)fd; (void)data;
@@ -298,6 +300,15 @@ static void activate(GtkApplication *app, gpointer data) {
  gtk_window_present(GTK_WINDOW(window)); connect_target(NULL); g_timeout_add_seconds(1,connect_target,NULL);
 }
 int main(int argc,char **argv) {
+ /* Return when the phone's screen is gone: its window was closed, or the session ended. */
+ if (argc==2 && !strcmp(argv[1],"--wait-closed")) {
+  const char *target=g_getenv("BANANUI_EMU_TARGET"); display=target?wl_display_connect(target):NULL;
+  if (!display) return 1;
+  struct wl_registry *reg=wl_display_get_registry(display); wl_registry_add_listener(reg,&registry_listener,NULL);
+  if (wl_display_roundtrip(display)<0 || !output) return 1;
+  while (!output_gone && wl_display_dispatch(display)>=0) ;
+  return 0;
+ }
  if (argc==2 && !strcmp(argv[1],"--probe")) {
   const char *target=g_getenv("BANANUI_EMU_TARGET"); display=target?wl_display_connect(target):NULL;
   if (!display) return 1;

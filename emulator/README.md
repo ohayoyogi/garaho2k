@@ -27,10 +27,14 @@ Settings, messages and contacts are kept in `~/.local/share/bananui-emu`
 
 The phone's home directory is `home/` in there, not the user's: its `Pictures` and `Videos`
 are the ones the phone's programs show. With Landlock (Linux 5.13 or later, on by default in
-Ubuntu and Debian) `bananui-emu-confine` also keeps every program of the emulator from opening
-or changing files outside the state directory, its runtime directory, `/tmp` and a few devices; programs
-and system files are read-only. To give the phone a file, copy it into the state
-directory.
+Ubuntu and Debian) `bananui-emu-confine` also keeps every program of the emulator from opening,
+writing, moving or deleting files outside the state directory, its runtime directory, `/tmp`
+and a few devices; programs and system files are read-only. To give the phone a file, copy it
+into the state directory.
+
+Only the contents and names of files are protected. Landlock does not cover permissions, times
+and extended attributes, so a program inside could still change those of the user's files. The
+phone's own programs have no operation that does.
 
 The settings start as the phone's: `home.ini` and `input-method.ini` from `devices/common`,
 and the KYF31's `shell.ini` with the values in `data/shell.ini` put in (no blanking, and a
@@ -45,6 +49,9 @@ The default window displays the screen above the keypad. Mouse and touch operate
 keypad; PC keys while the window has focus send the same phone keys. The screen itself
 does not respond to clicks. If screencopy is unavailable, the launcher falls back to
 two windows. In two-window mode, focus the keypad window to forward PC keys.
+
+Closing the window ends the emulator; of two windows, closing either one does. Ctrl+C in the
+terminal and closing the terminal end it as well. Nothing keeps running.
 
 ### Keys
 

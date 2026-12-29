@@ -4,7 +4,10 @@
  *
  * Run COMMAND, and everything it starts, with files limited to what is named: -w to read and
  * write below PATH, -r only to read (and run). Everything else, such as the user's home, can
- * be neither opened nor changed. A PATH that does not exist is left out.
+ * be neither opened, written, moved nor deleted. A PATH that does not exist is left out.
+ *
+ * Only the contents and names are protected. Landlock does not cover permissions, times,
+ * owner and extended attributes: COMMAND can still change those of any file of the user.
  *
  * It keeps the emulated phone from changing the PC's files by an ordinary operation (its
  * file manager, a link, a mounted disk). It is not a sandbox against hostile programs: the
