@@ -40,6 +40,20 @@ cleanup() {
     done
 }
 trap cleanup EXIT INT TERM
+# Wait SETTLE seconds, but not for a session that has already ended.
+settle() {
+    t=0
+    while [ "$t" -lt "${SETTLE:-25}" ]; do
+        sleep 1
+        t=$((t + 1))
+        kill -0 "$1" 2>/dev/null && continue
+        tail -5 "$2" >&2
+        echo "The session ended while starting ($2)." >&2
+        [ "$SHOT_COMPOSITOR" != labwc ] ||
+            echo "A bananui-shell from before labwc cannot run in it: install the current one, or set SHOT_COMPOSITOR=phoc." >&2
+        exit 1
+    done
+}
 if [ "${BANANUI_MODEM_BACKEND:-}" = mm ]; then
     export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
     bananui-emu-modem-mm > "$out-modem.log" 2>&1 & modem_pid=$!
@@ -52,7 +66,7 @@ fi
     exec "$SHOT_COMPOSITOR" -C "$SHOT_COMPOSITOR_CONFIG" -E /usr/local/libexec/bananui-shell
 ) > "$SHOT_COMPOSITOR_LOG" 2>&1 &
 p=$!
-sleep ${SETTLE:-25}
+settle "$p" "$SHOT_COMPOSITOR_LOG"
 export WAYLAND_DISPLAY=wayland-0
 if [ -n "${APP:-}" ]; then
 	$APP > "$out-app.log" 2>&1 &

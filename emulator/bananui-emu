@@ -93,14 +93,7 @@ for f in home.ini input-method.ini shell.ini; do
 	[ -f "$src" ] || src=$devices/common/config-pkg/etc/bananui/$f
 	[ -f "$src" ] || src=$devices/kyocera-kyf31/config-pkg/etc/bananui/$f
 	if [ "$f" = shell.ini ]; then
-		# Put the values of the emulator's own file into the sections of the phone's.
-		awk '
-			/^\[/ { section = $0 }
-			{ key = $0; sub(/[[:space:]]*=.*/, "", key); known = /^[a-z]/ && index($0, "=") }
-			NR == FNR { if (known) value[section, key] = $0; next }
-			known && (section, key) in value { print value[section, key]; next }
-			{ print }
-		' "$data/$f" "$src" > "$home/config/bananui/$f.new"
+		awk -f "$data/merge-settings.awk" "$data/$f" "$src" > "$home/config/bananui/$f.new"
 		mv "$home/config/bananui/$f.new" "$home/config/bananui/$f"
 	else
 		cp "$src" "$home/config/bananui/$f"
@@ -160,8 +153,6 @@ if [ -z "${BANANUI_SYS_DIR:-}" ]; then
 	sysd=$(find_bin bananui-sysd) || echo 'bananui-emu: bananui-sysd not found; recording is off' >&2
 	export sysroot BANANUI_SYS_DIR="$sysroot/run"
 fi
-# No mouse pointer on the phone's screen until the mouse moves there (patches/labwc).
-export LABWC_HIDE_CURSOR_AT_START=1
 # Kana-kanji conversion: the package's dictionary if it has one, and what it learns stays
 # with the emulator instead of ~/.anthy.
 for d in "$here/../share/anthy" /usr/share/anthy; do

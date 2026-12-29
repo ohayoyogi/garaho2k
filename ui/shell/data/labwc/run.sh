@@ -5,6 +5,9 @@
 # input method protocol that the shell uses.
 set -eu
 dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# No mouse pointer until a mouse moves there, as on the phone. Only labwc with
+# patches/labwc knows this.
+export LABWC_HIDE_CURSOR_AT_START=1
 # The directory may have spaces, which -S would split.
 export BANANUI_LABWC_START="$dir/start.sh"
 exec labwc -C "$dir" -S "sh -c 'exec \"\$BANANUI_LABWC_START\"'"

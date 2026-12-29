@@ -32,7 +32,16 @@ if [ "${BANANUI_MODEM_BACKEND:-}" = mm ]; then
     gdbus wait --session --timeout 5 de.abscue.obp.Messages
 fi
 "$SHOT_LABWC" > "$out/labwc.log" 2>&1 & compositor=$!
-sleep "${SETTLE:-25}"
+# Not for a session that has already ended
+t=0
+while [ "$t" -lt "${SETTLE:-25}" ]; do
+    sleep 1
+    t=$((t + 1))
+    kill -0 "$compositor" 2>/dev/null && continue
+    tail -5 "$out/labwc.log" >&2
+    echo "The session ended while starting. The installed bananui-shell may be older than its labwc support." >&2
+    exit 1
+done
 export WAYLAND_DISPLAY=wayland-0
 grim -o HEADLESS-1 "$out/home.png"
 "$ctl" sms 090-0000-0001 テストメッセージ
