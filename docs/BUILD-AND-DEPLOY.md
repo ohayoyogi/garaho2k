@@ -166,6 +166,12 @@ PC 側は `/data/local/kyf31/deploy/` 配下に処理ごとのディレクトリ
 
 `/cache/.kyf31-update/` で必須の4ファイル、`SHA256SUMS` と設定を検証します。DTB の機種が端末の `/proc/device-tree/compatible` と違うとき、または機種が分からないときは、設定を変えずに 14 で止まります（`rollback` も同じ）。そのあと、同期した起動ファイルを `extlinux/` 直下の通常ファイルに移します。世代名は tar の SHA-256 の先頭16桁を使い、設定の `linux`、`initrd`、`fdt` だけを書き換えます。現設定を `extlinux.conf.prev` に保存してから、同一ファイルシステム上の1回の rename で `extlinux.conf` を置換します。初回更新では元の素の名前が前世代です。切り替え後は両設定が参照しない管理対象ファイルを削除します。旧方式の `/cache/extlinux.prev/` は容量不足時も自動削除しません。
 
+**最初の更新の後は、カーネルなどのファイルを手で上書きしないでください。** 必ず `install-cache.sh` を使います。
+
+- 起動に使うのは `zImage-dtb.<16桁>` のような世代名のファイルです。`zImage-dtb`、`initramfs.cpio.gz`、`<device>.dtb` を上書きしても、起動するものは変わりません。
+- 最初の更新の直後は、この 3 つが前世代のファイルです。上書きすると戻り先が失われます。`status` と `rollback` はファイルの有無だけを見るので、中身の変化には気づきません。
+- 2 回目の更新で、この 3 つは削除されます。
+
 #### 終了値と失敗時の確認
 
 | 終了値 | 意味と対処 |
@@ -188,11 +194,13 @@ PC 側は `/data/local/kyf31/deploy/` 配下に処理ごとのディレクトリ
 ```sh
 installer=boot/standalone/out/install-cache.sh
 "$installer" status
-# previous が目的の世代である場合のみ実行
+# previous が目的の世代で、ファイル名が current と違う場合のみ実行
 "$installer" rollback
 "$installer" status
 python3 tools/scripts/kyf31_mlsh.py 'cat /proc/mounts'
 ```
+
+**`status` の `previous` と `current` のファイル名が同じなら、`previous` は戻り先になりません。** 指しているカーネルが同じなので、`rollback` しても前のカーネルには戻りません。設定の中身も同じなら何も変えずに 0 で、起動オプションなどが違えば何も変えずに 15 で終わります。手で作った `extlinux.conf.prev` がある端末では、最初の更新の前にこの状態になります。戻す必要があるときは、下の「復帰先がない」場合と同じように扱います。
 
 `rollback` は両設定の参照先が空でない通常ファイルであることを確かめ、現設定と前設定を入れ替えます。前設定保存直後の中断では両設定が同じになることがあります。復帰先がなければ、現設定が有効な状態で既知の正常な payload を再適用します。最後に `current`、正常なアンマウント、全マウント先で cache が残っていないことを確認してから再起動します。
 
