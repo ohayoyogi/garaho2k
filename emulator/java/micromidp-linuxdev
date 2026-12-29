@@ -1,0 +1,26 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Stands in for micromidp-linuxdev in the emulator's package. The runtime is a 32-bit program
+# and has no 32-bit ALSA to play through, so its sound goes to the PC's aplay in a pipe.
+# Everything else (installing, listing, the options) is passed on unchanged.
+dir=$(dirname "$0")
+real=$dir/micromidp-linuxdev.i386
+case " $* " in
+*" --audio "*) exec "$real" "$@" ;;
+*" --display wayland "*) ;;
+*) exec "$real" "$@" ;;
+esac
+command -v aplay > /dev/null 2>&1 || exec "$real" --audio none "$@"
+
+pipe=$(mktemp -u "${XDG_RUNTIME_DIR:-/tmp}/java-sound.XXXXXX")
+mkfifo -m 600 "$pipe" || exec "$real" --audio none "$@"
+# A WAV header, then 16 bit stereo at 48 kHz in real time. The runtime would end if nothing
+# read the pipe, so go on reading when aplay cannot play. The pipe ends with the runtime.
+{
+	dd bs=44 count=1 iflag=fullblock of=/dev/null
+	aplay -q -t raw -f S16_LE -r 48000 -c 2 --buffer-time=100000 -
+	cat > /dev/null
+} < "$pipe" > /dev/null 2>&1 &
+exec 9> "$pipe"
+rm -f "$pipe"
+exec "$real" --audio wav:/dev/fd/9 "$@"

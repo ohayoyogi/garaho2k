@@ -118,6 +118,8 @@ make emulator
 
 中身は `/usr/lib/garaho2k-emulator` にまとめ、PC 側のアプリやアイコンの設定とは分けています。Ubuntu 24.04 の `labwc`（0.7.1）は古く、文字入力の仕組みがないため、実機と同じ版と修正の `labwc` を同梱します（[`patches/labwc/build-private.sh`](../patches/labwc/build-private.sh)、入手元は `versions.lock`）。
 
+J2ME の実行環境は、実機と同じ版の micromidp を PC 用（32 ビットの x86）にビルドしたものです（[`scripts/build-micromidp-pc.sh`](../scripts/build-micromidp-pc.sh)）。必要な 32 ビットのライブラリも同梱するので、PC に別アーキテクチャのパッケージは要りません。JDK 8 は、なければ `tools/scripts/mk-build-env.sh jdk8` で用意します。数分かかるので、できたものは `out/sources/` に残して使い回します。
+
 最後に、PC に余計なものを足さないことを確かめ、通ったものだけを `out/debs/` に置きます。ルールは [`PACKAGING.md`](PACKAGING.md) にあります。
 
 ---
