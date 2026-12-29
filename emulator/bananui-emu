@@ -112,7 +112,7 @@ runtime=$(mktemp -d "$host_runtime/bananui-emu.XXXXXX")
 chmod 700 "$runtime"
 session_pid=
 cleanup() {
-    trap '' INT TERM
+    trap '' HUP INT TERM
     if [ -f "$runtime/session-pid" ]; then
         kill "$(cat "$runtime/session-pid")" 2>/dev/null || :
     fi
@@ -125,7 +125,7 @@ cleanup() {
     fi
     rm -rf "$runtime"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT HUP INT TERM
 
 # A fake battery and backlight, so that the status bar and settings have something to show.
 mkdir -p "$runtime/power/battery" "$runtime/backlight/panel"
@@ -219,7 +219,10 @@ else
 	set --
 fi
 cd "$home/home"
-"$@" dbus-run-session -- sh -eu -c '
+# In a session of its own: Ctrl+C and a closed terminal signal everything that belongs to the
+# terminal at once, and what starts a bus (dbus-run-session, at-spi) would end before it and
+# leave it behind. Now only this script gets the signal, and cleanup ends the rest in order.
+setsid -w "$@" dbus-run-session -- sh -eu -c '
 printf "%s\n" "$$" > "$runtime/session-pid"
 export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
 printf "%s\n" "$DBUS_SESSION_BUS_ADDRESS" > "$runtime/bus"
