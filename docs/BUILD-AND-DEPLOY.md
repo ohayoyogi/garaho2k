@@ -107,8 +107,14 @@ DEVICE=kyf39 scripts/build-all.sh # KYF39 向け（省略時は kyf31）
 
 ### デスクトップエミュレータ
 ```sh
+# Ubuntu 24.04（amd64）用の deb を out/debs/ に作る
+make emulator-deb
+
+# Debian 13（amd64）の chroot（rootfs-trixie-amd64）の中でビルドする
 make emulator
 ```
+
+`make emulator-deb` は、`garaho2k` の隣に Ubuntu 24.04 のビルド用ツリー `rootfs-noble-amd64`（約 1.1 GB）を初回だけ作ります。ホストには `sudo` と `mmdebstrap` が必要です。版はコミットの日時から決まります。中身は `/usr/lib/garaho2k-emulator` にまとめ、PC 側のアプリやアイコンの設定とは分けています。Ubuntu 24.04 の `labwc` は古いため、`--compositor labwc` は使えません（既定の `phoc` で動きます）。
 
 ---
 

@@ -3,10 +3,11 @@
 # on the host. Like trixie_chroot.sh, but native, and with the host's runtime directory so
 # that a nested compositor can open a window on the host desktop.
 #   amd64_chroot.sh [--user] '<command>'
+# AMD64_ROOTFS: another amd64 tree (scripts/build-emulator-deb.sh uses an Ubuntu one).
 set -eu
 G2K=$(cd "$(dirname "$0")/../.." && pwd)
 K=${G2K_WORKSPACE:-$(cd "$G2K/.." && pwd)}
-C=$K/rootfs-trixie-amd64
+C=${AMD64_ROOTFS:-$K/rootfs-trixie-amd64}
 USERSPEC=0:0
 if [ "${1:-}" = --user ]; then USERSPEC=$(id -u):$(id -g); shift; fi
 RUN=/run/user/$(id -u)

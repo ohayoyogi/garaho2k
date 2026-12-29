@@ -3,7 +3,7 @@
 SHELL := /bin/sh
 OUT_DIR ?= $(CURDIR)/out
 
-.PHONY: help ui ui-test debs device-config prepare-ruffle flashlite standby wroomd emulator kernel rootfs-init initramfs cache-payload lk2nd mesa micromidp libcamera rootfs check
+.PHONY: help ui ui-test debs device-config prepare-ruffle flashlite standby wroomd emulator emulator-deb kernel rootfs-init initramfs cache-payload lk2nd mesa micromidp libcamera rootfs check
 
 help:
 	@echo "Garaho2k build targets:"
@@ -16,6 +16,7 @@ help:
 	@echo "  make standby         - Generate original Flash Lite standby SWFs in ui/flashlite-standby"
 	@echo "  make wroomd          - Build system/wroomd (Rust QMI/QMUX daemon) inside trixie armhf chroot"
 	@echo "  make emulator        - Build UI stack + desktop emulator inside amd64 trixie chroot"
+	@echo "  make emulator-deb    - Package the desktop emulator for Ubuntu 24.04 (out/debs/garaho2k-emulator_*.deb)"
 	@echo "  make kernel          - Fetch the pinned kernel and build zImage, DTBs, modules (DEVICE=kyf31|kyf39)"
 	@echo "  make rootfs-init     - Build boot/rootfs-init (busybox, device tools, LD7032 module; KBUILD=kernel build dir)"
 	@echo "  make initramfs       - Assemble boot/initramfs-kyf31.cpio.gz from boot/rootfs-init"
@@ -57,6 +58,9 @@ wroomd:
 emulator:
 	./scripts/build-ui.sh --amd64
 	./tools/scripts/amd64_chroot.sh 'cd /work/garaho2k/emulator && meson setup --reconfigure _build-amd64 . --prefix=/usr/local 2>/dev/null || meson setup _build-amd64 . --prefix=/usr/local && ninja -C _build-amd64 && ninja -C _build-amd64 install'
+
+emulator-deb:
+	./scripts/build-emulator-deb.sh
 
 DEVICE ?= kyf31
 
