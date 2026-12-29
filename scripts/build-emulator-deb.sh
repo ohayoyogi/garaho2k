@@ -31,12 +31,15 @@ if [ "${1:-}" != --in-chroot ]; then
 		patch libexpat1-dev libffi-dev libdrm-dev libpixman-1-dev libinput-dev libudev-dev
 		libseat-dev libdisplay-info-dev hwdata libxml2-dev libpng-dev libxcb1-dev
 		libxcb-dri3-dev libxcb-present-dev libxcb-render0-dev libxcb-render-util0-dev
-		libxcb-shm0-dev libxcb-xfixes0-dev libxcb-xinput-dev"
+		libxcb-shm0-dev libxcb-xfixes0-dev libxcb-xinput-dev
+		gcc-multilib g++-multilib libwayland-dev:i386 libwayland-client0:i386 libffi8:i386
+		unifont make zip unzip file"
 	packages=$(echo $packages)
 	if [ ! -e "$tree" ]; then
 		command -v mmdebstrap >/dev/null || { echo "install mmdebstrap on the host first" >&2; exit 1; }
 		m=${UBUNTU_MIRROR:-http://archive.ubuntu.com/ubuntu}
-		sudo mmdebstrap --mode=root --variant=minbase --include="$packages" \
+		sudo mmdebstrap --mode=root --variant=minbase --architectures=amd64,i386 \
+			--include="$packages" \
 			noble "$tree" "deb $m noble main universe" "deb $m noble-updates main universe"
 		echo "$packages" | sudo tee "$tree/.garaho2k-packages" >/dev/null
 	elif [ "$(cat "$tree/.garaho2k-packages" 2>/dev/null)" != "$packages" ]; then
@@ -57,9 +60,19 @@ if [ "${1:-}" != --in-chroot ]; then
 		[ -f "$f" ] || { curl -fsSL --retry 3 -o "$f.part" "$url" && mv "$f.part" "$f"; }
 		echo "$sha  $f" | sha256sum -c --quiet
 	done
+	# The Java runtime takes some minutes to build and is kept for its version.
+	java=$sources/micromidp-pc-$(cat "$G2K/versions.lock" "$G2K/scripts/build-micromidp-pc.sh" \
+		"$G2K"/emulator/java/* "$G2K/ui/shell/data/micromidp/micromidp-launch" |
+		sha256sum | cut -c1-16).tar
+	if [ ! -f "$java" ]; then
+		"$G2K/scripts/fetch-pinned.sh" micromidp "$G2K/work/micromidp"
+		MSS_REV=$MICRO_SMAF_SYNTH_COMMIT MSS_REPO=$MICRO_SMAF_SYNTH_REPO \
+			"$G2K/work/micromidp/scripts/fetch-micro-smaf-synth.sh"
+		[ -x "$K/tools/jdk8/bin/javac" ] || "$G2K/tools/scripts/mk-build-env.sh" jdk8
+	fi
 	deb=garaho2k-emulator_$version~ubuntu24.04_amd64.deb
 	AMD64_ROOTFS=$tree "$G2K/tools/scripts/amd64_chroot.sh" --user \
-		"/work/garaho2k/scripts/build-emulator-deb.sh --in-chroot '$version~ubuntu24.04'"
+		"/work/garaho2k/scripts/build-emulator-deb.sh --in-chroot '$version~ubuntu24.04' '${java##*/}'"
 	echo "=== Checking what it adds to a PC ==="
 	python3 "$G2K/scripts/check-deb-footprint.py" "$unchecked/$deb" || {
 		echo "not put into out/debs: $unchecked/$deb" >&2
@@ -106,6 +119,20 @@ mkdir "$work/labwc"
 "$G2K/patches/labwc/build-private.sh" "$G2K/out/sources" "$prefix" "$stage" "$work/labwc" \
 	> "$work/log" 2>&1 || { tail -n 40 "$work/log" >&2; exit 1; }
 
+java=$G2K/out/sources/$3
+if [ ! -f "$java" ]; then
+	echo "=== Building the Java runtime ==="
+	mkdir "$work/java"
+	"$G2K/scripts/build-micromidp-pc.sh" "$G2K/work/micromidp" /work/tools/jdk8 \
+		"$prefix/micromidp" "$work/java/micromidp" "$work/java" > "$work/log" 2>&1 ||
+		{ tail -n 40 "$work/log" >&2; exit 1; }
+	tar -C "$work/java" -cf "$java.part" micromidp
+	mv "$java.part" "$java"
+fi
+tar -C "$stage$prefix" -xf "$java"
+install -D -m 644 "$G2K/ui/shell/data/micromidp/micromidp.desktop" \
+	"$stage$prefix/share/applications/micromidp.desktop"
+
 # Without the headers, the toolkit's examples and the phone's session files.
 cp -a "$stage$prefix"/. "$root$prefix/"
 cd "$root$prefix"
@@ -119,7 +146,9 @@ lib=/usr/lib/x86_64-linux-gnu
 cp -L $lib/libfeedback-0.0.so.0 $lib/libanthy.so.1 $lib/libanthydic.so.1 lib/
 mkdir -p share/anthy
 cp /usr/share/anthy/anthy.dic share/anthy/
-# Icons and GSettings schemas are looked up in XDG_DATA_DIRS too.
+# Icons, GSettings schemas and the types of files (which are pictures) are looked up in
+# XDG_DATA_DIRS too.
+ln -s /usr/share/mime share/mime
 ln -s /usr/share/icons share/icons
 ln -s /usr/share/glib-2.0 share/glib-2.0
 cat > "$root/usr/bin/bananui-emu" <<EOT
@@ -147,6 +176,10 @@ ln -s "../lib/$name/bin/bananui-emu-modem-ctl" "$root/usr/bin/bananui-emu-modem-
 	printf '\n===== bin/labwc =====\n\nGPL-2.0-only, with wlroots and wayland (MIT) inside. Built from\n'
 	printf '%s\n' "$LABWC_ORIG" "$WLROOTS_ORIG" "$WLROOTS_DEBIAN" "$WAYLAND_ORIG"
 	echo 'with patches/labwc of the repository above.'
+	printf '\n===== micromidp =====\n\n'
+	printf '%s %s\n%s %s\n' "$MICROMIDP_REPO" "$MICROMIDP_COMMIT" \
+		"$MICRO_SMAF_SYNTH_REPO" "$MICRO_SMAF_SYNTH_COMMIT"
+	echo "The licenses are in $prefix/micromidp/licenses."
 	for p in libfeedback-0.0-0 libanthy1t64 anthy-common; do
 		printf '\n===== %s %s, from Ubuntu 24.04 =====\n\n' "$p" \
 			"$(dpkg-query -W -f '${Version}' "$p")"
@@ -159,6 +192,7 @@ cd "$work"
 printf 'Source: %s\n\nPackage: %s\nArchitecture: amd64\n' "$name" "$name" > debian/control
 find "$root$prefix/bin" "$root$prefix/sbin" "$root$prefix/lib" "$root$prefix/libexec" -type f | while read -r f; do
 	# Not Ubuntu's copies: they need only each other, libc and glib.
+	# The Java runtime is 32-bit and has its libraries with it.
 	case $f in */libanthy*|*/libfeedback*) continue ;; esac
 	[ "$(head -c 4 "$f" | tail -c 3)" != ELF ] || echo "$f"
 done > elf
@@ -173,7 +207,7 @@ Maintainer: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
 Section: utils
 Priority: optional
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: $libs, wlr-randr, dbus-daemon, libglib2.0-bin, python3, xkb-data, adwaita-icon-theme, fonts-noto-cjk
+Depends: $libs, wlr-randr, dbus-daemon, libglib2.0-bin, python3, xkb-data, shared-mime-info, adwaita-icon-theme, fonts-noto-cjk
 Recommends: alsa-utils
 Suggests: ffmpeg, wf-recorder
 Description: Garaho2k phone interface in a window on a PC

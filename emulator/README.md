@@ -45,6 +45,15 @@ message for the keys whose programs are not here). They are copied once: remove
 recording works (F5; it needs `wf-recorder` and `ffmpeg`). `bananui-alarmd` rings the alarms
 while the emulator runs.
 
+The Ubuntu package has the phone's Java runtime, micromidp, for J2ME programs: the version and
+options of `scripts/build-micromidp.sh`, started by the phone's `micromidp-launch`. Copy a JAR
+or KJX into `data/bananui-utils/files` in the state directory, open it in the data folder and
+register it; it is then in the J2ME application (F6, or F4 held). The runtime is a 32-bit
+program with its own libraries, and `java/micromidp-linuxdev` sends its sound to `aplay`.
+Programs that use the network use the PC's.
+
+Sound goes to the PC's sound server.
+
 The default window displays the screen above the keypad. Mouse and touch operate the
 keypad; PC keys while the window has focus send the same phone keys. The screen itself
 does not respond to clicks. If screencopy is unavailable, the launcher falls back to

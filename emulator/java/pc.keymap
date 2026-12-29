@@ -1,0 +1,8 @@
+
+# The emulator's keys that differ from the phone's (emulator/data/emulator.ini)
+key 14    BACK          # Backspace
+key 67    CALL          # F9
+key 68    END           # F10
+key 87    STAR          # F11
+key 98    HASH          # keypad /
+key 88    HASH          # F12

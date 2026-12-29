@@ -168,6 +168,16 @@ for d in "$here/../share/anthy" /usr/share/anthy; do
 	export BANANUI_ANTHY_CONF="$runtime/anthy-conf"
 	break
 done
+# The phone has its Java runtime in /opt/micromidp; the package brings its own.
+if [ -x "$here/../micromidp/micromidp-launch" ]; then
+	BANANUI_MICROMIDP_DIR=$(cd "$here/../micromidp" && pwd)
+	export BANANUI_MICROMIDP_DIR MICROMIDP_DIR="$BANANUI_MICROMIDP_DIR"
+fi
+# Sound: the PC's sound server is in the desktop's runtime directory, not in ours.
+if [ -z "${PULSE_SERVER:-}" ] && [ -S "$host_runtime/pulse/native" ]; then
+	export PULSE_SERVER="unix:$host_runtime/pulse/native"
+fi
+export PIPEWIRE_RUNTIME_DIR="${PIPEWIRE_RUNTIME_DIR:-$host_runtime}"
 # The phone daemons keep their stores in /var/lib/bananui; keep them with the emulator.
 mkdir -p "$home/data/bananui"
 export BANANUI_SMS_DIR="$home/data/bananui" BANANUI_CONTACTS_DIR="$home/data/bananui"
