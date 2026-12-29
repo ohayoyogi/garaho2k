@@ -76,12 +76,74 @@ make debs
 make prepare-ruffle
 make flashlite
 
-# PC デスクトップ向けエミュレータのビルド (amd64 chroot)
+# PC デスクトップ向けエミュレータのビルド (amd64 chroot。準備は次の節)
 make emulator
 
 # Debian trixie armhf rootfs アーカイブの再生成
 make rootfs
 ```
+
+---
+
+## PC でエミュレータを試す
+
+実機がなくても、Linux のデスクトップで待ち受けやアプリを動かせます。画面と電話のキーが 1 つのウィンドウに出ます。モデムと電池は模擬なので、実際の通信はしません。
+
+### 1. 準備（初回だけ）
+
+ホストに `git`、`make`、`sudo`、`mmdebstrap`、`debian-archive-keyring` が必要です。ビルドと実行に使う Debian 13（amd64）の環境を、`garaho2k` の隣の `rootfs-trixie-amd64` に作ります（約 2 GB）。
+
+```sh
+mkdir g2k && cd g2k
+git clone https://github.com/ohayoyogi/garaho2k.git
+
+sudo mmdebstrap --mode=root --variant=minbase --include="$(echo \
+  meson ninja-build gcc g++ dpkg-dev pkgconf gettext python3 python3-gi \
+  libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev xkb-data \
+  librsvg2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev libgtk-4-dev libwebkitgtk-6.0-dev \
+  libgnome-desktop-3-dev libfeedback-dev libanthy-dev anthy libasound2-dev libgsound-dev \
+  libdrm-dev libsqlite3-dev libglib2.0-bin dbus dbus-daemon phoc labwc wlr-randr grim wtype \
+  fonts-noto-cjk fonts-dejavu-core adwaita-icon-theme procps ca-certificates)" \
+  trixie "$PWD/rootfs-trixie-amd64" http://deb.debian.org/debian
+
+cd garaho2k
+# 環境の中に、自分と同じ UID のユーザーを作る（無いと模擬モデムにつながらない）
+tools/scripts/amd64_chroot.sh "useradd -u $(id -u) -M -d /tmp emu"
+```
+
+### 2. ビルド
+
+```sh
+make emulator
+```
+
+### 3. 起動
+
+Wayland のデスクトップの端末から、`garaho2k` の中で実行します。
+
+```sh
+tools/scripts/amd64_chroot.sh --user "WAYLAND_DISPLAY=$WAYLAND_DISPLAY BANANUI_EMU_HOME=/work/emu-state bananui-emu"
+```
+
+設定やメッセージは、`garaho2k` の隣の `emu-state/` に残ります。
+
+| 電話のキー | PC のキー |
+|---|---|
+| 十字キー / 決定 | 矢印 / Enter |
+| 左右のソフトキー | F1 / F2 |
+| メール / ブラウザ | F3 / F4 |
+| クリア | BackSpace |
+| 通話 / 終話（待ち受けに戻る） | F9 / F10 |
+| 0〜9 | 数字キー |
+| `*` / `#` | F11 / F12（テンキーの `*` / `/` でも可） |
+
+2 ウィンドウでの表示、着信や SMS の模擬など、ほかの使い方は [`emulator/README.md`](emulator/README.md) を参照してください。
+
+### 制限
+
+- 動作を確かめたのは、画面を出さない weston、sway、labwc の中での表示と、PC のキー操作（sway、labwc）です。GNOME や KDE などの実際のデスクトップ、ウィンドウのキーのマウス操作、X11、音は未確認です。
+- 起動すると、待ち受けに「録画」の通知が 1 件出ます。操作には影響しません。
+- `make emulator` には、テレビ、Flash の待ち受け、J2ME の実行環境は含まれません。
 
 ---
 
