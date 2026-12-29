@@ -9,7 +9,7 @@ KB=${KBUILD:-$M/build}
 [ -x "$RF/bin/busybox" ] || { echo "no $RF: run boot/mk-rootfs-init.sh first" >&2; exit 1; }
 [ -x "$RF/bin/kyf31-usbtelnet" ] || { echo "$RF is older than kyf31-usbtelnet: run boot/mk-rootfs-init.sh again" >&2; exit 1; }
 install -m 755 "$M/initramfs/init" "$RF/init"
-for f in kyf31-net kyf31-udhcpc kyf31-services kyf31-ui kyf31-bananui kyf31-session kyf31-uins kyf31-status kyf31-appbridge kyf31-sysroot kyf31-wwan kyf31-mtp kyf31-hangwatch kyf31-kmsglog; do
+for f in kyf31-net kyf31-udhcpc kyf31-services kyf31-ui kyf31-bananui kyf31-session kyf31-uins kyf31-status kyf31-appbridge kyf31-camera-profile kyf31-sysroot kyf31-wwan kyf31-mtp kyf31-hangwatch kyf31-kmsglog; do
 	install -m 755 "$M/initramfs/$f" "$RF/bin/$f"
 done
 # Audio routing/volume and the camera tools the app bridge calls
@@ -28,6 +28,12 @@ fi
 install -m 644 "$M/device-tools/kyf31-wms-routes" "$RF/bin/kyf31-wms-routes"
 install -m 644 "$M/device-tools/kyf31-wds.py" "$RF/bin/kyf31-wds.py"
 install -m 755 "$M/kyf31-pixshot.sh" "$RF/bin/kyf31-pixshot"
+# Each model's camera (kyf31-camera-profile picks one by the DT's compatible)
+install -d "$RF/etc/kyf31-camera"
+for d in "$M"/../devices/kyocera-*/camera.conf; do
+	m=${d%/camera.conf}
+	install -m 644 "$d" "$RF/etc/kyf31-camera/${m##*/kyocera-}.conf"
+done
 # The micromidp launcher from tools/scripts; without it, keep the one already staged.
 if [ -f "$M/../tools/scripts/kyf31_ml_launcher.sh" ]; then
 	install -m 755 "$M/../tools/scripts/kyf31_ml_launcher.sh" "$RF/bin/kyf31-launcher"

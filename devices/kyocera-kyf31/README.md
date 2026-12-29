@@ -15,6 +15,7 @@ Garaho2k のリファレンス実機ターゲットです。
 
 - `config-pkg/etc/bananui/shell.ini`: ホーム画面・待ち受けのキー割り当て（刻印 F1〜F3 を使う）。設定パッケージ `kyf31-config` に入る
 - `config-pkg/80-bananui-touchpad-off.rules`: キー面タッチを無効にする udev 規則。KYF39 にはキー面タッチが無いので、KYF31 だけに入る
+- `camera.conf`: カメラのセンサー、モード、色の調整（`boot/initramfs/kyf31-camera-profile` が読む。initramfs の `/etc/kyf31-camera/kyf31.conf` に入る）
 
 KYF39 と共通の設定は [`../common/`](../common/README.md) にあります。
 
