@@ -5,6 +5,7 @@ mnt=${CACHE_MNT:-/run/kc}
 dev=${CACHE_DEV:-}
 lock=${CACHE_LOCK:-/run/kyf31-cache.lock}
 mounts=${CACHE_MOUNTS:-/proc/mounts}
+compatible=${CACHE_COMPATIBLE:-/proc/device-tree/compatible}
 ext=$mnt/extlinux
 conf=$ext/extlinux.conf
 prev=$conf.prev
@@ -52,6 +53,16 @@ check_conf() {
 	regular "$1" && names=$(refs "$1") || return 1
 	for name in $names; do regular "$ext/$name" || return 1; done
 	echo "$names"
+}
+# The DTB named by a configuration has to be for the phone this runs on. The device tree
+# tells, not the current configuration: that one may be the mistake to repair.
+this_phone() {
+	names=$(refs "$1") || return 1
+	model=${names##* }
+	model=${model%%.*}
+	tr '\000' '\n' < "$compatible" | grep -qx "kyocera,$model" && return 0
+	echo "cache-update: $1 is for $model, not for this phone" >&2
+	return 1
 }
 prepare() {
 	rm -rf "$stage" || return 1
@@ -155,10 +166,12 @@ case $mode in
 		exit 0;;
 	rollback)
 		check_conf "$prev" >/dev/null || fail 14 "invalid previous generation"
+		this_phone "$prev" || fail 14 "wrong or unknown phone"
 		rm -rf "$stage" && mkdir "$stage" && cp "$prev" "$stage/next" || fail 15 "stage rollback";;
 	update)
 		prepare || fail 13 "insufficient space or staging failed"
 		verify || fail 14 "payload verification failed"
+		this_phone "$stage/extlinux/extlinux.conf" || fail 14 "wrong or unknown phone"
 		publish || fail 15 "generation write failed";;
 esac
 next=$(check_conf "$stage/next") || fail 15 "incomplete generation"

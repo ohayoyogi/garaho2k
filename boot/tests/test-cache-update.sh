@@ -7,6 +7,8 @@ t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 cd "$t"
 export CACHE_MNT=$t/cache CACHE_DEV=/dev/fake CACHE_MOUNTS=$t/mounts CACHE_LOCK=$t/lock
+export CACHE_COMPATIBLE=$t/compatible
+printf 'kyocera,kyf31\0qcom,msm8909\0' > compatible
 export PATH=$t/bin:$PATH
 mkdir bin cache cache/pstore extlinux
 touch cache/pstore/last cache/kyf31-mainline.log mounts
@@ -169,4 +171,25 @@ run 0 status
 run 0 rollback; check one; check two .prev
 rm "cache/extlinux/$(awk '$1=="linux"{print $2}' cache/extlinux/extlinux.conf.prev)"
 run 14 rollback; check one
+# The other phone's files, or a phone that cannot be told: nothing changes.
+before=$(cd cache && find . -type f -exec sha256sum {} + | sort)
+unchanged() { [ "$before" = "$(cd cache && find . -type f -exec sha256sum {} + | sort)" ]; }
+payload three; pack
+for model in 'kyocera,kyf39\0qcom,msm8909\0' 'kyocera,kyf310\0' ''; do
+	printf "$model" > compatible
+	update 14; grep -q 'not for this phone' log; unchanged; [ ! -s mounts ]
+done
+rm compatible
+update 14; unchanged; [ ! -s mounts ]
+# A phone with the other one's files takes its own again, but does not go back to them.
+printf 'kyocera,kyf39\0qcom,msm8909\0' > compatible
+mv extlinux/kyf31.dtb extlinux/kyf39.dtb
+sed -i 's/kyf31/kyf39/' extlinux/extlinux.conf
+sha256sum extlinux/* > SHA256SUMS
+pack; update 0
+grep -q '^ fdt kyf39[.]' cache/extlinux/extlinux.conf
+grep -q '^ fdt kyf31[.]' cache/extlinux/extlinux.conf.prev
+before=$(cd cache && find . -type f -exec sha256sum {} + | sort)
+run 14 rollback; grep -q 'not for this phone' log; unchanged; [ ! -s mounts ]
+run 0 status
 echo "cache update OK ($runner)"
