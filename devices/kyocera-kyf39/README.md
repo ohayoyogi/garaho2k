@@ -12,6 +12,7 @@ MSM8909 世代の後継ガラホ向けターゲット定義ディレクトリで
 | 充電 IC / USB | SMB1357 / microUSB | SMB358 / USB Type-C |
 | キーパッド | 6×8 マトリクス（F1〜F4 + ワンタッチ F5〜F7） | 6×8 マトリクス（F1〜F4、F5〜F7 キーなし） |
 | 周辺機能 | ワンセグ (FC8180)・赤外線搭載 | NFC・地磁気センサ搭載、ワンセグ・赤外線なし |
+| カメラ | Sunny Q8V19W（OV8858） | Sunny（OV8856）。電源、ピン、2 レーン、フォーカス（BU64243）は KYF31 と同じで、I2C のバスだけ違う |
 | GPT (p1〜p18) | `boot`=p10, `cache`=p17, `userdata`=p18 | 同一 LBA (`boot`=p10, `cache`=p17, `userdata`=p18) |
 | ブートローダ署名 | AVB1 (`avb1_sign.py`) | AVB1 (`avb1_sign.py` 同一鍵) |
 
@@ -26,6 +27,7 @@ MSM8909 世代の後継ガラホ向けターゲット定義ディレクトリで
 - キー：`ui/libbananui/data/devices/kyocera,kyf39.ini`（DT の compatible で選ばれます）。
 - 部品の有無：同じファイルの `[parts]` に書きます。`false` の部品が要るアプリ（`.desktop` の `X-Bananui-Requires`）と設定は、メニューやキー割り当てに出ません。KYF39 では `tv`（ワンセグ）と `touchpad`（キー面タッチ）が `false` です。
 - 機種名：USB の製品名、MTP の名前、写真のファイル名、Flash Lite が返す機種名は、DT の `kyocera,<機種>` から付けます。
+- カメラ：アプリとブリッジ（`kyf31-appbridge`）は共通です。センサーの名前、Bayer の順、プレビューと撮影のモード、黒レベル、色の調整は、このディレクトリの `camera.conf` に書きます（`kyf31-camera-profile` が DT の compatible で選びます）。
 - ビルド：`make kernel|cache-payload|lk2nd|device-config DEVICE=kyf39` と `boot/mk-boot.sh kyf39`。設定パッケージは、`devices/common/` の設定に、このディレクトリの `config-pkg/` のファイルを足したものです。同じパスのファイルがあれば、こちらを使います。
 
 ## ブートローダ・DTB 参照先（`versions.lock`）
@@ -34,6 +36,7 @@ MSM8909 世代の後継ガラホ向けターゲット定義ディレクトリで
   - `&pm8916_l17` は PM8916 PLDO の 12.5 mV 刻みに合わせて `3037500` uV（`3040000` では `qcom_rpm_smd_regulator` が `-EINVAL` で失敗する）
   - SMB358 は `summit,keep-config`：IC の設定はブートローダが残した値（4.2 V / 450 mA）のまま使い、ドライバは充電の許可と温度だけを扱う。`devices/msm8909/kernel.config` の `CONFIG_CHARGER_SMB347=y` と `CONFIG_GENERIC_ADC_THERMAL=y` が要る（KYF31 の DT には該当するノードが無いので、KYF31 では何もしない）
   - LV5216 の `sanyo,rgb-led-on-vled`：通知 LED（充電ランプ）は、昇圧した電源（VLED）が無いと光らない。KYF31 の LED は無しで光るので、KYF31 の DT には付けない
+  - カメラ：OV8856 を `blsp_i2c1` の 0x10、BU64243 を 0x0c に置く。MCLK は 24 MHz（`ov8856` に 24 MHz の対応を足した）。`link-frequencies` は 360 MHz だけにする。720 MHz の全画素モードは画素レートが 288 Mpix/s で、VFE（266.67 MHz）の pix 経路があふれて端末がリセットする。360 MHz では、全画素（3280x2464）を 1 ラインの長さ 2 倍、15 fps で出す。`devices/msm8909/kernel.config` の `CONFIG_VIDEO_OV8856=y` が要る
 - **lk2nd**: `LK2ND_KYF39_BRANCH` = `kyf39` (`37f279ff81633109673f9f408186c87add5c307f`, `msm8909-kyocera-kyf39.dts`)
 
 ## 作り方
