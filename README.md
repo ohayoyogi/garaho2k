@@ -111,7 +111,7 @@ bananui-emu
 
 終わるときは、エミュレータのウィンドウを閉じます。起動したターミナルで Ctrl+C を押すか、ターミナルのウィンドウを閉じても終わります。設定やメッセージは `~/.local/share/bananui-emu` に残ります。エミュレータから、PC のホームのほかのファイルの中身を読んだり、書き換えたり、移したり、消したりはできません（権限や日時、画面や音のサーバーとの通信は、この制限の対象外です）。使うファイルは `~/.local/share/bananui-emu/data/bananui-utils/files/` にコピーします。画面の録画（F5）を使うときは、`sudo apt install ffmpeg wf-recorder` も実行します。
 
-deb が PC に足すのは、エミュレータと、それが使うライブラリだけです。ログイン画面やほかのアプリの設定は変えません（[ルール](docs/PACKAGING.md)）。消すときは `sudo apt autoremove garaho2k-emulator` です。
+deb が PC に足すのは、エミュレータと、それが使うライブラリだけです。ログイン画面やほかのアプリの設定は変えません（[ルール](docs/PACKAGING.md)）。消すときは `sudo apt autoremove --purge garaho2k-emulator` です（`~/.local/share/bananui-emu` は残るので、要らなければ手で消します）。
 
 deb を作るには `git`、`make`、`sudo`、`curl`、`python3`、`mmdebstrap` が必要です（`sudo apt install git make sudo curl python3 mmdebstrap`）。初回だけ、ビルド用とチェック用の Ubuntu の環境（合わせて約 2 GB）を `garaho2k` の隣に作ります。
 
