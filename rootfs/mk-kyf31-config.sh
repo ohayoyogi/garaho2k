@@ -48,6 +48,10 @@ put 644 "$(cfg udev/90-feedbackd.rules)" etc/udev/rules.d/90-feedbackd.rules
 put 644 "$(cfg feedbackd/theme.json)" "usr/share/feedbackd/themes/kyocera,$DEVICE.json"
 put 644 "$M/patches/feedbackd/sound/org.sigxcpu.Feedback.service" \
 	usr/local/share/dbus-1/services/org.sigxcpu.Feedback.service
+# Programs from Debian that stay out of the app menu
+for f in "$C"/applications/*.desktop; do
+	put 644 "$f" "usr/local/share/applications/${f##*/}"
+done
 # Which release the phone's system is
 mkdir -p "$P/usr/share/garaho2k"
 echo "$VERSION" > "$P/usr/share/garaho2k/version"

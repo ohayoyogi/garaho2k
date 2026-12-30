@@ -4,3 +4,4 @@ Exec=bananui-menutest
 Icon=checkbox-mixed-symbolic
 Terminal=false
 Type=Application
+NoDisplay=true
