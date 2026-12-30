@@ -10,7 +10,7 @@ help:
 	@echo "  make ui              - Build & install Meson UI/system components inside trixie armhf chroot"
 	@echo "  make ui-test         - Build, run Meson unit tests, and install inside trixie armhf chroot"
 	@echo "  make debs            - Build Debian packages (kyf31-config, libbananui, shell, apps) in trixie chroot"
-	@echo "  make device-config   - Build kyf31-config_1.0_all.deb on host (requires only dpkg-deb; DEVICE=kyf31|kyf39)"
+	@echo "  make device-config   - Build kyf31-config_VERSION_all.deb on host (requires only dpkg-deb; DEVICE=kyf31|kyf39)"
 	@echo "  make prepare-ruffle  - Clone/reset Ruffle base in ui/ruffle-player and apply patches/ruffle/*.patch"
 	@echo "  make flashlite       - Cross-build ui/flashlite (Flash Lite player) via tools/scripts/rust_cross.sh"
 	@echo "  make standby         - Generate original Flash Lite standby SWFs in ui/flashlite-standby"
@@ -95,22 +95,17 @@ rootfs:
 
 check:
 	@echo "Checking shell scripts..."
-	@find boot patches rootfs scripts tools/scripts -type f -name '*.sh' | sort | while read -r s; do \
+	@bad=0; \
+	for s in $$(git ls-files '*.sh' boot/initramfs boot/device-tools 2>/dev/null); do \
 		first=$$(head -n 1 "$$s"); \
 		case "$$first" in \
-			*bash*) bash -n "$$s" ;; \
-			*) sh -n "$$s" ;; \
-		esac; \
-	done
-	@for s in boot/initramfs/init boot/initramfs/kyf31-*; do \
-		[ -f "$$s" ] || continue; \
-		first=$$(head -n 1 "$$s"); \
-		case "$$first" in \
-			*python3*) python3 -m py_compile "$$s" ;; \
-			*bash*) bash -n "$$s" ;; \
-			*sh*) sh -n "$$s" ;; \
-		esac; \
-	done
+			'#!'*python3*) python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$$s" ;; \
+			'#!'*bash*) bash -n "$$s" ;; \
+			'#!'*sh*) sh -n "$$s" ;; \
+			*) case "$$s" in *.sh) sh -n "$$s" ;; esac ;; \
+		esac || { echo "syntax error: $$s" >&2; bad=1; }; \
+	done; \
+	exit $$bad
 	@echo "Testing kyf31-config .deb build..."
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; sh ./rootfs/mk-kyf31-config.sh "$$tmp" >/dev/null && test -f "$$tmp"/kyf31-config_*_all.deb
 	@echo "Testing the rules for packages for PCs..."
