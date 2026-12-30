@@ -9,6 +9,7 @@
 #   CAM_STILL    the full-resolution mode photos are taken in
 #   CAM_TUNING   kyf31-pixcam's colour tuning (awb and ccm lines); empty: none
 #   CAM_BLACK    the sensor's black level in RAW10 for the pixel path; empty: its default
+#   CAM_ROTATE   how far clockwise the sensor's picture is turned to be upright: 90 or 270
 #   CAM_LENS     the focus motor subdev's name
 # Callers set L (the chroot with media-ctl) before calling cam_route.
 cam_model=$(cat "${KYF31_DT_COMPATIBLE:-/proc/device-tree/compatible}" 2>/dev/null |
@@ -20,6 +21,7 @@ CAM_PREVIEW=
 CAM_STILL=
 CAM_TUNING=
 CAM_BLACK=
+CAM_ROTATE=90
 CAM_LENS=bu64243
 [ -r "$CAM_CONF" ] && . "$CAM_CONF"
 
@@ -62,7 +64,7 @@ cam_output_size() {
 
 # kyf31-pixcam's options for this camera
 cam_pixcam_opts() {
-	echo "-S $CAM_SENSOR -L $CAM_LENS -T ${CAM_TUNING:-/dev/null}${CAM_BLACK:+ -B $CAM_BLACK}"
+	echo "-S $CAM_SENSOR -L $CAM_LENS -T ${CAM_TUNING:-/dev/null}${CAM_BLACK:+ -B $CAM_BLACK} -r $CAM_ROTATE"
 }
 
 # cam_jpeg NV12 WxH OUT: the frame upright as a JPEG, in four strips at once
@@ -70,7 +72,7 @@ cam_jpeg() {
 	jd=$(mktemp -d) || return 1
 	jp=
 	for i in 0 1 2 3; do
-		{ kyf31-pixcam -R -k $i/4 -c "$1" "$2" - |
+		{ kyf31-pixcam -R -r $CAM_ROTATE -k $i/4 -c "$1" "$2" - |
 			${CAM_CJPEG:-chroot $L /usr/bin/cjpeg} -quality 92 -restart 1 > "$jd/$i"; } &
 		jp="$jp $!"
 	done

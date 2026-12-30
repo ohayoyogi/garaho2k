@@ -9,8 +9,9 @@ KB=${KBUILD:-$M/build}
 [ -x "$RF/bin/busybox" ] || { echo "no $RF: run boot/mk-rootfs-init.sh first" >&2; exit 1; }
 [ -x "$RF/bin/kyf31-usbtelnet" ] || { echo "$RF is older than kyf31-usbtelnet: run boot/mk-rootfs-init.sh again" >&2; exit 1; }
 # The camera scripts need this kyf31-pixcam: -S names the sensor, and SIGUSR1 focuses before
-# a shot. An older build refuses the first and ends at the second; look in its usage text.
-for u in '[-S sensor]' 'SIGUSR1: focus'; do
+# a shot; -r says which way the sensor is mounted. An older build refuses the options and ends
+# at the signal; look in its usage text.
+for u in '[-S sensor]' 'SIGUSR1: focus' '[-r 90|270]'; do
 	grep -aqF -e "$u" "$RF/bin/kyf31-pixcam" || { echo "$RF has a kyf31-pixcam without $u: run boot/mk-rootfs-init.sh again" >&2; exit 1; }
 done
 install -m 755 "$M/initramfs/init" "$RF/init"

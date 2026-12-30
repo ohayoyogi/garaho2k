@@ -28,6 +28,8 @@
  *
  *   -S sensor -L lens -T tuning                  the subdevs' names (ov8858, bu64243) and
  *                                                the colour tuning ("": none)
+ *   -r 90|270                                    how far clockwise "upright" turns the
+ *                                                frame, with -R and -p (90); before -c
  *   -B black                                     the sensor's black level (RAW10) for the
  *                                                PIX subdev (it stays set; default: kept)
  *
@@ -73,6 +75,7 @@ static int vfd, sfd, pfd, lfd = -1;
 static struct buf bufs[NBUF];
 static double frame_ms;		/* when the frame dq() returned was complete */
 static unsigned int width, height, stride;
+static int turn = 90;		/* clockwise from the sensor's picture to an upright one */
 static unsigned int lines_active;	/* the sensor mode's height */
 static int verbose;
 /* white balance step: 1 for a still, smaller for the live preview (or the hue hunts) */
@@ -573,6 +576,7 @@ static struct {
 static void *rotate_bands(void *arg)
 {
 	unsigned int w = rot.w, h = rot.h;
+	int back = turn == 270, step = back ? -1 : 1;
 
 	(void)arg;
 	for (;;) {
@@ -583,7 +587,7 @@ static void *rotate_bands(void *arg)
 		pthread_mutex_unlock(&rot.lock);
 		if (b == rot.bands)
 			return NULL;
-		/* output row x is input column x */
+		/* output row x is input column x, or for 270 degrees the xth from the end */
 		x0 = rot.top + b * BAND;
 		x1 = b + 1 < rot.bands ? x0 + BAND : rot.top + rot.rows;
 		/* tiles, so that neither the reads nor the writes stride across the frame */
@@ -594,11 +598,16 @@ static void *rotate_bands(void *arg)
 					const uint8_t *C = rot.in + (size_t)w * h +
 							   (size_t)(y / 2) * w;
 
-					for (unsigned int x = tx; x < tx + 32 && x < x1; x++)
-						yuv_rgb(Y[x], C[x & ~1u] - 128,
-							C[(x & ~1u) + 1] - 128,
-							rot.out + ((size_t)(x - rot.top) * h +
-									   (h - 1 - y)) * 3);
+					unsigned int ix = back ? w - 1 - tx : tx;
+					uint8_t *o = rot.out + ((size_t)(tx - rot.top) * h +
+								(back ? y : h - 1 - y)) * 3;
+
+					for (unsigned int x = tx; x < tx + 32 && x < x1; x++) {
+						yuv_rgb(Y[ix], C[ix & ~1u] - 128,
+							C[(ix & ~1u) + 1] - 128, o);
+						ix += step;
+						o += (size_t)h * 3;
+					}
 				}
 		pthread_mutex_lock(&rot.lock);
 		rot.ready[b] = 1;
@@ -644,11 +653,11 @@ static int convert(const char *in, const char *size, const char *out, int rotate
 		die(out);
 	if (rotate) {
 		/*
-		 * Turned 90 degrees clockwise (the sensor's mount angle): out(x, y) is
-		 * in(y, h - 1 - x).
+		 * Turned 90 degrees clockwise, out(x, y) is in(y, h - 1 - x); turned 270,
+		 * in(w - 1 - y, x).
 		 */
 		unsigned int ow = h;
-		/* the strip's output rows, which are input columns */
+		/* the strip's output rows; each is an input column */
 		unsigned int top = strip * (w / 16) / strips * 16;
 		unsigned int end = strip + 1 == strips ? w : (strip + 1) * (w / 16) / strips * 16;
 		unsigned int oh = end - top;
@@ -851,8 +860,7 @@ static double now_ms(void)
 }
 
 /*
- * Write one NV12 frame as a P6 turned 90 degrees clockwise (the sensor's mount angle, as
- * kyf31-pixshot's jpegtran -rotate 90), scaled to fit into maxw x maxh, and rename it
+ * Write one NV12 frame as a P6 turned upright (-r, as the photos), scaled to fit into maxw x maxh, and rename it
  * over out so that a reader never sees a partial file.
  */
 static int write_preview(const uint8_t *img, const char *out, unsigned int maxw,
@@ -882,7 +890,7 @@ static int write_preview(const uint8_t *img, const char *out, unsigned int maxw,
 
 		if (ry >= height)
 			ry = height - 1;
-		sy = height - 1 - ry;
+		sy = turn == 270 ? ry : height - 1 - ry;
 		if (width > BIG_WIDTH) {
 			/* the mean of the block that shares a chroma sample: less noise */
 			l = line_copy(0, img + (size_t)(sy & ~1u) * stride, 0, width);
@@ -896,6 +904,8 @@ static int write_preview(const uint8_t *img, const char *out, unsigned int maxw,
 
 			if (sx >= width)
 				sx = width - 1;
+			if (turn == 270)
+				sx = width - 1 - sx;
 			sc2 = sx & ~1u;
 			yuv_rgb(l2 ? (l[sc2] + l[sc2 + 1] + l2[sc2] + l2[sc2 + 1] + 2) >> 2 : l[sx],
 				c[sc2] - 128, c[sc2 + 1] - 128, rgb + ((size_t)y * ow + x) * 3);
@@ -1067,7 +1077,7 @@ int main(int argc, char **argv)
 	double init_us = 0;
 	int init_gain = 0, init_red = 0, init_blue = 0, init_focus = -1;
 
-	while ((opt = getopt(argc, argv, "Rc:nf:t:m:ve:g:T:S:L:B:p:s:i:I:a:k:jo:")) != -1) {
+	while ((opt = getopt(argc, argv, "Rr:c:nf:t:m:ve:g:T:S:L:B:p:s:i:I:a:k:jo:")) != -1) {
 		switch (opt) {
 		case 'c':
 			if (argc - optind != 2)
@@ -1081,6 +1091,11 @@ int main(int argc, char **argv)
 		case 'j': return optind < argc ? join(argc - optind, argv + optind) : 2;
 		case 'o': snap_path = optarg; break;
 		case 'R': rotate = 1; break;
+		case 'r':
+			turn = atoi(optarg);
+			if (turn != 90 && turn != 270)
+				return 2;
+			break;
 		case 'n': noaf = 1; nflag = 1; break;
 		case 'f': maxframes = atoi(optarg); break;
 		case 't': target = atof(optarg); break;
@@ -1110,9 +1125,9 @@ int main(int argc, char **argv)
 		default:
 			fprintf(stderr, "usage: %s [-n] [-v] [-f frames] [-t target-luma] [-m max-exposure-ms]\n"
 				"          [-I us,gain,red,blue] [-a af-exposure-ms]\n"
-				"       %s [-R [-k strip/strips]] -c in.nv12 WxH out.ppm|-\n"
+				"       %s [-R [-r 90|270] [-k strip/strips]] -c in.nv12 WxH out.ppm|-\n"
 				"       %s -j strip.jpg...\n"
-				"       %s -p out.ppm [-s WxH] [-i ms] [-t target] [-m max-exposure-ms]\n"
+				"       %s -p out.ppm [-r 90|270] [-s WxH] [-i ms] [-t target] [-m max-exposure-ms]\n"
 				"          [-o snap.nv12] (SIGUSR1: focus, then stop; SIGUSR2: snap)\n"
 				"       (all but -c: [-S sensor] [-L lens] [-T tuning] [-B black])\n",
 				argv[0], argv[0], argv[0], argv[0]);
