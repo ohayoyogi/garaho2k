@@ -114,7 +114,7 @@ make emulator-deb
 make emulator
 ```
 
-`make emulator-deb` は、`garaho2k` の隣に Ubuntu 24.04 のビルド用ツリー `rootfs-noble-amd64`（約 1.2 GB）を初回だけ作ります。ホストには `sudo`、`curl`、`mmdebstrap` が必要です。版はコミットの日時から決まります。
+`make emulator-deb` は、`garaho2k` の隣に Ubuntu 24.04 のビルド用ツリー `rootfs-noble-amd64`（約 1.2 GB）を初回だけ作ります。ホストには `git`、`make`、`sudo`、`curl`、`python3`、`mmdebstrap` が必要です。版はコミットの日時から決まります。
 
 中身は `/usr/lib/garaho2k-emulator` にまとめ、PC 側のアプリやアイコンの設定とは分けています。Ubuntu 24.04 の `labwc`（0.7.1）は古く、文字入力の仕組みがないため、実機と同じ版と修正の `labwc` を同梱します（[`patches/labwc/build-private.sh`](../patches/labwc/build-private.sh)、入手元は `versions.lock`）。
 

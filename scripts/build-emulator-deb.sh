@@ -21,6 +21,11 @@ set -eu
 G2K=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
 if [ "${1:-}" != --in-chroot ]; then
+	missing=
+	for c in git sudo curl python3 mmdebstrap; do
+		command -v $c >/dev/null || missing="$missing $c"
+	done
+	[ -z "$missing" ] || { echo "install on the host first:$missing" >&2; exit 1; }
 	K=${G2K_WORKSPACE:-$(cd "$G2K/.." && pwd)}
 	tree=$K/rootfs-noble-amd64
 	packages="meson ninja-build gcc dpkg-dev pkgconf gettext python3
@@ -37,7 +42,6 @@ if [ "${1:-}" != --in-chroot ]; then
 		unifont make zip unzip file"
 	packages=$(echo $packages)
 	if [ ! -e "$tree" ]; then
-		command -v mmdebstrap >/dev/null || { echo "install mmdebstrap on the host first" >&2; exit 1; }
 		m=${UBUNTU_MIRROR:-http://archive.ubuntu.com/ubuntu}
 		sudo mmdebstrap --mode=root --variant=minbase --architectures=amd64,i386 \
 			--include="$packages" \

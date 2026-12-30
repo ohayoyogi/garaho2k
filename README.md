@@ -113,7 +113,7 @@ bananui-emu
 
 deb が PC に足すのは、エミュレータと、それが使うライブラリだけです。ログイン画面やほかのアプリの設定は変えません（[ルール](docs/PACKAGING.md)）。消すときは `sudo apt autoremove garaho2k-emulator` です。
 
-deb を作るには `git`、`make`、`sudo`、`mmdebstrap` が必要です。初回だけ、ビルド用とチェック用の Ubuntu の環境（合わせて約 2 GB）を `garaho2k` の隣に作ります。
+deb を作るには `git`、`make`、`sudo`、`curl`、`python3`、`mmdebstrap` が必要です（`sudo apt install git make sudo curl python3 mmdebstrap`）。初回だけ、ビルド用とチェック用の Ubuntu の環境（合わせて約 2 GB）を `garaho2k` の隣に作ります。
 
 | 電話のキー | PC のキー |
 |---|---|
