@@ -1,5 +1,6 @@
 #include "ui.h"
 #include <bananui/systemsoftkeys.h>
+#include "photos.h"
 #include "ppm.h"
 #include "../../sys-dir.h"
 #include <glib-unix.h>
@@ -16,7 +17,11 @@ static struct {
     GMainLoop *loop;
     char *request, *preview, *status_path, *id, *message, *detail, *bridge, *carry;
     cairo_surface_t *frame, *thumbnail;
+    /* The viewer: the photos in the directory, the shown one and its picture */
+    char *directory, *photo_error;
     GPtrArray *photos;
+    cairo_surface_t *photo;
+    GCancellable *reading;
     gboolean gallery, stopping;
     int selected;
     gint64 started, shooting;
@@ -40,6 +45,53 @@ static void message(const char *value, const char *detail)
     g_free(app.detail); app.detail = g_utf8_make_valid(detail ? detail : "", -1);
     bRequestFrame(app.wnd);
 }
+static void photo_done(GObject *source, GAsyncResult *result, gpointer data)
+{
+    g_autoptr(GError) error = NULL;
+    cairo_surface_t *photo = photo_read_finish(result, &error);
+    /* Another photo was asked for, or the viewer closed, in the meantime. */
+    if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
+    g_clear_object(&app.reading);
+    if (photo) app.photo = photo;
+    else app.photo_error = g_strdup("この写真は表示できません");
+    bRequestFrame(app.wnd);
+}
+static void forget_photo(void)
+{
+    if (app.reading) { g_cancellable_cancel(app.reading); g_clear_object(&app.reading); }
+    g_clear_pointer(&app.photo, cairo_surface_destroy);
+    g_clear_pointer(&app.photo_error, g_free);
+}
+static void show_photo(int index)
+{
+    forget_photo();
+    app.selected = index;
+    if (index < 0 || index >= (int)app.photos->len) return;
+    app.reading = g_cancellable_new();
+    /* Twice the window's size: the phone's screen has two pixels to each of its units. */
+    photo_read_async(g_ptr_array_index(app.photos, index), app.wnd->width * 2, app.wnd->height * 2,
+                     app.reading, photo_done, NULL);
+}
+/* Open the viewer on the newest photo. */
+static void open_gallery(void)
+{
+    g_ptr_array_unref(app.photos); app.photos = photos_list(app.directory);
+    app.gallery = TRUE; show_photo((int)app.photos->len - 1);
+}
+static void close_gallery(void)
+{
+    app.gallery = FALSE; forget_photo();
+}
+/* A photo was saved while the viewer is open: go to it from the newest one, else stay. */
+static void photo_added(void)
+{
+    gboolean newest = app.selected == (int)app.photos->len - 1;
+    g_autofree char *current = app.selected >= 0 && !newest ? g_strdup(g_ptr_array_index(app.photos, app.selected)) : NULL;
+    if (newest) { open_gallery(); return; }
+    g_ptr_array_unref(app.photos); app.photos = photos_list(app.directory);
+    int index = photos_find(app.photos, current);
+    if (index >= 0) app.selected = index; else show_photo((int)app.photos->len - 1);
+}
 static void shutdown_preview(void)
 {
     if (!app.stopping) { app.stopping = TRUE; request("preview-stop\n"); }
@@ -61,15 +113,31 @@ static void handle_line(const char *line)
     if (!parts[0] || !parts[1]) {
         g_free(app.bridge); app.bridge = g_utf8_make_valid(line, -1); return;
     }
-    if (!app.id || !g_str_equal(parts[1], app.id)) {
+    /* A photo that was taken before and has been saved meanwhile */
+    g_autofree char *mine = g_strdup_printf("%u-", (unsigned)getpid());
+    gboolean current = app.id && g_str_equal(parts[1], app.id);
+    if (!current && g_str_has_prefix(parts[1], mine)) {
+        gboolean saved = g_str_equal(parts[0], "done");
+        if (saved && app.gallery) photo_added();
+        if (!app.id && saved) message("保存しました", parts[2]);
+        else if (!app.id && g_str_equal(parts[0], "error")) message("保存できません", parts[2]);
+        return;
+    }
+    if (!current) {
         g_free(app.bridge);
         app.bridge = g_utf8_make_valid(g_str_equal(parts[0], "error") && parts[2] ? parts[2] : line, -1);
         return;
     }
     if (g_str_equal(parts[0], "focusing")) message("ピント合わせ中", "少々お待ちください");
     else if (g_str_equal(parts[0], "shooting")) message("撮影中", "端末を動かさないでください");
+    else if (g_str_equal(parts[0], "captured")) {
+        /* The bridge saves it by itself: the next one may be taken. */
+        if (app.thumbnail) cairo_surface_destroy(app.thumbnail);
+        app.thumbnail = app.frame ? cairo_surface_reference(app.frame) : NULL;
+        message("保存中", "続けて撮影できます"); app.shooting = 0; g_clear_pointer(&app.id, g_free);
+    }
     else if (g_str_equal(parts[0], "done") && parts[2] && *parts[2]) {
-        g_ptr_array_add(app.photos, g_utf8_make_valid(parts[2], -1));
+        if (app.gallery) photo_added();
         if (app.thumbnail) cairo_surface_destroy(app.thumbnail);
         app.thumbnail = app.frame ? cairo_surface_reference(app.frame) : NULL;
         message("保存しました", parts[2]); app.shooting = 0; g_clear_pointer(&app.id, g_free);
@@ -119,7 +187,7 @@ static gboolean tick(gpointer data)
             app.frame = frame;
             if (!app.id && (!app.message || g_str_equal(app.message, "カメラを起動しています") || g_str_equal(app.message, "カメラを起動できません")))
                 message("撮影できます", "決定または側面キーで撮影");
-            bRequestFrame(app.wnd);
+            if (!app.gallery) bRequestFrame(app.wnd);
         } else {
             g_free(app.bridge); app.bridge = g_strdup("プレビューの形式が正しくありません");
             g_clear_error(&error);
@@ -140,11 +208,14 @@ static int keydown(void *param, void *data)
     xkb_keysym_t key = event->sym;
     if (key == BANANUI_KEY_EndCall) stop(NULL);
     else if (key == BANANUI_KEY_Back || key == XKB_KEY_Escape) {
-        if (app.gallery) app.gallery = FALSE; else stop(NULL);
-    } else if (key == BANANUI_KEY_SoftRight || key == XKB_KEY_F2) app.gallery = !app.gallery;
-    else if (app.gallery) {
-        if (key == XKB_KEY_Down) app.selected = MIN((int)app.photos->len - 1, app.selected + 1);
-        if (key == XKB_KEY_Up) app.selected = MAX(0, app.selected - 1);
+        if (app.gallery) close_gallery(); else stop(NULL);
+    } else if (key == BANANUI_KEY_SoftRight || key == XKB_KEY_F2) {
+        if (app.gallery) close_gallery(); else open_gallery();
+    } else if (app.gallery) {
+        if (key == XKB_KEY_Left && app.selected > 0) show_photo(app.selected - 1);
+        else if (key == XKB_KEY_Right && app.selected + 1 < (int)app.photos->len) show_photo(app.selected + 1);
+        /* The keys that take a photo go back to do so. */
+        else if (key == XKB_KEY_Return || key == XKB_KEY_XF86WebCam || event->keycode == 212 + 8) close_gallery();
     } else if (key == XKB_KEY_Return || key == XKB_KEY_XF86WebCam || event->keycode == 212 + 8) {
         if (!app.id && app.frame) {
             app.id = g_strdup_printf("%u-%" G_GINT64_FORMAT, (unsigned)getpid(), g_get_monotonic_time());
@@ -180,19 +251,20 @@ static int render(void *param, void *data)
     cairo_rectangle(cr, 0, 0, wnd->width, wnd->height);
     cairo_clip(cr);
     if (app.gallery) {
-        ui_background(wnd, "撮った写真", system_bar ? "" : "↑↓ 選択　戻る：カメラ");
-        if (app.photos->len) {
-            GPtrArray *rows = g_ptr_array_new_with_free_func(g_free);
-            for (guint i = 0; i < app.photos->len; i++) {
-                const char *path = g_ptr_array_index(app.photos, i);
-                g_autofree char *name = g_path_get_basename(path);
-                g_ptr_array_add(rows, g_strdup_printf("%s\n%s", name, path));
-            }
-            ui_list(wnd, rows, MAX(0, app.selected), "この起動中に保存した写真", system_bar);
-            g_ptr_array_unref(rows);
-        } else {
-            cairo_set_source_rgb(cr, 1, 1, 1); ui_text(cr, "まだ写真がありません", 12, 65, wnd->width - 24, 15);
+        const int bottom = system_bar ? 0 : 30;
+        cairo_set_source_rgb(cr, .02, .03, .05); cairo_paint(cr);
+        cairo_set_source_rgb(cr, 1, 1, 1);
+        if (!app.photos->len) ui_text(cr, "まだ写真がありません", 12, 65, wnd->width - 24, 15);
+        else {
+            draw_frame(cr, app.photo, 0, 26, wnd->width, wnd->height - 26 - bottom);
+            if (!app.photo) ui_text(cr, app.photo_error ? app.photo_error : "読み込み中", 12, 65, wnd->width - 24, 15);
+            g_autofree char *name = g_filename_display_basename(g_ptr_array_index(app.photos, app.selected));
+            g_autofree char *place = g_strdup_printf("%s %d / %u %s", app.selected > 0 ? "◀" : "　",
+                app.selected + 1, app.photos->len, app.selected + 1 < (int)app.photos->len ? "▶" : "");
+            ui_line(cr, place, 6, 4, 100, 13);
+            ui_line(cr, name, 108, 5, wnd->width - 114, 11);
         }
+        if (!system_bar) ui_text(cr, "←→ 前後の写真　戻る：カメラ", 8, wnd->height - 25, wnd->width - 16, 12);
     } else {
         cairo_set_source_rgb(cr, .02, .03, .05); cairo_paint(cr);
         draw_frame(cr, app.frame, 0, 0, wnd->width, wnd->height);
@@ -219,6 +291,8 @@ int main(void)
     g_autofree char *directory = sys_path("BANANUI_CAMERA_DIR", "camera");
     app.preview = g_build_filename(directory, "preview.ppm", NULL);
     app.status_path = g_build_filename(directory, "status", NULL);
+    /* Where the bridge delivers them */
+    app.directory = g_build_filename(g_get_home_dir(), "Pictures", NULL);
     app.photos = g_ptr_array_new_with_free_func(g_free);
     app.loop = g_main_loop_new(NULL, FALSE);
     atexit(shutdown_preview);
@@ -234,13 +308,13 @@ int main(void)
     if (stat(app.status_path, &app.status_stamp) == 0) app.offset = app.status_stamp.st_size;
     message("カメラを起動しています", "少々お待ちください");
     if (!request("preview-start 240 427\n")) app.bridge = g_strdup("ブリッジに接続できません");
-    guint timer = g_timeout_add(200, tick, NULL);
+    guint timer = g_timeout_add(50, tick, NULL);
     g_main_loop_run(app.loop);
-    shutdown_preview(); g_source_remove(timer); bDestroyWindow(app.wnd);
+    shutdown_preview(); g_source_remove(timer); forget_photo(); bDestroyWindow(app.wnd);
     if (app.frame) cairo_surface_destroy(app.frame);
     if (app.thumbnail) cairo_surface_destroy(app.thumbnail);
     g_ptr_array_unref(app.photos); g_main_loop_unref(app.loop);
     /* atexit observes stopping and does not use the released request path. */
-    g_free(app.request); g_free(app.preview); g_free(app.status_path); g_free(app.message); g_free(app.detail); g_free(app.bridge); g_free(app.carry); g_free(app.id);
+    g_free(app.request); g_free(app.preview); g_free(app.status_path); g_free(app.message); g_free(app.detail); g_free(app.bridge); g_free(app.carry); g_free(app.id); g_free(app.directory);
     return 0;
 }

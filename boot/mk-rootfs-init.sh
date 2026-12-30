@@ -36,7 +36,7 @@ for a in $applets; do
 	[ "$a" = busybox ] || ln -s busybox "$RF/bin/$a"
 done
 
-"$CC" -O2 -Wall -static -o "$RF/bin/kyf31-pixcam" "$M/device-tools/kyf31-pixcam.c" -lm
+"$CC" -O2 -Wall -static -o "$RF/bin/kyf31-pixcam" "$M/device-tools/kyf31-pixcam.c" -lm -pthread
 "$CC" -O2 -Wall -static -o "$RF/bin/kyf31-sntp" "$M/device-tools/kyf31-sntp.c" 2>&1 |
 	grep -vE 'getaddrinfo.*statically linked|in function .query.:' >&2 || true
 [ -x "$RF/bin/kyf31-sntp" ]
