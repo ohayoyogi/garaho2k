@@ -13,7 +13,9 @@
  *   kyf31-pixcam -p out.ppm [-s WxH] [-i ms]     preview: keep exposure and white balance
  *                                                converging and replace out.ppm (binary P6,
  *                                                turned upright, fitted into WxH) every ms
- *                                                until SIGTERM/SIGINT, focusing
+ *                                                until SIGTERM/SIGINT, or SIGUSR1 to
+ *                                                finish a running focus sweep (or make
+ *                                                the first one) before stopping; focusing
  *                                                continuously (not with -n); keep the
  *                                                lens subdev open elsewhere, or it parks
  *
@@ -38,6 +40,7 @@
 #include <linux/v4l2-subdev.h>
 #include <linux/videodev2.h>
 #include <math.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -500,6 +503,56 @@ static inline void yuv_rgb(int Y, int u, int v, uint8_t *o)
 	o[2] = b < 0 ? 0 : b > 255 ? 255 : b;
 }
 
+/*
+ * The rotated conversion runs on all CPUs, in bands of output rows. The caller writes the
+ * bands in order as they are ready, so that the JPEG encoder works at the same time.
+ */
+#define BAND 64
+static struct {
+	const uint8_t *in;
+	uint8_t *out;
+	unsigned int w, h, next, bands;
+	unsigned char *ready;
+	pthread_mutex_t lock;
+	pthread_cond_t cond;
+} rot = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER };
+
+static void *rotate_bands(void *arg)
+{
+	unsigned int w = rot.w, h = rot.h;
+
+	(void)arg;
+	for (;;) {
+		unsigned int b, x0, x1;
+
+		pthread_mutex_lock(&rot.lock);
+		b = rot.next < rot.bands ? rot.next++ : rot.bands;
+		pthread_mutex_unlock(&rot.lock);
+		if (b == rot.bands)
+			return NULL;
+		/* output row x is input column x */
+		x0 = b * BAND;
+		x1 = x0 + BAND < w ? x0 + BAND : w;
+		/* tiles, so that neither the reads nor the writes stride across the frame */
+		for (unsigned int ty = 0; ty < h; ty += 32)
+			for (unsigned int tx = x0; tx < x1; tx += 32)
+				for (unsigned int y = ty; y < ty + 32 && y < h; y++) {
+					const uint8_t *Y = rot.in + (size_t)y * w;
+					const uint8_t *C = rot.in + (size_t)w * h +
+							   (size_t)(y / 2) * w;
+
+					for (unsigned int x = tx; x < tx + 32 && x < x1; x++)
+						yuv_rgb(Y[x], C[x & ~1u] - 128,
+							C[(x & ~1u) + 1] - 128,
+							rot.out + ((size_t)x * h + (h - 1 - y)) * 3);
+				}
+		pthread_mutex_lock(&rot.lock);
+		rot.ready[b] = 1;
+		pthread_cond_signal(&rot.cond);
+		pthread_mutex_unlock(&rot.lock);
+	}
+}
+
 static int convert(const char *in, const char *size, const char *out, int rotate)
 {
 	unsigned int w, h;
@@ -533,28 +586,41 @@ static int convert(const char *in, const char *size, const char *out, int rotate
 	if (rotate) {
 		/*
 		 * Turned 90 degrees clockwise (the sensor's mount angle): out(x, y) is
-		 * in(y, h - 1 - x). Converted in tiles into a whole image, so that neither
-		 * the reads nor the writes stride across the 8 MP frame for every pixel.
+		 * in(y, h - 1 - x).
 		 */
 		unsigned int ow = h, oh = w;
-		uint8_t *img = malloc((size_t)ow * oh * 3);
+		long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+		pthread_t t[8];
+		int n = 0;
 
-		if (!img)
+		rot.in = d;
+		rot.w = w;
+		rot.h = h;
+		rot.bands = (w + BAND - 1) / BAND;
+		rot.out = malloc((size_t)ow * oh * 3);
+		rot.ready = calloc(rot.bands, 1);
+		if (!rot.out || !rot.ready)
 			die("malloc");
-		for (unsigned int ty = 0; ty < h; ty += 32)
-			for (unsigned int tx = 0; tx < w; tx += 32)
-				for (unsigned int y = ty; y < ty + 32 && y < h; y++) {
-					const uint8_t *Y = d + (size_t)y * w;
-					const uint8_t *C = d + (size_t)w * h + (size_t)(y / 2) * w;
-
-					for (unsigned int x = tx; x < tx + 32 && x < w; x++)
-						yuv_rgb(Y[x], C[x & ~1u] - 128, C[(x & ~1u) + 1] - 128,
-							img + ((size_t)x * ow + (h - 1 - y)) * 3);
-				}
+		while (n < cpus && n < 8 && !pthread_create(&t[n], NULL, rotate_bands, NULL))
+			n++;
+		if (!n)
+			rotate_bands(NULL);
 		fprintf(o, "P6\n%u %u\n255\n", ow, oh);
-		if (fwrite(img, 1, (size_t)ow * oh * 3, o) != (size_t)ow * oh * 3)
-			die("write");
-		free(img);
+		for (unsigned int b = 0; b < rot.bands; b++) {
+			unsigned int y0 = b * BAND, y1 = y0 + BAND < oh ? y0 + BAND : oh;
+			size_t bytes = (size_t)(y1 - y0) * ow * 3;
+
+			pthread_mutex_lock(&rot.lock);
+			while (!rot.ready[b])
+				pthread_cond_wait(&rot.cond, &rot.lock);
+			pthread_mutex_unlock(&rot.lock);
+			if (fwrite(rot.out + (size_t)y0 * ow * 3, 1, bytes, o) != bytes)
+				die("write");
+		}
+		while (n > 0)
+			pthread_join(t[--n], NULL);
+		free(rot.out);
+		free(rot.ready);
 	} else {
 		fprintf(o, "P6\n%u %u\n255\n", w, h);
 		for (unsigned int y = 0; y < h; y++) {
@@ -575,12 +641,13 @@ static int convert(const char *in, const char *size, const char *out, int rotate
 
 /* ------------------------------------------------------------------ preview */
 
-static volatile sig_atomic_t stop;
+static volatile sig_atomic_t stop;	/* 1: now, 2: once focused */
 
 static void on_signal(int sig)
 {
-	(void)sig;
-	stop = 1;
+	if (sig == SIGUSR1 && stop)
+		return;
+	stop = sig == SIGUSR1 ? 2 : 1;
 }
 
 static double now_ms(void)
@@ -710,7 +777,16 @@ static int caf_frame(const uint8_t *img, double af_us)
 		return caf.phase != 0;
 	}
 	if (caf.phase == 3) {
-		/* back on the best position after the sweep: remember how it looks */
+		struct stats s;
+
+		/*
+		 * Back on the best position after the sweep: remember how it looks. Measured
+		 * here, because a preview that starts focused has not run step_3a yet: with
+		 * no brightness to compare, the next frames would look like another scene
+		 * and start a sweep for nothing.
+		 */
+		get_stats(img, &s);
+		last_y = s.y;
 		caf.peak = e;
 		caf.luma = last_y;
 		caf.focus = caf.best;
@@ -801,6 +877,7 @@ int main(int argc, char **argv)
 				"          [-I us,gain,red,blue] [-a af-exposure-ms]\n"
 				"       %s [-R] -c in.nv12 WxH out.ppm|-\n"
 				"       %s -p out.ppm [-s WxH] [-i ms] [-t target] [-m max-exposure-ms]\n"
+				"          (SIGUSR1: focus, then stop)\n"
 				"       (all but -c: [-S sensor] [-L lens] [-T tuning] [-B black])\n",
 				argv[0], argv[0], argv[0]);
 			return 2;
@@ -913,7 +990,7 @@ int main(int argc, char **argv)
 	if (preview) {
 		struct sigaction sa = { .sa_handler = on_signal };
 		double last = 0, ccm_at = -1;
-		int n = 0, ccm_gain = 0, have_tuning = !load_tuning(tuning) && nawb > 1;
+		int n = 0, swept = 0, ccm_gain = 0, have_tuning = !load_tuning(tuning) && nawb > 1;
 
 		/* a preview must stay live: cap the exposure unless told otherwise */
 		if (!max_set)
@@ -933,8 +1010,18 @@ int main(int argc, char **argv)
 		sigaction(SIGTERM, &sa, NULL);
 		sigaction(SIGINT, &sa, NULL);
 		sigaction(SIGHUP, &sa, NULL);
+		sigaction(SIGUSR1, &sa, NULL);
 		signal(SIGPIPE, SIG_IGN);
-		while (!stop) {
+		while (stop != 1) {
+			if (stop == 2) {
+				/* one sweep at most: a featureless scene has no peak */
+				if (!caf.on || (caf.phase == 0 && (caf.peak > 0 || swept)))
+					break;
+				if (caf.phase == 0) {
+					caf_start(af_us);
+					swept = 1;
+				}
+			}
 			i = dq();
 			if (!caf_frame(bufs[i].p, af_us) && n % 3 == 2)
 				step_3a(bufs[i].p, target, max_us, &red, &blue);

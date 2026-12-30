@@ -2,25 +2,28 @@
 # Exercise request parsing and photo delivery without the camera or a chroot.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-export KYF31_LINUX_ROOT="$tmp"
-export KYF31_APPBRIDGE_LOG="$tmp/log"
-mkdir -p "$tmp/run/bananui-sys"
-cat > "$tmp/session" <<'SESSION'
-UI_ROOT=$tmp
-UI_HOME=$tmp/home
+# Not "tmp": the bridge uses that name.
+root=$(mktemp -d)
+pv_pid=
+trap '[ -z "$pv_pid" ] || kill -KILL "$pv_pid" 2>/dev/null; rm -rf "$root"' EXIT
+export KYF31_LINUX_ROOT="$root"
+export KYF31_APPBRIDGE_LOG="$root/log"
+mkdir -p "$root/run/bananui-sys"
+cat > "$root/session" <<'SESSION'
+UI_ROOT=$root
+UI_MODEL=KYF39
+UI_HOME=$root/home
 UI_SYS_DIR=/run/bananui-sys
 ui_exec() { "$@"; }
 ui_fifo() { mkfifo -m 0600 "$1"; }
 SESSION
 # Source the functions and the real initialization, leaving the workers stopped.
-sed -e "s|^\. /bin/kyf31-session$|. \"$tmp/session\"|" \
+sed -e "s|^\. /bin/kyf31-session$|. \"$root/session\"|" \
 	-e "s|^\. /bin/kyf31-camera-profile$|. \"$here/../initramfs/kyf31-camera-profile\"|" \
 	-e '/^audio_loop &/,$d' \
-	"$here/../initramfs/kyf31-appbridge" > "$tmp/appbridge"
+	"$here/../initramfs/kyf31-appbridge" > "$root/appbridge"
 umask 077
-. "$tmp/appbridge"
+. "$root/appbridge"
 test "$(stat -c %a "$CAM/status")" = 644
 test "$(umask)" = 0022
 for size in 1 240 427 4096; do valid_size "$size"; done
@@ -43,6 +46,56 @@ if deliver_photo failed.jpg < "$PICS" 2>/dev/null; then exit 1; fi
 test ! -e "$PICS/failed.jpg"
 test -z "$(find "$PICS" -name '.kyf31-shot.*' -print)"
 echo "Camera validation, public status and exclusive photo delivery passed"
+
+# A shot from a running preview: the preview focuses before it stops (USR1, not TERM), the shot
+# starts from its state, and the preview is back before the photo is.
+mkdir "$root/bin"
+cat > "$root/bin/kyf31-pixcam" <<'PIXCAM'
+#!/bin/sh
+while [ "$1" != -p ]; do shift; done
+trap 'echo "exposure_us=1000 gain=128 red=200 blue=180 focus=77 ct=0"; exit' USR1
+trap 'echo "exposure_us=1000 gain=128 red=200 blue=180 focus=-1 ct=0"; exit' TERM
+echo frame > "$2.tmp" && mv "$2.tmp" "$2"
+while :; do sleep 0.05; done
+PIXCAM
+cat > "$root/bin/kyf31-pixshot" <<'PIXSHOT'
+#!/bin/sh
+echo "$PIXINIT" > "$KYF31_LINUX_ROOT/init"
+echo "exposure_us=1000"
+echo captured
+sleep 1
+echo JPEG > "$KYF31_LINUX_ROOT$1"
+PIXSHOT
+chmod +x "$root/bin/kyf31-pixcam" "$root/bin/kyf31-pixshot"
+PATH=$root/bin:$PATH
+usleep() { sleep "$(awk -v us="$1" 'BEGIN { print us / 1000000 }')"; }
+mount() { :; }
+cam_route() { :; }
+lens_hold() { :; }
+CAM_SENSOR=stand-in
+STATE=$root/state
+# The bridge itself runs without -e.
+set +e
+uptime_ms() { awk '{ print int($1 * 1000) }' /proc/uptime; }
+start=$(uptime_ms)
+preview_start 240x427
+set -e
+# It returns with the first picture, not after a fixed second.
+test "$(($(uptime_ms) - start))" -lt 800
+first=$pv_pid
+set +e
+shoot one
+set -e
+test "$pv_pid" != "$first"
+kill -0 "$pv_pid"
+test "$(cat "$root/init")" = 1000,128,200,180,77
+test "$(cut -d' ' -f1,2 "$CAM/status" | tr '\n' ',')" = 'focusing one,shooting one,captured one,done one,'
+test "$(cat "$PICS"/KYF39_*.jpg)" = JPEG
+set +e
+preview_stop
+set -e
+grep -q 'focus=-1' "$STATE"
+echo "A shot focuses in the preview and brings it back"
 
 # Send diagnostics through the same pipe as the workers, then wait for the log.
 printf '%0270000d\n' 0 >&3

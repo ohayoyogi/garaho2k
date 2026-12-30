@@ -8,9 +8,11 @@ RF=$M/rootfs-init
 KB=${KBUILD:-$M/build}
 [ -x "$RF/bin/busybox" ] || { echo "no $RF: run boot/mk-rootfs-init.sh first" >&2; exit 1; }
 [ -x "$RF/bin/kyf31-usbtelnet" ] || { echo "$RF is older than kyf31-usbtelnet: run boot/mk-rootfs-init.sh again" >&2; exit 1; }
-# kyf31-camera-profile names the sensor to kyf31-pixcam, which a build without -S refuses:
-# look for the option in its usage text.
-grep -aqF -e '[-S sensor]' "$RF/bin/kyf31-pixcam" || { echo "$RF has no kyf31-pixcam with -S (sensor): run boot/mk-rootfs-init.sh again" >&2; exit 1; }
+# The camera scripts need this kyf31-pixcam: -S names the sensor, and SIGUSR1 focuses before
+# a shot. An older build refuses the first and ends at the second; look in its usage text.
+for u in '[-S sensor]' 'SIGUSR1: focus'; do
+	grep -aqF -e "$u" "$RF/bin/kyf31-pixcam" || { echo "$RF has a kyf31-pixcam without $u: run boot/mk-rootfs-init.sh again" >&2; exit 1; }
+done
 install -m 755 "$M/initramfs/init" "$RF/init"
 for f in kyf31-net kyf31-udhcpc kyf31-services kyf31-ui kyf31-bananui kyf31-session kyf31-uins kyf31-status kyf31-appbridge kyf31-camera-profile kyf31-sysroot kyf31-wwan kyf31-mtp kyf31-hangwatch kyf31-kmsglog; do
 	install -m 755 "$M/initramfs/$f" "$RF/bin/$f"

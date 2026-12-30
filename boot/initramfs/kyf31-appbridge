@@ -9,7 +9,8 @@
 #   usb-request:    mtp 1 | mtp 0                       -> kyf31-mtp on | off
 #     usb-mtp       on | off | error (written by kyf31-mtp)
 #     camera/preview.ppm  replaced atomically while previewing (kyf31-pixcam -p)
-#     camera/status       appended: focusing ID | shooting ID | done ID PATH | error ID MSG
+#     camera/status       appended: focusing ID | shooting ID | captured ID (the phone may
+#                         move again) | done ID PATH | error ID MSG
 # Photos are delivered with the UI user's own rights. The camera's model-specific parts
 # (sensor, modes, tuning) come from kyf31-camera-profile.
 . /bin/kyf31-session
@@ -141,9 +142,9 @@ lens_release() {
 	[ -n "$lens_held" ] && exec 4>&-
 	lens_held=
 }
-preview_stop() {
+preview_stop() {	# [USR1]: let it finish focusing first, for the shot
 	[ -n "$pv_pid" ] || return 0
-	kill -TERM "$pv_pid" 2>/dev/null
+	kill -"${1:-TERM}" "$pv_pid" 2>/dev/null
 	wait "$pv_pid" 2>/dev/null
 	pv_pid=
 	[ -s $STATE.new ] && mv $STATE.new $STATE
@@ -163,10 +164,17 @@ preview_start() {
 	fi
 	lens_hold
 	init=$(pv_init)
+	old=$(stat -c %i "$CAM/preview.ppm" 2>/dev/null)
 	kyf31-pixcam $(cam_pixcam_opts) -p "$CAM/preview.ppm" -s "$pv_size" ${init:+-I $init} \
 		> $STATE.new 2>&3 3>&- &
 	pv_pid=$!
-	sleep 1
+	# until its first picture (a new file), or a second
+	n=0
+	while [ "$n" -lt 20 ] && kill -0 "$pv_pid" 2>/dev/null &&
+	      [ "$(stat -c %i "$CAM/preview.ppm" 2>/dev/null)" = "$old" ]; do
+		usleep 50000
+		n=$((n + 1))
+	done
 	if ! kill -0 "$pv_pid" 2>/dev/null; then
 		wait "$pv_pid" 2>/dev/null
 		pv_pid=
@@ -207,8 +215,8 @@ shoot() {
 		st "error $id この機種のカメラには対応していません"
 		return
 	fi
-	preview_stop
 	st "focusing $id"
+	preview_stop USR1
 	shot_dir=$(mktemp -d "$L/run/kyf31-shot.XXXXXX") || {
 		st "error $id 撮影に失敗しました"
 		[ -z "$resume" ] || preview_start "$resume"
@@ -231,7 +239,10 @@ shoot() {
 		usleep 50000
 	done
 	[ -z "$shot" ] && [ -s $out ] && st "shooting $id"
-	grep -q '^captured$' $out && [ -n "$resume" ] && preview_start "$resume"
+	if grep -q '^captured$' $out; then
+		st "captured $id"
+		[ -z "$resume" ] || preview_start "$resume"
+	fi
 	wait $sp
 	ok=$?
 	sp=
