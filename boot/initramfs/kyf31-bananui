@@ -223,11 +223,18 @@ stop_ui_user() {
    done
    [ "$signal" != TERM ] || sleep 1
   done
+  # The kernel log copy writes to /data from outside the chroot.
+  kyf31-logs stop || :
   sync
   if grep -q ' /data ' /proc/mounts; then
    awk '$2 ~ "^/data/" { a[++n]=$2 } END { for(i=n;i>0;i--) print a[i] }' /proc/mounts |
     while IFS= read -r m; do umount "$m" 2>/dev/null || umount -l "$m"; done
    if ! umount /data; then
+    # Something else is still there: say what, and end it rather than refuse to shut down.
+    kyf31-data-users kill | sed 's/^/kyf31-bananui: ends for the shutdown: /' > /dev/kmsg
+    sync
+   fi
+   if grep -q ' /data ' /proc/mounts && ! umount /data; then
     # Do not detach a writable busy filesystem: make it clean first.
     mount -o remount,ro /data || {
      echo 'kyf31-bananui: /data cannot become read-only; aborted' > /dev/kmsg
@@ -235,6 +242,7 @@ stop_ui_user() {
      rmdir /run/kyf31-cache.lock
      rm -f /run/bananui-shutdown
      trap - TERM HUP INT
+     kyf31-logs start
      sh /bin/kyf31-ui &
      exit 1
     }
