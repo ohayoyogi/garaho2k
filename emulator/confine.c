@@ -11,7 +11,8 @@
  *
  * It keeps the emulated phone from changing the PC's files by an ordinary operation (its
  * file manager, a link, a mounted disk). It is not a sandbox against hostile programs: the
- * sockets of the desktop stay reachable.
+ * sockets of the desktop stay reachable, and what listens there, such as the sound server, is
+ * not limited: it can be asked to record, or to make a file.
  *
  * Uses Landlock (Linux 5.13 or later), which needs no privilege and no namespaces. Exit 3:
  * not available here, COMMAND was not run. With --check only that is tested.
