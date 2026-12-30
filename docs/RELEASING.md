@@ -21,25 +21,26 @@ make emulator-deb                                           # out/debs/garaho2k-
 - 番号どおりの deb は、**タグの付いたコミットで、変更が無いとき**だけできます。それ以外は `<版>~git<日時>.<コミット>` になり、正式な版より古い扱いです。
 - `make emulator-deb` は、PC に余計なものを足さないかも調べます（[`PACKAGING.md`](PACKAGING.md)）。できた deb を、きれいな Ubuntu 24.04 で入れ、動かし、消すところまで確かめます。
 
-端末の一式は、機種ごとに別のワークスペースで作ります（数時間）。
+**0.1.0 では、端末用のできあがった一式は配りません。** 使う人が、タグのソースから [`BUILD-AND-DEPLOY.md`](BUILD-AND-DEPLOY.md) のとおりに作って入れます。リリースの前に、その手順で作れて動くことを確かめます。機種ごとに別のワークスペースで作ります（KYF39 で約 3 時間半）。
 
 ```sh
 DEVICE=kyf31 scripts/build-all.sh
 DEVICE=kyf39 G2K_WORKSPACE=/別の場所 scripts/build-all.sh
 ```
 
-1. `boot/out/extlinux-<機種>.tar.gz` を、まず RAM から起動して確かめる（[`BUILD-AND-DEPLOY.md`](BUILD-AND-DEPLOY.md) 3-2）。
+1. `boot/out/boot-mainline[-kyf39].img` で、まず RAM から起動して確かめる（[`BUILD-AND-DEPLOY.md`](BUILD-AND-DEPLOY.md) 3-2）。
 2. **メイン画面は、人が目で見て確かめる。** スクリーンショットやドライバの状態は、液晶が真っ黒でも正常に見えます。
 3. 起動、開け閉め、自動消灯からの復帰、スリープ、充電、音、Wi-Fi、カメラ、メニューからの再起動と電源オフを試す。
 4. 結果を `CHANGELOG.md` の表に書く。試していないものは「未確認」と書く。
+5. 作ったファイルは配らない（rootfs はコンパイラ入りのビルド用のツリーで、Debian のパッケージのソースの案内も用意していない）。
 
 ## 3. 端末への入れ方と戻し方
 
-次の 2 つの文書に書きます（準備中）。ここと `BUILD-AND-DEPLOY.md` には重ねて書きません。
+作ったものを入れる手順は [`BUILD-AND-DEPLOY.md`](BUILD-AND-DEPLOY.md) の 3 にあります。その前と後の、次のことは別の文書に書きます（準備中）。
 
 | 文書 | 中身 |
 |---|---|
-| `docs/PHONE-INSTALL.md` | 端末を買った状態から、保全のダンプ、lk2nd の書き込み、rootfs と `/cache` の配置まで。使うスクリプトは `tools/scripts/` に置く |
+| `docs/PHONE-INSTALL.md` | 端末を買った状態から、KEDL の用意、保全のダンプ、lk2nd の書き込みまで。続きは `BUILD-AND-DEPLOY.md` 3-2 から。使うスクリプトは `tools/scripts/` に置く |
 | `docs/PHONE-RESTORE.md` | 前の版に戻す、元の Android に戻す |
 
 ## 4. 公開
@@ -47,9 +48,8 @@ DEVICE=kyf39 G2K_WORKSPACE=/別の場所 scripts/build-all.sh
 1. `git push origin main "v$(cat VERSION)"`
 2. GitHub の Releases に、`CHANGELOG.md` のその版の部分を本文にして作る。付けるもの:
    - エミュレータの deb
-   - 端末の一式（出すと決めたとき）
    - `SHA256SUMS`（`sha256sum FILE... > SHA256SUMS`）
-3. 本文の最初に、緊急通報を確かめていないことを書く。
+3. 本文の最初に、緊急通報を確かめていないことを書く。端末用は、できたファイルは付けず、ソースから作る手順（`docs/BUILD-AND-DEPLOY.md`）を案内する。
 4. GPL、LGPL の部品のソースの場所として、このタグと `versions.lock` を案内する。
 
 ## 5. そのあと

@@ -27,7 +27,7 @@ make device-config   # out/debs/kyf31-config_<版>_all.deb を生成（KYF39 向
 
 ### UI スタック & システムデーモン
 ```sh
-# libbananui → shell → apps → clock → browser → callaudio → subdisplay → bananui-sysd → settings-daemons（upstream、versions.lock で固定）を依存順にビルド & インストール
+# libbananui → shell → apps → clock → browser → callaudio → bananui-sysd → settings-daemons（upstream、versions.lock で固定）を依存順にビルド & インストール
 make ui
 # 単体テスト付き
 make ui-test
@@ -35,7 +35,7 @@ make ui-test
 # Debian パッケージ (.deb) 一式を out/debs/ に生成
 make debs
 
-# 背面 OLED サブ画面デーモン (静的 armhf バイナリ → out/kyf31-subdisplay)
+# 背面 OLED サブ画面デーモン (静的 armhf バイナリ → out/kyf31-subdisplay。build-all.sh では ui 段で作る)
 ./system/subdisplay/build.sh
 
 # wroomd (Rust)
@@ -71,6 +71,7 @@ make rootfs
 make kernel [DEVICE=kyf39]        # boot/linux[-kyf39] に取得、boot/build[-kyf39] にビルド（zImage dtbs modules、usb_f_fs.ko）
 make rootfs-init initramfs        # initramfs（下記）
 make cache-payload [DEVICE=...]   # boot/out/extlinux-DEV/ と .tar.gz（zImage-dtb、DEV.dtb、initramfs、extlinux.conf、SHA256SUMS）
+make boot-image [DEVICE=...]      # boot/out/boot-mainline[-kyf39].img（3-2 の RAM 起動用）
 make lk2nd [DEVICE=...]           # boot/out/lk2nd-DEV/ に lk2nd をビルドし AVB1 署名・検証
 make micromidp                    # phoneME + linuxdev (Wayland, KDDI-P, mss) をビルドし /opt/micromidp にインストール
 make libcamera                    # boot/src/libcamera-armhf.tgz
@@ -134,6 +135,18 @@ J2ME の実行環境は、実機と同じ版の micromidp を PC 用（32 ビッ
 
 ## 3. 実機への配置手順
 
+0.1.0 では、端末用のできあがった一式は配りません。自分で作って入れます。`DEVICE=<機種> scripts/build-all.sh` が終わると、入れるものが次の場所にそろいます。
+
+| 作られるもの（KYF31 / KYF39） | 使う場所 |
+|---|---|
+| `boot/out/lk2nd-<機種>/lk2nd-<機種>-signed.img` | 3-1。`boot` パーティション |
+| `boot/out/boot-mainline.img` / `boot-mainline-kyf39.img` | 3-2。RAM から起動して確かめる |
+| `out/phone-rootfs-<機種>.tar` | 3-3。`/data/local/trixie` |
+| `out/kyf31-subdisplay` | 3-3。背面の画面 |
+| `boot/out/extlinux-<機種>.tar.gz` | 3-3。`/cache` |
+
+**買ったままの端末にこの順で最初から入れることは、まだ通して試していません。** 個々の手順は実機で行ったことがあります。保全のダンプの取り方と、元の Android への戻し方は `PHONE-INSTALL.md` と `PHONE-RESTORE.md` に書きます（準備中）。**ダンプを取る前に書き込まないでください。**
+
 ### 3-1. 初回のみ：`boot` パーティションへの `lk2nd` 書き込み（KEDL）
 実機の eMMC 全体および `boot.img` の保全ダンプを取得した上で、KEDL モード（USB `0482:0a7f`）にて実行します。
 
@@ -156,9 +169,44 @@ python3 tools/scripts/kyf31_mlsh.py 'uname -a; tr "\0" " " < /proc/device-tree/m
 - 起動失敗時は `lk2nd` に戻した状態で `fastboot oem ramoops console` → `fastboot get_staged ramoops.txt` で直前のカーネルログを回収できます（`fastboot oem log` は USB がハングするため使用しないでください）。
 
 ### 3-3. `/data/local/trixie` と `/cache/extlinux` の配置
-1. Debian `trixie` `armhf` rootfs と Garaho2k ユーザランドを `/data/local/trixie`、背面サブ画面デーモンを `/data/local/kyf31/kyf31-subdisplay` に配置します。
-2. 初回は対象機種の起動確認済みの `extlinux/{extlinux.conf,zImage-dtb,<device>.dtb,initramfs.cpio.gz}` を `/cache` に配置します。以降の更新は既存の有効な設定を前提とします。
-3. **再起動前に必ず** `/cache`（`mmcblk0p17`）を正常にアンマウントし、ext4 の `RECOVER` が残っていないことを確認します。lk2nd はジャーナルを回復できません。
+最初に入れるときは、3-2 の RAM 起動で、USB の telnet がつながっている状態で行います。例は KYF39 です。
+
+1. rootfs を流し込みます。tar は約 1.6 GB で、`/data` に置いてから広げる空きは無いので、直接広げます。`/data` には 2 GB ほどの空きが要ります。
+
+   ```sh
+   M='python3 tools/scripts/kyf31_mlsh.py'
+   $M 'df -m /data; ls -d /data/local/trixie*'       # 空きと、まだ無いこと
+   $M 'mkdir -p /data/local/trixie.new && rm -f /run/rootfs.rc
+       (nc -l -p 9100 | tar -xpf - -C /data/local/trixie.new; echo $? > /run/rootfs.rc) > /run/rootfs.log 2>&1 &'
+   nc -N 172.16.42.1 9100 < out/phone-rootfs-kyf39.tar
+   $M -t 300 'until [ -e /run/rootfs.rc ]; do sleep 1; done; cat /run/rootfs.rc /run/rootfs.log; sync'   # 0 だけが出る
+   ```
+
+2. 端末ごとの ID を作り、名前を変えて使えるようにします。背面の画面のプログラムも置きます。
+
+   ```sh
+   $M 'N=/data/local/trixie.new; chroot $N /usr/bin/dbus-uuidgen > $N/etc/machine-id && mv $N /data/local/trixie && mkdir -p /data/local/kyf31'
+   $M --push out/kyf31-subdisplay /data/local/kyf31/kyf31-subdisplay
+   $M 'chmod 755 /data/local/kyf31/kyf31-subdisplay; sha256sum /data/local/kyf31/kyf31-subdisplay; sync'
+   sha256sum out/kyf31-subdisplay                    # 上と同じ
+   ```
+
+3. 起動用の一式を `/cache` に置きます。**この手順は最初の 1 回だけです。** 次からは下の「通常の更新」を使います。
+
+   ```sh
+   $M --push boot/out/extlinux-kyf39.tar.gz /run/payload.tar.gz
+   $M 'set -e
+       for d in /sys/class/block/*; do grep -q "^PARTNAME=cache$" $d/uevent && dev=/dev/${d##*/}; done
+       if grep -q "^$dev " /proc/mounts; then echo "already mounted"; exit 1; fi
+       mkdir -p /run/kc; mount -t ext4 $dev /run/kc
+       trap "cd /; sync; umount /run/kc; sync" EXIT
+       if [ -e /run/kc/extlinux ]; then echo "already installed: use install-cache.sh"; exit 1; fi
+       df -m /run/kc
+       cd /run/kc; tar xzf /run/payload.tar.gz; sha256sum -c SHA256SUMS; rm SHA256SUMS; echo installed'
+   $M 'grep mmcblk0p17 /proc/mounts || echo unmounted'   # installed のあと、unmounted と出ること
+   ```
+
+4. **再起動前に必ず** `/cache`（`mmcblk0p17`）を正常にアンマウントし、ext4 の `RECOVER` が残っていないことを確認します。lk2nd はジャーナルを回復できません。
 
 #### 通常の更新
 

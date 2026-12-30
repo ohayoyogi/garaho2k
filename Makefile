@@ -3,7 +3,7 @@
 SHELL := /bin/sh
 OUT_DIR ?= $(CURDIR)/out
 
-.PHONY: help ui ui-test debs device-config prepare-ruffle flashlite standby wroomd emulator emulator-deb kernel rootfs-init initramfs cache-payload lk2nd mesa micromidp libcamera rootfs check
+.PHONY: help ui ui-test debs device-config prepare-ruffle flashlite standby wroomd emulator emulator-deb kernel rootfs-init initramfs cache-payload boot-image lk2nd mesa micromidp libcamera rootfs check
 
 help:
 	@echo "Garaho2k build targets:"
@@ -21,6 +21,7 @@ help:
 	@echo "  make rootfs-init     - Build boot/rootfs-init (busybox, device tools, LD7032 module; KBUILD=kernel build dir)"
 	@echo "  make initramfs       - Assemble boot/initramfs-kyf31.cpio.gz from boot/rootfs-init"
 	@echo "  make cache-payload   - boot/out/extlinux-DEVICE.tar.gz for /cache (after kernel and initramfs)"
+	@echo "  make boot-image      - Kernel and initramfs for starting from RAM (fastboot boot), DEVICE=kyf31|kyf39"
 	@echo "  make lk2nd           - Fetch the pinned lk2nd, build and AVB1-sign it (DEVICE=kyf31|kyf39)"
 	@echo "  make mesa            - Optional: build the A304 Mesa for trying the GPU, install /usr/local/mesa-a304"
 	@echo "  make micromidp       - Build micromidp (KDDIP, mss synth), install /opt/micromidp in the rootfs"
@@ -69,6 +70,9 @@ kernel:
 
 cache-payload:
 	$(if $(KBUILD),KBUILD=$(KBUILD) )./boot/mk-cache-payload.sh $(DEVICE)
+
+boot-image:
+	./tools/scripts/mm_chroot.sh '/work/garaho2k/boot/mk-boot.sh $(DEVICE)'
 
 lk2nd:
 	./boot/build-lk2nd.sh $(DEVICE)

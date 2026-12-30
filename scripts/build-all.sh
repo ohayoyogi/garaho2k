@@ -37,7 +37,7 @@ run() {
 	case $1 in
 		env) tools/scripts/mk-build-env.sh ;;
 		rootfs) make rootfs BUILD_TREE=1 && tools/scripts/unpack-rootfs.sh ;;
-		ui) make ui ;;
+		ui) make ui && system/subdisplay/build.sh ;;
 		wroomd) make wroomd ;;
 		flashlite) make flashlite ;;
 		mesa) make mesa ;;
@@ -47,7 +47,7 @@ run() {
 		pack) tools/scripts/pack-rootfs.sh ;;
 		kernel) make kernel ;;
 		initramfs) make rootfs-init initramfs ;;
-		payload) make cache-payload ;;
+		payload) make cache-payload && make boot-image ;;
 		lk2nd) make lk2nd ;;
 		# The manifest was taken from a KYF31.
 		compare) if [ $DEVICE = kyf31 ]; then scripts/compare-deployed.sh; else echo "no manifest for $DEVICE"; fi ;;

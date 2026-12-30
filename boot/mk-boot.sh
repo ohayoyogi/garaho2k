@@ -10,7 +10,7 @@ M=$(cd "$(dirname "$0")" && pwd)
 DEV=${1:-kyf31}
 case $DEV in
 	kyf31) sfx= fb=lk2nd.pass-simplefb ;;
-	kyf39) sfx=-kyf39 fb= ;;	# as in its /cache payload
+	kyf39) sfx=-kyf39 fb=kyf31.nocell ;;	# as in its /cache payload
 	*) echo "unknown device $DEV" >&2; exit 2 ;;
 esac
 B=$M/build$sfx/arch/arm/boot

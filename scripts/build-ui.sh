@@ -37,7 +37,6 @@ ui/apps
 ui/clock
 ui/browser
 system/callaudio
-system/subdisplay
 system/sysd
 system/login1-shim
 work/settings-daemons
