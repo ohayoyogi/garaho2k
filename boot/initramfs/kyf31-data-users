@@ -32,7 +32,9 @@ for pid in $found; do
 	echo "$pid $({ tr '\0' ' ' < "/proc/$pid/cmdline" | cut -c1-60; } 2>/dev/null)"
 done
 [ "${1:-}" = kill ] || exit 0
-for sig in TERM KILL; do
+# KILL more than once: a process may start a child between the look and the kill, and the child
+# has the files open too.
+for sig in TERM KILL KILL KILL; do
 	[ -n "$found" ] || break
 	kill -$sig $found 2>/dev/null
 	n=0
