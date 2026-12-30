@@ -53,7 +53,7 @@ cam_route() {
 }
 
 # The pixel path's output size (WxH) after cam_route: it keeps whole 16-pixel columns,
-# so the OV8856's 1640 and 3280 wide modes come out 1632 and 3264 wide
+# so the OV8856's 1640 wide mode comes out 1632 wide (3280 is a multiple of 16 and stays)
 cam_output_size() {
 	${CAM_MEDIA_CTL:-chroot $L /usr/bin/media-ctl} -d /dev/media0 --get-v4l2 '"msm_vfe0_pix":1' |
 		sed -n 's|.*fmt:[^/]*/\([0-9]*x[0-9]*\).*|\1|p' | head -n 1 | grep .
