@@ -79,7 +79,7 @@ sleep 100 & held="$held $!"; d=$!
 sleep 0.3
 test "$(cd "$D" && kyf31-data-users | wc -l)" -ge 3	# its caller is not in the list
 kyf31-data-users kill > "$t/killed"
-grep -q "^$a sleep 100" "$t/killed"
+grep -q "^$a " "$t/killed"	# busybox sh names its own sleep otherwise
 if kill -0 "$a" 2>/dev/null || kill -0 "$b" 2>/dev/null || kill -0 "$c" 2>/dev/null; then exit 1; fi
 kill -0 "$d"
 test -z "$(kyf31-data-users)"
