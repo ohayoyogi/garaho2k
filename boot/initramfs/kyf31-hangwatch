@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # kyf31-hangwatch: catch where an awake freeze waits, for the reset history.
 #
 # Runs from the initramfs (busybox in RAM), so it keeps going when eMMC I/O or the Debian

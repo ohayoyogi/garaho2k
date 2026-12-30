@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Cross-build Rust for the KYF31 (armv7 hard-float) in the Debian 12 build chroot.
 # Like mm_chroot.sh, plus: bananui-src bind-mounted at its host path, and the trixie armhf
 # rootfs at /sysroot (link-time sysroot, so binaries match the phone's glibc and libs).

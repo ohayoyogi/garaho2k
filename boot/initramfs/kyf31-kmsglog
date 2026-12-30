@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # kyf31-kmsglog: keep the whole kernel log of every boot on /data.
 #
 # The console ramoops holds only the last 256 KiB, and with the sleep debug messages on

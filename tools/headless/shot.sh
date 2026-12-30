@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Inside the trixie rootfs (tools/scripts/trixie_chroot.sh): start a headless compositor
 # with the bananui shell, optionally type keys, and save screenshots.
 #   [BANANUI_MODEM_BACKEND=mm] [SHOT_COMPOSITOR=phoc] [SHOT_SCALE=2] [APP=command] shot.sh OUT_PREFIX [KEYS...]

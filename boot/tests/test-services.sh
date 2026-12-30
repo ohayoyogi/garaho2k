@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Run the loopback block in isolation. Never change the host's interfaces.
 set -eu
 src=$(CDPATH= cd -- "$(dirname -- "$0")/../initramfs" && pwd)

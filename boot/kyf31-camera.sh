@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Capture raw frames from the KYF31's OV8858 under mainline Linux (CAMSS, RDI0 path).
 #   kyf31-camera [frames [out.raw]]     (default 3 frames, /tmp/frame.raw in the chroot)
 # Sensor 1632x1224 SBGGR10 -> CSIPHY0 -> CSID0 -> ISPIF0 -> VFE0 RDI0 -> /dev/video0, written

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
 # The player draws on the CPU with tiny-skia by default. FLASHLITE_RENDERER=gl uses wgpu
 # on llvmpipe instead. The Adreno 304 path is opt-in with FLASHLITE_GPU=1: freedreno's
 # GMEM path locks the GPU up on Ruffle's draws and the phone resets, and even with

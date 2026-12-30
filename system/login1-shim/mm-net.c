@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Apply MM's static IPv4 configuration through the existing network hook. */
 #include <gio/gio.h>
 #include <string.h>

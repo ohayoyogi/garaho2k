@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Check exactly the capabilities the alarm daemon receives across exec.
 set -eu
 caps=-all,+wake_alarm,+block_suspend

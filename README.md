@@ -136,7 +136,4 @@ deb を作るには `git`、`make`、`sudo`、`mmdebstrap` が必要です。初
 
 ## ライセンス
 
-本モノレポはコンポーネント単位のライセンス（マルチライセンス構成）を採用しています。各サブディレクトリ直下の `LICENSE` / `COPYING` / `debian/copyright` がそれぞれのコンポーネントに適用されます。
-
-- **Bananui 派生コンポーネント** (`ui/libbananui`, `ui/shell`, `ui/apps`, `ui/clock`, `system/wroomd` 等): `GPL-3.0-or-later`
-- **新規作成コンポーネント・パッチ** (`ui/flashlite`, `patches/ruffle` 等、個別記載のあるもの): 各ディレクトリのライセンス表記に従う（`MIT` / `Apache-2.0` / `GPL-3.0-or-later` 等）
+自作の部分は、書いていない限り [MIT](LICENSE) です。UI の多くと通信のデーモンは GPL-3.0-or-later、`ui/libbananui` は LGPL-3.0-or-later、Flash Lite プレーヤーは MIT OR Apache-2.0、自作の待ち受け Flash は CC BY 4.0 です。部分ごとの一覧と、まとめて配るときの条件は [`LICENSES.md`](LICENSES.md) にあります。

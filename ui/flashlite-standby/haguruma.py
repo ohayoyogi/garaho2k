@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """haguruma: an original standby (待受) clockwork, drawn from code.
 
 A skeleton clock in front of an open movement: brass wheels and steel pinions mesh and turn

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Bisect the KYF31 sound nodes: boot the mainline image with only the listed nodes enabled
 # and report whether Linux comes up (USB network) or resets back to lk2nd.
 #   try-snd.sh [lpass] [codec] [analog] [sound]

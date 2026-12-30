@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
 """Summarize a signed 16-bit PCM WAV, including silent and audible intervals."""
 import argparse
 from array import array

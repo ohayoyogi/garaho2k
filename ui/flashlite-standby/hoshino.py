@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """hoshino: an original Live2D-style standby (待受) girl, drawn from code.
 
 A girl from the chest up under a twilight sky. She breathes, blinks, sways her head, and

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 # Hold one QMI WDS data call on the KYF31's modem: kyf31-wds.py DEV APN
 #
 # The call lives as long as the WDS client that started it, so this keeps the client open:

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Fetch the pinned micromidp and micro-smaf-synth (versions.lock), build the Linux phoneME
 # stack with the KDDI profile and the Wayland frontend with the FM synth (VKVM_SYNTH=mss) in
 # the Debian build chroot, and install the runtime as /opt/micromidp in the trixie rootfs,

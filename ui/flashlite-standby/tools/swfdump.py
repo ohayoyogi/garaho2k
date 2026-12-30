@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Inspect FWS/CWS SWFs and recursively list sprite tags and actions."""
 import os, struct, sys, zlib
 sys.path.insert(0,os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Check that ui_x11_dir leaves a root-owned 1777 /tmp/.X11-unix and never
 # changes anything through a link the UI user planted there.
 # As root the entries get their real owners; otherwise ownership is emulated.

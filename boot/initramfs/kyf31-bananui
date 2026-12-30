@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Run the trixie UI in its own runtime directory; networking stays in Debian 12.
 set -eu
 . /bin/kyf31-session

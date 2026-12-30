@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Build everything the phone runs from this repository and versions.lock, in order, into a
 # workspace (G2K_WORKSPACE, default: the directory above garaho2k), then compare the result
 # with the phone's manifest. Each step logs to out/logs/NN-step.log; a step that fails stops

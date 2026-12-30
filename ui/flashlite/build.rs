@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 fn main() {
     // The Debian cross compiler otherwise searches its own older libc before
     // the phone sysroot, even when --sysroot is supplied by the environment.

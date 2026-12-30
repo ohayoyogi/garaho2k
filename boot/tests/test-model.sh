@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # The phone's name, from the device tree, in the USB strings, MTP and photo names.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

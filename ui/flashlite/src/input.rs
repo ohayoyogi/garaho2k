@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 use ruffle_core::{
     Player,
     events::{LogicalKey, PlayerEvent, TextControlCode},

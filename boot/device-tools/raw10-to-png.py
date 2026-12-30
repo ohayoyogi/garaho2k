@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 import struct, zlib, sys
 src, dst = sys.argv[1], sys.argv[2]
 idx = int(sys.argv[3]) if len(sys.argv) > 3 else 0

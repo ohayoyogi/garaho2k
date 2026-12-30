@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # WiFi at boot: wpa_supplicant (from the system rootfs, kyf31-sysroot) on wlan0, then busybox
 # udhcpc with /bin/kyf31-udhcpc. wlan0 shows up once kyf31-modem has started WCNSS.
 say() { echo "kyf31-net: $*" > /dev/kmsg; }

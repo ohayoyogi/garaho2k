@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Build FunctionFS (usb_f_fs.ko) as an out-of-tree module against build/, for kernels
 # configured without CONFIG_USB_CONFIGFS_F_FS. MTP (umtprd, kyf31-mtp) needs it; init
 # loads it from /lib/modules only when the kernel has no functionfs built in.

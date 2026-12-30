@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 import contextlib
 import io
 from pathlib import Path

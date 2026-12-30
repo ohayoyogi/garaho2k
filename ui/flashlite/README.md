@@ -111,3 +111,7 @@ ui/flashlite/tests/armhf_qemu.sh ../rootfs-trixie-armhf ../armhf-qemu-test \
 ```
 
 出力先にはリポジトリ外の新しいディレクトリを指定します。最後の引数を省くと修正版だけを検査します。試験は rootfs のライブラリを QEMU の `-L` で読み、専用のマウント名前空間で `/dev/snd` を空の tmpfs で覆います。`tests/asound-file.conf` で自作の `snd_event.swf` を再生し、元の版は WAV 作成後の SIGSEGV、修正版は PCM 開始と `wavcheck.py` の結果（48 kHz、2 ch、S16、約 440 Hz）を確認します。ストリーム作成時に cpal の ALSA バックエンドが必ず `get_htstamp` を呼びます。
+
+## ライセンス
+
+このディレクトリのコードは、[MIT](LICENSE-MIT) と [Apache License 2.0](LICENSE-APACHE) のどちらかを選べます（MIT OR Apache-2.0）。一部は Ruffle（同じライセンス、Copyright (c) Ruffle LLC and Ruffle contributors）の作りに沿っています。

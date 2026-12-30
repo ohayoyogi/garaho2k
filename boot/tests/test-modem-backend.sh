@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Exercise the backend cache without changing the session cache.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

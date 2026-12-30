@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Exercise the initramfs request readers and first-boot copy without booting the UI.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

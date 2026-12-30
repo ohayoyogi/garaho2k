@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Check out one of the external repositories pinned in versions.lock at its commit.
 #   fetch-pinned.sh linux-kyf31|linux-kyf39|lk2nd-kyf31|lk2nd-kyf39|micromidp|settings-daemons DEST
 # DEST is created (shallow, only that commit) or, if it is already a checkout, moved to the

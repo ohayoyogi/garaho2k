@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Bridge between the apps in the UI rootfs (settings, camera) and the hardware outside it.
 # Started by kyf31-bananui, as root, outside the chroot. The apps only write request lines
 # to FIFOs in the root-owned runtime directory:

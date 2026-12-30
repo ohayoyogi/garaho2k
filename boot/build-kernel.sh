@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Fetch the pinned kernel (versions.lock) and build zImage, the DTBs and the modules with
 # devices/msm8909/kernel.config, in the Debian build chroot. Also builds usb_f_fs.ko.
 #   build-kernel.sh [kyf31|kyf39]      (default kyf31)

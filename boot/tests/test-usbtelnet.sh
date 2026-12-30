@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Use a marker instead of a shell. Optionally compare a pre-filter source
 # file supplied as USBTELNET_BASELINE, in its own pair of namespaces.
 set -eu

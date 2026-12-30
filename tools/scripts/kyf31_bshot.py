@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Capture the bananui Wayland session, or fb0 when no session is running."""
 import argparse
 from pathlib import Path

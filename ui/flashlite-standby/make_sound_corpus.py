@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Generate original Flash Lite sound probes using the Python standard library."""
 import binascii
 import math

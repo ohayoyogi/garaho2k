@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! Ruffle's PCM/ADPCM/MP3 mixer with an ALSA stream owned by the player loop.
 use crate::audio_suppression::{AudioSuppression, Suppression};
 use anyhow::{Context, Result, bail};

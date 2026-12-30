@@ -77,3 +77,7 @@ that overlap must be separate characters: fills inside one shape share edges, so
 path cuts a hole. Only movie clips can be `setProperty` targets; a named plain shape is not
 one (the property then lands on the root). After `SetTarget`, variables resolve in the target
 clip, so compute values before switching.
+
+## License
+
+The scripts are under the [MIT license](LICENSE). The movies (`corpus/*.swf`, `standby/*.swf`) are under [CC BY 4.0](LICENSE-MOVIES).

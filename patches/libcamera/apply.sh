@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Clone (if missing) libcamera v0.8.0 into TARGET and apply Garaho2k patches.
 # Usage: apply.sh [--check] TARGET_DIR
 set -eu

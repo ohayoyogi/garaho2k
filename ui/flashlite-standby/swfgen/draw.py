@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Path-based DefineShape3 builder and text fields. Coordinates are pixels."""
 import math
 from .core import Bits, U16, bits_signed, matrix, rect, tag

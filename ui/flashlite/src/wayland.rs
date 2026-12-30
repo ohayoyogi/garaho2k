@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 use anyhow::{Context, Result, bail};
 use flashlite_player::{
     input::{Key, from_keysym, handle_key, may_repeat},

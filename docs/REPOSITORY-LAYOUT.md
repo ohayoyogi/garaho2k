@@ -1,6 +1,6 @@
 # リポジトリ構成と管理方針
 
-本書は **Garaho2k** モノレポのディレクトリ構成、外部リポジトリの固定方針、パッチ列管理、およびライセンス構成をまとめます。
+本書は **Garaho2k** モノレポのディレクトリ構成、外部リポジトリの固定方針、パッチ列管理をまとめます。ライセンスの詳しい一覧は [`LICENSES.md`](../LICENSES.md) にあります。
 
 ---
 
@@ -8,23 +8,23 @@
 
 | パス | 役割 | ライセンス |
 |---|---|---|
-| `boot/` | `initramfs` スクリプト、ブートイメージ作成、モデム・音声・カメラ・ワンセグ等の端末側補助ツール | リポジトリ内各ファイル表記に従う |
-| `rootfs/` | `mmdebstrap` による Debian 13 `trixie` `armhf` rootfs 再現レシピと設定パッケージ生成スクリプト | 同上 |
-| `devices/` | 両機種で使う設定 (`common/`)、SoC 共通カーネル設定 (`msm8909/kernel.config`)、端末別の差分 (`kyocera-kyf31/`, `kyocera-kyf39/`) | 同上 |
-| `tools/` | ホスト側 chroot ラッパ、AVB1 署名、KEDL 書き込み、画面キャプチャ・テスト支援スクリプト | 同上 |
+| `boot/` | `initramfs` スクリプト、ブートイメージ作成、モデム・音声・カメラ・ワンセグ等の端末側補助ツール | MIT（`LICENSES.md` の例外を除く） |
+| `rootfs/` | `mmdebstrap` による Debian 13 `trixie` `armhf` rootfs 再現レシピと設定パッケージ生成スクリプト | MIT |
+| `devices/` | 両機種で使う設定 (`common/`)、SoC 共通カーネル設定 (`msm8909/kernel.config`)、端末別の差分 (`kyocera-kyf31/`, `kyocera-kyf39/`) | MIT（同上） |
+| `tools/` | ホスト側 chroot ラッパ、AVB1 署名、KEDL 書き込み、画面キャプチャ・テスト支援スクリプト | MIT |
 | `system/wroomd/` | QMI/QMUX モデム・SMS・モバイルデータ管理デーモン (Rust) | `GPL-3.0-or-later` (`COPYING.md`) |
-| `system/callaudio/` | VoLTE 通話音声ルーティングデーモン (C) | 各ファイル・ライセンス表記に従う |
-| `system/subdisplay/` | 背面 128×36 有機 EL サブ画面・開閉スリープ管理デーモン (C) | 同上 |
-| `ui/libbananui/` | UI ツールキット・デバイスプロファイル・日本語マルチタップ入力（`subprojects/igel-interpreter` 同梱） | `GPL-3.0-or-later` / `LGPL` (`COPYING.md`) |
+| `system/callaudio/` | VoLTE 通話音声ルーティングデーモン (C) | `GPL-3.0-or-later` |
+| `system/subdisplay/` | 背面 128×36 有機 EL サブ画面・開閉スリープ管理デーモン (C) | MIT（DRM のヘッダーは各ファイルの表示） |
+| `ui/libbananui/` | UI ツールキット・デバイスプロファイル・日本語マルチタップ入力（`subprojects/igel-interpreter` 同梱） | `LGPL-3.0-or-later` (`COPYING.md`) |
 | `ui/shell/` | Wayland シェル・ホーム画面・待受・通知・クイック設定・画面録画 | `GPL-3.0-or-later` (`COPYING.md`) |
-| `ui/apps/` | 統合アプリスイート（設定・カメラ・動画・J2ME/KJX・メモ帳・電卓・ファイル・連絡先・SMS・TV・GPS） | `MIT` / `GPL-3.0-or-later` (`COPYING.md`, `LICENSES/`) |
+| `ui/apps/` | 統合アプリスイート（設定・カメラ・動画・J2ME/KJX・メモ帳・電卓・ファイル・連絡先・SMS・TV・GPS） | MIT（Wi-Fi の設定は `GPL-3.0-or-later`） (`COPYING.md`, `LICENSES/`) |
 | `ui/clock/` | 時計・目覚ましアラーム（`feedbackd` 連携） | `GPL-3.0-or-later` (`COPYING.md`) |
-| `ui/browser/` | テンキー・ソフトキー操作向け WebKitGTK 6.0 ブラウザ | `LICENSE` 参照 |
-| `ui/flashlite/` | Flash Lite プレーヤー (Rust / Ruffle 組み込み) | 各ファイル・ライセンス表記に従う |
-| `ui/flashlite-standby/` | 自作待ち受け SWF ジェネレータ（`yozora`, `sora`, `hoshino`, `haguruma`） | 同上 |
-| `emulator/` | PC デスクトップ向けエミュレータ（画面 + 物理キー配列 + モデム模擬） | `LICENSE` 参照 |
+| `ui/browser/` | テンキー・ソフトキー操作向け WebKitGTK 6.0 ブラウザ | `GPL-3.0-or-later` (`LICENSE`) |
+| `ui/flashlite/` | Flash Lite プレーヤー (Rust / Ruffle 組み込み) | MIT OR Apache-2.0 |
+| `ui/flashlite-standby/` | 自作待ち受け SWF ジェネレータ（`yozora`, `sora`, `hoshino`, `haguruma`） | スクリプトは MIT、SWF は CC BY 4.0 |
+| `emulator/` | PC デスクトップ向けエミュレータ（画面 + 物理キー配列 + モデム模擬） | MIT (`LICENSE`) |
 | `patches/` | 大規模 upstream プロジェクトに対する線形 `git format-patch` 列と適用スクリプト | 各 upstream ライセンスに準拠 |
-| `scripts/` | モノレポ一括ビルド（`build-ui.sh`, `build-debs.sh`） | — |
+| `scripts/` | モノレポ一括ビルド（`build-ui.sh`, `build-debs.sh`） | MIT |
 
 ---
 

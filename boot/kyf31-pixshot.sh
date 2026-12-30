@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Take a photo with the KYF31's main camera through the VFE32 pixel path (hardware ISP):
 # kyf31-pixcam converges exposure, white balance and focus on the 1632x1224 NV12 preview,
 # then one frame is taken in the 3264x2448 mode with the same exposure, converted and

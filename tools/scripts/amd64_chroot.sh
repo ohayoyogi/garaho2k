@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Run a command in the Debian 13 amd64 rootfs used to build and try the bananui emulator
 # on the host. Like trixie_chroot.sh, but native, and with the host's runtime directory so
 # that a nested compositor can open a window on the host desktop.

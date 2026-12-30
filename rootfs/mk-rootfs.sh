@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Make the KYF31's Debian trixie armhf rootfs (the tree that goes to /data/local/trixie) as a
 # tarball, from Debian and this repository only:
 #   1. mmdebstrap, variant "minbase" (as the phone's debootstrap), plus packages.txt;

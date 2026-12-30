@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Exercise the launcher without booting, mounting or changing credentials.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

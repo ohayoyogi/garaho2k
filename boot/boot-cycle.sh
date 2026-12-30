@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Boot boot/out/boot-mainline.img (boot/mk-boot.sh) N times and report how the modem and
 # the sound card came up. Logs go to boot/out/cycles/.
 M=$(cd "$(dirname "$0")/.." && pwd)

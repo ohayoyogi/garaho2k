@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Build and install the Garaho2k Meson UI & daemon components in dependency order.
 # Run inside trixie_chroot.sh (for armhf target) or amd64_chroot.sh (for desktop emulator),
 # or pass --trixie / --amd64 from the host to enter the chroot automatically.

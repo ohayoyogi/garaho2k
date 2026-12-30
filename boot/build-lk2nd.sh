@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Fetch the pinned lk2nd (versions.lock), build it in the Debian build chroot and sign it
 # with AVB1 (tools/scripts/avb1_sign.py; the AOSP test key that lk2nd ships in
 # lk2nd/certs, which is what the phones' stock aboot accepts).

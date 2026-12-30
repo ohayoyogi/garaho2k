@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # mmdebstrap customize hook for mk-rootfs.sh: runs on the host with the rootfs at $1.
 set -eu
 T=$1

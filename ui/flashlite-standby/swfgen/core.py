@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Minimal SWF writer. Coordinates exposed by the public helpers are pixels."""
 import math, struct, zlib
 U16 = lambda n: struct.pack('<H', n)

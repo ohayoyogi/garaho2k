@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # KYF31 camera stress test: raw captures, then repeated libcamera full-size captures
 L=/data/local/linux/tmp/camtest.log
 R=/data/local/linux

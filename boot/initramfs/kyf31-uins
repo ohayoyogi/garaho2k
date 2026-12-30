@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Run in a new mount namespace (unshare -m). Keep only the mounts needed by
 # the UI before covering initramfs rootfs, which Linux cannot pivot_root.
 set -eu

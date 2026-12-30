@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Trusted mk-cache-payload archive. Exit stages documented in BUILD-AND-DEPLOY 3-3.
 set -u
 mnt=${CACHE_MNT:-/run/kc}

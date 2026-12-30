@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Build Debian binary packages (.deb) for Garaho2k components that carry debian/ packaging,
 # plus the device configuration package (kyf31-config).
 #

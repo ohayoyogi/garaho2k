@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Turn a libcamera soft ISP tuning file (Awb colourGains, Ccm ccms) into the plain table
 kyf31-pixcam reads for the VFE32 pixel path:
     awb <ct> <r_gain> <b_gain>

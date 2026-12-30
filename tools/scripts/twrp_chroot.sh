@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Run a command inside the Ubuntu 14.04 build chroot as uid 1000.
 # The bind mounts live in a private mount namespace (unshare -m), so they never
 # propagate to the host and disappear when the command exits.

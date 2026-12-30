@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Clone (if missing) Mesa at MESA_BASE_COMMIT and apply the Garaho2k A304 patch series.
 # Usage: apply.sh [--check] TARGET_DIR
 #   --check  apply the series to MESA_BASE_COMMIT in a temporary worktree of TARGET_DIR and

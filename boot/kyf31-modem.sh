@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Start the KYF31's modem and WCNSS under mainline Linux (the bring-up initramfs, busybox sh).
 # init runs it at boot unless the kernel command line has kyf31.nomodem. With kyf31.nocell
 # the modem runs for sound and Wi-Fi only, in low power, and no daemon drives it (backend none).

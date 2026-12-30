@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Make the /cache/extlinux payload that lk2nd boots from (install with
 # boot/standalone/out/install-cache.sh): extlinux/{extlinux.conf,zImage-dtb,DEV.dtb,
 # initramfs.cpio.gz} plus SHA256SUMS, as boot/out/extlinux-DEV.tar.gz.

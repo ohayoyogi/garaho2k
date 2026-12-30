@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Inject input on the KYF31 (root/TWRP) by writing input_event structs over adb.
 
 Usage:

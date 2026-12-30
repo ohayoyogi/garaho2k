@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 .PHONY: check corpus standby
 check:
 	python3 -m unittest discover -s tests -v

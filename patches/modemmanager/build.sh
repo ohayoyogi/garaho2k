@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Backport Debian's ModemManager 1.24.2-2 (forky/sid) to trixie for the KYF31.
 # Run in a trixie armhf chroot with the build dependencies installed and the source package
 # in the current directory (apt-get source --download-only modemmanager=1.24.2-2);

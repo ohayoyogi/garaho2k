@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Build the phone's Java runtime (micromidp, as scripts/build-micromidp.sh builds it) for the
 # emulator on a PC: its 32-bit x86 variant, since the VM is a 32-bit program. Runs in the
 # Ubuntu tree of scripts/build-emulator-deb.sh.

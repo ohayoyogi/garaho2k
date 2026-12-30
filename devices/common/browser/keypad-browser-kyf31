@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # KYF31 launcher for Keypad Browser (installed as /usr/local/bin/keypad-browser-kyf31).
 #
 # 1. The KYF31 userland is a chroot whose / is not a mount point. bubblewrap

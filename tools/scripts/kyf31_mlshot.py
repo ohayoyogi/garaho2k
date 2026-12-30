@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Screenshot of the KYF31 under mainline Linux (simpledrm fb0) as PNG.
 
 Usage: kyf31_mlshot.py OUT.png

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # busybox udhcpc script for wlan0: address, default route, resolv.conf (initramfs and the
 # Debian chroot). The default route gets metric 50; usb0 keeps its own 172.16.42.0/24 route.
 R=/data/local/linux

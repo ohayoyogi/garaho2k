@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Run a command in the Debian 12 build chroot that mirrors docker/linux-sbc-build.
 # Mounts live in a private mount namespace (unshare -m) and vanish on exit.
 # The micromidp checkout and the JDK are bind-mounted at their host paths.

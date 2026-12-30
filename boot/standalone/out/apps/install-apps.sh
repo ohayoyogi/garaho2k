@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Install apps.tar.gz (make-apps-tar.sh) into the phone's UI rootfs /data/local/trixie over
 # WiFi ssh. Each replaced file is kept once as FILE.prev (the first install's original is
 # never overwritten). Files are renamed into place, so a running shell keeps its old binary

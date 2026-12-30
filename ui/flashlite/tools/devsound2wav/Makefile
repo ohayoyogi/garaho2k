@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
 .DEFAULT_GOAL := all
 
 ifndef MSS_DIR

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Assemble initramfs-kyf31.cpio.gz from rootfs-init/ (busybox-static, modules, tools)
 # with the scripts from initramfs/ and the micromidp launcher from tools/scripts.
 # rootfs-init/ comes from mk-rootfs-init.sh.  KBUILD=DIR: kernel build dir (default build/).

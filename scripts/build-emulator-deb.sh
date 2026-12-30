@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Build the desktop emulator as one Debian package for Ubuntu 24.04 (amd64):
 #   out/debs/garaho2k-emulator_VERSION_amd64.deb
 # Install it with "sudo apt install ./FILE.deb" and start it with "bananui-emu".
@@ -171,7 +172,8 @@ ln -s "../lib/$name/bin/bananui-emu-modem-ctl" "$root/usr/bin/bananui-emu-modem-
 			break
 		done
 	done
-	printf '\n===== system/sysd =====\n\nGPL-3.0-or-later\n'
+	printf '\n===== system/sysd, ui/clock and bin/bananui-settings =====\n\n'
+	echo 'GPL-3.0-or-later. On Debian and Ubuntu: /usr/share/common-licenses/GPL-3'
 	. "$G2K/versions.lock"
 	printf '\n===== bin/labwc =====\n\nGPL-2.0-only, with wlroots and wayland (MIT) inside. Built from\n'
 	printf '%s\n' "$LABWC_ORIG" "$WLROOTS_ORIG" "$WLROOTS_DEBIAN" "$WAYLAND_ORIG"

@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+# SPDX-License-Identifier: MIT
 """kyf31-touchwd: re-initialise the keypad touch sensor when it goes silent.
 
 The PCT1332QN sometimes stops reporting until its driver probes it again. A finger

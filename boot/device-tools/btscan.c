@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* btscan: bring hci0 up, print its address and run an 8 s inquiry (no BlueZ needed). */
 #include <errno.h>
 #include <stdint.h>

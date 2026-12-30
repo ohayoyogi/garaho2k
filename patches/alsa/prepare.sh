@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Rebuild the path dependency from the exact crates.io archive: ARCHIVE, else the one in
 # the cargo cache, else (a new workspace) the one fetch.sh downloaded.   prepare.sh [ARCHIVE]
 set -eu

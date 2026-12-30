@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """The rules of check-deb-footprint.py on small packages made here (make check runs it)."""
 import contextlib
 import importlib.util

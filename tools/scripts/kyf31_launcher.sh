@@ -1,4 +1,5 @@
 #!/sbin/sh
+# SPDX-License-Identifier: MIT
 # Runs on the KYF31 under TWRP (busybox sh), standing in for a launcher: it runs
 # micromidp-linuxdev in the Debian chroot and, however micromidp ends, records how and
 # hands the screen back to TWRP. kyf31_mm.sh pushes this file and starts it detached.

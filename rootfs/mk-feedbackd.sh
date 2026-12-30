@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Build the patched feedbackd packages (0.8.2-1+kyf31, feedback/debian-patches) for armhf in a
 # throwaway trixie chroot made by mmdebstrap, and copy the .deb files to OUT.
 # Runs as root on a Debian host with mmdebstrap >= 1.3 and qemu-user binfmt for armhf

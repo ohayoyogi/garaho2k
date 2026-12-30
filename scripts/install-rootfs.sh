@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Install the parts that scripts/build-ui.sh does not install into the trixie rootfs
 # ($G2K_WORKSPACE/rootfs-trixie-armhf), after they have been built:
 #   ui/flashlite (make flashlite), system/wroomd (make wroomd) and its configuration,

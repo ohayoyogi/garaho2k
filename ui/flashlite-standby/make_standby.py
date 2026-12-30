@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Generate original standby (待受) SWFs for the KYF31 Flash wallpaper.
 
 Everything here is drawn from code, so the output can be committed and shared.

@@ -6,7 +6,7 @@
 
 ## ライセンス
 
-アプリ、共通コア、テスト、ビルド設定、スクリプト、アプリ用テーマとdesktopファイル、文書は[MIT License](COPYING.md)。Copyright (c) 2026 ohayoyogi。
+アプリ、共通コア、テスト、ビルド設定、スクリプト、アプリ用テーマとdesktopファイル、文書は[MIT License](COPYING.md)。Copyright (c) 2026 ohayoyogi。ただし、設定アプリの Wi-Fi の部分（`apps/settings/src/wifi.c`、`wifi.h`、そのテスト）は GPL-3.0-or-later で、それを組み込んだ `bananui-settings` も GPL-3.0-or-later になる。
 
 `patches/libbananui-input.patch`はlibbananui由来のコードを含むため、LGPL-3.0-or-laterとして扱う。著作権表示とライセンス本文は[patches/README.md](patches/README.md)を参照。依存ライブラリはそれぞれのライセンスに従う。
 

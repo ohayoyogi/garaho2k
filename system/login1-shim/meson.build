@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 project('bananui-login1-shim', 'c', version: '0.1.0', license: 'GPL-3.0-or-later',
   default_options: ['c_std=gnu11', 'warning_level=2', 'werror=true'])
 

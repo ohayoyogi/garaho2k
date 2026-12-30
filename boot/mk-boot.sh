@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Package the mainline kernel for `fastboot boot` through lk2nd.
 #   mk-boot.sh [kyf31|kyf39]       (default kyf31; out/boot-mainline[-kyf39].img)
 # zImage with the phone's DTB appended, the bring-up initramfs, the stock load addresses.

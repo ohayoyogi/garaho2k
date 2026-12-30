@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Minimal SNTP client for the KYF31 initramfs (busybox there has no ntpd).
  *   kyf31-sntp [-n] [server...]   default servers: ntp.nict.jp pool.ntp.org
  * Queries each server once (3 s timeout) and steps the clock to the first answer.

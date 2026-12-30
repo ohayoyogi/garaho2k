@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Cross-build libcamera (simple pipeline + software ISP, for qcom-camss) for the device's
 # Debian 12 armhf chroot. Runs inside the build chroot (tools/scripts/mm_chroot.sh); needs
 # meson, ninja-build, python3-{yaml,ply,jinja2}, pkg-config and the armhf -dev packages of

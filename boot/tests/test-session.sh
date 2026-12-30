@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Exercise the selection cache and fallback with an isolated synthetic root.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

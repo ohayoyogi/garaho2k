@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Create the build environment the chroot wrappers expect, under G2K_WORKSPACE (default:
 # the directory above garaho2k). Each part is skipped when it already exists.
 #   mm-build/chroot     Debian 12 amd64 cross-build chroot (debootstrap; armhf multiarch;

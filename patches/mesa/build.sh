@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Build the A304 Mesa (apply.sh series) natively in the trixie armhf rootfs
 # (tools/scripts/trixie_chroot.sh) with the options of the phone's /usr/local/mesa-a304,
 # and install it there. The UI's GL users (ui/flashlite's flashlite-run) load it with

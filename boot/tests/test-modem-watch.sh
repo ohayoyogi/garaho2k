@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # kyf31-modem's watcher: only a lasting offline modem counts as dead, and its notification
 # is closed when the modem comes back.
 set -eu

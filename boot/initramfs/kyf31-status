@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # One-screen status of the KYF31 mainline system.
 export TZ=${TZ:-JST-9}
 echo "time:    $(date)"

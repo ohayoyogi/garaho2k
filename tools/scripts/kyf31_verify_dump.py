@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Split a KYF31 full eMMC dump into partitions and verify each one against the
 device using kedl's read-only 0xA7 (dword-sum) checksum.
 

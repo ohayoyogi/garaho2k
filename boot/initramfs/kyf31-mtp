@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # MTP (file transfer to a PC) on the USB gadget, beside NCM and ACM. Started by init once
 # userdata and the system rootfs are mounted (after kyf31-services). umtprd (Debian
 # package umtp-responder) runs in the chroot on a FunctionFS function, ffs.mtp. The template in

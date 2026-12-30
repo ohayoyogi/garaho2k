@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Run in the phone initramfs shell over WiFi SSH with /sys mounted.
 # Only for a separately authorized readonly=0 boot. No change to input limits.
 set -eu

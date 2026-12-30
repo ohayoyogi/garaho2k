@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Compare a rootfs tree (unpacked mk-rootfs.sh output, or a copy of the phone's) with the
 # record from the phone in docs/rootfs/. Versions are not compared: they are a record of what
 # the phone was tested with, not a requirement.

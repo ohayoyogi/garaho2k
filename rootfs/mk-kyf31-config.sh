@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Build kyf31-config_VERSION_all.deb into OUT from devices/ and the files that
 # already live elsewhere in this repository (they are taken from there, not copied twice).
 # Needs only dpkg-deb; runs on any host.
