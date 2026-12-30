@@ -113,14 +113,29 @@ static void handle_line(const char *line)
     if (!parts[0] || !parts[1]) {
         g_free(app.bridge); app.bridge = g_utf8_make_valid(line, -1); return;
     }
-    if (!app.id || !g_str_equal(parts[1], app.id)) {
+    /* A photo that was taken before and has been saved meanwhile */
+    g_autofree char *mine = g_strdup_printf("%u-", (unsigned)getpid());
+    gboolean current = app.id && g_str_equal(parts[1], app.id);
+    if (!current && g_str_has_prefix(parts[1], mine)) {
+        gboolean saved = g_str_equal(parts[0], "done");
+        if (saved && app.gallery) photo_added();
+        if (!app.id && saved) message("保存しました", parts[2]);
+        else if (!app.id && g_str_equal(parts[0], "error")) message("保存できません", parts[2]);
+        return;
+    }
+    if (!current) {
         g_free(app.bridge);
         app.bridge = g_utf8_make_valid(g_str_equal(parts[0], "error") && parts[2] ? parts[2] : line, -1);
         return;
     }
     if (g_str_equal(parts[0], "focusing")) message("ピント合わせ中", "少々お待ちください");
     else if (g_str_equal(parts[0], "shooting")) message("撮影中", "端末を動かさないでください");
-    else if (g_str_equal(parts[0], "captured")) message("保存中", "端末を動かしてもかまいません");
+    else if (g_str_equal(parts[0], "captured")) {
+        /* The bridge saves it by itself: the next one may be taken. */
+        if (app.thumbnail) cairo_surface_destroy(app.thumbnail);
+        app.thumbnail = app.frame ? cairo_surface_reference(app.frame) : NULL;
+        message("保存中", "続けて撮影できます"); app.shooting = 0; g_clear_pointer(&app.id, g_free);
+    }
     else if (g_str_equal(parts[0], "done") && parts[2] && *parts[2]) {
         if (app.gallery) photo_added();
         if (app.thumbnail) cairo_surface_destroy(app.thumbnail);
@@ -293,7 +308,7 @@ int main(void)
     if (stat(app.status_path, &app.status_stamp) == 0) app.offset = app.status_stamp.st_size;
     message("カメラを起動しています", "少々お待ちください");
     if (!request("preview-start 240 427\n")) app.bridge = g_strdup("ブリッジに接続できません");
-    guint timer = g_timeout_add(100, tick, NULL);
+    guint timer = g_timeout_add(50, tick, NULL);
     g_main_loop_run(app.loop);
     shutdown_preview(); g_source_remove(timer); forget_photo(); bDestroyWindow(app.wnd);
     if (app.frame) cairo_surface_destroy(app.frame);
