@@ -40,7 +40,7 @@
 
 - **`msm-mdp3-lite`**: ブートローダが構成した 480×854 MDP3/DSI ビデオ出力をそのまま引き継ぐ最小 DRM ドライバ。パネル固有の初期化列を持たないため、パネル違いの KYF39（`djn2` 等）でも共通動作します。最初の Wayland クライアントが描画するまでスプラッシュ画面を維持します。
 - **周辺ドライバ**: `lv5216`（バックライト・キー照明・RGB LED・ライト）、`ld7032`（背面 OLED）、`smb1357`（KYF31 充電）、`pm8916_bms`（電池電圧・残量）、`pm8916_wdt`（スリープ中も動作するウォッチドッグ）、`qcom-camss` VFE32、Venus H.264 デコード、QDSP6 音声。
-- **省電力**: `s2idle` でクラスタ電源断（`vmin`）まで落とします。万一のハング時は PMIC ウォッチドッグが自動リセットし、`pstore`（`ramoops`）にログを残します。
+- **省電力**: `s2idle` でクラスタ電源断（`vmin`）まで落とします。万一のハング時は PMIC ウォッチドッグが自動リセットし、`pstore`（`ramoops`）にログを残します。端末の中にログを残し続けるかは `kyf31-logs` で選びます（既定は残さない）。
 
 ---
 
@@ -48,14 +48,15 @@
 
 - **PID 1 (`boot/initramfs/`)**: BusyBox ベースの軽量 `initramfs` が USB ガジェット（NCM ネットワーク `172.16.42.1:23` + ACM シリアル）、`pstore` 回収、`/data` マウント、各常駐スクリプト（`kyf31-services`, `kyf31-net`, `kyf31-modem`, `kyf31-bananui`, `kyf31-mtp`）を起動します。
 - **利点**: `/data/local/trixie` に障害が起きても `initramfs` だけで USB シェルとログ回収が可能で、起動も高速です。
-- **ユーザランド (`rootfs/`)**: Debian 13 `trixie` `armhf` を `/data/local/trixie` に配置します。[`rootfs/mk-rootfs.sh`](../rootfs/mk-rootfs.sh) により、`mmdebstrap` + パッチ済み `feedbackd` + デバイス設定パッケージから再現可能です。
+- **ユーザランド (`rootfs/`)**: Debian 13 `trixie` `armhf` を `/data/local/trixie` に配置します。[`rootfs/mk-rootfs.sh`](../rootfs/mk-rootfs.sh) により、`mmdebstrap` + パッチ済みの `feedbackd`・`labwc`・ModemManager + デバイス設定パッケージから再現可能です。
 
 ---
 
 ## 5. UI スタックとアプリケーション
 
-- **コンポジタ**: `phoc`（wlroots）を CPU 描画（`WLR_RENDERER=pixman`）で実行します。GPU（Adreno 304）を起こさないことで、消費電力と GPU ハングによるリセットを避けています。
+- **コンポジタ**: `labwc`（wlroots。[`patches/labwc/`](../patches/labwc/) のパッチ入り）を CPU 描画（`WLR_RENDERER=pixman`）で実行します。GPU（Adreno 304）を起こさないことで、消費電力と GPU ハングによるリセットを避けています。labwc の部品がそろっていないときは、予備の `phoc` で起動します。
 - **ツールキット (`ui/libbananui`)**: テンキー・ソフトキー操作と日本語かなマルチタップ入力を備えた UI ライブラリ。`/proc/device-tree/compatible` に応じて `data/devices/<compatible>.ini`（`kyocera,kyf31.ini`, `kyocera,kyf39.ini` 等）を自動読み込みします。
+- **セッションのユーザー**: UI は一般ユーザー（`phone`）で動かし、特権の操作は root の `system/sysd` に頼みます。
 - **シェル (`ui/shell`)**: 待受画面（時計・カレンダー・Flash 待ち受け連携）、アプリランチャ、通知、クイック設定、かな漢字変換（Anthy）、画面録画、電源管理。
 - **統合アプリ群 (`ui/apps`, `ui/clock`, `ui/browser`)**: 設定（`settings.d` プラグイン対応）、ファイル、メモ帳、電卓、時計・アラーム、動画再生、カメラ、連絡先、メッセージ、J2ME/KJX ランチャ、ワンセグ、GPS、テンキー操作向け WebKitGTK 6.0 ブラウザ。
 - **背面サブ画面 (`system/subdisplay`)**: 折りたたみ開閉やサイドキーに連動し、`/dev/dri/card1`（`ld7032`）へ時刻・バッテリー残量を描画します。
@@ -65,7 +66,7 @@
 ## 6. 音・振動・LED・通信
 
 - **音声・通知**: ALSA 直接駆動（`dmix` + `softvol`、PipeWire/PulseAudio 不使用）。振動・RGB LED・通知音は Debian `feedbackd 0.8.2-1` に [`patches/feedbackd/`](../patches/feedbackd/) のパッチを適用し、端末別テーマ（`kyocera,kyf31.json` / `kyocera,kyf39.json`）で制御します。
-- **モデム・Wi-Fi**: `boot/kyf31-modem.sh` が端末固有の `modem` / `system` パーティションからファームウェアを読み取り専用で展開し、QDSP6 音声および WCNSS（Wi-Fi `wlan0`）を起動します。EFS は実パーティションを直接書き換えず、`rmtfs` によりファイルコピー上で扱います。モデム・SMS・データ通信管理は `system/wroomd`、VoLTE 通話音声経路は `system/callaudio` が担います。
+- **モデム・Wi-Fi**: `boot/kyf31-modem.sh` が端末固有の `modem` / `system` パーティションからファームウェアを読み取り専用で展開し、QDSP6 音声および WCNSS（Wi-Fi `wlan0`）を起動します。EFS は実パーティションを直接書き換えず、`rmtfs` によりファイルコピー上で扱います。モデム・SMS・データ通信管理は ModemManager（[`patches/modemmanager/`](../patches/modemmanager/)、補助に `system/login1-shim`）、VoLTE 通話音声経路は `system/callaudio` が担います。ModemManager の部品がそろっていないときと、`shell.ini` で選んだときは、予備の `system/wroomd` で動きます。KYF39 は電話の機能を使わない設定（`kyf31.nocell`）です。
 
 ---
 

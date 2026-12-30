@@ -22,7 +22,7 @@
 ### ホスト構文チェック・設定パッケージ
 ```sh
 make check
-make device-config   # out/debs/kyf31-config_1.0_all.deb を生成（KYF39 向けは DEVICE=kyf39）
+make device-config   # out/debs/kyf31-config_<版>_all.deb を生成（KYF39 向けは DEVICE=kyf39）
 ```
 
 ### UI スタック & システムデーモン
@@ -46,7 +46,7 @@ make wroomd
 
 ### Flash Lite プレーヤー & 自作待ち受け SWF
 ```sh
-# upstream Ruffle を ui/ruffle-player に展開し patches/ruffle/*.patch (16 枚) を適用
+# upstream Ruffle を ui/ruffle-player に展開し patches/ruffle/*.patch を番号順に適用
 make prepare-ruffle
 
 # Flash Lite プレーヤーを armhf クロスビルド

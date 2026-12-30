@@ -29,6 +29,9 @@ fi
 install -m 644 "$M/device-tools/kyf31-wms-routes" "$RF/bin/kyf31-wms-routes"
 install -m 644 "$M/device-tools/kyf31-wds.py" "$RF/bin/kyf31-wds.py"
 install -m 755 "$M/kyf31-pixshot.sh" "$RF/bin/kyf31-pixshot"
+# Which release this is, for the kernel log and "cat /etc/garaho2k-version"
+mkdir -p "$RF/etc"
+cp "$M/../VERSION" "$RF/etc/garaho2k-version"
 # The micromidp launcher from tools/scripts; without it, keep the one already staged.
 if [ -f "$M/../tools/scripts/kyf31_ml_launcher.sh" ]; then
 	install -m 755 "$M/../tools/scripts/kyf31_ml_launcher.sh" "$RF/bin/kyf31-launcher"

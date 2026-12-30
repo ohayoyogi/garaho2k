@@ -4,10 +4,14 @@
 
 日常使いのスマートフォンの代替ではなく、当時の物理インターフェースとソフトウェア文化を手元で味わうことに主眼を置いています。
 
+**いまの版は 0.1.0 です。試してもらう段階の版で、確かめていないところが残っています。** できること、既知の不具合は [`CHANGELOG.md`](CHANGELOG.md) にあります。
+
+> **緊急通報（110、118、119）につながるかは確かめていません。** 命や安全に関わる連絡には、必ず別の電話を使ってください。
+
 - **物理キー操作 & かなマルチタップ入力**: 十字キー + 決定 + 4 ソフトキー（F1〜F4）+ クリア/終話キー、トグル/逆送り（`#`）対応のかな入力
 - **Flash Lite 待ち受け & コンテンツ**: Ruffle ベースの `ui/flashlite`（`FSCommand2`・端末フォント・電話機キー・Shift_JIS・`tiny-skia` 差分描画）と自作待ち受け SWF 群（`ui/flashlite-standby`）
 - **J2ME / EZアプリ (KJX) & SMAF 音源**: `micromidp` + `micro-smaf-synth`（マイコン動作を想定した軽量 SMAF ソフトウェアシンセサイザ）と `ui/apps` のデータフォルダ統合
-- **ガラケー固有ハードウェアの連動**: 折りたたみ開閉連動スリープ、背面 0.9 インチ有機 EL サブディスプレイ（`system/subdisplay`）、RGB 着信 LED・バイブレータ（`patches/feedbackd`）、ワンセグ・カメラ・VoLTE 通話音声
+- **ガラケー固有ハードウェアの連動**: 折りたたみ開閉連動スリープ、背面 0.9 インチ有機 EL サブディスプレイ（`system/subdisplay`）、RGB 着信 LED・バイブレータ（`patches/feedbackd`）、ワンセグ・カメラ・VoLTE 通話音声（機種による違いと確認の状況は `CHANGELOG.md`）
 
 ---
 
@@ -23,26 +27,31 @@ garaho2k/
 ├── rootfs/                    # mmdebstrap による Debian trixie armhf rootfs 再現レシピ・設定パッケージ生成
 ├── devices/                   # SoC・端末別の宣言的設定とカーネル設定
 │   ├── common/                # 両機種で使う設定（ブラウザ・セッション・udev・feedbackd テーマ・config-pkg の共通分）
-│   ├── msm8909/               # 実機稼働 #99 カーネルの .config (kernel.config)
+│   ├── msm8909/               # 両機種共通のカーネル設定 (kernel.config)
 │   ├── kyocera-kyf31/         # KYF31 向けの差分（shell.ini のキー割り当て）
 │   └── kyocera-kyf39/         # KYF39 向けハードウェア差分・DTS/lk2nd 参照定義
 ├── system/                    # ハードウェア・通信デーモン群
-│   ├── wroomd/                # QMI/QMUX モデム・SMS・モバイルデータ管理デーモン (Rust)
+│   ├── wroomd/                # ModemManager が使えないときの、予備のモデムデーモン (Rust)
 │   ├── callaudio/             # VoLTE 通話音声ルーティングデーモン (C)
-│   └── subdisplay/            # 背面有機 EL サブディスプレイ・開閉スリープ管理デーモン (C)
+│   ├── subdisplay/            # 背面有機 EL サブディスプレイ・開閉スリープ管理デーモン (C)
+│   ├── sysd/                  # 一般ユーザーの UI の代わりに特権の操作をするデーモン (C)
+│   └── login1-shim/           # ModemManager にスリープを知らせる代役と、モバイルデータの設定 (C)
 ├── ui/                        # Bananui ベース UI スタック & アプリケーション群
 │   ├── libbananui/            # UI ツールキット・デバイスプロファイル・日本語マルチタップ入力
-│   ├── shell/                 # Wayland シェル (phoc 連携)・ホーム画面・クイック設定・画面録画
+│   ├── shell/                 # Wayland シェル (labwc の上で動く)・ホーム画面・クイック設定・画面録画
 │   ├── apps/                  # 統合アプリスイート (設定, カメラ, 動画, J2ME/KJX, メモ帳, ファイル, 連絡先, SMS, TV, GPS)
 │   ├── clock/                 # 時計・目覚ましアラーム (feedbackd 連携)
 │   ├── browser/               # テンキー・ソフトキー操作向け WebKitGTK 6.0 ブラウザ
 │   ├── flashlite/             # Flash Lite プレーヤー (Rust / Ruffle 組み込み)
 │   └── flashlite-standby/     # 自作待ち受け Flash SWF ジェネレータ (yozora, sora, hoshino, haguruma)
 ├── patches/                   # 大規模 upstream フォークを置き換えるクリーンな git format-patch 列
+│   ├── alsa/                  # Flash Lite プレーヤーの ALSA を trixie armhf の 64 ビット時刻に合わせるパッチ
 │   ├── feedbackd/             # Debian feedbackd 0.8.2-1 向け LED 優先度・充電共存・振動パッチ
+│   ├── labwc/                 # Debian labwc 0.8.3 向けパッチ (2 枚) とエミュレータ用の labwc のビルド
 │   ├── libcamera/             # libcamera v0.8.0 向け長時間露光・CAMSS VFE PIX 3A パッチ (2 枚)
+│   ├── modemmanager/          # ModemManager 1.24 の trixie へのバックポートとパッチ (2 枚)
 │   ├── mesa/                  # Mesa 25.0.7 向け Adreno 304 パッチ 8 枚（識別・シェーダ配置・SoC リセット修正）
-│   └── ruffle/                # Ruffle 向け Flash Lite プロファイル・tiny-skia 描画パッチ (16 枚)
+│   └── ruffle/                # Ruffle 向け Flash Lite プロファイル・tiny-skia 描画パッチ (20 枚)
 ├── tools/                     # ホスト側 chroot ラッパ・AVB1 署名・KEDL 書き込み・画面キャプチャ道具
 ├── emulator/                  # PC デスクトップ上でガラケー UI と物理キー配列を試せるエミュレータ
 └── docs/                      # アーキテクチャ・ビルド/配置ガイド・リポジトリ構成・rootfs 参照記録
@@ -52,7 +61,9 @@ garaho2k/
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Garaho2k の全体設計と技術選定
 - [`docs/BUILD-AND-DEPLOY.md`](docs/BUILD-AND-DEPLOY.md) — ビルド・実機配置・検証手順
 - [`docs/PACKAGING.md`](docs/PACKAGING.md) — PC に入れるパッケージのルール
-- [`docs/REPOSITORY-LAYOUT.md`](docs/REPOSITORY-LAYOUT.md) — ディレクトリ構成・外部リポジトリ・パッチ列・ライセンス一覧
+- [`docs/RELEASING.md`](docs/RELEASING.md) — リリースの作り方
+- [`docs/REPOSITORY-LAYOUT.md`](docs/REPOSITORY-LAYOUT.md) — ディレクトリ構成・外部リポジトリ・パッチ列
+- [`LICENSES.md`](LICENSES.md) — 部分ごとのライセンス
 
 ---
 

@@ -48,9 +48,14 @@ if [ "${1:-}" != --in-chroot ]; then
 		exit 1
 	fi
 	mkdir -p "$G2K/out/debs"
-	# The version follows the commit; a later commit is a newer package.
-	version=0.1.0+git$(git -C "$G2K" log -1 --format=%cd.%h --date=format:%Y%m%d%H%M%S)
-	[ -z "$(git -C "$G2K" status --porcelain)" ] || version=$version+local
+	# The release's own version for the commit that carries its tag. Before that, versions
+	# that follow the commit, a later one being newer, and all older than the release.
+	version=$(cat "$G2K/VERSION")
+	if [ "$(git -C "$G2K" tag --points-at HEAD "v$version")" != "v$version" ] ||
+	   [ -n "$(git -C "$G2K" status --porcelain)" ]; then
+		version=$version~git$(git -C "$G2K" log -1 --format=%cd.%h --date=format:%Y%m%d%H%M%S)
+		[ -z "$(git -C "$G2K" status --porcelain)" ] || version=$version+local
+	fi
 	. "$G2K/versions.lock"
 	sources=$G2K/out/sources
 	unchecked=$G2K/out/emulator-deb

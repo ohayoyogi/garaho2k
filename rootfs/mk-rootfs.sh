@@ -51,7 +51,7 @@ for p in feedbackd feedbackd-common libfeedback-0.0-0 gir1.2-lfb-0.0 libfeedback
 	cp "$FB"/${p}_*+kyf31_*.deb "$D/"
 done
 cp "$labwc_deb" "$MM/modemmanager_${mm_version}_armhf.deb" "$MM/libmm-glib0_${mm_version}_armhf.deb" "$D/"
-cp "$R"/out/kyf31-config_*_all.deb "$D/"
+cp "$R/out/kyf31-config_$(cat "$R/../VERSION")_all.deb" "$D/"
 
 PKGS=$(grep -v '^#' "$R/packages.txt" | paste -sd, -)
 [ "${BUILD_TREE:-0}" != 1 ] || PKGS=$PKGS,$(grep -v '^#' "$R/packages-buildtree.txt" | paste -sd, -)

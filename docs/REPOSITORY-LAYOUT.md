@@ -12,7 +12,9 @@
 | `rootfs/` | `mmdebstrap` による Debian 13 `trixie` `armhf` rootfs 再現レシピと設定パッケージ生成スクリプト | MIT |
 | `devices/` | 両機種で使う設定 (`common/`)、SoC 共通カーネル設定 (`msm8909/kernel.config`)、端末別の差分 (`kyocera-kyf31/`, `kyocera-kyf39/`) | MIT（同上） |
 | `tools/` | ホスト側 chroot ラッパ、AVB1 署名、KEDL 書き込み、画面キャプチャ・テスト支援スクリプト | MIT |
-| `system/wroomd/` | QMI/QMUX モデム・SMS・モバイルデータ管理デーモン (Rust) | `GPL-3.0-or-later` (`COPYING.md`) |
+| `system/wroomd/` | QMI/QMUX モデム・SMS・モバイルデータ管理デーモン (Rust)。既定は ModemManager で、これは予備 | `GPL-3.0-or-later` (`COPYING.md`) |
+| `system/sysd/` | 一般ユーザーの UI の代わりに特権の操作（スリープ、機内モード、Wi-Fi の設定、録画の保存など）をするデーモン (C) | `GPL-3.0-or-later` |
+| `system/login1-shim/` | ModemManager にスリープを知らせる代役と、モバイルデータのアドレスの設定 (C) | MIT |
 | `system/callaudio/` | VoLTE 通話音声ルーティングデーモン (C) | `GPL-3.0-or-later` |
 | `system/subdisplay/` | 背面 128×36 有機 EL サブ画面・開閉スリープ管理デーモン (C) | MIT（DRM のヘッダーは各ファイルの表示） |
 | `ui/libbananui/` | UI ツールキット・デバイスプロファイル・日本語マルチタップ入力（`subprojects/igel-interpreter` 同梱） | `LGPL-3.0-or-later` (`COPYING.md`) |
@@ -34,10 +36,13 @@
 
 | パス | 対象 upstream | ベース版 / コミット | 適用スクリプト |
 |---|---|---|---|
-| `patches/ruffle/` | `ruffle-rs/ruffle` | `ba256098319cc30ca524d0af6188022c3301b8b1` | `patches/ruffle/prepare.sh`（16 枚 + optional 1 枚、`ui/ruffle-player` へ展開） |
+| `patches/ruffle/` | `ruffle-rs/ruffle` | `ba256098319cc30ca524d0af6188022c3301b8b1` | `patches/ruffle/prepare.sh`（20 枚 + optional 1 枚、`ui/ruffle-player` へ展開） |
 | `patches/mesa/` | `mesa/mesa` | `mesa-25.0.7` (`742a20f48c59e8649533c84c4d49dd95b403f5da`) | `patches/mesa/apply.sh`（8 枚を順に適用） |
 | `patches/libcamera/` | `libcamera/libcamera` | `v0.8.0` (`df8e348d64b4932a0676256ed24f0da3ee9438bc`) | `patches/libcamera/apply.sh`（2 枚、`boot/build-libcamera.sh` から自動適用） |
 | `patches/feedbackd/` | Debian `trixie` `feedbackd` | `0.8.2-1` | `patches/feedbackd/build.sh` / `rootfs/mk-feedbackd.sh` |
+| `patches/labwc/` | Debian `trixie` `labwc` | `0.8.3-1` | `patches/labwc/build.sh` / `rootfs/mk-labwc.sh`（エミュレータ用は `build-private.sh`） |
+| `patches/modemmanager/` | Debian `modemmanager` | `1.24.2-2` | `patches/modemmanager/build.sh` / `rootfs/mk-modemmanager.sh` |
+| `patches/alsa/` | crates.io `alsa` | `patches/alsa/SERIES.md` | `patches/alsa/prepare.sh` |
 
 ---
 
@@ -64,6 +69,8 @@
 | `boot/`, `rootfs/`, `docs/`, `patches/feedbackd/`, `devices/common/`, `devices/kyocera-kyf31/` | `kyf31-mainline` | `docs-reproduce` |
 | `tools/` | `kyf31-tools` | `main`（+ `rust_cross.sh`, `amd64_chroot.sh`） |
 | `system/wroomd/` | `wroomd` | `powersave-restart` |
+| `system/sysd/` | 一般ユーザーの UI の代わりに特権の操作（スリープ、機内モード、Wi-Fi の設定、録画の保存など）をするデーモン (C) | `GPL-3.0-or-later` |
+| `system/login1-shim/` | ModemManager にスリープを知らせる代役と、モバイルデータのアドレスの設定 (C) | MIT |
 | `system/callaudio/` | `callaudio` | `main` |
 | `system/subdisplay/` | `kyf31-subdisplay` | `unplug-timer` |
 | `ui/libbananui/` | `libbananui` | `debian-packaging`（`device-profile` 含む） |

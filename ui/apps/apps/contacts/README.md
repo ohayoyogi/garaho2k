@@ -17,7 +17,7 @@ meson install -C build
 
 アプリ、デーモン、`share/applications/bananui-contacts.desktop` が導入されます。シェル側の変更は不要です。
 
-端末の rootfs 内の起動スクリプトで、システム D-Bus が利用できる状態になってから一度だけ次を実行します。wroomd の起動前でも後でも監視できます。
+端末の rootfs 内の起動スクリプトで、システム D-Bus が利用できる状態になってから一度だけ次を実行します。ModemManager（既定）と wroomd のどちらでも、起動前でも後でも監視できます。以下で wroomd と書いた動きは、ModemManager でも同じです。
 
 ```sh
 umask 077

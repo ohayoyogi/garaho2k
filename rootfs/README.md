@@ -6,19 +6,20 @@
 ## 使い方
 
 Debian のホストで、root で動かす。mmdebstrap 1.3 以上と、armhf の qemu-user binfmt が要る。
-kyf31-tools のビルド用 chroot（Debian 12）には両方ある（`apt-get install mmdebstrap arch-test`）。
+ふだんは一番上で `make rootfs` を使う。`tools/scripts/mm_chroot.sh` のビルド用 chroot（Debian 12、`tools/scripts/mk-build-env.sh` が作る）には両方ある。
 
 ```sh
-kyf31-tools/scripts/mm_chroot.sh --root "$PWD/rootfs/mk-rootfs.sh $PWD/rootfs/out/kyf31-rootfs.tar"
-mkdir t && sudo tar -C t -xf rootfs/out/kyf31-rootfs.tar
+make rootfs                           # out/rootfs-trixie-armhf.tar
+mkdir t && sudo tar -C t -xf out/rootfs-trixie-armhf.tar
 rootfs/compare-rootfs.sh t            # 実機の記録（docs/rootfs）と比べる
 ```
 
 | スクリプト | すること |
 |---|---|
 | `mk-rootfs.sh OUT.tar` | 全体。feedbackd が無ければ先に作り、kyf31-config を作ってから mmdebstrap |
-| `mk-feedbackd.sh [OUT]` | Debian の feedbackd 0.8.2-1 のソースに `../feedback/debian-patches` を当てて armhf の .deb を作る（使い捨ての chroot、qemu で 20 分ほど） |
-| `[DEVICE=kyf39] mk-kyf31-config.sh [OUT]` | `kyf31-config_1.0_all.deb`。中身は下の表。`devices/common` のファイルを入れ、`devices/kyocera-DEVICE` に同じパスのファイルがあればそちらを使う。feedbackd のテーマは `kyocera,DEVICE.json` の名前で入れる |
+| `mk-feedbackd.sh [OUT]` | Debian の feedbackd 0.8.2-1 のソースに `../patches/feedbackd/debian-patches` を当てて armhf の .deb を作る（使い捨ての chroot、qemu で 20 分ほど） |
+| `[DEVICE=kyf39] mk-kyf31-config.sh [OUT]` | `kyf31-config_<版>_all.deb`（版は `../VERSION`）。中身は下の表。`devices/common` のファイルを入れ、`devices/kyocera-DEVICE` に同じパスのファイルがあればそちらを使う。feedbackd のテーマは `kyocera,DEVICE.json` の名前で入れる |
+| `mk-labwc.sh`、`mk-modemmanager.sh` | 同じように、パッチを当てた labwc と ModemManager の armhf の .deb を作る（ModemManager は qemu で 1 時間以上） |
 | `customize.sh` | mmdebstrap の customize hook。ホスト名（`DEVICE`）、時間帯 Asia/Tokyo、空の machine-id、sources.list |
 | `compare-rootfs.sh TREE` | TREE のパッケージ一覧と、パッケージに属さないファイルを作り、実機の記録と比べる（版は比べない） |
 | `packages.txt` | 入れるパッケージ。実機の `apt-mark showmanual` から feedbackd の 3 つを抜き、udev を足したもの |
@@ -65,7 +66,7 @@ rootfs/compare-rootfs.sh t            # 実機の記録（docs/rootfs）と比�
 - **ファームウェア**：rootfs には無い。起動時に、端末のモデムパーティション（p1）を
   `/usr/lib/firmware` に読み取り専用で mount している。
 - **端末ごとのデータ**：ssh のホスト鍵（dropbear が初回に作る）、`/root/.ssh/authorized_keys`、
-  Wi-Fi の設定（`/data/local/kyf31/wpa_supplicant.conf`、rootfs の外）、モデムの EFS の写し、
+  Wi-Fi の設定（`/data/local/kyf31/wifi/`、rootfs の外）、モデムの EFS の写し、
   SMS・通話履歴・連絡先・アラーム（`/var/lib/bananui`、`/var/lib/wroomd`）、machine-id。
   SMS 経路のバックアップと復元マーカーは、ある場合は次回起動での照合に必要なので、
   `/var/lib/bananui-modem` を所有者・権限ごと移す（root、ディレクトリ 0700、ファイル 0600）。
@@ -73,8 +74,8 @@ rootfs/compare-rootfs.sh t            # 実機の記録（docs/rootfs）と比�
 
 ## まだ無いもの
 
-- 実機へ入れるスクリプト。実機の /data は 4 GB で 90% 使っていて、今の rootfs の横に新しい
-  rootfs を置く空きが無い。入れ替えるときは、上の「端末ごとのデータ」を移す手順と合わせて作る。
+- 実機へ入れるスクリプト（準備中）。/data は 4 GB なので、ビルド用のツリー（`BUILD_TREE=1`）は入らない。
+  入れ替えるときは、上の「端末ごとのデータ」を移す。
 - ビルド用のパッケージを除いた、実機用だけの rootfs（`packages-build.txt`）。除くと、
   それらが依存で入れていた共有ライブラリが足りなくなるので、先に名前で並べる必要がある。
 

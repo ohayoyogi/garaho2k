@@ -1,6 +1,6 @@
 # kyf31-callaudio
 
-KYF31 の VoLTE 用 hostless PCM を wroomd の通話に合わせて開く常駐サービスです。
+KYF31 の VoLTE 用 hostless PCM を、ModemManager（既定）か wroomd の通話に合わせて開く常駐サービスです。
 C / GLib・GIO / alsa-lib、ライセンスは GPL-3.0-or-later です。
 
 ```sh

@@ -2,7 +2,7 @@
 
 ## `kernel.config`
 
-`kernel.config` は KYF31 / KYF39 共通のメインライン Linux 7.3（`#99` ベース）カーネル `.config` です。
+`kernel.config` は KYF31 / KYF39 共通のメインライン Linux 7.3 の `.config` です。
 
 ### ビルド手順（`tools/scripts/mm_chroot.sh` 内）
 
