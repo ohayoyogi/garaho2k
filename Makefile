@@ -22,7 +22,7 @@ help:
 	@echo "  make initramfs       - Assemble boot/initramfs-kyf31.cpio.gz from boot/rootfs-init"
 	@echo "  make cache-payload   - boot/out/extlinux-DEVICE.tar.gz for /cache (after kernel and initramfs)"
 	@echo "  make lk2nd           - Fetch the pinned lk2nd, build and AVB1-sign it (DEVICE=kyf31|kyf39)"
-	@echo "  make mesa            - Build the A304 Mesa in the trixie rootfs, install /usr/local/mesa-a304"
+	@echo "  make mesa            - Optional: build the A304 Mesa for trying the GPU, install /usr/local/mesa-a304"
 	@echo "  make micromidp       - Build micromidp (KDDIP, mss synth), install /opt/micromidp in the rootfs"
 	@echo "  make libcamera       - Cross-build libcamera with patches/libcamera (boot/src/libcamera-armhf.tgz)"
 	@echo "  make rootfs          - Build reproducible Debian trixie armhf rootfs tarball via mm_chroot.sh (DEVICE=kyf31|kyf39)"

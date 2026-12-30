@@ -1,12 +1,22 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # The player draws on the CPU with tiny-skia by default. FLASHLITE_RENDERER=gl uses wgpu
-# on llvmpipe instead. The Adreno 304 path is opt-in with FLASHLITE_GPU=1: freedreno's
-# GMEM path locks the GPU up on Ruffle's draws and the phone resets, and even with
-# FD_MESA_DEBUG=sysmem real SWFs still hang it (2026-11-24); MSAA output reads back empty.
-export EGL_PLATFORM=surfaceless
+# on llvmpipe instead. The Adreno 304 is opt-in with FLASHLITE_GPU=1 and needs the patched Mesa
+# (make mesa), which is not part of the normal build; without it the CPU draws. Debian's Mesa
+# does not know this GPU, and the first tries locked it up and reset the phone; the patches
+# in patches/mesa are the fixes for that.
+gpu_mesa=/usr/local/mesa-a304
+gpu=0
 if [ "${1:-}" != "--wallpaper" ] && [ "${FLASHLITE_GPU:-0}" = 1 ] && [ -e /dev/dri/renderD128 ]; then
-    export LD_LIBRARY_PATH="/usr/local/mesa-a304/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    if [ -e "$gpu_mesa/lib/libEGL.so.1" ]; then
+        gpu=1
+    else
+        echo "flashlite-run: no $gpu_mesa, drawing on the CPU" >&2
+    fi
+fi
+export EGL_PLATFORM=surfaceless
+if [ "$gpu" = 1 ]; then
+    export LD_LIBRARY_PATH="$gpu_mesa/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export MESA_LOADER_DRIVER_OVERRIDE=msm FD_MESA_DEBUG=sysmem FLASHLITE_RENDERER=gl
 else
     export LIBGL_ALWAYS_SOFTWARE=1

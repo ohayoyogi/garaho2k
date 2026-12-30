@@ -64,7 +64,7 @@ make rootfs
 # 既存の feedbackd .deb がある場合は FEEDBACKD_DEBS=/path/to/debs を指定して再ビルドを省略可能
 ```
 
-### カーネル・`lk2nd`・`initramfs`・Mesa・`micromidp`・libcamera
+### カーネル・`lk2nd`・`initramfs`・`micromidp`・libcamera・Mesa
 外部リポジトリの固定コミットは [`versions.lock`](../versions.lock) を参照してください。取得は [`scripts/fetch-pinned.sh`](../scripts/fetch-pinned.sh) が行います（そのコミットだけを浅く取得）。`DEVICE` は `kyf31`（省略時）か `kyf39` です。
 
 ```sh
@@ -72,9 +72,15 @@ make kernel [DEVICE=kyf39]        # boot/linux[-kyf39] に取得、boot/build[-k
 make rootfs-init initramfs        # initramfs（下記）
 make cache-payload [DEVICE=...]   # boot/out/extlinux-DEV/ と .tar.gz（zImage-dtb、DEV.dtb、initramfs、extlinux.conf、SHA256SUMS）
 make lk2nd [DEVICE=...]           # boot/out/lk2nd-DEV/ に lk2nd をビルドし AVB1 署名・検証
-make mesa                         # patches/mesa を適用した Mesa を /usr/local/mesa-a304 にビルド・インストール（trixie 内、約 2 時間）
 make micromidp                    # phoneME + linuxdev (Wayland, KDDI-P, mss) をビルドし /opt/micromidp にインストール
 make libcamera                    # boot/src/libcamera-armhf.tgz
+```
+
+GPU（Adreno 304）を試すときだけ、パッチを当てた Mesa を作ります。画面も Flash も既定では CPU で描くので、普段は要らず、`build-all.sh` にも配布する一式にも入れません。
+
+```sh
+make mesa                         # patches/mesa を適用した Mesa を /usr/local/mesa-a304 にビルド・インストール（trixie 内、1〜2 時間）
+FLASHLITE_GPU=1 flashlite-run ... # 端末で、GPU を使って Flash を動かす（Mesa が無ければ CPU で動く）
 ```
 
 - **カーネル**: [`devices/msm8909/kernel.config`](../devices/msm8909/kernel.config) を `.config` にして `olddefconfig` 後にビルド（[`boot/build-kernel.sh`](../boot/build-kernel.sh)）。
@@ -93,8 +99,9 @@ make libcamera                    # boot/src/libcamera-armhf.tgz
 
 ```sh
 tools/scripts/mk-build-env.sh     # (build-all の env 段) Debian 12 chroot、Rust、JDK 8 を versions.lock の版で作成
-scripts/build-all.sh              # env rootfs ui wroomd flashlite mesa micromidp libcamera kernel install initramfs payload lk2nd compare
-FROM=mesa scripts/build-all.sh    # 途中から再開
+scripts/build-all.sh              # env rootfs ui wroomd flashlite micromidp libcamera kernel install initramfs payload lk2nd compare
+FROM=kernel scripts/build-all.sh  # 途中から再開
+GPU=1 scripts/build-all.sh        # GPU を試すための Mesa も作る
 ONLY="ui install compare" scripts/build-all.sh   # 指定した段だけ
 DEVICE=kyf39 scripts/build-all.sh # KYF39 向け（省略時は kyf31）
 ```

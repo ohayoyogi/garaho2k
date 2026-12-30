@@ -6,10 +6,12 @@
 # the run. Run again with FROM=step to continue from a step, or ONLY="step ..." to run some.
 # DEVICE=kyf39 builds for the KYF39 (default kyf31): its config package, kernel, /cache
 # payload and lk2nd. The rootfs tree is the workspace's only one: use one device per workspace.
-#   build-all.sh            steps: env rootfs ui wroomd flashlite mesa micromidp libcamera
+#   build-all.sh            steps: env rootfs ui wroomd flashlite micromidp libcamera
 #                                  kernel install initramfs payload lk2nd compare
-# Takes hours under qemu (rootfs with feedbackd, labwc and ModemManager, the UI, wroomd and
-# Mesa build natively).
+# Takes hours under qemu (rootfs with feedbackd, labwc and ModemManager, the UI and wroomd
+# build natively).
+# GPU=1 adds the step mesa (after flashlite, one to two hours), for trying the Adreno 304 with
+# FLASHLITE_GPU=1. The screen and Flash are drawn by the CPU and do not need it.
 set -eu
 G2K=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$G2K"
@@ -22,7 +24,15 @@ case $DEVICE in
 	*) echo "unknown device $DEVICE" >&2; exit 2 ;;
 esac
 export DEVICE
-STEPS="env rootfs ui wroomd flashlite mesa micromidp libcamera kernel install initramfs payload lk2nd compare"
+mesa=
+[ "${GPU:-0}" != 1 ] || mesa=mesa
+STEPS="env rootfs ui wroomd flashlite $mesa micromidp libcamera kernel install initramfs payload lk2nd compare"
+for s in ${FROM:-} ${ONLY:-}; do
+	case " $STEPS " in
+		*" $s "*) ;;
+		*) echo "no step $s$([ "$s" != mesa ] || echo ' without GPU=1') (steps: $STEPS)" >&2; exit 2 ;;
+	esac
+done
 run() {
 	case $1 in
 		env) tools/scripts/mk-build-env.sh ;;

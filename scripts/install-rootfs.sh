@@ -7,7 +7,8 @@
 #   kyf31-touchwd, the browser launcher and config (devices/common/browser), libcamera
 #   (make libcamera), the Java shortcut's launcher, and from the kernel build
 #   (KBUILD=DIR, default boot/build) snd-aloop with its ALSA config (sound in screen recordings) and spidev (the KYF31's 1seg).
-# Mesa and micromidp install themselves (patches/mesa/build.sh, scripts/build-micromidp.sh).
+# micromidp installs itself (scripts/build-micromidp.sh), as does the optional Mesa for the GPU
+# (patches/mesa/build.sh).
 set -eu
 G2K=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 K=${G2K_WORKSPACE:-$(cd "$G2K/.." && pwd)}
