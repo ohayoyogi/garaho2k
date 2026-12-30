@@ -99,6 +99,28 @@ for delay in 0.005 0.01 0.015 0.02 0.025 0.03 0.04 0.05 0.1; do
 		nothing_left "$signal after $delay s"
 	done
 done
+# A signal when mktemp has made the directory but not named it yet. The stand-in makes that
+# moment long enough to hit.
+cat > "$t/bin/mktemp" << 'EOF'
+#!/bin/sh
+d=$(PATH=${PATH#*:} mktemp "$@") || exit 1
+sleep 0.3
+echo "$d"
+EOF
+chmod +x "$t/bin/mktemp"
+for signal in HUP INT TERM; do
+	start --headless
+	n=0
+	until [ -n "$(ls "$t/run")" ]; do
+		n=$((n + 1))
+		[ "$n" -lt 100 ] || { cat "$t/log" >&2; echo "made no directory" >&2; exit 1; }
+		sleep 0.01
+	done
+	kill -s "$signal" -- "-$pid"
+	wait "$pid" || :
+	nothing_left "$signal while mktemp runs"
+done
+rm "$t/bin/mktemp"
 closes() {
 	what=$1; shift
 	start "$@"

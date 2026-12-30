@@ -139,10 +139,11 @@ cleanup() {
     fi
     rm -rf "$runtime"
 }
-# Before the directory is there, so that a signal finds either none or its name.
+# Before the directory is there, so that a signal finds either none or its name. A terminal
+# sends it to mktemp too, which must not end between making the directory and naming it.
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-runtime=$(mktemp -d "$host_runtime/bananui-emu.XXXXXX")
+runtime=$(trap '' HUP INT TERM; mktemp -d "$host_runtime/bananui-emu.XXXXXX")
 chmod 700 "$runtime"
 
 # A fake battery and backlight, so that the status bar and settings have something to show.
