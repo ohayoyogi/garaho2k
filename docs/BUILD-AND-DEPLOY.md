@@ -99,7 +99,7 @@ FLASHLITE_GPU=1 flashlite-run ... # 端末で、GPU を使って Flash を動か
 
 ```sh
 tools/scripts/mk-build-env.sh     # (build-all の env 段) Debian 12 chroot、Rust、JDK 8 を versions.lock の版で作成
-scripts/build-all.sh              # env rootfs ui wroomd flashlite micromidp libcamera kernel install initramfs payload lk2nd compare
+scripts/build-all.sh              # env rootfs ui wroomd flashlite micromidp libcamera kernel install pack initramfs payload lk2nd compare
 FROM=kernel scripts/build-all.sh  # 途中から再開
 GPU=1 scripts/build-all.sh        # GPU を試すための Mesa も作る
 ONLY="ui install compare" scripts/build-all.sh   # 指定した段だけ
@@ -109,6 +109,7 @@ DEVICE=kyf39 scripts/build-all.sh # KYF39 向け（省略時は kyf31）
 - 各段のログは `out/logs/NN-段.log`。
 - `DEVICE` で変わるのは、設定パッケージ、カーネル、`/cache` の一式、`lk2nd` です。rootfs のツリーはワークスペースに 1 つなので、機種ごとに `G2K_WORKSPACE` を分けてください。`DEVICE=kyf39` では、実機との比較（compare）は行いません（マニフェストが KYF31 のもののため）。
 - rootfs 段は `BUILD_TREE=1` で作ります。ヘッダとコンパイラを残し、[`rootfs/packages-buildtree.txt`](../rootfs/packages-buildtree.txt) の開発パッケージを加えたビルド用ツリーです（端末に入れる rootfs ではありません）。
+- `make rootfs` が作る `out/rootfs-trixie-armhf.tar` は、**UI とアプリが入る前の中身**です。端末に入れるのは、pack 段（[`tools/scripts/pack-rootfs.sh`](../tools/scripts/pack-rootfs.sh)）が全部入れた後のツリーから作る `out/phone-rootfs-<機種>.tar` です。apt と cargo のキャッシュ、ホストから写した `resolv.conf` は除き、ホームディレクトリのパスが混ざっていれば止まります。今はまだコンパイラとヘッダも入っています。
 - 最後の [`scripts/compare-deployed.sh`](../scripts/compare-deployed.sh) は [`docs/rootfs/deployed-manifest-20261207.txt`](rootfs/deployed-manifest-20261207.txt) と md5 を比べ、`SAME`/`DIFF`/`MISSING` を出します。ビルドパスや最適化レベルの違いでも `DIFF` になるため、実機との差は `nm -D` やカーネルの `.config` で確認します。
 - 2026-12-10 の確認結果（新規ワークスペースでの通しビルド）: カーネル `.config` は実機と同一、`micromidp` はバイト一致。`extlinux.conf` と `initramfs` のスクリプトは一致。DTB の差は公開カーネルに含めない 2 点（DEBUG の sleep-trace ノード、OV8858 の link-frequencies）のみ。
 

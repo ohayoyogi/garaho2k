@@ -19,7 +19,9 @@ KBUILD=${KBUILD:-$M/build$sfx}
 "$G2K/scripts/fetch-pinned.sh" "linux-$DEV" "$KSRC"
 mkdir -p "$KBUILD"
 cp "$G2K/devices/msm8909/kernel.config" "$KBUILD/.config"
-MK="make -C '$KSRC' O='$KBUILD' ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- -j$(nproc)"
+# The kernel's version text names who built it and where: not this PC's name.
+MK="make -C '$KSRC' O='$KBUILD' ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- -j$(nproc) \
+	KBUILD_BUILD_USER=garaho2k KBUILD_BUILD_HOST=garaho2k"
 "$G2K/tools/scripts/mm_chroot.sh" "set -e; $MK olddefconfig; $MK zImage dtbs modules; \
 	KSRC='$KSRC' KBUILD='$KBUILD' '$M/mk-usb-f-fs.sh'"
 ls -l "$KBUILD/arch/arm/boot/zImage" "$KBUILD/arch/arm/boot/dts/qcom/qcom-msm8909-kyocera-$DEV.dtb"

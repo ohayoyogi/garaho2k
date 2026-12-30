@@ -36,7 +36,7 @@ chroot --userspec=1000:1000 "$C" env -i HOME=/tmp LC_ALL=C.UTF-8 \
     RUSTUP_HOME="$R/rustup" CARGO_HOME="$R/cargo" \
     PATH="$R/cargo/bin:$K/tools/jdk8/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
     CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc \
-    CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_RUSTFLAGS="-C link-arg=--sysroot=/sysroot" \
+    CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_RUSTFLAGS="-C link-arg=--sysroot=/sysroot --remap-path-prefix=$R=/rust --remap-path-prefix=$G2K=/garaho2k" \
     CC_armv7_unknown_linux_gnueabihf="arm-linux-gnueabihf-gcc --sysroot=/sysroot" \
     PKG_CONFIG_SYSROOT_DIR=/sysroot \
     PKG_CONFIG_LIBDIR=/sysroot/usr/lib/arm-linux-gnueabihf/pkgconfig:/sysroot/usr/share/pkgconfig \

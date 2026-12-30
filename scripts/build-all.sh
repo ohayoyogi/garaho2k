@@ -7,7 +7,7 @@
 # DEVICE=kyf39 builds for the KYF39 (default kyf31): its config package, kernel, /cache
 # payload and lk2nd. The rootfs tree is the workspace's only one: use one device per workspace.
 #   build-all.sh            steps: env rootfs ui wroomd flashlite micromidp libcamera
-#                                  kernel install initramfs payload lk2nd compare
+#                                  kernel install pack initramfs payload lk2nd compare
 # Takes hours under qemu (rootfs with feedbackd, labwc and ModemManager, the UI and wroomd
 # build natively).
 # GPU=1 adds the step mesa (after flashlite, one to two hours), for trying the Adreno 304 with
@@ -26,7 +26,7 @@ esac
 export DEVICE
 mesa=
 [ "${GPU:-0}" != 1 ] || mesa=mesa
-STEPS="env rootfs ui wroomd flashlite $mesa micromidp libcamera kernel install initramfs payload lk2nd compare"
+STEPS="env rootfs ui wroomd flashlite $mesa micromidp libcamera kernel install pack initramfs payload lk2nd compare"
 for s in ${FROM:-} ${ONLY:-}; do
 	case " $STEPS " in
 		*" $s "*) ;;
@@ -44,6 +44,7 @@ run() {
 		micromidp) make micromidp ;;
 		libcamera) make libcamera ;;
 		install) scripts/install-rootfs.sh ;;
+		pack) tools/scripts/pack-rootfs.sh ;;
 		kernel) make kernel ;;
 		initramfs) make rootfs-init initramfs ;;
 		payload) make cache-payload ;;

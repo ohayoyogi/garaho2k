@@ -8,10 +8,13 @@
 set -eu
 M=$(cd "$(dirname "$0")" && pwd)
 KB=${KBUILD:-$M/build}
-S=${KSRC:-$M/linux}/drivers/usb/gadget
+SRC=${KSRC:-$M/linux}
+S=$SRC/drivers/usb/gadget
 D=$KB/usb_f_fs
 mkdir -p "$D"
 cp "$S/function/f_fs.c" "$S/function/u_fs.h" "$S/u_os_desc.h" "$S/configfs.h" "$D/"
 printf 'obj-m := usb_f_fs.o\nusb_f_fs-y := f_fs.o\n' > "$D/Kbuild"
-make -C "$KB" ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- M="$D" modules
+# File names in the module are relative to the kernel source, as in the kernel's own modules
+make -C "$KB" ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- M="$D" \
+	KCFLAGS="-fmacro-prefix-map=$SRC/= -fmacro-prefix-map=$D/=usb_f_fs/" modules
 ls -l "$D/usb_f_fs.ko"
