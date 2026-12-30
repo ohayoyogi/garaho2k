@@ -53,6 +53,8 @@ mkdir "$root/bin"
 cat > "$root/bin/kyf31-pixcam" <<'PIXCAM'
 #!/bin/sh
 while [ "$1" != -p ]; do shift; done
+for a in "$@"; do [ "$a" != -o ] || snap=1; [ -z "${snap:-}" ] || snap=$a; done
+trap 'echo "$snap" > "$snap.tmp"; mv "$snap.tmp" "$snap"' USR2
 trap 'echo "exposure_us=1000 gain=128 red=200 blue=180 focus=77 ct=0"; exit' USR1
 trap 'echo "exposure_us=1000 gain=128 red=200 blue=180 focus=-1 ct=0"; exit' TERM
 echo frame > "$2.tmp" && mv "$2.tmp" "$2"
@@ -96,6 +98,48 @@ preview_stop
 set -e
 grep -q 'focus=-1' "$STATE"
 echo "A shot focuses in the preview and brings it back"
+
+# Where the preview runs in the photos' mode: the same preview goes on, the shots do not wait
+# for the saving, and the photos arrive in order under names of their own.
+cam_output_size() { echo 32x16; }
+cam_jpeg() { sleep 0.4; echo "$2 $(basename "$1")" > "$3"; }
+rm "$PICS"/KYF39_*
+: > "$CAM/status"
+live=1
+last_stamp=
+save_dir=$root/save
+mkdir "$save_dir"
+mkfifo "$save_dir/jobs"
+set +e
+save_loop < "$save_dir/jobs" &
+saver_pid=$!
+exec 5> "$save_dir/jobs"
+preview_start 240x427
+first=$pv_pid
+start=$(uptime_ms)
+for i in a b c; do shoot $i; done
+taken=$(($(uptime_ms) - start))
+set -e
+test "$taken" -lt 1000
+test "$pv_pid" = "$first"
+kill -0 "$pv_pid"
+exec 5>&-
+wait "$saver_pid"
+test "$(grep -c '^captured' "$CAM/status")" = 3
+test "$(sed -n 's/^done \([^ ]*\) .*/\1/p' "$CAM/status" | tr -d '\n')" = abc
+test "$(ls "$PICS" | grep -c '^KYF39_[0-9]*_[0-9]*\(_[0-9]\)*\.jpg$')" = 3
+grep -q '^32x16 [0-9_]*$' "$(sed -n 's/^done c //p' "$CAM/status")"
+test "$(ls "$save_dir")" = jobs
+# a preview that has died: the shot fails instead of waiting for it
+kill -KILL "$pv_pid"
+set +e
+wait "$pv_pid" 2>/dev/null
+live_pid=$pv_pid
+shoot_live d
+set -e
+grep -q '^error d ' "$CAM/status"
+pv_pid=
+echo "Shots from the running preview do not wait for the saving"
 
 # Send diagnostics through the same pipe as the workers, then wait for the log.
 printf '%0270000d\n' 0 >&3

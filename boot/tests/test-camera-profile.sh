@@ -36,7 +36,7 @@ profile() {	# MODEL: source the profile for MODEL's DT
 test "$(profile kyf31 eval 'echo "$CAM_SENSOR $CAM_FMT $CAM_PREVIEW $CAM_STILL $CAM_LENS"')" = \
 	"ov8858 SBGGR10_1X10 1632x1224 3264x2448 bu64243"
 test "$(profile kyf39 eval 'echo "$CAM_SENSOR $CAM_FMT $CAM_PREVIEW $CAM_STILL $CAM_LENS"')" = \
-	"ov8856 SGRBG10_1X10 1640x1232 3280x2464 bu64243"
+	"ov8856 SGRBG10_1X10 3280x2464 3280x2464 bu64243"
 # The KYF31 keeps its tuning; the KYF39 has none (pixcam then reads nothing)
 profile kyf31 cam_pixcam_opts | grep -qx -- '-S ov8858 -L bu64243 -T /data/local/linux/usr/local/share/kyf31/pix-tuning.txt'
 profile kyf39 cam_pixcam_opts | grep -qx -- '-S ov8856 -L bu64243 -T /dev/null -B 64'

@@ -4,7 +4,8 @@
 # /etc/kyf31-camera/<model>.conf (devices/kyocera-<model>/camera.conf):
 #   CAM_SENSOR   the sensor subdev's name without its bus address; empty: no camera
 #   CAM_FMT      the sensor's media bus format (10-bit Bayer, in its order)
-#   CAM_PREVIEW  the binned mode the preview and the 3A before a shot run in
+#   CAM_PREVIEW  the mode the preview and the 3A before a shot run in: a binned one, or
+#                CAM_STILL's, and photos are then frames of the running preview
 #   CAM_STILL    the full-resolution mode photos are taken in
 #   CAM_TUNING   kyf31-pixcam's colour tuning (awb and ccm lines); empty: none
 #   CAM_BLACK    the sensor's black level in RAW10 for the pixel path; empty: its default
@@ -62,4 +63,21 @@ cam_output_size() {
 # kyf31-pixcam's options for this camera
 cam_pixcam_opts() {
 	echo "-S $CAM_SENSOR -L $CAM_LENS -T ${CAM_TUNING:-/dev/null}${CAM_BLACK:+ -B $CAM_BLACK}"
+}
+
+# cam_jpeg NV12 WxH OUT: the frame upright as a JPEG, in four strips at once
+cam_jpeg() {
+	jd=$(mktemp -d) || return 1
+	jp=
+	for i in 0 1 2 3; do
+		{ kyf31-pixcam -R -k $i/4 -c "$1" "$2" - |
+			${CAM_CJPEG:-chroot $L /usr/bin/cjpeg} -quality 92 -restart 1 > "$jd/$i"; } &
+		jp="$jp $!"
+	done
+	wait $jp
+	# refuses strips that are missing or cut off
+	kyf31-pixcam -j "$jd/0" "$jd/1" "$jd/2" "$jd/3" > "$3"
+	jr=$?
+	rm -r "$jd"
+	return $jr
 }

@@ -48,7 +48,7 @@ $C /usr/bin/v4l2-ctl -d $video --set-fmt-video=width=${size%x*},height=${size#*x
 exec 3>&-
 # the sensor is free again from here: a caller may restart its preview
 echo captured
-kyf31-pixcam -R -c $t/f.nv12 $size - | $C cjpeg -quality 92 > "$R$out.part" &&
+cam_jpeg $t/f.nv12 $size "$R$out.part" &&
 	[ -s "$R$out.part" ] && mv "$R$out.part" "$R$out"
 rm -rf $t "$R$out.part"
 [ -s "$R$out" ] || exit 1
