@@ -1,8 +1,8 @@
 # Bananui Utilities 0.2
 
-テンキーで使うBananui向けのメモ帳、電卓、データフォルダ、J2MEアプリ管理、電話帳、メッセージ、現在地、カメラ、テレビ、設定のアプリ集。MIT License。
+テンキーで使うBananui向けのメモ帳、電卓、データフォルダ、J2MEアプリ管理、電話帳、メッセージ、現在地、カメラ、動画、テレビ、設定のアプリ集。MIT License。
 
-追加アプリのビルドは`meson setup build -Dtv=enabled`と`meson compile -C build`。`contacts`、`messages`、`gps`、`camera`、`tv`、`settings`のfeatureオプションで個別に切り替えられる。テレビは既定で無効。設定アプリ（`apps/settings`）は、他のパッケージが`bananui/settings.d/*.ini`を置くとページが増える（[apps/settings/README.md](apps/settings/README.md)）。
+追加アプリのビルドは`meson setup build -Dtv=enabled`と`meson compile -C build`。`contacts`、`messages`、`gps`、`camera`、`video`、`tv`、`settings`のfeatureオプションで個別に切り替えられる。テレビは既定で無効。設定アプリ（`apps/settings`）は、他のパッケージが`bananui/settings.d/*.ini`を置くとページが増える（[apps/settings/README.md](apps/settings/README.md)）。
 
 ## ライセンス
 
@@ -61,18 +61,18 @@
 - 追加の保存先：マウント済みで取り外し可能な保存先をGIOで列挙する。`--sd-root PATH`でSDとして表示するフォルダを明示することもできる。カードの自動マウントは行わない。
 - テキスト：128KiB以内のUTF-8を折返し表示し、上下キーでスクロール。
 - 画像：GdkPixbufが扱える形式を縮小プレビュー。元の画像は変更しない。32MiB／6,400万画素を超える画像はプレビューしない。
-- JAR/JAD：J2MEアプリ管理へファイルを渡す。登録は管理画面側の確認後に行う。対応範囲はJ2ME側の説明を参照。
+- JAR/KJX/JAD：J2MEアプリ管理へファイルを渡す。登録は管理画面側の確認後に行う。登録できるのはJARとKJXで、JADは未対応と表示する。対応範囲はJ2ME側の説明を参照。
 - その他のファイル：関連付けられたアプリで開く。
 
 同名の既存ファイルは上書きしない。コピー・切取りは単独の通常ファイルが対象で、フォルダの再帰コピーは行わない。シンボリックリンクは一覧へ表示するが、リンク先へ移動したり内容を開いたりしない。保存先が取り外された場合はエラーを表示する。
 
 削除操作では、対象を同じ保存先の`.bananui-trash/<UUID>/<元の名前>`へ移動する。フォルダの内容も保持する。完全削除とごみ箱の復元画面はない。復元が必要なら保存先のごみ箱から手動で戻せる。
 
-J2MEアプリ管理からのファイル選択には`--pick-j2me`を使う。この場合は通常のデータフォルダと別の選択画面を開き、JAR/JADを管理画面へ渡すと選択画面を閉じる。
+J2MEアプリ管理からのファイル選択には`--pick-j2me`を使う。この場合は通常のデータフォルダと別の選択画面を開き、JAR/KJX/JADを管理画面へ渡すと選択画面を閉じる。
 
 ### J2MEアプリ管理
 
-micromidpの登録済みアプリを一覧し、詳細・起動・登録確認・削除確認を提供する。suite storeの一覧と永続IDをruntimeから取得し、アプリ側で独自の登録データベースを作らない。実行時はWaylandでphocへ接続するmicromidpを使う。
+micromidpの登録済みアプリを一覧し、詳細・起動・登録確認・削除確認を提供する。suite storeの一覧と永続IDをruntimeから取得し、アプリ側で独自の登録データベースを作らない。実行時は、Waylandのコンポジタ（既定はlabwc）へ接続するmicromidpを使う。
 
 実行ファイルとruntime資材の場所は`$XDG_CONFIG_HOME/bananui-utils/runtime.ini`で設定する。対応版と設定・操作は[docs/J2ME.md](docs/J2ME.md)を参照。
 管理画面と`micromidp-launch`は`[runtime]`の`data-dir`と`cache-dir`を共用する。未指定なら実行ユーザーが所有する既存の`/tmp/mmdata`と`/tmp/mmcache`、それもなければXDGのデータ／キャッシュディレクトリ内の`bananui-utils/j2me`を使う。
@@ -85,9 +85,9 @@ micromidpの登録済みアプリを一覧し、詳細・起動・登録確認�
 - `src/files.c`：データフォルダの画面、プレビュー、他アプリへの受渡し。
 - `src/j2me.*`、`src/j2me-app.c`：runtimeの一覧応答・起動引数と管理画面。
 - `src/notes.c`、`src/calculator-app.c`、`src/ui.*`：Bananui／Cairo／Pangoの表示とキー操作。
-- `.desktop`ファイル：Notes、Calculator、Files、J2MEの4件。既存のメニューに通常のアプリとして登録できる。
+- `.desktop`ファイル：Notes、Calculator、Files、J2MEの4件。`apps/`の下のアプリは、それぞれのディレクトリで自分の`.desktop`ファイルを入れる。既存のメニューに通常のアプリとして登録できる。
 
-アプリは独自のシェル専用D-Bus APIやKYF31のデバイスノードには依存しない。表示はlibbananui、入力はWaylandのtext-input-v3と対応IMEが利用できる環境を前提とする。別のUIへ移す場合も、保存・計算のコアは分けて流用できる。
+ここに挙げたアプリは、独自のシェル専用D-Bus APIやKYF31のデバイスノードには依存しない（テレビなど`apps/`の下のアプリは、それぞれのREADMEを参照）。表示はlibbananui、入力はWaylandのtext-input-v3と対応IMEが利用できる環境を前提とする。別のUIへ移す場合も、保存・計算のコアは分けて流用できる。
 
 ## 共通入力部品の修正
 
