@@ -5,7 +5,7 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 dest=${DESTDIR:-/}
 set -- "$root"/out/feedbackd_*+kyf31_*.deb "$root"/out/feedbackd-common_*+kyf31_*.deb "$root"/out/libfeedback-0.0-0_*+kyf31_*.deb "$root"/out/gir1.2-lfb-0.0_*+kyf31_*.deb "$root"/out/libfeedback-dev_*+kyf31_*.deb
 for package do
-  [ -f "$package" ] || { echo '先に build.sh を実行してください。' >&2; exit 1; }
+  [ -f "$package" ] || { echo 'run build.sh first' >&2; exit 1; }
 done
 # Preserve existing package payloads as well as the two local configuration files. Backups go
 # to their own tree: a copy of a .so beside the original would be picked up by ldconfig.

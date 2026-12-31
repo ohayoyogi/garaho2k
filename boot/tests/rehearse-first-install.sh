@@ -99,10 +99,10 @@ while True:
     if not d:
         break
     buf += d
-    if b"Enter \xe3\x82\x92" in buf[seen:]:
+    if b"press Enter" in buf[seen:]:
         os.write(fd, b"\n")
         seen = len(buf)
-    if not sent and "入力してください（".encode() in buf:
+    if not sent and b" to continue, anything else" in buf:
         os.write(fd, answer.encode() + b"\n")
         sent = True
 open(os.environ.get("LOG", "/dev/null"), "wb").write(buf)
@@ -179,18 +179,18 @@ sed -i 's/^EMMC_BYTES = .*/EMMC_BYTES = 226304 * 512/' "$R/scripts/first-install
 B=$T/backup
 emmc() { sha256sum < "$FAKE_EMMC"; }
 stock=$(emmc)
-! answer $U "${FI[@]}" backup "$B"; shown "続きから"
+! answer $U "${FI[@]}" backup "$B"; shown "it continues from there"
 answer $U "${FI[@]}" backup "$B" || { cat "$LOG"; exit 1; }
-shown "保存と照合が終わりました"; cmp "$FAKE_EMMC" "$B/full_emmc.img"; [ "$(stat -c %a "$B")" = 700 ]
+shown "The backup is complete and checked"; cmp "$FAKE_EMMC" "$B/full_emmc.img"; [ "$(stat -c %a "$B")" = 700 ]
 [ "$(emmc)" = "$stock" ]; ok "backup: continues after a break, checked, nothing written"
-! answer no "${FI[@]}" write-boot "$B" "$T/lk2nd.img"; shown 中止しました
+! answer no "${FI[@]}" write-boot "$B" "$T/lk2nd.img"; shown "stopped. Nothing was changed"
 ! FAKE_SERIAL=2 answer $U "${FI[@]}" write-boot "$B" "$T/lk2nd.img"; shown "another phone"
 [ "$(emmc)" = "$stock" ]; ok "write-boot: a refusal or another phone writes nothing"
 answer $U "${FI[@]}" write-boot "$B" "$T/lk2nd.img" || { cat "$LOG"; exit 1; }
 shown VERIFIED; [ "$(emmc)" != "$stock" ]
 answer $U "${FI[@]}" backup "$T/later" || true
 answer $U "${FI[@]}" backup "$T/later" || { cat "$LOG"; exit 1; }
-! answer $U "${FI[@]}" restore-boot "$T/later" "$T/lk2nd.img"; shown "入れたあとの保存"
+! answer $U "${FI[@]}" restore-boot "$T/later" "$T/lk2nd.img"; shown "after garaho2k was installed"
 ok "a backup of an installed phone is not taken for the stock one"
 cmp "$T/lk2nd.img" "$B/lk2nd-written.img"
 answer $U "${FI[@]}" restore-boot "$B" || { cat "$LOG"; exit 1; }
@@ -203,11 +203,18 @@ pack() {
 }
 pack
 before=$(sums)
-! answer $U "${FI[@]}" install --key "$T/key.pub"; shown "鍵や個人の設定"; shown home/builder
+! answer $U "${FI[@]}" install --key "$T/key.pub"; shown "keys or personal settings"; shown home/builder
 rm -r "$S/etc/dropbear/host_key" "$S/root/.ssh/authorized_keys" "$S/root/.config" "$S/home/builder"
 pack
 [ "$(sums)" = "$before" ]; ok "a rootfs with keys or a person's files is refused"
-! answer no "${FI[@]}" install --key "$T/key.pub"; shown 中止しました
+# a dry run needs no phone, asks nothing, touches nothing, and names what a real run does
+for step in "backup $T/none" "write-boot $B $T/lk2nd.img" "restore-boot $B" install remove setup-ssh; do
+	"${FI[@]}" --dry-run --host 127.0.0.9 $step < /dev/null > "$T/dry-${step%% *}" 2>&1 || { cat "$T/dry-${step%% *}"; exit 1; }
+done
+[ "$(sums)" = "$before" ] && [ "$(emmc)" = "$stock" ] && [ ! -e "$T/none" ]
+grep -q 'kyf31_flash_part.py boot .* --expect .* --write' "$T/dry-write-boot"
+ok "--dry-run: no phone needed, nothing changed"
+! answer no "${FI[@]}" install --key "$T/key.pub"; shown "stopped. Nothing was changed"
 [ "$(sums)" = "$before" ]; ok "a refusal leaves both partitions as they were"
 ! answer ${O^^} "$R/scripts/first-install.py" --device $O install --key "$T/key.pub" --payload "$R/boot/out/extlinux-$M.tar.gz"
 printf 'kyocera,%s\0' $O > "$P/etc/compatible"
@@ -225,7 +232,7 @@ cp "$T/fi.py" "$R/scripts/first-install.py"
 ok "a damaged transfer is not used"
 
 answer $U "${FI[@]}" install --key "$T/key.pub" || { cat "$LOG"; exit 1; }
-shown "入れ終わりました"
+shown "Installed. Take the battery out"
 [ "$(cat "$D/app/keep")" = android ]
 r=$D/local/trixie
 [ ! -e "$D/local/trixie.installing" ]
@@ -243,7 +250,7 @@ ok "installed: owners, modes and links kept, Android's file kept, everything unm
 
 before=$(sums)
 ! answer $U "${FI[@]}" install --key "$T/key.pub"; shown "installed already"
-! answer no "${FI[@]}" remove; shown 中止しました
+! answer no "${FI[@]}" remove; shown "stopped. Nothing was changed"
 [ "$(sums)" = "$before" ]; ok "an installed phone is not touched again"
 
 # the usual update works on what was installed
@@ -261,6 +268,6 @@ ok "removed: only garaho2k is gone"
 
 # lk2nd cannot read a cache that was not unmounted cleanly
 printf '\106' | dd of="$P/parts/cache.dev" bs=1 seek=1120 conv=notrunc 2>/dev/null
-! answer $U "${FI[@]}" install --key "$T/key.pub"; shown "DO NOT REBOOT"; shown "再起動しないでください"
+! answer $U "${FI[@]}" install --key "$T/key.pub"; shown "DO NOT REBOOT"; shown "DO NOT REBOOT the phone"
 ok "a cache left unclean is reported"
 echo "first-install rehearsal passed"

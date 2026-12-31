@@ -41,6 +41,6 @@ garaho2k の本体が受け持つのは、**ブートローダーの準備が済
 
 - 更新の道具（`boot/standalone/out/cache-update.sh`）は、DTB の名前が `kyf31` か `kyf39` のものだけを受け付けます。
 - `boot/first-install/phone.sh` は、`userdata` と `cache` という名前の ext4 のパーティションを使います。
-- `scripts/first-install.py` は、`kyf31` と `kyf39` だけを受け付けます。`backup`、`write-boot`、`restore-boot` は、この 2 機種の書き込みモードと lk2nd のためのものです。`install`、`setup-ssh`、`remove` は、ブートローダーには触りません。
+- `scripts/first-install.py` は、`kyf31` と `kyf39` だけを受け付けます。`backup`、`write-boot`、`restore-boot` は、この 2 機種の書き込みモードと lk2nd のためのものです。`install`、`setup-ssh`、`remove` は、ブートローダーには触りません。この道具を直さなくても、[PHONE-INSTALL.md](PHONE-INSTALL.md) の 3 のコマンドで手で入れられます。
 
 機種の文書には、使うブートローダー、元の中身の保存、書き込み方、fastboot への入り方、Android への戻し方を書き、上の表に足してください。
