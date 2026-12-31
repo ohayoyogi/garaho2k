@@ -64,7 +64,7 @@ Android のデータを消したり、初期化したりする処理は入って
 ## 1. PC で一式を作る
 
 ```sh
-scripts/build-all.sh              # DEVICE の機種の一式（KYF39 で 3 時間半から 5 時間半）
+scripts/build-all.sh              # DEVICE の機種の一式（KYF39 で約 3 時間半。GPU=1 で Mesa も作ると約 5 時間半）
 make install-image DEVICE=$DEVICE # インストール用の起動イメージ
 ```
 
