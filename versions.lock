@@ -4,11 +4,11 @@
 # --- Standalone External Repositories ---
 
 # Mainline Linux kernel (MSM8909 / Kyocera KYF31 & KYF39)
-LINUX_REPO="https://github.com/ohayoyogi/linux.git"
-LINUX_KYF31_BRANCH="camera-kyf31"
-LINUX_KYF31_COMMIT="2c274c0070f4ff71b98e407b7ea3b5e4fed242a6"
+LINUX_REPO="https://github.com/ohayoyogi/linux-msm8909.git"
+LINUX_KYF31_BRANCH="kyf31"
+LINUX_KYF31_COMMIT="ee259e9ffce2c9ec70896280d1494d07c357efc4"
 LINUX_KYF39_BRANCH="kyf39"
-LINUX_KYF39_COMMIT="c9376c77b96288bdee88b9ab0fac50ee4954a211"
+LINUX_KYF39_COMMIT="b84f36c38966c4a4854d665fe389393fc62063e3"
 
 # Second-stage bootloader (lk2nd with ext4 /cache boot & AVB1 signing helpers)
 LK2ND_REPO="https://github.com/ohayoyogi/lk2nd.git"

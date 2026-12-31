@@ -52,7 +52,7 @@
 
 | リポジトリ | 役割 | `versions.lock` キー |
 |---|---|---|
-| `linux` | メインライン Linux カーネル (`kyf31` / `kyf39`) | `LINUX_REPO`, `LINUX_KYF31_COMMIT`, `LINUX_KYF39_COMMIT` |
+| `linux-msm8909` | メインライン Linux カーネル (`kyf31` / `kyf39`) | `LINUX_REPO`, `LINUX_KYF31_COMMIT`, `LINUX_KYF39_COMMIT` |
 | `lk2nd` | KYF31 と KYF39 で使うブートローダー（[`devices/msm8909/LK2ND.md`](../devices/msm8909/LK2ND.md)）。本体の一部ではない | `LK2ND_REPO`, `LK2ND_KYF31_COMMIT`, `LK2ND_KYF39_COMMIT` |
 | `micromidp` | J2ME / MIDP / KJX ランタイム | `MICROMIDP_REPO`, `MICROMIDP_COMMIT` |
 | `micro-smaf-synth` | マイコン動作を想定した独立の軽量 SMAF ソフトウェアシンセサイザライブラリ | `MICRO_SMAF_SYNTH_REPO`, `MICRO_SMAF_SYNTH_COMMIT` |

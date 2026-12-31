@@ -4,7 +4,7 @@
 
 ## 1. 準備
 
-1. `versions.lock` の `linux`、`lk2nd`、`micromidp`、`micro-smaf-synth` が、公開されているブランチのコミットを指しているか確かめる。GPL の部品を配るので、**受け取った人が同じソースを取れる必要がある**。
+1. `versions.lock` の `linux-msm8909`、`lk2nd`、`micromidp`、`micro-smaf-synth` が、公開されているブランチのコミットを指しているか確かめる。GPL の部品を配るので、**受け取った人が同じソースを取れる必要がある**。
 2. `VERSION`、3 つの `debian/changelog`、`README.md` の版と、`CHANGELOG.md`（日付、できること、確かめていないこと、既知の不具合）を直す。
 3. [`LICENSES.md`](../LICENSES.md) に、新しく足した部品が載っているか確かめる。
 4. 個人情報、鍵、第三者のコンテンツ、端末から取り出したデータが、ファイルと履歴に無いか確かめる。
