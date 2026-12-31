@@ -13,4 +13,4 @@ make -C /path/to/linux O=/path/to/kernel-build ARCH=arm CROSS_COMPILE=arm-linux-
     zImage dtbs modules
 ```
 
-> **注記**: 公開カーネルブランチ（`versions.lock` の `LINUX_KYF31_COMMIT`）には、京セラ純正バイナリ由来の OV8858 30fps レジスタテーブルおよびレンズシェーディング表は含まれません。
+> **注記**: 公開カーネルブランチ（`versions.lock` の `LINUX_KYF31_COMMIT`）には、京セラ純正バイナリ由来の OV8858 30fps レジスタテーブルおよびレンズシェーディングテーブルは含まれません。
