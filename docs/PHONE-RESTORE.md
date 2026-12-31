@@ -30,7 +30,7 @@ boot/standalone/out/install-cache.sh rollback
 
 ## garaho2k を携帯から消す
 
-**garaho2k で撮った写真、メモ、SMS、連絡先、設定も消えます。元に戻せません。** Android のアプリとデータは残ります。ブートローダーには触りません。
+**garaho2k の写真、メモ、SMS、連絡先、設定も消えます。元に戻せません。** Android のアプリとデータは残ります。ブートローダーには触りません。
 
 [fastboot で待たせて](#fastboot-で待たせる)から、インストール用のイメージを RAM から起動します。普段の garaho2k が動いたままでは消せません。
 
@@ -38,13 +38,13 @@ boot/standalone/out/install-cache.sh rollback
 fastboot boot boot/out/boot-install-kyf39.img      # KYF31: boot-install.img
 ```
 
-少し待って、PC に 172.16.42.2 のアドレスが付いたら（`ip -4 addr`）、実行します。
+少し待って、PC に 172.16.42.2 のアドレスが付いたら（`ip -4 addr` で確認）、次を実行します。
 
 ```sh
 fi2k remove
 ```
 
-携帯の機種を調べ、動くコマンドと消えるものを表示して、止まります。
+携帯の機種を調べ、実行するコマンドと消えるものを表示して、入力待ちで止まります。
 
 ```text
 [phone] rm -rf /run/fi-cache/extlinux /run/fi-cache/extlinux.prev /run/fi-cache/.kyf31-update /run/fi-cache/pstore /run/fi-cache/kyf31-mainline.log
@@ -59,11 +59,11 @@ Android's apps and data stay, and so does lk2nd in boot (restore-boot brings And
 Type KYF39 to continue, anything else to stop without changes:
 ```
 
-- `/run/fi-data` は携帯の `/data`、`/run/fi-cache` は `/cache` です。消すのは、上の名前のものだけです。1 行目が起動ファイルと記録、2 行目が本体と写真などのデータです。
+- `/run/fi-cache` は携帯の `/cache`、`/run/fi-data` は `/data` です。消すのは、上の名前のものだけです。1 行目が起動ファイルと記録、2 行目が本体と写真などのデータです。
 - 機種名を入力すると消します。ほかの入力なら、何も変えずに終わります。`fi2k --dry-run remove` なら、表示だけです。
 - `garaho2k removed from userdata and cache` と出れば終わりです。
 - 手作業の更新で残した控え（`trixie.prev-…` など）は消さず、`still there:` に名前だけを出します。Android が作った `data/local/tmp` も、ここに出ます。
-- 途中で止まったら、もう一度 `fi2k remove` を実行します。`DO NOT REBOOT` と出たら、電源を切らずに [PHONE-INSTALL.md の表](PHONE-INSTALL.md#うまくいかないとき)を見ます。
+- 途中で止まったら、もう一度 `fi2k remove` を実行します。`DO NOT REBOOT` と出たら、電源を切らずに [PHONE-INSTALL.md](PHONE-INSTALL.md#うまくいかないとき) の表を見ます。
 
 ### 消した後
 
@@ -72,15 +72,15 @@ Type KYF39 to continue, anything else to stop without changes:
 ## 元の Android に戻す
 
 1. （任意）上の手順で garaho2k を消します。残しておいても、Android の動作には影響しないはずです。
-2. 機種の文書の手順で、ブートローダーを戻します。**入れる前に取った保存が必要です。**
+2. 機種の文書の手順で、ブートローダーを戻します。**入れる前に取った写しが必要です。**
 
 | 機種 | 文書 |
 |---|---|
-| KYF31、KYF39 | [`devices/msm8909/LK2ND.md`](../devices/msm8909/LK2ND.md#元の-android-に戻す) |
+| KYF39、KYF31 | [`devices/msm8909/LK2ND.md`](../devices/msm8909/LK2ND.md#元の-android-に戻す) |
 
 ## fastboot で待たせる
 
-`/cache` に起動ファイルがあると、電源を入れただけでは garaho2k が起動します。待たせ方は機種の文書にあります（KYF31 と KYF39 は [LK2ND.md](../devices/msm8909/LK2ND.md#lk2nd-を-fastboot-で待たせる)）。`fastboot devices` に出れば、待っています。
+`/cache` に起動ファイルがあると、電源を入れただけでは garaho2k が起動します。待たせ方は機種の文書にあります（KYF39 と KYF31 は [LK2ND.md](../devices/msm8909/LK2ND.md#lk2nd-を-fastboot-で待たせる)）。`fastboot devices` に出れば、待っています。
 
 ## うまくいかないとき
 
@@ -95,4 +95,4 @@ Type KYF39 to continue, anything else to stop without changes:
 | `install-cache.sh` での更新 | 確認済み | 確認済み |
 | `install-cache.sh rollback` | 確認済み | 確認済み |
 | `remove` の中身（消すコマンド） | 確認済み | **未確認**（PC のリハーサルだけ） |
-| 英語の表示を付けた今の `remove` | **未確認**（PC のリハーサルだけ） | **未確認**（同じ） |
+| 今の `remove`（英語の表示を含む） | **未確認**（PC のリハーサルだけ） | **未確認**（PC のリハーサルだけ） |
