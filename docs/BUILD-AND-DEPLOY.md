@@ -11,7 +11,7 @@
 | スクリプト | 用途 |
 |---|---|
 | `tools/scripts/mm_chroot.sh` | Debian 12 (`amd64`) クロスビルド環境（カーネル、`lk2nd`、`subdisplay`、`micromidp`、`mmdebstrap`） |
-| `tools/scripts/trixie_chroot.sh` | Debian 13 (`trixie` `armhf`) qemu-user 環境（`libbananui`、`shell`、`apps`、`clock`、`browser`、`callaudio`、`bananui-sysd`、`wroomd`） |
+| `tools/scripts/trixie_chroot.sh` | Debian 13 (`trixie` `armhf`) qemu-user 環境（`libbananui`、`shell`、`apps`、`clock`、`browser`、`callaudio`、`bananui-sysd`、`login1-shim`、`settings-daemons`、`wroomd`） |
 | `tools/scripts/rust_cross.sh` | Rust `armv7-unknown-linux-gnueabihf` クロスビルド環境（`ui/flashlite`） |
 | `tools/scripts/amd64_chroot.sh` | Debian 13 (`trixie` `amd64`) 環境（デスクトップエミュレータ `emulator/`） |
 
@@ -27,7 +27,7 @@ make device-config   # out/debs/kyf31-config_<版>_all.deb を生成（KYF39 向
 
 ### UI スタック & システムデーモン
 ```sh
-# libbananui → shell → apps → clock → browser → callaudio → bananui-sysd → settings-daemons（upstream、versions.lock で固定）を依存順にビルド & インストール
+# libbananui → shell → apps → clock → browser → callaudio → bananui-sysd → login1-shim → settings-daemons（upstream、versions.lock で固定）を依存順にビルド & インストール
 make ui
 # 単体テスト付き
 make ui-test
@@ -108,7 +108,7 @@ DEVICE=kyf39 scripts/build-all.sh # KYF39 向け（省略時は kyf31）
 ```
 
 - 各段のログは `out/logs/NN-段.log` です。
-- `DEVICE` で変わるのは、設定パッケージ、カーネル、`/cache` の一式、`lk2nd` です。rootfs のツリーはワークスペースに 1 つなので、機種ごとに `G2K_WORKSPACE` を分けてください。`DEVICE=kyf39` では、実機との比較（compare）は行いません（マニフェストが KYF31 のもののため）。
+- `DEVICE` で変わるのは、設定パッケージ、カーネル、`/cache` の一式、`lk2nd`、RAM 起動用のイメージと、install 段で入れる部品（上の「rootfs への追加インストール」）です。rootfs のツリーはワークスペースに 1 つなので、機種ごとに `G2K_WORKSPACE` を分けてください。`DEVICE=kyf39` では、実機との比較（compare）は行いません（マニフェストが KYF31 のもののため）。
 - rootfs 段は `BUILD_TREE=1` で作ります。ヘッダとコンパイラを残し、[`rootfs/packages-buildtree.txt`](../rootfs/packages-buildtree.txt) の開発パッケージを加えたビルド用ツリーです（端末に入れる rootfs ではありません）。
 - `make rootfs` が作る `out/rootfs-trixie-armhf.tar` は、**UI とアプリが入る前の中身**です。端末に入れるのは、pack 段（[`tools/scripts/pack-rootfs.sh`](../tools/scripts/pack-rootfs.sh)）が全部入れた後のツリーから作る `out/phone-rootfs-<機種>.tar` です。apt と cargo のキャッシュ、ホストから写した `resolv.conf` は除き、ホームディレクトリのパスが混ざっていれば止まります。今はまだコンパイラとヘッダも入っています。
 - 最後の [`scripts/compare-deployed.sh`](../scripts/compare-deployed.sh) は [`docs/rootfs/deployed-manifest-20261207.txt`](rootfs/deployed-manifest-20261207.txt) と md5 を比べ、`SAME`/`DIFF`/`MISSING` を出します。ビルドパスや最適化レベルの違いでも `DIFF` になるため、実機との差は `nm -D` やカーネルの `.config` で確認します。
@@ -123,7 +123,7 @@ make emulator-deb
 make emulator
 ```
 
-`make emulator-deb` は、`garaho2k` の隣に Ubuntu 24.04 のビルド用ツリー `rootfs-noble-amd64`（約 1.2 GB）を初回だけ作ります。ホストには `git`、`make`、`sudo`、`curl`、`python3`、`mmdebstrap` が必要です。版はコミットの日時から決まります。
+`make emulator-deb` は、`garaho2k` の隣に Ubuntu 24.04 のビルド用ツリー `rootfs-noble-amd64`（約 1.2 GB）を初回だけ作ります。ホストには `git`、`make`、`sudo`、`curl`、`python3`、`mmdebstrap` が必要です。版は `VERSION` で決まります。番号どおりになるのはタグの付いたコミットで変更が無いときだけで、それ以外は `<版>~git<日時>.<コミット>` です（[RELEASING.md](RELEASING.md)）。
 
 中身は `/usr/lib/garaho2k-emulator` にまとめ、PC 側のアプリやアイコンの設定とは分けています。Ubuntu 24.04 の `labwc`（0.7.1）は古く、文字入力の仕組みがないため、実機と同じ版と修正の `labwc` を同梱します（[`patches/labwc/build-private.sh`](../patches/labwc/build-private.sh)、入手元は `versions.lock`）。
 
@@ -171,7 +171,7 @@ python3 tools/scripts/kyf31_mlsh.py 'uname -a; tr "\0" " " < /proc/device-tree/m
 
 #### 通常の更新
 
-USB ネットワークの telnet とファイル転送を使います。payload の転送には Wi-Fi SSH も必要です。次は KYF31 の例です。機種を確認し、更新中は電源メニューを操作しないでください。
+USB ネットワークの telnet とファイル転送を使います。payload は SSH で送ります。送り先は `fi2k setup-ssh` が登録した USB のアドレス（`boot/standalone/out/phone-addr`）で、Wi-Fi は要りません。`PHONE_WIFI_ADDR` を付けると、そのアドレスに送ります。次は KYF31 の例です。機種を確認し、更新中は電源メニューを操作しないでください。
 
 ```sh
 sh boot/mk-cache-payload.sh kyf31
