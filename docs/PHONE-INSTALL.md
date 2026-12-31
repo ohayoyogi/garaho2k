@@ -7,7 +7,7 @@
 > **緊急通報（110、118、119）につながるかは確かめていません。** 入れた携帯を、これ 1 台だけの電話として使わないでください。
 
 - 印の無いところは**両機種で共通**です。片方だけのところには【KYF39】【KYF31】、分からないところには【KYF39 では未確認】と書きます。
-- コマンドは、PC の端末で、リポジトリの一番上で実行します。最初に機種を決めてください。新しい端末を開いたら、もう一度実行します。
+- コマンドは、PC の端末で、リポジトリの一番上で実行します。最初に機種を決めて、下の 2 行を実行してください。新しい端末を開いたら、もう一度実行します。
 
   ```sh
   export DEVICE=kyf39        # KYF31 なら kyf31
@@ -135,7 +135,7 @@ fi2k install
 | 表示 | すること | 携帯への書き込み |
 |---|---|---|
 | `== 1. Check the files on this computer` | rootfs のチェックサムを確かめ、足りないものがないか、鍵や個人の設定が混ざっていないかを調べる | なし |
-| `== 2. Look at the phone (reads only)` | 機種、空き容量、ファイルシステム、すでに入っていないかを調べる | なし（読み取り専用で開く） |
+| `== 2. Look at the phone (reads only)` | 機種、空き容量、ファイルシステム、garaho2k がすでに入っていないかを調べる | なし（読み取り専用で開く） |
 | `== 3. What will run on the phone next` | これから携帯で動くコマンドを全部表示し、**ここで止まる** | なし |
 | `== 4. Send and unpack the rootfs` | rootfs を `/data/local/trixie.installing` に展開し、チェックサムを確かめる | `userdata` |
 | `== 5. The small files, then /cache` | 鍵などを置き、展開先の名前を `/data/local/trixie` に変え、最後に `/cache/extlinux` を置く | `userdata`、`cache` |
@@ -266,7 +266,7 @@ fi2k setup-ssh
 ssh -o UserKnownHostsFile=boot/standalone/out/known_hosts root@172.16.42.1 date
 ```
 
-`install-cache.sh` はこの 2 つのファイルを読みます。これで以降の更新は `boot/standalone/out/install-cache.sh` で行えます。`no SSH at 172.16.42.1` と出たら、まだ起動の途中です。少し待ってやり直します。
+`install-cache.sh` はこの 2 つのファイルを読みます。これで以降の更新は `boot/standalone/out/install-cache.sh` で行えます。なお、`fi2k setup-ssh` で `no SSH at 172.16.42.1` と出たら、まだ起動の途中です。少し待ってやり直します。
 
 - 最初は時計が 1970 年になっています。設定から Wi-Fi につなぐと合い、その後は再起動しても合ったままです。
 - 画面、キー、開け閉め、音、Wi-Fi を自分で確かめてください。メイン画面が真っ黒なら、もう一度起動します（KYF31 でまれに起きます）。
