@@ -493,9 +493,35 @@ static double estimate_ct(double r, double b)
 }
 
 /*
+ * The kernel reads the matrix when a white balance control changes, and V4L2 drops the
+ * write of a value that is already set: write another one first.
+ */
+static void apply_ccm(int red)
+{
+	set_ctrl(pfd, V4L2_CID_RED_BALANCE, red ^ 1);
+	set_ctrl(pfd, V4L2_CID_RED_BALANCE, red);
+}
+
+/*
+ * Take the matrix off again: the last run's is still in the kernel, and step_3a's white
+ * balance measures behind it. The matrix spreads red and blue apart two to three times,
+ * so that a still's full step overshoots there, back and forth, and ends green or pink.
+ */
+static void clear_ccm(int red)
+{
+	FILE *f = fopen("/sys/module/qcom_camss/parameters/pix_ccm", "w");
+
+	if (!f)
+		return;
+	fputs("128,0,0,0,128,0,0,0,128", f);
+	fclose(f);
+	apply_ccm(red);
+}
+
+/*
  * Interpolate the matrix for the colour temperature, ease it towards identity at high
- * gain (it amplifies noise), and hand it to the kernel. A control write applies it to
- * the running stream; the next stream picks it up too.
+ * gain (it amplifies noise), and hand it to the kernel. apply_ccm() hands it
+ * to the running stream; the next stream picks it up too.
  */
 static void set_ccm(double ct, int gain, int red)
 {
@@ -529,7 +555,7 @@ static void set_ccm(double ct, int gain, int red)
 		fprintf(f, "%s%d", j ? "," : "", (int)lround(v * 128));
 	}
 	fclose(f);
-	set_ctrl(pfd, V4L2_CID_RED_BALANCE, red);
+	apply_ccm(red);
 	if (verbose)
 		fprintf(stderr, "  ccm for %.0fK, strength %.2f\n", ct, k);
 }
@@ -1331,15 +1357,21 @@ int main(int argc, char **argv)
 
 	if (init_us > 0)
 		maxframes = 0;		/* already converged */
+	int have_tuning = !load_tuning(tuning) && nawb > 1;
+
+	if (have_tuning && nccm && init_us <= 0)
+		clear_ccm(red);
 	for (int n = 0; n < maxframes && done < 2; n += 3) {
 		i = frame_after(2);
 		done = step_3a(bufs[i].p, target, max_us, &red, &blue) ? done + 1 : 0;
 		q(i);
 	}
 
-	if (!load_tuning(tuning) && nawb > 1) {
+	if (have_tuning) {
 		ct = estimate_ct(red / 128.0, blue / 128.0);
 		set_ccm(ct, cur_gain, red);
+		if (nccm)
+			damp = 0;	/* from here on only the exposure settles */
 	}
 
 	if (!noaf) {
