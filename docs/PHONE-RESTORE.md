@@ -1,11 +1,10 @@
 # 元に戻す手順
 
-garaho2k を入れた KYF39 か KYF31 を、前の版に戻す手順と、garaho2k を消す手順です。元の Android に戻すにはブートローダーも戻すので、続きは機種の文書にあります。入れ方は [PHONE-INSTALL.md](PHONE-INSTALL.md) です。コマンドの前の準備（`DEVICE` と `fi2k`）、[手で行う方法と道具の関係](PHONE-INSTALL.md#手で行う方法と道具を使う方法)、USB の注意も、そちらと同じです。
+garaho2k を入れた KYF39 か KYF31 を、前の版に戻す手順と、garaho2k を消す手順です。元の Android に戻すにはブートローダーも戻すので、続きは機種の文書にあります。入れ方は [PHONE-INSTALL.md](PHONE-INSTALL.md) です。コマンドの前の準備（`DEVICE` と `fi2k`）、[道具がすること](PHONE-INSTALL.md#道具がすること)、USB の注意も、そちらと同じです。
 
 > 消す手順は、KYF39 で確かめました（2026-12-31）。KYF31 では試していません。どこまで確かめたかは「[確認の状況](#確認の状況)」にあります。
 
 ```sh
-# PC
 export DEVICE=kyf39        # KYF31 なら kyf31
 alias fi2k="scripts/first-install.py --device $DEVICE"
 ```
@@ -36,56 +35,39 @@ boot/standalone/out/install-cache.sh rollback
 [fastboot で待たせて](#fastboot-で待たせる)から、インストール用のイメージを RAM から起動します。普段の garaho2k が動いたままでは消せません。
 
 ```sh
-# PC
 fastboot boot boot/out/boot-install-kyf39.img      # KYF31: boot-install.img
 ```
 
-少し待って、PC に 172.16.42.2 のアドレスが付いたら（`ip -4 addr`）、次のどちらかを行います。
-
-### 手で行う
-
-`telnet 172.16.42.1` で携帯に入り、まず、つないだ携帯と中身を確かめます。
+少し待って、PC に 172.16.42.2 のアドレスが付いたら（`ip -4 addr`）、実行します。
 
 ```sh
-# 携帯
-tr '\000' '\n' < /proc/device-tree/compatible
-mkdir -p /run/data /run/cache
-mount -t ext4 -o noatime /dev/mmcblk0p18 /run/data
-mount -t ext4 /dev/mmcblk0p17 /run/cache
-ls /run/data/local /run/cache
-```
-
-**確かめること。** 機種が合っていて（`kyocera,kyf39` か `kyocera,kyf31`）、`/run/data/local` に `trixie` があること。違えば、下の `rm` を打たずに `umount /run/data; umount /run/cache` で終わります。
-
-合っていれば消します。**打った時点で、中のデータは戻せなくなります。** パスの打ち間違いに気を付けてください。1 行目が起動ファイル、2 行目が本体です。
-
-```sh
-# 携帯
-rm -rf /run/cache/extlinux /run/cache/extlinux.prev /run/cache/.kyf31-update /run/cache/pstore /run/cache/kyf31-mainline.log
-rm -rf /run/data/local/trixie /run/data/local/trixie.installing /run/data/local/kyf31
-sync
-ls /run/data/local /run/cache
-umount /run/data
-umount /run/cache
-grep mmcblk0 /proc/mounts
-```
-
-**確かめること。** `ls` に `trixie`、`kyf31`、`extlinux` が無く、最後の `grep` が何も出さないこと。何か出るなら、電源を切らずに `umount` をやり直します。
-
-手作業の更新で残した控え（`trixie.prev-…` など）は、`ls` に名前が出ます。要らなければ、同じように自分で消します。
-
-### 道具で行う
-
-```sh
-# PC
 fi2k remove
 ```
 
-動くコマンドと消えるものを表示して止まり、機種名を入力すると上と同じことをします。控えは消さず、`still there:` に名前だけを出します。`fi2k --dry-run remove` なら、表示だけです。
+携帯の機種を調べ、動くコマンドと消えるものを表示して、止まります。
+
+```text
+[phone] rm -rf /run/fi-cache/extlinux /run/fi-cache/extlinux.prev /run/fi-cache/.kyf31-update /run/fi-cache/pstore /run/fi-cache/kyf31-mainline.log
+[phone] rm -rf /run/fi-data/local/trixie /run/fi-data/local/trixie.installing /run/fi-data/local/kyf31
+
+This will delete garaho2k from the phone. It cannot be undone.
+  userdata: /data/local/trixie and /data/local/kyf31, with garaho2k's photos, videos, notes,
+            SMS, contacts and settings
+  cache:    the boot files
+Android's apps and data stay, and so does lk2nd in boot (restore-boot brings Android back).
+
+Type KYF39 to continue, anything else to stop without changes:
+```
+
+- `/run/fi-data` は携帯の `/data`、`/run/fi-cache` は `/cache` です。消すのは、上の名前のものだけです。1 行目が起動ファイルと記録、2 行目が本体と写真などのデータです。
+- 機種名を入力すると消します。ほかの入力なら、何も変えずに終わります。`fi2k --dry-run remove` なら、表示だけです。
+- `garaho2k removed from userdata and cache` と出れば終わりです。
+- 手作業の更新で残した控え（`trixie.prev-…` など）は消さず、`still there:` に名前だけを出します。Android が作った `data/local/tmp` も、ここに出ます。
+- 途中で止まったら、もう一度 `fi2k remove` を実行します。`DO NOT REBOOT` と出たら、電源を切らずに [PHONE-INSTALL.md の表](PHONE-INSTALL.md#うまくいかないとき)を見ます。
 
 ### 消した後
 
-電源を入れるとブートローダーが fastboot で待ちます。続けて入れ直すときは、電源を入れ直さずに、そのまま [PHONE-INSTALL.md](PHONE-INSTALL.md#32-携帯を調べる読むだけ) の 3.2 から（道具なら `fi2k install`）進められます。Android に戻すときは次へ進みます。
+電源を入れるとブートローダーが fastboot で待ちます。続けて入れ直すときは、電源を入れ直さずに、そのまま `fi2k install` を実行できます（[PHONE-INSTALL.md](PHONE-INSTALL.md#32-install-を実行する) の 3.2）。Android に戻すときは次へ進みます。
 
 ## 元の Android に戻す
 
@@ -114,4 +96,3 @@ fi2k remove
 | `install-cache.sh rollback` | 確認済み | 確認済み |
 | `remove` の中身（消すコマンド） | 確認済み | **未確認**（PC のリハーサルだけ） |
 | 英語の表示を付けた今の `remove` | **未確認**（PC のリハーサルだけ） | **未確認**（同じ） |
-| 手で消す | **未確認**（この文書のコマンドを、PC のリハーサルで実行しただけ） | **未確認**（同じ） |

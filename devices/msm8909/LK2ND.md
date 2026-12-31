@@ -8,7 +8,6 @@
 - コマンドはリポジトリの一番上で、最初に機種を決めてから実行します（PHONE-INSTALL.md と同じです）。
 
   ```sh
-  # PC
   export DEVICE=kyf39        # KYF31 なら kyf31
   alias fi2k="scripts/first-install.py --device $DEVICE"
   ```
@@ -19,7 +18,7 @@
 | fastboot に入る | [lk2nd を fastboot で待たせる](#lk2nd-を-fastboot-で待たせる) |
 | 元の Android に戻す | [元の Android に戻す](#元の-android-に戻す) |
 
-ここのコマンドは、すべて PC で打ちます。各段に、手で行うコマンドと、同じことを確認を付けて行う道具 `fi2k`（[`scripts/first-install.py`](../../scripts/first-install.py)）の両方を書きます。道具は、実行するコマンドを `[PC]` の後に表示します。`fi2k --dry-run write-boot …` のように付けると、表示だけで終わります。
+コマンドは、すべて PC で実行します。道具 `fi2k`（[`scripts/first-install.py`](../../scripts/first-install.py)）は、中で実行するコマンドを、実行する前に `[PC]` の後に表示します。`fi2k --dry-run write-boot …` のように付けると、表示だけで終わります。「中で動くコマンド」は中身の説明で、打つためのものではありません（[道具がすること](../../docs/PHONE-INSTALL.md#道具がすること)）。
 
 ### 機種で違うところ
 
@@ -36,10 +35,10 @@
 | 段 | すること | 携帯への書き込み |
 |---|---|---|
 | 1 | lk2nd と道具を用意する | なし |
-| 2 | eMMC 全体を保存して照合（道具では `backup`） | なし |
-| 3 | 起動部分（`boot`）を lk2nd に置き換え（道具では `write-boot`） | **`boot` だけ** |
+| 2 | `backup`: eMMC 全体を保存して照合 | なし |
+| 3 | `write-boot`: 起動部分（`boot`）を lk2nd に置き換え | **`boot` だけ** |
 
-道具を使うと、書き込む段は、何が変わるかを表示して止まります。機種名（`KYF39` か `KYF31`）を手で入力したときだけ進み、確認を省くオプションはありません。
+書き込む段は、何が変わるかを表示して止まります。機種名（`KYF39` か `KYF31`）を手で入力したときだけ進み、確認を省くオプションはありません。
 2 の保存と照合を終えるまで、携帯には何も書き込まないでください。元に戻すときに必要です。
 
 ## 用意するもの
@@ -53,7 +52,6 @@
 使う lk2nd の版は、[`versions.lock`](../../versions.lock) の `LK2ND_KYF31_COMMIT` と `LK2ND_KYF39_COMMIT` です。ソースと、lk2nd そのものの説明は lk2nd のリポジトリにあります。次のコマンドは、その版を取ってきて作り、携帯が受け付ける形に署名します（`build-all.sh` を実行してあれば、もうできています）。
 
 ```sh
-# PC
 make lk2nd DEVICE=$DEVICE    # boot/out/lk2nd-<機種>/lk2nd-<機種>-signed.img
 make kedl                    # 書き込みモードで携帯と話すツール（tools/kedl）
 ```
@@ -76,61 +74,28 @@ make kedl                    # 書き込みモードで携帯と話すツール�
 
 ### 保存する
 
-どちらの方法でも、携帯には何も書き込みません。読み出しは約 7.8 GB で、2 時間半から 3 時間かかります。PC がスリープしないようにしてください。`sudo` は、USB の装置を直接開くために使います。
-
-#### 手で行う
-
-1. 書き込みモードに入れて、全体を読み出します。
-
-   ```sh
-   # PC
-   mkdir -m 700 ~/$DEVICE-backup
-   sudo python3 tools/kedl/kedl.py dump --full -o ~/$DEVICE-backup/full_emmc.img
-   ```
-
-   途中で止まったら、入り直して、続きから読みます。
-
-   ```sh
-   # PC
-   sudo python3 tools/scripts/kyf31_resume_dump.py ~/$DEVICE-backup/full_emmc.img
-   ```
-
-   **確かめること。** 大きさが、ちょうど 7818182656 バイトであること（`ls -l ~/$DEVICE-backup`）。
-2. もう一度入り直して、照合します。読み出したファイルをパーティションごとに分け、それぞれの値を、携帯の側で計算した値と比べます。**1 の後に Android を起動しないでください。** 中身が変わり、照合に失敗します。
-
-   ```sh
-   # PC
-   sudo python3 tools/scripts/kyf31_verify_dump.py ~/$DEVICE-backup/full_emmc.img ~/$DEVICE-backup/parts
-   sudo chown -R $(id -u):$(id -g) ~/$DEVICE-backup
-   grep -v ' OK$' ~/$DEVICE-backup/parts/verify.txt
-   grep -a -o -m 1 'ro.product.model=[A-Za-z0-9]*' ~/$DEVICE-backup/parts/system.img
-   grep -c -a lk2nd ~/$DEVICE-backup/parts/boot.img
-   ```
-
-   **確かめること。**
-   - 1 つ目の `grep` に、見出しの行と `bootwork` のほかは出ないこと。`bootwork` は起動のたびに変わるので、違っていても正常です。
-   - 2 つ目が、手元の携帯の機種（`KYF39` か `KYF31`）であること。
-   - 3 つ目が `0` であること。`0` でなければ、すでに lk2nd が入った携帯の保存で、元の `boot` は入っていません。
-3. チェックサムを残し、うっかり書き換えないようにします。
-
-   ```sh
-   # PC
-   (cd ~/$DEVICE-backup && sha256sum full_emmc.img > full_emmc.img.sha256 && chmod 400 full_emmc.img parts/*.img)
-   ```
-
-#### 道具で行う
-
 ```sh
-# PC
 fi2k backup ~/$DEVICE-backup
 ```
 
-- 上の 1 から 3 と確認を続けて行います。書き込みモードに入れるところで、Enter を待って止まります。
-- 途中で止まったら、入り直して同じコマンドを実行すると、続きから読みます。手で 1 まで終えた保存を指定すると、2 から始めます。
-- `The backup is complete and checked` と出るまで、次へ進まないでください。
-- 道具の `write-boot` と `restore-boot` は、`backup` が最後に置く `OK` というファイルのある保存だけを受け付けます。手で 3 まで行った保存は、この後も手のコマンドで使えます。
+携帯には何も書き込みません。読み出しは約 7.8 GB で、2 時間半から 3 時間かかります。PC がスリープしないようにしてください。書き込みモードに入れるところで、Enter を待って止まります（2 回）。
 
-すでに garaho2k が入っている携帯も保存できますが、元の `boot` が入っていないので、Android に戻すのには使えません（道具は断ります）。**未改造のうちに取った保存を、必ず残してください。**
+- 途中で止まったら、入り直して同じコマンドを実行すると、続きから読みます。
+- 読み終わると、もう一度入り直すように言われます。携帯の側で計算した値と、パーティションごとに照合します。**この間に Android を起動しないでください。** 中身が変わり、照合に失敗します。
+- 起動のたびに変わる `bootwork` だけは、違っていても正常です（`verify bootwork   NG` と出ます）。
+- `The backup is complete and checked` と出るまで、次へ進まないでください。`write-boot` は、照合の済んだ保存が無いと動きません。
+
+中で動くコマンド:
+
+```text
+[PC] sudo python3 tools/kedl/kedl.py dump --full -o …/full_emmc.img
+[PC] sudo python3 tools/scripts/kyf31_verify_dump.py …/full_emmc.img …/parts
+[PC] cd … && sha256sum full_emmc.img > full_emmc.img.sha256 && chmod 400 full_emmc.img parts/*.img
+```
+
+1 行目が全体の読み出し（続きからのときは `kyf31_resume_dump.py`）、2 行目がパーティションごとに分けて照合、3 行目がチェックサムの記録と書き込みの禁止です。`sudo` は、USB の装置を直接開くために使います。このほかに、保存した Android の機種名が `--device` と同じことを確かめます。
+
+すでに garaho2k が入っている携帯も保存できますが、元の `boot` が入っていないので、`write-boot` と `restore-boot` には使えません（道具が断ります）。**未改造のうちに取った保存を、必ず残してください。**
 
 **保存したものは、別のディスクにも写しを取ってください。人には渡さないでください。** 写真やメッセージのほか、IMEI や無線の調整値など、その携帯だけの情報が入っています。ほかの携帯に書くこともできません。画面に出るシリアル番号も、公開の場に貼らないでください。
 
@@ -138,56 +103,45 @@ fi2k backup ~/$DEVICE-backup
 
 書き換えるのは `boot` だけです。書いた後、元の Android は電源を入れても起動しなくなります。2 の保存があれば戻せます。
 
-### 手で行う
-
-書き込みモードに入れ、まず `--write` を**付けずに**実行します。確認だけをして、何も書きません。
-
 ```sh
-# PC
-sudo python3 tools/scripts/kyf31_flash_part.py boot boot/out/lk2nd-$DEVICE/lk2nd-$DEVICE-signed.img \
-    --expect ~/$DEVICE-backup/parts/boot.img --device-id ~/$DEVICE-backup/parts/device-id
+fi2k write-boot ~/$DEVICE-backup boot/out/lk2nd-$DEVICE/lk2nd-$DEVICE-signed.img
+```
+
+lk2nd と保存が、どちらも指定した機種のものかを調べてから、止まります。
+
+```text
+This will write to the phone:
+  boot: replaced by lk2nd. Android no longer starts (restore-boot puts it back).
+Android's data, the modem's areas and all other partitions stay as they are.
+Do not unplug USB or the battery until it is done.
+
+Type KYF39 to continue, anything else to stop without changes:
+```
+
+機種名を入力し、書き込みモードに入れて Enter を押すと書きます。中で動くコマンド:
+
+```text
+[PC] sudo python3 tools/scripts/kyf31_flash_part.py boot boot/out/lk2nd-kyf39/lk2nd-kyf39-signed.img --expect …/parts/boot.img --device-id …/parts/device-id --write
+[PC] cp boot/out/lk2nd-kyf39/lk2nd-kyf39-signed.img …/lk2nd-written.img
 ```
 
 | 指定 | 意味 |
 |---|---|
 | `boot` | 書く場所。`boot` と `recovery` のほかは受け付けない |
-| `--expect` | 今の `boot` が、このファイル（保存した元の `boot`）と同じでなければやめる |
-| `--device-id` | 保存を取った携帯でなければやめる |
-| `--write` | 本当に書く |
+| `--expect` | 今の `boot` が、このファイル（保存した元の `boot`）と同じでなければ、書かずにやめる |
+| `--device-id` | 保存を取った携帯でなければ、書かずにやめる |
+| `--write` | 本当に書く（無ければ、確認だけで終わる） |
+
+正常なら、最後に `VERIFIED` と出ます。
 
 ```text
-boot: write boot/out/lk2nd-kyf39/lk2nd-kyf39-signed.img (sum …), only if it now holds …/parts/boot.img (sum …)
 boot now: sum …
-checks passed; dry run, not writing
+boot after: sum … vs …: VERIFIED
 ```
 
-**確かめること。** `checks passed` と出ること。`nothing written` と出たら、理由を「[うまくいかないとき](#うまくいかないとき)」で調べます。lk2nd のファイル名が、手元の機種のものかも見てください。この道具は、lk2nd がどの機種用かを調べません。
-
-書き込みモードに入り直して、`--write` を付けて実行します。**終わるまで、USB と電池を外さないでください。**
-
-```sh
-# PC
-sudo python3 tools/scripts/kyf31_flash_part.py boot boot/out/lk2nd-$DEVICE/lk2nd-$DEVICE-signed.img \
-    --expect ~/$DEVICE-backup/parts/boot.img --device-id ~/$DEVICE-backup/parts/device-id --write
-```
-
-**確かめること。** 最後の行が `VERIFIED` であること。`MISMATCH` や `write failed` なら、電池を外さずに「[うまくいかないとき](#うまくいかないとき)」へ進みます。
-
-`VERIFIED` を見たら、書いた lk2nd の写しを残します。元に戻すときに使うので、消さないでください。
-
-```sh
-# PC
-cp boot/out/lk2nd-$DEVICE/lk2nd-$DEVICE-signed.img ~/$DEVICE-backup/lk2nd-written.img
-```
-
-### 道具で行う
-
-```sh
-# PC
-fi2k write-boot ~/$DEVICE-backup boot/out/lk2nd-$DEVICE/lk2nd-$DEVICE-signed.img
-```
-
-lk2nd と保存が指定した機種のものかも調べたうえで、機種名の入力を待ち、上の `--write` の書き込みと `cp` をします。
+- `nothing written` と出たら、何も変わっていません。理由を「[うまくいかないとき](#うまくいかないとき)」で調べます。
+- `MISMATCH` や `write failed` なら、**電池を外さずに**「[うまくいかないとき](#うまくいかないとき)」へ進みます。
+- 書いた lk2nd の写しを、保存先に `lk2nd-written.img` として残します。元に戻すときに使うので、消さないでください。
 
 ### 書いた後
 
@@ -206,7 +160,6 @@ lk2nd と保存が指定した機種のものかも調べたうえで、機種�
 - garaho2k が起動していれば、USB でつないで次を実行しても入れます（両機種で確認済み。`timed out` と出ますが、正常です）。
 
   ```sh
-  # PC
   python3 tools/scripts/kyf31_mlsh.py "sync; chroot /data/local/trixie python3 -c 'import ctypes; ctypes.CDLL(None).syscall(88, 0xfee1dead, 672274793, 0xA1B2C3D4, b\"bootloader\")'"
   ```
 
@@ -215,7 +168,6 @@ lk2nd と保存が指定した機種のものかも調べたうえで、機種�
 カーネルが起動に失敗したときは、電池を外さずに lk2nd に戻れば、直前のカーネルの記録を取り出せます。
 
 ```sh
-# PC
 fastboot oem ramoops console
 fastboot get_staged ramoops.txt
 ```
@@ -227,27 +179,20 @@ fastboot get_staged ramoops.txt
 **2 で取った保存が必要です。** その携帯から取ったもの以外は使えません。
 
 1. （任意）garaho2k のファイルを消します。残しておいても、Android の動作には影響しないはずです。手順は [PHONE-RESTORE.md](../../docs/PHONE-RESTORE.md#garaho2k-を携帯から消す) にあります。`boot` を戻した後では消せないので、消すなら先に行います。
-2. [書き込みモード](#書き込みモードkedlに入る)に入り、`boot` を戻します。3 の書き込みと、書くファイルと `--expect` が入れ替わるだけです。
-
-   手で行うとき（先に `--write` を付けずに実行して、`checks passed` を確かめます）:
+2. [書き込みモード](#書き込みモードkedlに入る)に入り、`boot` を戻します。
 
    ```sh
-   # PC
-   sudo python3 tools/scripts/kyf31_flash_part.py boot ~/$DEVICE-backup/parts/boot.img \
-       --expect ~/$DEVICE-backup/lk2nd-written.img --device-id ~/$DEVICE-backup/parts/device-id --write
-   ```
-
-   道具で行うとき（機種名の入力を待ってから、同じことをします）:
-
-   ```sh
-   # PC
    fi2k restore-boot ~/$DEVICE-backup
    ```
 
-   **確かめること。** `VERIFIED` と出ること。
+   変わるものを表示して機種名の入力を待ち、保存した元の `boot` を書きます。`VERIFIED` と出れば終わりです。中で動くのは 3 と同じコマンドで、書くファイルと `--expect` が入れ替わります。
+
+   ```text
+   [PC] sudo python3 tools/scripts/kyf31_flash_part.py boot …/parts/boot.img --expect …/lk2nd-written.img --device-id …/parts/device-id --write
+   ```
 
    携帯の `boot` の中身が、書いたときに残した `lk2nd-written.img` と同じときだけ書きます。
-   その後に別の lk2nd を書いた携帯や、写しを残さなかった携帯では、**いま入っている lk2nd のファイル**を代わりに指定します（手なら `--expect`、道具なら `fi2k restore-boot ~/$DEVICE-backup <いま入っている lk2nd>`）。作り直した lk2nd は、同じソースでも中身が少し変わるので、代わりには使えません。
+   その後に別の lk2nd を書いた携帯や、この道具を使わずに lk2nd を書いた携帯では、**いま入っている lk2nd のファイル**を最後に付けます（`fi2k restore-boot ~/$DEVICE-backup <いま入っている lk2nd>`）。作り直した lk2nd は、同じソースでも中身が少し変わるので、代わりには使えません。
 3. 電池を外し、カードを抜いて電源を入れます。
 
 garaho2k とここの手順が変えるのは `boot`、`userdata`、`cache` だけなので、これで元に戻るはずです（未確認）。リカバリーや `system` は変えていません。
@@ -257,7 +202,6 @@ garaho2k とここの手順が変えるのは `boot`、`userdata`、`cache` だ�
 上の方法で戻らないときだけのものです。**無線の調整値などの領域や起動の部分も含めて、全部を上書きします。途中で止まると、書き込みモードにも入れなくなるおそれがあります。** この方法は一度も試していません。道具にも入れていません。必ず、その携帯から取った保存を使います。
 
 ```sh
-# PC
 (cd ~/$DEVICE-backup && sha256sum -c full_emmc.img.sha256)
 sudo python3 tools/kedl/kedl.py flash --full -i ~/$DEVICE-backup/full_emmc.img
 ```
@@ -277,7 +221,6 @@ sudo python3 tools/kedl/kedl.py flash --full -i ~/$DEVICE-backup/full_emmc.img
 元の `boot` を、今の中身を確かめずに書くコマンド（保存を取った携帯かどうかは確かめます）:
 
 ```sh
-# PC
 sudo python3 tools/scripts/kyf31_flash_part.py boot \
     ~/$DEVICE-backup/parts/boot.img --device-id ~/$DEVICE-backup/parts/device-id --write
 ```
@@ -286,7 +229,7 @@ sudo python3 tools/scripts/kyf31_flash_part.py boot \
 
 ## 確認の状況
 
-2026-12-31 の時点です。「中のスクリプトだけ」は、`kedl.py`、`kyf31_verify_dump.py`、`kyf31_flash_part.py` を単独で使った、という意味です。手で行う方法と同じスクリプトですが、この文書のとおりのコマンドで通したわけではありません。
+2026-12-31 の時点です。「中のスクリプトだけ」は、`kedl.py`、`kyf31_verify_dump.py`、`kyf31_flash_part.py` を単独で使った、という意味です。
 
 | 部分 | KYF39 | KYF31 |
 |---|---|---|
@@ -296,7 +239,6 @@ sudo python3 tools/scripts/kyf31_flash_part.py boot \
 | 同じ携帯かどうかの確認（`--device-id`） | **未確認**（偽の装置だけ） | **未確認**（同じ） |
 | 純正の `boot` を書き戻す | **未確認** | 中のスクリプトだけ確認済み（2026-11-03。garaho2k を入れる前の携帯で、lk2nd が起動しなかったときに戻した） |
 | lk2nd から純正の Android を RAM 起動 | 未確認 | 確認済み（garaho2k を入れる前） |
-| この文書のコマンドを手で打って、2、3、元の Android に戻すを通す | **未確認**（偽の装置だけ） | **未確認**（同じ） |
 | 今の英語の表示の `backup`、`write-boot` と `--dry-run` | **未確認**（PC のリハーサルだけ） | **未確認**（同じ） |
 | `restore-boot`（機種と携帯の確認を含む） | **未確認**（PC のリハーサルだけ） | **未確認**（同じ） |
 | garaho2k を使った後の携帯で、Android が起動して使えること | **未確認** | **未確認** |

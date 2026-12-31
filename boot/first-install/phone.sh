@@ -9,7 +9,7 @@
 #   phone.sh cache STAGE                         /cache/extlinux, the configuration last
 #   phone.sh remove                              what this installer and garaho2k added
 # With FI_DRY=1 it only prints the commands of a step, on any computer: scripts/first-install.py
-# shows them that way before it starts the step. docs/PHONE-INSTALL.md has the same by hand.
+# shows them that way before it starts the step.
 # Never formats and never replaces an installation: only "remove" deletes one.
 # Exit: 0 done; 10 this phone cannot take it (nothing written); 11 already installed;
 # 15 a step failed; 17 still mounted: do not reboot.

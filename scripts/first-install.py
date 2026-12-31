@@ -10,14 +10,15 @@ docs/PHONE-RESTORE.md).
   first-install.py remove                installer image: delete garaho2k from the phone
   first-install.py restore-boot DIR [LK2ND]  KEDL: put the stock boot back
 
---device kyf31|kyf39 comes before the step. This is a helper: everything it does can be done by hand,
-and the documents above give those commands. Each step prints them before it runs them:
+--device kyf31|kyf39 comes before the step. Each step prints its commands before it runs them:
   [PC]     runs on this computer, in the repository's top directory
   [phone]  runs on the phone, over the USB telnet, by boot/first-install/phone.sh
-With --dry-run a step only prints them; it needs no phone and changes nothing.
+The documents above explain them. With --dry-run a step only prints them; it needs no phone and
+changes nothing.
 
 Every step that writes to the phone first says what it is going to change and waits for the
-phone's model name to be typed; there is no option to skip that. DIR holds the phone's own data (IMEI, calibration, messages): never share it.
+phone's model name to be typed; there is no option to skip that.
+DIR holds the phone's own data (IMEI, calibration, messages): never share it.
 """
 import argparse
 import hashlib
