@@ -11,7 +11,7 @@ Currently, wroomd only supports Qualcomm SoCs with QRTR and has the following fe
 
 ## Usage
 
-To set up wroomd, copy the files in udev to `/lib/udev/rules.d` and create a file at `/etc/dbus-1/systemd.d/de.abscue.obp.Wroomd.conf` with the following content:
+To set up wroomd, copy the files in udev to `/lib/udev/rules.d` and create a file at `/etc/dbus-1/system.d/de.abscue.obp.Wroomd.conf` with the following content:
 
 ```xml
 <!DOCTYPE busconfig PUBLIC
