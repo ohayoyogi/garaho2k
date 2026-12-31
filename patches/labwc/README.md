@@ -23,8 +23,10 @@ mmdebstrap と armhf の qemu-user binfmt があるビルドホストでは、�
 
 生成したパッケージを KYF31 の trixie に置き、そのディレクトリに移動して root で `apt install wlr-randr ./labwc_0.8.3-1+kyf31.1_armhf.deb` を実行します。
 
-パッチのライセンスは labwc と同じ GPL-2.0-only です。
-
 ## エミュレータの deb への同梱
 
 `build-private.sh` は、同じ版に同じ修正を加えた labwc を、Ubuntu 24.04 で専用ディレクトリ向けにビルドします（wlroots と wayland を同梱）。版を上げるときは、`build.sh` と `versions.lock` の両方を更新してください。
+
+## ライセンス
+
+パッチのライセンスは labwc と同じ GPL-2.0-only です。
