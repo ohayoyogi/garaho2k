@@ -1,9 +1,9 @@
 #!/bin/sh
 # Take a photo with the main camera through the VFE32 pixel path (hardware ISP):
 # kyf31-pixcam converges exposure, white balance and focus on the NV12 preview in the
-# binned mode, then one frame is taken in the full-resolution mode with the same exposure,
-# converted and turned upright. The modes and the sensor come from kyf31-camera-profile
-# (KYF31: 1632x1224 and 3264x2448). Prints the 3A line, then "captured" once the sensor is
+# preview's mode (CAM_PREVIEW), then one frame is taken in the photos' mode (CAM_STILL) with
+# the same exposure, converted and turned upright. The modes and the sensor come from
+# kyf31-camera-profile. Prints the 3A line, then "captured" once the sensor is
 # done, then the JPEG's ls -l line.
 #   kyf31-pixshot [out.jpg [WxH]]     (default /tmp/pixshot.jpg in the chroot, full size)
 # NOAF=1 skips the focus sweep; PIXCAM="-t 110 -m 300" passes options to kyf31-pixcam.
