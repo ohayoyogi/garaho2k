@@ -1,17 +1,17 @@
 # ビルド・配置・検証ガイド
 
-本書は、**Garaho2k** モノレポと [`versions.lock`](../versions.lock) に記載された外部リポジトリから、実機（KYF31 / KYF39）およびデスクトップエミュレータ向けの環境をビルド・配置する手順をまとめます。
+本書は、**garaho2k** モノレポと [`versions.lock`](../versions.lock) に記載された外部リポジトリから、実機（KYF31 / KYF39）およびデスクトップエミュレータ向けの環境をビルド・配置する手順をまとめます。
 
 ---
 
 ## 1. ビルド環境（chroot ラッパ）
 
-ホスト環境を汚さず再現性を保つため、[`tools/scripts/`](../tools/scripts/) の mount namespace 分離ラッパ（`unshare -m`）を使用します。各スクリプトはデフォルトで `garaho2k` の 1 つ上のディレクトリ（`G2K_WORKSPACE` で変更可）に chroot ツリーがある前提で動作します。
+ホスト環境を汚さず再現性を保つため、[`tools/scripts/`](../tools/scripts/) の mount namespace 分離ラッパ（`unshare -m`）を使用します。各スクリプトは既定で `garaho2k` の 1 つ上のディレクトリ（`G2K_WORKSPACE` で変更可）に chroot ツリーがある前提で動作します。
 
 | スクリプト | 用途 |
 |---|---|
 | `tools/scripts/mm_chroot.sh` | Debian 12 (`amd64`) クロスビルド環境（カーネル、`lk2nd`、`subdisplay`、`micromidp`、`mmdebstrap`） |
-| `tools/scripts/trixie_chroot.sh` | Debian 13 (`trixie` `armhf`) qemu-user 環境（`libbananui`, `shell`, `apps`, `clock`, `browser`, `callaudio`, `bananui-sysd`, `wroomd`） |
+| `tools/scripts/trixie_chroot.sh` | Debian 13 (`trixie` `armhf`) qemu-user 環境（`libbananui`、`shell`、`apps`、`clock`、`browser`、`callaudio`、`bananui-sysd`、`wroomd`） |
 | `tools/scripts/rust_cross.sh` | Rust `armv7-unknown-linux-gnueabihf` クロスビルド環境（`ui/flashlite`） |
 | `tools/scripts/amd64_chroot.sh` | Debian 13 (`trixie` `amd64`) 環境（デスクトップエミュレータ `emulator/`） |
 
@@ -84,15 +84,15 @@ make mesa                         # patches/mesa を適用した Mesa を /usr/l
 FLASHLITE_GPU=1 flashlite-run ... # 端末で、GPU を使って Flash を動かす（Mesa が無ければ CPU で動く）
 ```
 
-- **カーネル**: [`devices/msm8909/kernel.config`](../devices/msm8909/kernel.config) を `.config` にして `olddefconfig` 後にビルド（[`boot/build-kernel.sh`](../boot/build-kernel.sh)）。
+- **カーネル**: [`devices/msm8909/kernel.config`](../devices/msm8909/kernel.config) を `.config` にして `olddefconfig` 後にビルドします（[`boot/build-kernel.sh`](../boot/build-kernel.sh)）。
   - KYF31: `qcom-msm8909-kyocera-kyf31.dtb`
   - KYF39: `qcom-msm8909-kyocera-kyf39.dtb`（`&pm8916_l17` は `3037500` uV を使用）
 - **`initramfs`**: カーネルのビルド後に次の 2 段階で作ります。`KBUILD` はカーネルのビルド（`O=`）ディレクトリで、省略時は `boot/build`。
-  1. `make rootfs-init KBUILD=...`: [`boot/fetch-busybox.sh`](../boot/fetch-busybox.sh) が `versions.lock` で固定した Debian 12 の `busybox-static` を `boot/dl/` に取得・照合し、[`boot/mk-rootfs-init.sh`](../boot/mk-rootfs-init.sh) が `mm_chroot.sh` 内で `boot/rootfs-init/` を作る（busybox とアプレットのリンク、静的リンクの `kyf31-pixcam`・`kyf31-sntp`・`kyf31-usbtelnet`、`kinj`、`kyf31-camera`、`ld7032.ko`）。
-  2. `make initramfs KBUILD=...`（[`boot/mk-initramfs.sh`](../boot/mk-initramfs.sh)）: `boot/initramfs/` のスクリプトと残りのモジュール（`qcom_bam_dmux`・`rpmsg_wwan_ctrl`・venus、あれば `usb_f_fs.ko`）と、各機種のカメラの設定（`devices/kyocera-*/camera.conf` を `/etc/kyf31-camera/<機種>.conf` に）を加えて `boot/initramfs-kyf31.cpio.gz` を作る。両機種で同じ initramfs を使い、カメラの設定は起動時に DT の compatible で選ぶ。
+  1. `make rootfs-init KBUILD=...`: [`boot/fetch-busybox.sh`](../boot/fetch-busybox.sh) が `versions.lock` で固定した Debian 12 の `busybox-static` を `boot/dl/` に取得・照合し、[`boot/mk-rootfs-init.sh`](../boot/mk-rootfs-init.sh) が `mm_chroot.sh` 内で `boot/rootfs-init/` を作ります（busybox とアプレットのリンク、静的リンクの `kyf31-pixcam`・`kyf31-sntp`・`kyf31-usbtelnet`、`kinj`、`kyf31-camera`、`ld7032.ko`）。
+  2. `make initramfs KBUILD=...`（[`boot/mk-initramfs.sh`](../boot/mk-initramfs.sh)）: `boot/initramfs/` のスクリプトと残りのモジュール（`qcom_bam_dmux`・`rpmsg_wwan_ctrl`・venus、あれば `usb_f_fs.ko`）と、各機種のカメラの設定（`devices/kyocera-*/camera.conf` を `/etc/kyf31-camera/<機種>.conf` に）を加えて `boot/initramfs-kyf31.cpio.gz` を作ります。両機種で同じ initramfs を使い、カメラの設定は起動時に DT の compatible で選びます。
   - `kyf31-services` は起動時に常にループバック（`lo`）を上げます。**USB telnet** はパスワードなしで root シェルを開くため、[`kyf31-usbtelnet`](../boot/device-tools/kyf31-usbtelnet.c) は `usb0` に待ち受けを限定し、ソケットフィルタで実際の受信デバイスを確認します。接続元のアドレスも USB ホストに割り当てたものに限ります。フィルタを設定できないときは待ち受けません。
-  - **更新時**は手順 1 から作り直し、`/init`、`kyf31-usbtelnet`、`kyf31-services` を含む initramfs を一緒に更新してください。古い `/init` が `telnetd` を直接起動すると、端末内からも root シェルに接続できます。`kyf31-services` は旧形式を見つけるとカーネルログに警告を出し、起動を続けます。
-- **ブートローダー**: 機種で違うので、本体とは分けています。KYF31 と KYF39 は、`versions.lock` で指した lk2nd を [`boot/build-lk2nd.sh`](../boot/build-lk2nd.sh) が取ってきて作り、署名します（鍵は lk2nd リポジトリの `certs/` にある AOSP のテスト鍵）。lk2nd そのものの説明は、そのリポジトリにあります。
+  - **更新時**は手順 1 から作り直し、`/init`、`kyf31-usbtelnet`、`kyf31-services` を含む initramfs を一緒に更新してください。古い `/init` が `telnetd` を直接起動すると、端末内からも root シェルに接続できてしまいます。`kyf31-services` は旧形式を見つけるとカーネルログに警告を出し、起動を続けます。
+- **ブートローダー**: 機種で違うので、本体とは分けています。KYF31 と KYF39 は、`versions.lock` で指した lk2nd を [`boot/build-lk2nd.sh`](../boot/build-lk2nd.sh) が取得してビルドし、署名します（鍵は lk2nd リポジトリの `certs/` にある AOSP のテスト鍵）。lk2nd そのものの説明は、そのリポジトリにあります。
 - **rootfs への追加インストール**: [`scripts/install-rootfs.sh`](../scripts/install-rootfs.sh) が Flash Lite、wroomd、端末用スクリプト、ブラウザのラッパと設定、libcamera、Java アプリの起動用ファイル、録画に音を入れるための `snd-aloop` と ALSA の設定、ワンセグ用の `spidev`、`kyf31-isdbt`、セッションのデータ移行ツール `/usr/local/sbin/bananui-session-user` を rootfs に入れます。`snd-aloop` と `spidev` はカーネルのビルドから取ります（`KBUILD` で指定、省略時は `boot/build`）。`DEVICE=kyf39` では、KYF39 に無い部品のもの（`kyf31-isdbt`、`spidev`、`kyf31-touchwd`）を入れません。
 
 ### 一括ビルドと実機との比較
@@ -107,7 +107,7 @@ ONLY="ui install compare" scripts/build-all.sh   # 指定した段だけ
 DEVICE=kyf39 scripts/build-all.sh # KYF39 向け（省略時は kyf31）
 ```
 
-- 各段のログは `out/logs/NN-段.log`。
+- 各段のログは `out/logs/NN-段.log` です。
 - `DEVICE` で変わるのは、設定パッケージ、カーネル、`/cache` の一式、`lk2nd` です。rootfs のツリーはワークスペースに 1 つなので、機種ごとに `G2K_WORKSPACE` を分けてください。`DEVICE=kyf39` では、実機との比較（compare）は行いません（マニフェストが KYF31 のもののため）。
 - rootfs 段は `BUILD_TREE=1` で作ります。ヘッダとコンパイラを残し、[`rootfs/packages-buildtree.txt`](../rootfs/packages-buildtree.txt) の開発パッケージを加えたビルド用ツリーです（端末に入れる rootfs ではありません）。
 - `make rootfs` が作る `out/rootfs-trixie-armhf.tar` は、**UI とアプリが入る前の中身**です。端末に入れるのは、pack 段（[`tools/scripts/pack-rootfs.sh`](../tools/scripts/pack-rootfs.sh)）が全部入れた後のツリーから作る `out/phone-rootfs-<機種>.tar` です。apt と cargo のキャッシュ、ホストから写した `resolv.conf` は除き、ホームディレクトリのパスが混ざっていれば止まります。今はまだコンパイラとヘッダも入っています。
@@ -144,7 +144,7 @@ J2ME の実行環境は、実機と同じ版の micromidp を PC 用（32 ビッ
 | `out/kyf31-subdisplay` | 背面の画面 |
 | `boot/out/extlinux-<機種>.tar.gz` | `/cache`（3-3） |
 
-ブートローダー（`boot/out/lk2nd-<機種>/`）は別の話で、使い方は機種の文書にあります（3-1）。
+ブートローダー（`boot/out/lk2nd-<機種>/`）は本体とは別で、使い方は機種の文書にあります（3-1）。
 
 **未改造の携帯に初めて入れるときは、[PHONE-INSTALL.md](PHONE-INSTALL.md) の順に進めてください**（ブートローダーの準備、rootfs、最初の `/cache`）。前の版や元の Android に戻す手順は [PHONE-RESTORE.md](PHONE-RESTORE.md) です。この章は、そこで使う道具の説明と、入れた後の更新の手順です。
 
@@ -155,14 +155,14 @@ garaho2k を入れる前に、機種ごとの準備が要ります。本体の�
 - ブートローダーに求める条件: [BOOTLOADER.md](BOOTLOADER.md)
 
 ### 3-2. RAM ブート検証（`fastboot boot`）
-ブートローダーが fastboot で待機している状態で（[待たせ方](PHONE-RESTORE.md#fastboot-で待たせる)）、まず RAM ブートでカーネルと画面・USB ネットワーク（`172.16.42.1:23`）を確認します。
+ブートローダーが fastboot で待機している状態で（[待たせ方](PHONE-RESTORE.md#fastboot-で待たせる)）、まず RAM ブートでカーネル、画面、USB ネットワーク（`172.16.42.1:23`）を確認します。
 
 ```sh
 fastboot boot <boot-image.img>
 python3 tools/scripts/kyf31_mlsh.py 'uname -a; tr "\0" " " < /proc/device-tree/model; echo'
 ```
 
-- 起動に失敗したときの、直前のカーネルの記録の取り出し方は、ブートローダーで違います（lk2nd は [LK2ND.md](../devices/msm8909/LK2ND.md#lk2nd-を-fastboot-で待たせる)）。
+- 起動に失敗したときに直前のカーネルログを取り出す方法は、ブートローダーによって違います（lk2nd は [LK2ND.md](../devices/msm8909/LK2ND.md#lk2nd-を-fastboot-で待たせる)）。
 
 ### 3-3. `/data/local/trixie` と `/cache/extlinux` の配置
 最初の 1 回は、[`scripts/first-install.py`](../scripts/first-install.py) の `install` が両方を置きます（[PHONE-INSTALL.md](PHONE-INSTALL.md#3-本体を入れる) の 3）。2 回目からは、下の「通常の更新」を使います。
@@ -181,9 +181,9 @@ installer=boot/standalone/out/install-cache.sh
 "$installer" status
 ```
 
-PC 側は `/data/local/kyf31/deploy/` 配下に処理ごとのディレクトリを作り、端末側の `sh cache-update.sh` の終了値を返します。端末側は転送した tar の SHA-256 を確認し、`/run/kyf31-cache.lock` を取得してから未マウントの cache を `/run/kc` にマウントします。`status` のときだけ読み取り専用（`-o ro`）です。空き容量の事前判定は各ファイルの展開後のサイズを KiB 単位で切り上げ、合計に 256 KiB を加えた概算です。展開時には新世代全体が入る空きが必要です。
+PC 側は、端末の `/data/local/kyf31/deploy/` 配下に処理ごとのディレクトリを作り、端末側の `sh cache-update.sh` の終了値を返します。端末側は転送した tar の SHA-256 を確認し、`/run/kyf31-cache.lock` を取得してから未マウントの cache を `/run/kc` にマウントします。`status` のときだけ読み取り専用（`-o ro`）です。空き容量の事前判定は各ファイルの展開後のサイズを KiB 単位で切り上げ、合計に 256 KiB を加えた概算です。展開時には新世代全体が入る空きが必要です。
 
-`/cache/.kyf31-update/` で必須の4ファイル、`SHA256SUMS` と設定を検証します。DTB の機種が端末の `/proc/device-tree/compatible` と違うとき、または機種が分からないときは、設定を変えずに 14 で止まります（`rollback` も同じ）。そのあと、同期した起動ファイルを `extlinux/` 直下の通常ファイルに移します。世代名は tar の SHA-256 の先頭16桁を使い、設定の `linux`、`initrd`、`fdt` だけを書き換えます。現設定を `extlinux.conf.prev` に保存してから、同一ファイルシステム上の1回の rename で `extlinux.conf` を置換します。初回更新では元の素の名前が前世代です。切り替え後は両設定が参照しない管理対象ファイルを削除します。旧方式の `/cache/extlinux.prev/` は容量不足時も自動削除しません。
+`/cache/.kyf31-update/` で必須の4ファイル、`SHA256SUMS` と設定を検証します。DTB の機種が端末の `/proc/device-tree/compatible` と違うとき、または機種が分からないときは、設定を変えずに 14 で止まります（`rollback` も同じ）。そのあと、同期した起動ファイルを `extlinux/` 直下の通常ファイルに移します。世代名は tar の SHA-256 の先頭16桁を使い、設定の `linux`、`initrd`、`fdt` だけを書き換えます。現設定を `extlinux.conf.prev` に保存してから、同一ファイルシステム上の1回の rename で `extlinux.conf` を置換します。初回更新では、世代名の付かない元のファイル名が前世代になります。切り替え後は両設定が参照しない管理対象ファイルを削除します。旧方式の `/cache/extlinux.prev/` は容量不足時も自動削除しません。
 
 **最初の更新の後は、カーネルなどのファイルを手で上書きしないでください。** 必ず `install-cache.sh` を使います。
 
@@ -204,7 +204,7 @@ PC 側は `/data/local/kyf31/deploy/` 配下に処理ごとのディレクトリ
 | 18 | シグナルで中断。マウントと選択世代を確認します。 |
 | 124 / 125 | 通信タイムアウト / 終了マーカー受信前の切断など。端末での完了は不明です。 |
 
-`kyf31_mlsh: remote command failed with status N` は端末コマンドの終了値です。転送やスクリプト自体の検証で失敗した場合は更新処理に入っていないこともあります。**中断・通信断・アンマウント失敗時は再起動しないでください。** 端末シェルで `cat /proc/mounts` を読み、全マウント先と処理中のプロセスを確認します。使用中の処理が終わってから、例えば更新用のマウントが残っていれば `sync && umount /run/kc && sync` を実行します。失敗や別のマウント先に残存があれば停止します。強制終了でロックだけが残った場合は、所有処理の終了と未マウントを確認してから `rmdir /run/kyf31-cache.lock` します。
+`kyf31_mlsh: remote command failed with status N` の N は端末コマンドの終了値です。転送やスクリプト自体の検証で失敗した場合は更新処理に入っていないこともあります。**中断・通信断・アンマウント失敗時は再起動しないでください。** 端末シェルで `cat /proc/mounts` を読んで全マウント先を確認し、あわせて処理中のプロセスも確認します。使用中の処理が終わってから、例えば更新用のマウントが残っていれば `sync && umount /run/kc && sync` を実行します。失敗や別のマウント先に残存があれば停止します。強制終了でロックだけが残った場合は、所有処理の終了と未マウントを確認してから `rmdir /run/kyf31-cache.lock` します。
 
 #### 前世代への復帰と RAM 起動
 
@@ -225,7 +225,7 @@ python3 tools/scripts/kyf31_mlsh.py 'cat /proc/mounts'
 
 #### 動作の記録（ログ）を残す
 
-新しく入れた端末では、カーネルのログを端末の中に残しません。急に落ちる、固まるなどの原因を調べるときだけ入れます。USB でつないだ PC から実行します。
+新しく入れた端末では、カーネルのログを端末の中に残しません。急に落ちる、固まるなどの原因を調べるときだけ有効にします。USB でつないだ PC から実行します。
 
 ```sh
 python3 tools/scripts/kyf31_mlsh.py 'kyf31-logs on'      # 残す（その場で始まり、再起動しても続く）
@@ -240,7 +240,7 @@ python3 tools/scripts/kyf31_mlsh.py 'kyf31-logs clear'   # 残したものを消
 | `/data/local/kyf31/bootlog/` | 起動の約 20 秒後の状態（起動オプション、USB、電源、カーネルのログ）。4 回分 |
 | `/cache/pstore/` | 前の起動の最後のログ（再起動の後）。`clear` では消えない |
 
-カーネルのログには、Wi-Fi の MAC アドレスや、つないだアクセスポイントの MAC アドレスが入ります。人に渡す前に確かめてください。
+カーネルのログには、Wi-Fi の MAC アドレスや、つないだアクセスポイントの MAC アドレスが入ります。ログを人に渡す前に確かめてください。
 
 **この設定ができる前から使っている端末は、「残す」のままです。** 設定が無く、`/data/local/kyf31/kmsg/` があれば、最初の起動で `on` と書き込みます。設定は `/data/local/kyf31/logs`（`on` か `off`）に入り、`/cache` や rootfs の更新では変わりません。
 
@@ -278,9 +278,9 @@ root に切り戻すときも UI と関連デーモンを停止し、同じ root
 以下のデータは本リポジトリには含めず、実機または手元の作業環境のみで管理します。
 
 - モデム・WCNSS・Venus・GPU ファームウェア（実機の `modem` / `system` パーティションから読み込み専用で利用）
-- 端末固有の EFS / 較正領域（`modemst1/2`, `fsg`, `fsc`, `persist`, `cdt`）および純正 eMMC ダンプ
+- 端末固有の EFS / 較正領域（`modemst1/2`、`fsg`、`fsc`、`persist`、`cdt`）および純正 eMMC ダンプ
 - Wi-Fi 設定（`/data/local/kyf31/wifi/wpa_supplicant.conf`）および SSH 鍵
-  - `kyf31-net` は root 所有の `wifi/`（0700）を chroot 内の `/var/lib/kyf31-wifi` に bind mount します。設定の保存時に、wpa_supplicant は同じディレクトリ内の一時ファイルを rename します。
+  - `kyf31-net` は root 所有の `wifi/`（モード `0700`）を chroot 内の `/var/lib/kyf31-wifi` に bind mount します。設定の保存時に、wpa_supplicant は同じディレクトリ内の一時ファイルを rename します。
   - 新しい設定が無い場合は、旧設定 `/data/local/kyf31/wpa_supplicant.conf` を一度コピーします。旧設定はそのまま残ります。どちらも無ければ、制御ソケットと `update_config=1` を指定した初期設定を作ります。
   - 一般ユーザーの設定アプリは [sysd の Wi-Fi リクエスト](../system/sysd/README.md)を使います。
 - 第三者の SWF / JAR / KJX コンテンツ、外部音色データ、純正バイナリ由来のカメラ調整テーブル
