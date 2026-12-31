@@ -42,8 +42,9 @@ $pixcam -e $exposure_us -g $gain >/dev/null
 # The exposure and the white balance are set before the stream starts, so its first frame has
 # them already; one is dropped for the lens to settle.
 # The frame and the conversion stay in the initramfs's tmpfs (the chroot's /tmp is on eMMC)
+# A suspend in here stops the frames for good: give up then, and the camera is free again
 t=$(mktemp -d)
-$C /usr/bin/v4l2-ctl -d $video --set-fmt-video=width=${size%x*},height=${size#*x},pixelformat=NV12 \
+$C /usr/bin/timeout 10 /usr/bin/v4l2-ctl -d $video --set-fmt-video=width=${size%x*},height=${size#*x},pixelformat=NV12 \
 	--stream-mmap=3 --stream-skip=${SKIP:-1} --stream-count=1 --stream-to=- > $t/f.nv12 2>/dev/null
 exec 3>&-
 # the sensor is free again from here: a caller may restart its preview
