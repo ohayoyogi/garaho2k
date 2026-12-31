@@ -131,6 +131,28 @@ test "$(sed -n 's/^done \([^ ]*\) .*/\1/p' "$CAM/status" | tr -d '\n')" = abc
 test "$(ls "$PICS" | grep -c '^KYF39_[0-9]*_[0-9]*\(_[0-9]\)*\.jpg$')" = 3
 grep -q '^32x16 [0-9_]*$' "$(sed -n 's/^done c //p' "$CAM/status")"
 test "$(ls "$save_dir")" = jobs
+# The display goes off right after a shot was asked for (the phone is closed): the photo is
+# taken and saved, and then the camera is off.
+: > "$CAM/status"
+mkdir "$root/quit"
+(
+	pv_pid= save_dir= saver_pid=
+	set +e
+	read_request() { IFS= read -r line; }	# the real one needs BusyBox
+	lens_release() { : > "$root/quit/lens"; }
+	mktemp() { mkdir "$root/save2" && echo "$root/save2"; }
+	camera_loop
+) &
+loop=$!
+n=0
+printf 'preview-start 240 427\nshoot e\npreview-stop\n' > "$RT/camera-request"
+while [ ! -e "$root/quit/lens" ] && [ "$n" -lt 100 ]; do sleep 0.05; n=$((n + 1)); done
+test -e "$root/quit/lens"
+grep -q '^captured e' "$CAM/status"
+kill -TERM "$loop"
+wait "$loop"
+grep -q '^done e ' "$CAM/status"
+echo "A stop after a shot waits for the photo"
 # a preview that has died: the shot fails instead of waiting for it
 kill -KILL "$pv_pid"
 set +e

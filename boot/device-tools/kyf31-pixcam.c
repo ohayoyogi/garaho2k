@@ -49,6 +49,7 @@
 #include <linux/v4l2-subdev.h>
 #include <linux/videodev2.h>
 #include <math.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
@@ -73,6 +74,8 @@ struct buf {
 
 static int vfd, sfd, pfd, lfd = -1;
 static struct buf bufs[NBUF];
+static int nbufs;
+static volatile sig_atomic_t stop;	/* 1: now, 2: once focused */
 static double frame_ms;		/* when the frame dq() returned was complete */
 static unsigned int width, height, stride;
 static int turn = 90;		/* clockwise from the sensor's picture to an upright one */
@@ -188,18 +191,6 @@ static void set_exposure(double us, int gain)
 
 /* ----------------------------------------------------------------- streaming */
 
-static int dq(void)
-{
-	struct v4l2_plane pl[1] = {};
-	struct v4l2_buffer b = { .type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE,
-				 .memory = V4L2_MEMORY_MMAP, .m.planes = pl, .length = 1 };
-
-	if (xioctl(vfd, VIDIOC_DQBUF, &b) < 0)
-		die("VIDIOC_DQBUF");
-	frame_ms = b.timestamp.tv_sec * 1e3 + b.timestamp.tv_usec / 1e3;
-	return b.index;
-}
-
 static void q(int i)
 {
 	struct v4l2_plane pl[1] = {};
@@ -209,6 +200,52 @@ static void q(int i)
 
 	if (xioctl(vfd, VIDIOC_QBUF, &b) < 0)
 		die("VIDIOC_QBUF");
+}
+
+/*
+ * The next frame's index, or -1 when asked to stop (1) while there is none. No frame may be
+ * held by the caller.
+ *
+ * A suspend powers the camera down under a running stream, and the driver does not start it
+ * again: no frame would ever come. Starting the stream again powers the path up and sets the
+ * sensor as at the first start.
+ */
+static int dq(void)
+{
+	struct v4l2_plane pl[1] = {};
+	struct v4l2_buffer b = { .type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE,
+				 .memory = V4L2_MEMORY_MMAP, .m.planes = pl, .length = 1 };
+	struct pollfd p = { .fd = vfd, .events = POLLIN };
+	int type = b.type;
+
+	for (int tries = 0;; tries++) {
+		/* the longest frames are a fraction of a second; the first one takes two */
+		int r, limit = 1000 + 2 * (lines_active + cur_vblank) * line_us / 1e3;
+
+		while ((r = poll(&p, 1, limit)) < 0 && errno == EINTR)
+			if (stop == 1)
+				return -1;
+		if (r > 0 && (p.revents & POLLIN))
+			break;
+		if (stop == 1)
+			return -1;
+		if (tries == 3) {
+			fprintf(stderr, "no frames from the camera\n");
+			exit(1);
+		}
+		fprintf(stderr, "no frame within %d ms: starting the stream again\n", limit);
+		xioctl(vfd, VIDIOC_STREAMOFF, &type);
+		for (int i = 0; i < nbufs; i++)
+			q(i);
+		if (xioctl(vfd, VIDIOC_STREAMON, &type) < 0) {
+			perror("VIDIOC_STREAMON");
+			usleep(200000);
+		}
+	}
+	if (xioctl(vfd, VIDIOC_DQBUF, &b) < 0)
+		die("VIDIOC_DQBUF");
+	frame_ms = b.timestamp.tv_sec * 1e3 + b.timestamp.tv_usec / 1e3;
+	return b.index;
 }
 
 /* drop n frames, keep the next one dequeued: returns its index */
@@ -855,7 +892,6 @@ static int join(int n, char **paths)
 
 /* ------------------------------------------------------------------ preview */
 
-static volatile sig_atomic_t stop;	/* 1: now, 2: once focused */
 
 static volatile sig_atomic_t snap;	/* a photo is wanted */
 static double snap_ms;			/* since when; set before snap */
@@ -1244,7 +1280,8 @@ int main(int argc, char **argv)
 
 	if (xioctl(vfd, VIDIOC_REQBUFS, &rb) < 0 || rb.count < nbuf || rb.count > NBUF)
 		die("VIDIOC_REQBUFS");
-	for (i = 0; i < (int)rb.count; i++) {
+	nbufs = rb.count;
+	for (i = 0; i < nbufs; i++) {
 		struct v4l2_plane pl[1] = {};
 		struct v4l2_buffer b = { .type = f.type, .memory = V4L2_MEMORY_MMAP,
 					 .index = i, .m.planes = pl, .length = 1 };
@@ -1307,6 +1344,8 @@ int main(int argc, char **argv)
 				}
 			}
 			i = dq();
+			if (i < 0)
+				break;
 			/* a photo of the exposure that is set, before the next step changes it */
 			if (snap && snap_path && caf.on && caf.phase == 0 && caf.peak <= 0 && !swept) {
 				caf_start(af_us);
