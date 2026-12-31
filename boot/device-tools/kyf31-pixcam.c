@@ -17,10 +17,15 @@
  *                                                continuously (not with -n); keep the
  *                                                lens subdev open elsewhere, or it parks
  *
+ *   -S sensor -L lens -T tuning                  the subdevs' names (ov8858, bu64243) and
+ *                                                the colour tuning ("": none)
+ *   -B black                                     the sensor's black level (RAW10) for the
+ *                                                PIX subdev (it stays set; default: kept)
+ *
  * The media pipeline must already route the sensor to msm_vfe0_pix at the preview size
- * (kyf31-pix does). Exposure and analogue gain go to the OV8858 subdev, white balance to
+ * (kyf31-pix does). Exposure and analogue gain go to the sensor subdev, white balance to
  * the PIX subdev's red/blue balance controls (they stay set for the next stream), focus
- * to the BU64243 lens subdev. The last line of output is
+ * to the lens subdev. The last line of output is
  *   exposure_us=N gain=N red=N blue=N focus=N
  * for the capture that follows (kyf31-pixshot).
  *
@@ -54,6 +59,7 @@ struct buf {
 static int vfd, sfd, pfd, lfd = -1;
 static struct buf bufs[NBUF];
 static unsigned int width, height, stride;
+static unsigned int lines_active;	/* the sensor mode's height */
 static int verbose;
 /* white balance step: 1 for a still, smaller for the live preview (or the hue hunts) */
 static double damp = 1;
@@ -140,11 +146,11 @@ static void set_exposure(double us, int gain)
 
 	if (lines < 4)
 		lines = 4;
-	if (lines + exp_margin > (int)height + vblank_min)
-		vblank = lines + exp_margin - height;
+	if (lines + exp_margin > (int)lines_active + vblank_min)
+		vblank = lines + exp_margin - lines_active;
 	if (vblank > vblank_max) {
 		vblank = vblank_max;
-		lines = height + vblank - exp_margin;
+		lines = lines_active + vblank - exp_margin;
 	}
 	if (gain < gain_min)
 		gain = gain_min;
@@ -748,6 +754,8 @@ int main(int argc, char **argv)
 	int opt, noaf = 0, maxframes = 60, red, blue, focus = -1, done = 0, i;
 	double target = 105, max_us = 400000, set_us = 0, ct = 0;
 	const char *tuning = "/data/local/linux/usr/local/share/kyf31/pix-tuning.txt";
+	const char *sensor = "ov8858", *lens = "bu64243";
+	int black = -1;
 	int set_gain = 128, max_set = 0, rotate = 0, nflag = 0;
 	const char *preview = NULL;
 	unsigned int pw = 240, ph = 427;
@@ -755,7 +763,7 @@ int main(int argc, char **argv)
 	double init_us = 0;
 	int init_gain = 0, init_red = 0, init_blue = 0, init_focus = -1;
 
-	while ((opt = getopt(argc, argv, "Rc:nf:t:m:ve:g:T:p:s:i:I:a:")) != -1) {
+	while ((opt = getopt(argc, argv, "Rc:nf:t:m:ve:g:T:S:L:B:p:s:i:I:a:")) != -1) {
 		switch (opt) {
 		case 'c':
 			if (argc - optind != 2)
@@ -777,6 +785,9 @@ int main(int argc, char **argv)
 		case 'e': set_us = atof(optarg); break;
 		case 'g': set_gain = atoi(optarg); break;
 		case 'T': tuning = optarg; break;
+		case 'S': sensor = optarg; break;
+		case 'L': lens = optarg; break;
+		case 'B': black = atoi(optarg); break;
 		case 'I':
 			/* start from a known state (the preview's): skip the convergence */
 			if (sscanf(optarg, "%lf,%d,%d,%d,%d", &init_us, &init_gain, &init_red,
@@ -789,28 +800,31 @@ int main(int argc, char **argv)
 			fprintf(stderr, "usage: %s [-n] [-v] [-f frames] [-t target-luma] [-m max-exposure-ms]\n"
 				"          [-I us,gain,red,blue] [-a af-exposure-ms]\n"
 				"       %s [-R] -c in.nv12 WxH out.ppm|-\n"
-				"       %s -p out.ppm [-s WxH] [-i ms] [-t target] [-m max-exposure-ms]\n",
+				"       %s -p out.ppm [-s WxH] [-i ms] [-t target] [-m max-exposure-ms]\n"
+				"       (all but -c: [-S sensor] [-L lens] [-T tuning] [-B black])\n",
 				argv[0], argv[0], argv[0]);
 			return 2;
 		}
 	}
 
-	sfd = open_node("video4linux", "v4l-subdev", "ov8858");
+	sfd = open_node("video4linux", "v4l-subdev", sensor);
 	if (set_us > 0)
 		noaf = 1;
 	vfd = open_node("video4linux", "video", "msm_vfe0_video3");
 	pfd = open_node("video4linux", "v4l-subdev", "msm_vfe0_pix");
 	if (!noaf)
-		lfd = open_node("video4linux", "v4l-subdev", "bu64243");
+		lfd = open_node("video4linux", "v4l-subdev", lens);
 	/* the preview focuses continuously when the lens is there (and -n is not given) */
 	if (preview && !nflag) {
-		lfd = open_node("video4linux", "v4l-subdev", "bu64243");
+		lfd = open_node("video4linux", "v4l-subdev", lens);
 		caf.on = lfd >= 0;
 	}
 	if (vfd < 0 || sfd < 0 || pfd < 0 || (!noaf && lfd < 0)) {
 		fprintf(stderr, "camera nodes not found\n");
 		return 1;
 	}
+	if (black >= 0)
+		set_ctrl(pfd, V4L2_CID_BLACK_LEVEL, black);
 
 	/* the sensor mode's line time, from its pixel rate and line length */
 	{
@@ -824,8 +838,18 @@ int main(int argc, char **argv)
 		if (xioctl(sfd, VIDIOC_G_EXT_CTRLS, &xcs) < 0)
 			die("PIXEL_RATE");
 		width = sf.format.width;
-		height = sf.format.height;
+		height = lines_active = sf.format.height;
 		line_us = (width + hblank) * 1e6 / xc.value64;
+		/*
+		 * The frames are the pixel path's output, which keeps whole 16-pixel columns
+		 * (1640 wide from the OV8856 makes 1632); the sensor's lines set the timing.
+		 */
+		sf.pad = 1;
+		if (xioctl(pfd, VIDIOC_SUBDEV_G_FMT, &sf) == 0 && sf.format.width &&
+		    sf.format.height) {
+			width = sf.format.width;
+			height = sf.format.height;
+		}
 		ctrl_range(sfd, V4L2_CID_VBLANK, &vblank_min, &vblank_max);
 		ctrl_range(sfd, V4L2_CID_ANALOGUE_GAIN, &gain_min, &gain_max);
 		ctrl_range(sfd, V4L2_CID_EXPOSURE, &d, &d);

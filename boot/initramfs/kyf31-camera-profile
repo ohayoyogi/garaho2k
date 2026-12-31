@@ -1,0 +1,65 @@
+# The phone's camera, sourced by kyf31-appbridge and kyf31-pixshot. Both phones take the
+# same path through the SoC (CSIPHY0 -> CSID0 -> ISPIF0 -> the VFE32 pixel path, the
+# hardware ISP) and have the same focus motor; what differs is described by the model's
+# /etc/kyf31-camera/<model>.conf (devices/kyocera-<model>/camera.conf):
+#   CAM_SENSOR   the sensor subdev's name without its bus address; empty: no camera
+#   CAM_FMT      the sensor's media bus format (10-bit Bayer, in its order)
+#   CAM_PREVIEW  the binned mode the preview and the 3A before a shot run in
+#   CAM_STILL    the full-resolution mode photos are taken in
+#   CAM_TUNING   kyf31-pixcam's colour tuning (awb and ccm lines); empty: none
+#   CAM_BLACK    the sensor's black level in RAW10 for the pixel path; empty: its default
+#   CAM_LENS     the focus motor subdev's name
+# Callers set L (the chroot with media-ctl) before calling cam_route.
+cam_model=$(cat "${KYF31_DT_COMPATIBLE:-/proc/device-tree/compatible}" 2>/dev/null |
+	tr '\0' '\n' | sed -n 's/^kyocera,//p' | head -n 1)
+CAM_CONF=${KYF31_CAMERA_DIR:-/etc/kyf31-camera}/${cam_model:-kyf31}.conf
+CAM_SENSOR=
+CAM_FMT=
+CAM_PREVIEW=
+CAM_STILL=
+CAM_TUNING=
+CAM_BLACK=
+CAM_LENS=bu64243
+[ -r "$CAM_CONF" ] && . "$CAM_CONF"
+
+# cam_node PREFIX NAME: the video4linux node (v4l-subdevN, videoN) whose name is NAME,
+# or NAME and its bus address. No shell globs: the bridge's camera loop runs with set -f.
+cam_node() {
+	for d in $(find "${CAM_SYSFS:-/sys/class/video4linux}/" -mindepth 1 -maxdepth 1 -name "$1[0-9]*" | sort); do
+		read -r name < "$d/name" 2>/dev/null || continue
+		case $name in "$2"|"$2 "*)
+			echo "/dev/${d##*/}"
+			return 0 ;;
+		esac
+	done
+	return 1
+}
+
+# The sensor's media entity: its subdev name, which includes the I2C bus and address
+cam_entity() {
+	node=$(cam_node v4l-subdev "$CAM_SENSOR") || return 1
+	cat "${CAM_SYSFS:-/sys/class/video4linux}/${node#/dev/}/name"
+}
+
+# cam_route WxH: the sensor at WxH into the pixel path
+cam_route() {
+	[ -n "$CAM_SENSOR" ] && [ -n "$CAM_FMT" ] || return 1
+	entity=$(cam_entity) || return 1
+	f=$CAM_FMT/$1
+	mc="${CAM_MEDIA_CTL:-chroot $L /usr/bin/media-ctl} -d /dev/media0"
+	$mc -r &&
+	$mc -l '"msm_csiphy0":1->"msm_csid0":0[1],"msm_csid0":1->"msm_ispif0":0[1],"msm_ispif0":1->"msm_vfe0_pix":0[1]' &&
+	$mc -V "\"$entity\":0[fmt:$f],\"msm_csiphy0\":0[fmt:$f],\"msm_csid0\":0[fmt:$f],\"msm_ispif0\":0[fmt:$f],\"msm_vfe0_pix\":0[fmt:$f]"
+}
+
+# The pixel path's output size (WxH) after cam_route: it keeps whole 16-pixel columns,
+# so the OV8856's 1640 wide mode comes out 1632 wide (3280 is a multiple of 16 and stays)
+cam_output_size() {
+	${CAM_MEDIA_CTL:-chroot $L /usr/bin/media-ctl} -d /dev/media0 --get-v4l2 '"msm_vfe0_pix":1' |
+		sed -n 's|.*fmt:[^/]*/\([0-9]*x[0-9]*\).*|\1|p' | head -n 1 | grep .
+}
+
+# kyf31-pixcam's options for this camera
+cam_pixcam_opts() {
+	echo "-S $CAM_SENSOR -L $CAM_LENS -T ${CAM_TUNING:-/dev/null}${CAM_BLACK:+ -B $CAM_BLACK}"
+}

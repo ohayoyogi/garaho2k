@@ -10,8 +10,10 @@
 #     usb-mtp       on | off | error (written by kyf31-mtp)
 #     camera/preview.ppm  replaced atomically while previewing (kyf31-pixcam -p)
 #     camera/status       appended: focusing ID | shooting ID | done ID PATH | error ID MSG
-# Photos are delivered with the UI user's own rights.
+# Photos are delivered with the UI user's own rights. The camera's model-specific parts
+# (sensor, modes, tuning) come from kyf31-camera-profile.
 . /bin/kyf31-session
+. /bin/kyf31-camera-profile
 L=${KYF31_LINUX_ROOT:-$(kyf31-sysroot)}
 RT=$UI_ROOT$UI_SYS_DIR
 CAM=$RT/camera
@@ -119,13 +121,6 @@ usb_loop() {
 }
 
 # --------------------------------------------------------------- camera
-MC="chroot $L /usr/bin/media-ctl -d /dev/media0"
-route() {
-	F=SBGGR10_1X10/$1
-	$MC -r &&
-	$MC -l '"msm_csiphy0":1->"msm_csid0":0[1],"msm_csid0":1->"msm_ispif0":0[1],"msm_ispif0":1->"msm_vfe0_pix":0[1]' &&
-	$MC -V "\"ov8858 1-0010\":0[fmt:$F],\"msm_csiphy0\":0[fmt:$F],\"msm_csid0\":0[fmt:$F],\"msm_ispif0\":0[fmt:$F],\"msm_vfe0_pix\":0[fmt:$F]"
-}
 st() { echo "$*" >> "$CAM/status"; }
 pv_pid=
 pv_size=
@@ -139,10 +134,8 @@ pv_init() {	# us,gain,red,blue,focus (focus -1: not focused)
 # app is open, so that the preview's focus is still there for the shot.
 lens_hold() {
 	[ -n "$lens_held" ] && return
-	lens=$(grep -l bu64243 /sys/class/video4linux/v4l-subdev*/name 2>/dev/null | head -1)
-	[ -n "$lens" ] || return
-	lens=/dev/$(basename $(dirname $lens))
-	exec 4<> $lens && lens_held=1
+	lens=$(cam_node v4l-subdev "$CAM_LENS") || return
+	exec 4<> "$lens" && lens_held=1
 }
 lens_release() {
 	[ -n "$lens_held" ] && exec 4>&-
@@ -159,14 +152,19 @@ preview_stop() {
 preview_start() {
 	preview_stop
 	pv_size=$1
+	if [ -z "$CAM_SENSOR" ]; then
+		st "error preview この機種のカメラには対応していません"
+		return
+	fi
 	for d in proc sys dev; do grep -q " $L/$d " /proc/mounts || mount -o bind /$d $L/$d; done
-	if ! route 1632x1224 >&3 2>&1; then
+	if ! cam_route "$CAM_PREVIEW" >&3 2>&1; then
 		st "error preview カメラの経路を設定できません"
 		return
 	fi
 	lens_hold
 	init=$(pv_init)
-	kyf31-pixcam -p "$CAM/preview.ppm" -s "$pv_size" ${init:+-I $init} > $STATE.new 2>&3 3>&- &
+	kyf31-pixcam $(cam_pixcam_opts) -p "$CAM/preview.ppm" -s "$pv_size" ${init:+-I $init} \
+		> $STATE.new 2>&3 3>&- &
 	pv_pid=$!
 	sleep 1
 	if ! kill -0 "$pv_pid" 2>/dev/null; then
@@ -205,6 +203,10 @@ shoot() {
 	id=$1
 	resume=$pv_size
 	[ -n "$pv_pid" ] || resume=
+	if [ -z "$CAM_SENSOR" ]; then
+		st "error $id この機種のカメラには対応していません"
+		return
+	fi
 	preview_stop
 	st "focusing $id"
 	shot_dir=$(mktemp -d "$L/run/kyf31-shot.XXXXXX") || {

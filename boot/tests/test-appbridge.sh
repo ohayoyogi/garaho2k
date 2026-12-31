@@ -15,7 +15,9 @@ ui_exec() { "$@"; }
 ui_fifo() { mkfifo -m 0600 "$1"; }
 SESSION
 # Source the functions and the real initialization, leaving the workers stopped.
-sed -e "s|^\. /bin/kyf31-session$|. \"$tmp/session\"|" -e '/^audio_loop &/,$d' \
+sed -e "s|^\. /bin/kyf31-session$|. \"$tmp/session\"|" \
+	-e "s|^\. /bin/kyf31-camera-profile$|. \"$here/../initramfs/kyf31-camera-profile\"|" \
+	-e '/^audio_loop &/,$d' \
 	"$here/../initramfs/kyf31-appbridge" > "$tmp/appbridge"
 umask 077
 . "$tmp/appbridge"
