@@ -127,4 +127,4 @@ UCS-2にない補助文字は拒否します。連結の各パートは順番に
 QMI Raw Sendのフィールド定義は
 [libqmiのWMS定義](https://github.com/linux-mobile-broadband/libqmi/blob/main/data/qmi-service-wms.json)
 の `0x0020` に対応します。受信ACKのIMS指定は別のTLV `0x12` です。
-常駐保存と日本語UIは別リポジトリの `kyf31-smsd` と `kyf31-messages` を使用します。
+受信した SMS の保存と日本語の画面は、`ui/apps/apps/messages/` の `bananui-smsd` と `bananui-messages` が受け持ちます。
