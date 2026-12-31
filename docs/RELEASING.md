@@ -14,7 +14,7 @@
 ```sh
 make check
 for t in boot/tests/test-*.sh; do sh "$t" || echo "NG: $t"; done
-git tag -a "v$(cat VERSION)" -m "Garaho2k $(cat VERSION)"   # 手元だけ。公開は 4 で
+git tag -a "v$(cat VERSION)" -m "garaho2k $(cat VERSION)"   # 手元だけ。公開は 4 で
 make emulator-deb                                           # out/debs/garaho2k-emulator_<版>~ubuntu24.04_amd64.deb
 ```
 

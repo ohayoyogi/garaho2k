@@ -1,4 +1,4 @@
-# Garaho2k top-level build & packaging entrypoint
+# garaho2k top-level build & packaging entrypoint
 
 SHELL := /bin/sh
 OUT_DIR ?= $(CURDIR)/out
@@ -6,7 +6,7 @@ OUT_DIR ?= $(CURDIR)/out
 .PHONY: help ui ui-test debs device-config prepare-ruffle flashlite standby wroomd emulator emulator-deb kernel rootfs-init initramfs cache-payload boot-image install-image kedl lk2nd mesa micromidp libcamera rootfs check
 
 help:
-	@echo "Garaho2k build targets:"
+	@echo "garaho2k build targets:"
 	@echo "  make ui              - Build & install Meson UI/system components inside trixie armhf chroot"
 	@echo "  make ui-test         - Build, run Meson unit tests, and install inside trixie armhf chroot"
 	@echo "  make debs            - Build Debian packages (kyf31-config, libbananui, shell, apps) in trixie chroot"

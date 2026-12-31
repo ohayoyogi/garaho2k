@@ -161,7 +161,7 @@ ln -s /usr/share/icons share/icons
 ln -s /usr/share/glib-2.0 share/glib-2.0
 cat > "$root/usr/bin/bananui-emu" <<EOT
 #!/bin/sh
-# Garaho2k desktop emulator (see bananui-emu --help)
+# garaho2k desktop emulator (see bananui-emu --help)
 p=$prefix
 export PATH="\$p/bin:\$p/libexec:\$PATH" XDG_DATA_DIRS="\$p/share"
 exec "\$p/bin/bananui-emu" "\$@"
@@ -170,7 +170,7 @@ chmod 755 "$root/usr/bin/bananui-emu"
 ln -s "../lib/$name/bin/bananui-emu-modem-ctl" "$root/usr/bin/bananui-emu-modem-ctl"
 
 {
-	echo "Garaho2k desktop emulator, https://github.com/ohayoyogi/garaho2k"
+	echo "garaho2k desktop emulator, https://github.com/ohayoyogi/garaho2k"
 	for comp in ui/libbananui ui/shell ui/apps ui/clock emulator; do
 		for f in debian/copyright COPYING.md LICENSE; do
 			[ -f "$G2K/$comp/$f" ] || continue
@@ -219,8 +219,8 @@ Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: $libs, wlr-randr, dbus-daemon, libglib2.0-bin, python3, xkb-data, shared-mime-info, adwaita-icon-theme, fonts-noto-cjk
 Recommends: alsa-utils
 Suggests: ffmpeg, wf-recorder
-Description: Garaho2k phone interface in a window on a PC
- Runs the interface of Garaho2k, a Linux system for Japanese feature phones, on
+Description: garaho2k phone interface in a window on a PC
+ Runs the interface of garaho2k, a Linux system for Japanese feature phones, on
  an ordinary desktop: the screen and the phone's keys in one window, with a fake
  modem and battery. It does not use the network, the modem or the power settings
  of the PC. Start it with "bananui-emu".

@@ -1,4 +1,4 @@
-# libcamera Patch Series (Garaho2k)
+# libcamera Patch Series (garaho2k)
 
 - **Upstream Repository**: https://git.libcamera.org/libcamera/libcamera.git
 - **Base Tag / Commit**: `v0.8.0` (`df8e348d64b4932a0676256ed24f0da3ee9438bc`)
