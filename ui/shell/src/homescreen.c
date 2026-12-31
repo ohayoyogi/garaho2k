@@ -1136,6 +1136,8 @@ static void handle_clock_update(GnomeWallClock *clock,
 		GParamSpec *pspec, struct bsh_homescreen *hs)
 {
 	if(hs->wnd) bRequestFrame(hs->wnd);
+	/* The panel's own timer counts awake time: it misses a set clock and a sleep. */
+	refresh_top_panel(bsh_shell_get_default()->top_panel);
 }
 
 static void
