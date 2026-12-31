@@ -17,7 +17,7 @@ meson install -C build
 
 アプリ、保存デーモン、日本語の desktop ファイル、root と `phone` ユーザー向けのシステム D-Bus 所有権設定を導入します。
 D-Bus 設定を新しく導入した場合は、既存の起動方法で設定を再読込してください（再読込しない場合は、次の起動時から有効になります）。
-既定のモデムデーモンは ModemManager です。wroomd でも動きます。
+既定のモデムデーモンは ModemManager です。wroomd の API にも対応しています。実機での送受信をどこまで確かめたかは、[`CHANGELOG.md`](../../../../CHANGELOG.md) にあります。
 
 システム D-Bus が利用可能になってから、wroomd より先に、起動スクリプトで次を一度だけ実行します。
 

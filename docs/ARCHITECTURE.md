@@ -68,7 +68,7 @@ garaho2k の本体は、`/cache` の `extlinux.conf` から起動できるブー
 ## 6. 音・振動・LED・通信
 
 - **音声・通知**: ALSA 直接駆動（`dmix` + `softvol`、PipeWire/PulseAudio 不使用）。振動・RGB LED・通知音は、[`patches/feedbackd/`](../patches/feedbackd/) のパッチを適用した Debian `feedbackd 0.8.2-1` と端末別テーマ（`kyocera,kyf31.json` / `kyocera,kyf39.json`）で制御します。
-- **モデム・Wi-Fi**: `boot/kyf31-modem.sh` が端末固有の `modem` パーティションを読み取り専用で mount してファームウェアに使い（`system` パーティションからは Wi-Fi の較正データなど一部のファイルだけを写します）、QDSP6 音声および WCNSS（Wi-Fi `wlan0`）を起動します。EFS は実パーティションを直接書き換えず、`rmtfs` によりファイルコピー上で扱います。モデム・SMS・データ通信管理は ModemManager（[`patches/modemmanager/`](../patches/modemmanager/)、補助に `system/login1-shim`）、VoLTE 通話音声経路は `system/callaudio` が担います。ModemManager の部品がそろっていないとき、または `shell.ini` で選んだときは、予備の `system/wroomd` で動きます。KYF39 は電話の機能を使わない設定（`kyf31.nocell`）です。
+- **モデム・Wi-Fi**: `boot/kyf31-modem.sh` が端末固有の `modem` パーティションを読み取り専用で mount してファームウェアに使い（`system` パーティションからは Wi-Fi の較正データなど一部のファイルだけを写します）、QDSP6 音声および WCNSS（Wi-Fi `wlan0`）を起動します。EFS は実パーティションを直接書き換えず、`rmtfs` によりファイルコピー上で扱います。モデム・SMS・データ通信管理は ModemManager（[`patches/modemmanager/`](../patches/modemmanager/)、補助に `system/login1-shim`）、VoLTE 通話音声経路は `system/callaudio` が担います。ModemManager の部品がそろっていないとき、または `shell.ini` で選んだときは、予備の `system/wroomd` で動きます。KYF39 は電話の機能を使わない設定（`kyf31.nocell`）です。通話と SMS をどこまで確かめたかは、[`CHANGELOG.md`](../CHANGELOG.md) にあります。
 
 ---
 
