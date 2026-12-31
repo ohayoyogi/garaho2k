@@ -64,7 +64,7 @@ make rootfs
 # 既存の feedbackd .deb がある場合は FEEDBACKD_DEBS=/path/to/debs を指定して再ビルドを省略可能
 ```
 
-### カーネル・`lk2nd`・`initramfs`・`micromidp`・libcamera・Mesa
+### カーネル・`initramfs`・`micromidp`・libcamera・Mesa
 外部リポジトリの固定コミットは [`versions.lock`](../versions.lock) を参照してください。取得は [`scripts/fetch-pinned.sh`](../scripts/fetch-pinned.sh) が行います（そのコミットだけを浅く取得）。`DEVICE` は `kyf31`（省略時）か `kyf39` です。
 
 ```sh
@@ -72,7 +72,7 @@ make kernel [DEVICE=kyf39]        # boot/linux[-kyf39] に取得、boot/build[-k
 make rootfs-init initramfs        # initramfs（下記）
 make cache-payload [DEVICE=...]   # boot/out/extlinux-DEV/ と .tar.gz（zImage-dtb、DEV.dtb、initramfs、extlinux.conf、SHA256SUMS）
 make boot-image [DEVICE=...]      # boot/out/boot-mainline[-kyf39].img（3-2 の RAM 起動用）
-make lk2nd [DEVICE=...]           # boot/out/lk2nd-DEV/ に lk2nd をビルドし AVB1 署名・検証
+make lk2nd [DEVICE=...]           # KYF31 と KYF39 のブートローダー（devices/msm8909/LK2ND.md）
 make micromidp                    # phoneME + linuxdev (Wayland, KDDI-P, mss) をビルドし /opt/micromidp にインストール
 make libcamera                    # boot/src/libcamera-armhf.tgz
 ```
@@ -92,7 +92,7 @@ FLASHLITE_GPU=1 flashlite-run ... # 端末で、GPU を使って Flash を動か
   2. `make initramfs KBUILD=...`（[`boot/mk-initramfs.sh`](../boot/mk-initramfs.sh)）: `boot/initramfs/` のスクリプトと残りのモジュール（`qcom_bam_dmux`・`rpmsg_wwan_ctrl`・venus、あれば `usb_f_fs.ko`）と、各機種のカメラの設定（`devices/kyocera-*/camera.conf` を `/etc/kyf31-camera/<機種>.conf` に）を加えて `boot/initramfs-kyf31.cpio.gz` を作る。両機種で同じ initramfs を使い、カメラの設定は起動時に DT の compatible で選ぶ。
   - `kyf31-services` は起動時に常にループバック（`lo`）を上げます。**USB telnet** はパスワードなしで root シェルを開くため、[`kyf31-usbtelnet`](../boot/device-tools/kyf31-usbtelnet.c) は `usb0` に待ち受けを限定し、ソケットフィルタで実際の受信デバイスを確認します。接続元のアドレスも USB ホストに割り当てたものに限ります。フィルタを設定できないときは待ち受けません。
   - **更新時**は手順 1 から作り直し、`/init`、`kyf31-usbtelnet`、`kyf31-services` を含む initramfs を一緒に更新してください。古い `/init` が `telnetd` を直接起動すると、端末内からも root シェルに接続できます。`kyf31-services` は旧形式を見つけるとカーネルログに警告を出し、起動を続けます。
-- **`lk2nd`**: [`boot/build-lk2nd.sh`](../boot/build-lk2nd.sh)。署名鍵は lk2nd リポジトリの `certs/`（AOSP テスト鍵）。
+- **ブートローダー**: 機種で違うので、本体とは分けています。KYF31 と KYF39 は、`versions.lock` で指した lk2nd を [`boot/build-lk2nd.sh`](../boot/build-lk2nd.sh) が取ってきて作り、署名します（鍵は lk2nd リポジトリの `certs/` にある AOSP のテスト鍵）。lk2nd そのものの説明は、そのリポジトリにあります。
 - **rootfs への追加インストール**: [`scripts/install-rootfs.sh`](../scripts/install-rootfs.sh) が Flash Lite、wroomd、端末用スクリプト、ブラウザのラッパと設定、libcamera、Java アプリの起動用ファイル、録画に音を入れるための `snd-aloop` と ALSA の設定、ワンセグ用の `spidev`、`kyf31-isdbt`、セッションのデータ移行ツール `/usr/local/sbin/bananui-session-user` を rootfs に入れます。`snd-aloop` と `spidev` はカーネルのビルドから取ります（`KBUILD` で指定、省略時は `boot/build`）。`DEVICE=kyf39` では、KYF39 に無い部品のもの（`kyf31-isdbt`、`spidev`、`kyf31-touchwd`）を入れません。
 
 ### 一括ビルドと実機との比較
@@ -139,40 +139,35 @@ J2ME の実行環境は、実機と同じ版の micromidp を PC 用（32 ビッ
 
 | 作られるもの（KYF31 / KYF39） | 使う場所 |
 |---|---|
-| `boot/out/lk2nd-<機種>/lk2nd-<機種>-signed.img` | `boot` パーティション（3-1） |
 | `boot/out/boot-mainline.img` / `boot-mainline-kyf39.img` | RAM から起動して確かめる（3-2） |
 | `out/phone-rootfs-<機種>.tar` | `/data/local/trixie` |
 | `out/kyf31-subdisplay` | 背面の画面 |
 | `boot/out/extlinux-<機種>.tar.gz` | `/cache`（3-3） |
 
-**未改造の携帯に初めて入れるときは、[PHONE-INSTALL.md](PHONE-INSTALL.md) の順に進めてください**（中身の保存、`lk2nd`、rootfs、最初の `/cache`）。前の版や元の Android に戻す手順は [PHONE-RESTORE.md](PHONE-RESTORE.md) です。この章は、そこで使う道具の説明と、入れた後の更新の手順です。
+ブートローダー（`boot/out/lk2nd-<機種>/`）は別の話で、使い方は機種の文書にあります（3-1）。
 
-### 3-1. 初回のみ：`boot` パーティションへの `lk2nd` 書き込み（KEDL）
-実機の eMMC 全体および `boot.img` の保全ダンプを取得した上で、KEDL モード（USB `0482:0a7f`）にて実行します。
+**未改造の携帯に初めて入れるときは、[PHONE-INSTALL.md](PHONE-INSTALL.md) の順に進めてください**（ブートローダーの準備、rootfs、最初の `/cache`）。前の版や元の Android に戻す手順は [PHONE-RESTORE.md](PHONE-RESTORE.md) です。この章は、そこで使う道具の説明と、入れた後の更新の手順です。
 
-```sh
-sudo python3 tools/scripts/kyf31_flash_part.py boot <lk2nd-signed.img> \
-    --expect <stock-boot.img> --write
-```
+### 3-1. ブートローダー（初回のみ）
+garaho2k を入れる前に、機種ごとの準備が要ります。本体の更新では触りません。
 
-- [`scripts/first-install.py`](../scripts/first-install.py) の `write-boot` と `restore-boot` は、これに機種と「保存を取った携帯か」の確認を足して呼びます。ふだんはそちらを使ってください。
-- このスクリプトは GPT の LBA・セクタ数と現行 `boot` のチェックサム（`0xA7`）を照合し、一致しない場合は書き込まずに終了します。書き込み後も自動で読み戻し照合を行います。
-- `modemst1/2`, `fsg`, `fsc`, `persist`, `cdt`, `aboot`, `sbl1` には絶対に書き込まないでください。
+- KYF31 と KYF39: [`devices/msm8909/LK2ND.md`](../devices/msm8909/LK2ND.md)（元の中身の保存、lk2nd の書き込み、元の Android への戻し方）
+- ブートローダーに求める条件: [BOOTLOADER.md](BOOTLOADER.md)
 
 ### 3-2. RAM ブート検証（`fastboot boot`）
-`lk2nd` が fastboot（`18d1:d00d`）で待機している状態で、まず RAM ブートでカーネルと画面・USB ネットワーク（`172.16.42.1:23`）を確認します。
+ブートローダーが fastboot で待機している状態で（[待たせ方](PHONE-RESTORE.md#fastboot-で待たせる)）、まず RAM ブートでカーネルと画面・USB ネットワーク（`172.16.42.1:23`）を確認します。
 
 ```sh
 fastboot boot <boot-image.img>
 python3 tools/scripts/kyf31_mlsh.py 'uname -a; tr "\0" " " < /proc/device-tree/model; echo'
 ```
 
-- 起動失敗時は `lk2nd` に戻した状態で `fastboot oem ramoops console` → `fastboot get_staged ramoops.txt` で直前のカーネルログを回収できます（`fastboot oem log` は USB がハングするため使用しないでください）。
+- 起動に失敗したときの、直前のカーネルの記録の取り出し方は、ブートローダーで違います（lk2nd は [LK2ND.md](../devices/msm8909/LK2ND.md#lk2nd-を-fastboot-で待たせる)）。
 
 ### 3-3. `/data/local/trixie` と `/cache/extlinux` の配置
-最初の 1 回は、[`scripts/first-install.py`](../scripts/first-install.py) の `install` が両方を置きます（[PHONE-INSTALL.md](PHONE-INSTALL.md) の 4）。2 回目からは、下の「通常の更新」を使います。
+最初の 1 回は、[`scripts/first-install.py`](../scripts/first-install.py) の `install` が両方を置きます（[PHONE-INSTALL.md](PHONE-INSTALL.md#3-本体を入れる) の 3）。2 回目からは、下の「通常の更新」を使います。
 
-**再起動前に必ず** `/cache`（`mmcblk0p17`）を正常にアンマウントし、ext4 の `RECOVER` が残っていないことを確認します。lk2nd はジャーナルを回復できません。
+**再起動前に必ず** `/cache`（`mmcblk0p17`）を正常にアンマウントし、ext4 の `RECOVER` が残っていないことを確認します。ブートローダーがジャーナルを回復できるとは限りません（lk2nd はできず、起動しなくなります）。
 
 #### 通常の更新
 
@@ -213,7 +208,7 @@ PC 側は `/data/local/kyf31/deploy/` 配下に処理ごとのディレクトリ
 
 #### 前世代への復帰と RAM 起動
 
-通常起動できなければ、lk2nd の待機状態から 3-2 の `fastboot boot <boot-image.img>` で同じ機種の既知の正常なイメージを RAM 起動し、USB 接続と `/data` を確認します。PC から次を実行します。通常起動中でも同じ操作ができます。
+通常起動できなければ、ブートローダーの fastboot から 3-2 の `fastboot boot <boot-image.img>` で同じ機種の既知の正常なイメージを RAM 起動し、USB 接続と `/data` を確認します。PC から次を実行します。通常起動中でも同じ操作ができます。
 
 ```sh
 installer=boot/standalone/out/install-cache.sh
@@ -251,7 +246,7 @@ python3 tools/scripts/kyf31_mlsh.py 'kyf31-logs clear'   # 残したものを消
 
 設定に関係なく残るもの: `/var/log/bananui/`（UI とデーモンのメッセージ。`user` のセッションの外からは読めない）、`/data/local/kyf31/subdisplay.log`（サブ画面のエラー。UI の起動ごとに書き直す）。`/data` をマウントできなかったときは、調べられるように `/cache/kyf31-mainline.log` に書きます。
 
-ログを残しているときは、再起動の後に cache にも書きます。書くのは起動の約 20 秒後です。その間に電源が切れると lk2nd が cache を読めなくなるおそれがあるので、起動後 1 分ほどは電池を外したり、強制的に電源を切ったりしないでください。ロックを5秒待っても取れない場合やアンマウント失敗時はログにエラーを残し、自動再起動を中止します。
+ログを残しているときは、再起動の後に cache にも書きます。書くのは起動の約 20 秒後です。その間に電源が切れると、ブートローダーが cache を読めなくなるおそれがあるので、起動後 1 分ほどは電池を外したり、強制的に電源を切ったりしないでください。ロックを5秒待っても取れない場合やアンマウント失敗時はログにエラーを残し、自動再起動を中止します。
 
 ### 3-4. UI セッションのユーザー切り替え
 

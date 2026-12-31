@@ -38,11 +38,12 @@ DEVICE=kyf39 G2K_WORKSPACE=/別の場所 scripts/build-all.sh
 
 | 文書 | 中身 |
 |---|---|
-| [`PHONE-INSTALL.md`](PHONE-INSTALL.md) | 未改造の端末の中身を保存して、初めて入れるまで |
-| [`PHONE-RESTORE.md`](PHONE-RESTORE.md) | 前の版に戻す、元の Android に戻す |
+| [`PHONE-INSTALL.md`](PHONE-INSTALL.md) | 初めて入れるまで。ブートローダーの準備だけ、機種の文書に移る |
+| [`devices/msm8909/LK2ND.md`](../devices/msm8909/LK2ND.md) | KYF31 と KYF39: 元の中身の保存、lk2nd の書き込み、元の Android に戻す |
+| [`PHONE-RESTORE.md`](PHONE-RESTORE.md) | 前の版に戻す、garaho2k を消す |
 | [`BUILD-AND-DEPLOY.md`](BUILD-AND-DEPLOY.md) の 3 | 個々の道具と、入れた後の更新 |
 
-リリースの前に、2 つの文書の最後にある「確認の状況」を、試した結果に合わせて直します。
+リリースの前に、上の 3 つの文書の最後にある「確認の状況」を、試した結果に合わせて直します。
 
 ## 4. 公開
 

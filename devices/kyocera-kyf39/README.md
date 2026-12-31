@@ -37,7 +37,7 @@ MSM8909 世代の後継ガラホ向けターゲット定義ディレクトリで
   - SMB358 は `summit,keep-config`：IC の設定はブートローダが残した値（4.2 V / 450 mA）のまま使い、ドライバは充電の許可と温度だけを扱う。`devices/msm8909/kernel.config` の `CONFIG_CHARGER_SMB347=y` と `CONFIG_GENERIC_ADC_THERMAL=y` が要る（KYF31 の DT には該当するノードが無いので、KYF31 では何もしない）
   - LV5216 の `sanyo,rgb-led-on-vled`：通知 LED（充電ランプ）は、昇圧した電源（VLED）が無いと光らない。KYF31 の LED は無しで光るので、KYF31 の DT には付けない
   - カメラ：OV8856 を `blsp_i2c1` の 0x10、BU64243 を 0x0c に置く。MCLK は 24 MHz（`ov8856` に 24 MHz の対応を足した）。`link-frequencies` は 360 MHz だけにする。720 MHz の全画素モードは画素レートが 288 Mpix/s で、VFE（266.67 MHz）の pix 経路があふれて端末がリセットする。360 MHz では、全画素（3280x2464）を 1 ラインの長さ 2 倍、15 fps で出す。`devices/msm8909/kernel.config` の `CONFIG_VIDEO_OV8856=y` が要る
-- **lk2nd**: `LK2ND_KYF39_BRANCH` = `kyf39` (`37f279ff81633109673f9f408186c87add5c307f`, `msm8909-kyocera-kyf39.dts`)
+- **lk2nd**: `LK2ND_KYF39_BRANCH` = `kyf39`（`msm8909-kyocera-kyf39.dts`）。使い方は [`../msm8909/LK2ND.md`](../msm8909/LK2ND.md)
 
 ## 作り方
 

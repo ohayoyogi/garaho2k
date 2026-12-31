@@ -27,7 +27,7 @@ garaho2k/
 ├── rootfs/                    # mmdebstrap による Debian trixie armhf rootfs 再現レシピ・設定パッケージ生成
 ├── devices/                   # SoC・端末別の宣言的設定とカーネル設定
 │   ├── common/                # 両機種で使う設定（ブラウザ・セッション・udev・feedbackd テーマ・config-pkg の共通分）
-│   ├── msm8909/               # 両機種共通のカーネル設定 (kernel.config)
+│   ├── msm8909/               # 両機種共通のカーネル設定 (kernel.config) とブートローダーの文書 (LK2ND.md)
 │   ├── kyocera-kyf31/         # KYF31 向けの差分（shell.ini のキー割り当て）
 │   └── kyocera-kyf39/         # KYF39 向けハードウェア差分・DTS/lk2nd 参照定義
 ├── system/                    # ハードウェア・通信デーモン群
@@ -60,8 +60,10 @@ garaho2k/
 詳細な設計・手順・構成は以下を参照してください：
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Garaho2k の全体設計と技術選定
 - [`docs/BUILD-AND-DEPLOY.md`](docs/BUILD-AND-DEPLOY.md) — ビルド・実機配置・検証手順（端末用のできあがったファイルは配っていません。ここの手順で作ります）
-- [`docs/PHONE-INSTALL.md`](docs/PHONE-INSTALL.md) — 未改造の携帯の中身を保存して、初めて入れる手順
-- [`docs/PHONE-RESTORE.md`](docs/PHONE-RESTORE.md) — 前の版に戻す手順、元の Android に戻す手順
+- [`docs/PHONE-INSTALL.md`](docs/PHONE-INSTALL.md) — 携帯に初めて入れる手順（ここから順に進めます）
+- [`devices/msm8909/LK2ND.md`](devices/msm8909/LK2ND.md) — KYF31 と KYF39 のブートローダー: 中身の保存、lk2nd の書き込み、元の Android への戻し方
+- [`docs/PHONE-RESTORE.md`](docs/PHONE-RESTORE.md) — 前の版に戻す手順、garaho2k を消す手順
+- [`docs/BOOTLOADER.md`](docs/BOOTLOADER.md) — 本体がブートローダーに求めること（別の機種で動かしたい人向け）
 - [`docs/PACKAGING.md`](docs/PACKAGING.md) — PC に入れるパッケージのルール
 - [`docs/RELEASING.md`](docs/RELEASING.md) — リリースの作り方
 - [`docs/REPOSITORY-LAYOUT.md`](docs/REPOSITORY-LAYOUT.md) — ディレクトリ構成・外部リポジトリ・パッチ列
@@ -142,7 +144,7 @@ deb を作るには `git`、`make`、`sudo`、`curl`、`python3`、`mmdebstrap` 
 カーネルやブートローダ、単独プロジェクトとして独立性の高いランタイムは本モノレポには混ぜず、`versions.lock` で正確なリポジトリ URL とコミット SHA を固定しています。
 
 - **`linux`**: メインライン Linux カーネル (`kyf31` / `kyf39`)
-- **`lk2nd`**: セカンドステージブートローダ (`/cache` ext4 `extlinux` 起動対応)
+- **`lk2nd`**: KYF31 と KYF39 で使うブートローダー (`/cache` ext4 `extlinux` 起動対応)。本体とは分けて扱います
 - **`micromidp`** & **`micro-smaf-synth`**: J2ME / MIDP / KJX ランタイムおよびマイコン向け軽量 SMAF ソフトウェアシンセサイザ
 
 ---

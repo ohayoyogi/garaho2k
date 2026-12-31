@@ -22,4 +22,4 @@ KYF39 と共通の設定は [`../common/`](../common/README.md) にあります�
 ## ブートローダ・DTB 参照先（`versions.lock`）
 
 - **DTB**: `qcom-msm8909-kyocera-kyf31.dtb`（`LINUX_KYF31_BRANCH` = `kyf31`）
-- **lk2nd**: `LK2ND_KYF31_BRANCH` = `kyf31-ext4`（`/cache` ext4 からの `extlinux` 起動 + AVB1 署名スクリプト）
+- **lk2nd**: `LK2ND_KYF31_BRANCH` = `kyf31-ext4`。使い方は [`../msm8909/LK2ND.md`](../msm8909/LK2ND.md)

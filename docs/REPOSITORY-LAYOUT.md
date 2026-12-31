@@ -10,7 +10,7 @@
 |---|---|---|
 | `boot/` | `initramfs` スクリプト、ブートイメージ作成、モデム・音声・カメラ・ワンセグ等の端末側補助ツール | MIT（`LICENSES.md` の例外を除く） |
 | `rootfs/` | `mmdebstrap` による Debian 13 `trixie` `armhf` rootfs 再現レシピと設定パッケージ生成スクリプト | MIT |
-| `devices/` | 両機種で使う設定 (`common/`)、SoC 共通カーネル設定 (`msm8909/kernel.config`)、端末別の差分 (`kyocera-kyf31/`, `kyocera-kyf39/`) | MIT（同上） |
+| `devices/` | 両機種で使う設定 (`common/`)、SoC 共通のカーネル設定とブートローダーの文書 (`msm8909/`)、端末別の差分 (`kyocera-kyf31/`, `kyocera-kyf39/`) | MIT（同上） |
 | `tools/` | ホスト側 chroot ラッパ、AVB1 署名、KEDL 書き込み、画面キャプチャ・テスト支援スクリプト | MIT |
 | `system/wroomd/` | QMI/QMUX モデム・SMS・モバイルデータ管理デーモン (Rust)。既定は ModemManager で、これは予備 | `GPL-3.0-or-later` (`COPYING.md`) |
 | `system/sysd/` | 一般ユーザーの UI の代わりに特権の操作（スリープ、機内モード、Wi-Fi の設定、録画の保存など）をするデーモン (C) | `GPL-3.0-or-later` |
@@ -53,7 +53,7 @@
 | リポジトリ | 役割 | `versions.lock` キー |
 |---|---|---|
 | `linux` | メインライン Linux カーネル (`kyf31` / `kyf39`) | `LINUX_REPO`, `LINUX_KYF31_COMMIT`, `LINUX_KYF39_COMMIT` |
-| `lk2nd` | Qualcomm セカンドステージブートローダ | `LK2ND_REPO`, `LK2ND_KYF31_COMMIT`, `LK2ND_KYF39_COMMIT` |
+| `lk2nd` | KYF31 と KYF39 で使うブートローダー（[`devices/msm8909/LK2ND.md`](../devices/msm8909/LK2ND.md)）。本体の一部ではない | `LK2ND_REPO`, `LK2ND_KYF31_COMMIT`, `LK2ND_KYF39_COMMIT` |
 | `micromidp` | J2ME / MIDP / KJX ランタイム | `MICROMIDP_REPO`, `MICROMIDP_COMMIT` |
 | `micro-smaf-synth` | マイコン動作を想定した独立の軽量 SMAF ソフトウェアシンセサイザライブラリ | `MICRO_SMAF_SYNTH_REPO`, `MICRO_SMAF_SYNTH_COMMIT` |
 | `sonic011gamer/kedl` | 無改変の KEDL 書き込みツール | `KEDL_REPO` |

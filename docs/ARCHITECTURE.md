@@ -14,11 +14,13 @@
 | メイン画面 | 480×854 FWVGA MIPI DSI (`jdi`) | 480×854 FWVGA MIPI DSI (`jdi` / `djn1` / `djn2`) | mainline に MDP3 DRM ドライバが無いため、`msm-mdp3-lite` でブートローダ初期化済みパイプラインを引き継ぐ |
 | 背面サブ画面 | 128×36 モノクロ OLED (`LD7032`) | 同左 | メイン画面 (`card0`) と分離した `card1` として `system/subdisplay` が描画 |
 | 物理キー | 十字・決定・4 ソフトキー・テンキー・通話/クリア/終話・刻印 F5〜F7・サイドキー・開閉センサ | 同左（刻印 F5〜F7・キー面タッチ・ワンセグ・赤外線なし） | すべての操作を物理キーのみで完結させる。機種差は `ui/libbananui/data/devices/<compatible>.ini` で吸収 |
-| 充電 IC / USB | SMB1357 / microUSB | SMB358 / USB Type-C | 端末の `boot`/`recovery`/`system` は OS 側書き込み保護。初回のみ KEDL で `boot` に `lk2nd` を書き、以降は `/cache` と `/data` で更新 |
+| 充電 IC / USB | SMB1357 / microUSB | SMB358 / USB Type-C | 端末の `boot`/`recovery`/`system` は OS 側書き込み保護。初回のみブートローダーを準備し（この 2 機種は `boot` に lk2nd を書く）、以降は `/cache` と `/data` で更新 |
 
 ---
 
 ## 2. 起動チェーン
+
+garaho2k の本体は、`/cache` の `extlinux.conf` から起動できるブートローダーの上で動きます。どのブートローダーを使うかは機種で決まり、求める条件は [BOOTLOADER.md](BOOTLOADER.md) にまとめています。KYF31 と KYF39 では lk2nd を使い、次の順に起動します。
 
 ```text
 純正 SBL1 / aboot (AOSP テスト鍵 AVB1 検証)
@@ -29,7 +31,7 @@
                     └─▶ /data/local/trixie (p18): Debian 13 armhf + Garaho2k UI
 ```
 
-- `lk2nd` を一度 `boot` に入れることで、カーネル・DTB・initramfs の更新はすべて `/cache/extlinux/` 直下に世代名付きの通常ファイルを配置し、`extlinux.conf` を1回の rename で置換して切り替えます。前世代は同じディレクトリの `extlinux.conf.prev` とその参照ファイルで保持します。
+- ブートローダーを一度準備すれば、カーネル・DTB・initramfs の更新はすべて `/cache/extlinux/` 直下に世代名付きの通常ファイルを配置し、`extlinux.conf` を1回の rename で置換して切り替えます。前世代は同じディレクトリの `extlinux.conf.prev` とその参照ファイルで保持します。
 - **重要制約**: `lk2nd` の ext4 リーダはジャーナル回復（`EXT3_FEATURE_INCOMPAT_RECOVER`）を行わないため、`/cache`（`mmcblk0p17`）は書き込み後に必ずアンマウントしてから再起動します。
 
 ---

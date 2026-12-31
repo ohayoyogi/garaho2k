@@ -4,7 +4,7 @@
 
 最初の版です。試してもらう段階で、確かめていないところが残っています。
 
-配るのは、エミュレータの deb だけです。端末用は、ソースから作って入れます（[作る手順](docs/BUILD-AND-DEPLOY.md)、[入れる手順](docs/PHONE-INSTALL.md)、[戻す手順](docs/PHONE-RESTORE.md)）。
+配るのは、エミュレータの deb だけです。端末用は、ソースから作って入れます（[作る手順](docs/BUILD-AND-DEPLOY.md)、[入れる手順](docs/PHONE-INSTALL.md)、[戻す手順](docs/PHONE-RESTORE.md)、KYF31 と KYF39 の[ブートローダー](devices/msm8909/LK2ND.md)）。
 
 > **緊急通報（110、118、119）につながるかは確かめていません。** 命や安全に関わる連絡には、必ず別の電話を使ってください。
 
