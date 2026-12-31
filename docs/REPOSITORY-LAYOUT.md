@@ -10,7 +10,7 @@
 |---|---|---|
 | `boot/` | `initramfs` スクリプト、ブートイメージ作成、モデム・音声・カメラ・ワンセグなどの端末側補助ツール | MIT（`LICENSES.md` の例外を除く） |
 | `rootfs/` | `mmdebstrap` による Debian 13 `trixie` `armhf` rootfs 再現レシピと設定パッケージ生成スクリプト | MIT |
-| `devices/` | 両機種で使う設定 (`common/`)、SoC 共通のカーネル設定とブートローダーの文書 (`msm8909/`)、端末別の差分 (`kyocera-kyf31/`, `kyocera-kyf39/`) | MIT（同上） |
+| `devices/` | KYF31 と KYF39 で使う設定 (`common/`)、SoC 共通のカーネル設定とブートローダーの文書 (`msm8909/`)、端末別の差分 (`kyocera-kyf31/`, `kyocera-kyf39/`) | MIT（同上） |
 | `tools/` | ホスト側 chroot ラッパー、AVB1 署名、KEDL 書き込み、画面キャプチャ・テスト支援スクリプト | MIT |
 | `system/wroomd/` | QMI/QMUX モデム・SMS・モバイルデータ管理デーモン (Rust)。既定は ModemManager で、これは予備 | `GPL-3.0-or-later` (`COPYING.md`) |
 | `system/sysd/` | 一般ユーザーの UI に代わり、特権操作（スリープ、機内モード、Wi-Fi の設定、録画の保存など）を行うデーモン (C) | `GPL-3.0-or-later` |
