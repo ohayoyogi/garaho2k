@@ -49,7 +49,7 @@ DEVICE=kyf39 G2K_WORKSPACE=/別の場所 scripts/build-all.sh
 
 1. `git push origin main "v$(cat VERSION)"`
 2. GitHub の Releases に、`docs/releases/<版>.md` を本文にして作る。付けるもの:
-   - エミュレータの deb
+   - エミュレータの deb。GitHub は名前の `~` を別の文字に変えるので、`garaho2k-emulator_<版>_ubuntu24.04_amd64.deb` という名前の写しを付ける
    - `SHA256SUMS`（`sha256sum FILE... > SHA256SUMS`）
 3. 本文の最初に、緊急通報を確かめていないことを書く。端末用のビルド済みファイルは付けず、ソースから作る手順（`docs/BUILD-AND-DEPLOY.md`）を案内する。
 4. GPL、LGPL の部品のソースの場所として、このタグと `versions.lock` を案内する。
