@@ -57,30 +57,3 @@
 | `micromidp` | J2ME / MIDP / KJX ランタイム | `MICROMIDP_REPO`, `MICROMIDP_COMMIT` |
 | `micro-smaf-synth` | マイコン動作を想定した独立の軽量 SMAF ソフトウェアシンセサイザライブラリ | `MICRO_SMAF_SYNTH_REPO`, `MICRO_SMAF_SYNTH_COMMIT` |
 | `sonic011gamer/kedl` | 無改変の KEDL 書き込みツール | `KEDL_REPO` |
-
----
-
-## 付録：旧分散リポジトリからの統合対応表
-
-`garaho2k` は `kyf31-mainline` をルート履歴とし、旧来の分散リポジトリ群を `git subtree` で履歴ごと統合して構築されています。
-
-| `garaho2k/` パス | 旧リポジトリ | 取り込み元ブランチ |
-|---|---|---|
-| `boot/`, `rootfs/`, `docs/`, `patches/feedbackd/`, `devices/common/`, `devices/kyocera-kyf31/` | `kyf31-mainline` | `docs-reproduce` |
-| `tools/` | `kyf31-tools` | `main`（+ `rust_cross.sh`, `amd64_chroot.sh`） |
-| `system/wroomd/` | `wroomd` | `powersave-restart` |
-| `system/sysd/` | なし（`garaho2k` で新しく作った） | – |
-| `system/login1-shim/` | なし（`garaho2k` で新しく作った） | – |
-| `system/callaudio/` | `callaudio` | `main` |
-| `system/subdisplay/` | `kyf31-subdisplay` | `unplug-timer` |
-| `ui/libbananui/` | `libbananui` | `debian-packaging`（`device-profile` を含む） |
-| `ui/shell/` | `bananui-shell` | `record-mark` + `debian-packaging` |
-| `ui/apps/` | `bananui-utilities` | `main` + `video-slice-threads` + `j2me-kjx` + `notes-keitai` + `debian-packaging` |
-| `ui/clock/` | `bananui-clock` | `feedback` |
-| `ui/browser/` | `keypad-browser` | `site-ua` |
-| `ui/flashlite/` | `flashlite-player` | `main` |
-| `ui/flashlite-standby/` | `flashlite-poc` | `main` |
-| `emulator/` | `bananui-emulator` | `main` |
-| `patches/ruffle/` | `ruffle-kyf31` | `phone-keycodes`（16 パッチ線形化） |
-| `patches/mesa/` | `mesa-kyf31` | `a304-constwfi`（`kyf31-a304`〜`a304-place` を含む線形 8 コミット） |
-| `patches/libcamera/` | `libcamera-kyf31` | `kyf31-long-exposure` |
