@@ -2,7 +2,7 @@
 ==================
 bananui-session.service は互換性のため root の VT 7 セッションとして動作します。
 適切な権限分離とログイン方式は各デバイスで設定してください。
-/etc/bananui/phoc.ini をベースに shell.ini の scale を追加します。
+/etc/bananui/phoc.ini をベースに、shell.ini の scale が追加されます。
 phoc は [output:*] を解釈しないため、/sys/class/drm の各コネクタ（DSI-1 など）について
 [output:名前] に scale を書きます。ベースの scale 行は使われません。
 蓋、外部画面、キーボード配列、power-request FIFO の処理は含みません。
