@@ -32,7 +32,7 @@ rootfs/compare-rootfs.sh t            # 実機の記録（docs/rootfs）と比�
 
 ### 実機の rootfs と同じにしたこと
 - ドキュメント、man、翻訳、ヘッダー、`/usr/lib/gcc`、`/usr/lib/llvm-19` は、dpkg の path-exclude で入れない（実機の rootfs の写しで除いたものに合わせるため）。copyright のファイルは残す。
-- 実機の rootfs にはビルド用のパッケージ（コンパイラ、`-dev`）も入っているので、それも入れる。
+- 実機の rootfs にはビルド用のパッケージ（コンパイラ、`-dev`）も入っているので、パッケージとしては入れる。中のヘッダーなどは上のとおり入れない（`BUILD_TREE=1` のときだけ残す）。
 
 ## kyf31-config パッケージ
 
@@ -68,7 +68,7 @@ rootfs/compare-rootfs.sh t            # 実機の記録（docs/rootfs）と比�
   SMS・通話履歴・連絡先・アラーム（`/var/lib/bananui`、`/var/lib/wroomd`）、machine-id。
   入れ替えるとき、SMS 経路のバックアップと復元マーカーがある場合は次回起動での照合に必要なので、
   `/var/lib/bananui-modem` を所有者・権限ごと移す（root、ディレクトリ 0700、ファイル 0600）。
-  実機に入れるときに、machine-id を `dbus-uuidgen > /etc/machine-id` で作る。
+  実機に入れるときに machine-id を作る（`scripts/first-install.py` は `/proc/sys/kernel/random/uuid` から作る）。
 
 ## まだ無いもの
 
