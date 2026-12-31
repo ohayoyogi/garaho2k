@@ -103,6 +103,8 @@ fi2k backup ~/$DEVICE-backup
 
 書き換えるのは `boot` だけです。書いた後、元の Android は電源を入れても起動しなくなります。2 の保存があれば戻せます。
 
+`modemst1/2`、`fsg`、`fsc`、`persist`、`cdt`、`aboot`、`sbl1` には、絶対に書き込まないでください。
+
 ```sh
 fi2k write-boot ~/$DEVICE-backup boot/out/lk2nd-$DEVICE/lk2nd-$DEVICE-signed.img
 ```
@@ -151,8 +153,6 @@ boot after: sum … vs …: VERIFIED
 【KYF39】ケーブルを挿したまま電源を入れると、lk2nd の画面が出ても `fastboot devices` に何も出ない（または 25 秒ほどで消える）ことがあります。画面が出てからケーブルを挿し直すと出ます。原因は分かっていません。
 
 **`fastboot devices` に携帯が出たら、準備は終わりです。** [PHONE-INSTALL.md の 3](../../docs/PHONE-INSTALL.md#3-本体を入れる) に進んでください。
-
-`modemst1/2`、`fsg`、`fsc`、`persist`、`cdt`、`aboot`、`sbl1` には、絶対に書き込まないでください。
 
 ## lk2nd を fastboot で待たせる
 
