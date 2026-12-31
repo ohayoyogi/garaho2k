@@ -1,4 +1,4 @@
-> ビルドとインストールのコマンドは utilities リポジトリのルートで実行してください。TV は `-Dtv=enabled` を指定します。
+> ビルドとインストールのコマンドは `ui/apps/` で実行してください。TV は `-Dtv=enabled` を指定します。
 
 # 電話帳・通話履歴
 
@@ -15,7 +15,7 @@ meson test -C build --print-errorlogs
 meson install -C build
 ```
 
-アプリ、デーモン、`share/applications/bananui-contacts.desktop` がインストールされます。シェル側の変更は不要です。
+アプリ、デーモン、`share/applications/org.bananui.Contacts.desktop` と `org.bananui.CallHistory.desktop` がインストールされます。シェル側の変更は不要です。
 
 端末の rootfs 内の起動スクリプトで、システム D-Bus が利用できる状態になってから一度だけ次を実行します。ModemManager（既定）と wroomd のどちらを使う場合も、それらの起動前でも起動後でも監視できます。以下で wroomd と書いた動きは、ModemManager でも同じです。
 
@@ -49,9 +49,9 @@ BANANUI_CONTACTS_DIR=/var/lib/bananui /usr/local/bin/bananui-calllogd &
 
 `BANANUI_CONTACTS_DIR` で両プログラムの保存先を変更できます。両方に同じ値を指定してください。二重起動を防ぐ `contacts-app.lock`、`calllogd.lock` と、履歴の変更を排他制御する `call-history.lock` も同じ場所に0600で作ります。履歴の追記・削除はロック後に最新ファイルを読み直します。読めない／破損したファイルを空データで上書きしません。バックアップからの復旧はプログラム停止中に行ってください。
 
-発信はシステムバス上の `de.abscue.obp.Wroomd.Slot.Dial` を呼びます。シェルと同じ通話オブジェクトが作られ、シェルの通話画面が表示される構成です。シェルの非公開関数や別のモデム経路は使いません。
+発信は、ModemManager では `org.freedesktop.ModemManager1.Modem.Voice` の `CreateCall` で通話を作って `Start` を呼び、wroomd ではシステムバス上の `de.abscue.obp.Wroomd.Slot.Dial` を呼びます。シェルと同じ通話オブジェクトが作られ、シェルの通話画面が表示される構成です。シェルの非公開関数や別のモデム経路は使いません。
 
-デーモンは `/de/abscue/obp/Wroomd` の ObjectManager を監視します。通話の追加、プロパティ変更、削除を検知し、削除時に1件保存します。着信が `active` にならず終了すると不在着信、`active` または `hold` を確認した着信は着信として記録します。番号非通知（空欄）の通話も保存します。履歴の氏名は表示時に電話帳と照合し、ハイフン・空白の除去と `+81` / 国内先頭 `0` の同一視を行います。
+デーモンは ModemManager（`/org/freedesktop/ModemManager1`）か wroomd（`/de/abscue/obp/Wroomd`）の ObjectManager を監視します。通話の追加、プロパティ変更、削除を検知し、削除時に1件保存します。着信が `active` にならず終了すると不在着信、`active` または `hold` を確認した着信は着信として記録します。番号非通知（空欄）の通話も保存します。履歴の氏名は表示時に電話帳と照合し、ハイフン・空白の除去と `+81` / 国内先頭 `0` の同一視を行います。
 
 ポーリング、定期タイマー、wake lock はありません。起動時と wroomd の再接続時に既存オブジェクトも読み取ります。日時は最初に観測した時刻、通話時間は最初に応答を確認してから削除までの秒数（保留時間を含む）です。時刻変更の影響を避けるため時間差には `CLOCK_BOOTTIME` を使います。
 
@@ -64,8 +64,8 @@ BANANUI_CONTACTS_DIR=/var/lib/bananui /usr/local/bin/bananui-calllogd &
 画面用の架空データは、空の専用保存先を指定して生成できます。このツールはインストールされません。
 
 ```sh
-BANANUI_CONTACTS_DIR="$PWD/build/demo-state" build/contacts-demo-data
-BANANUI_CONTACTS_DIR="$PWD/build/demo-state" build/bananui-contacts
+BANANUI_CONTACTS_DIR="$PWD/build/demo-state" build/apps/contacts/contacts-demo-data
+BANANUI_CONTACTS_DIR="$PWD/build/demo-state" build/apps/contacts/bananui-contacts
 ```
 
 実機での発信画面・着信・かな入力・スリープ復帰の最終確認は別途必要です。架空データの番号へ実際に発信しないでください。
