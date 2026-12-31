@@ -59,7 +59,9 @@ garaho2k/
 
 詳細な設計・手順・構成は以下を参照してください：
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Garaho2k の全体設計と技術選定
-- [`docs/BUILD-AND-DEPLOY.md`](docs/BUILD-AND-DEPLOY.md) — ビルド・実機配置・検証手順（端末用のできあがったファイルは配っていません。ここの手順で作って入れます）
+- [`docs/BUILD-AND-DEPLOY.md`](docs/BUILD-AND-DEPLOY.md) — ビルド・実機配置・検証手順（端末用のできあがったファイルは配っていません。ここの手順で作ります）
+- [`docs/PHONE-INSTALL.md`](docs/PHONE-INSTALL.md) — 未改造の携帯の中身を保存して、初めて入れる手順
+- [`docs/PHONE-RESTORE.md`](docs/PHONE-RESTORE.md) — 前の版に戻す手順、元の Android に戻す手順
 - [`docs/PACKAGING.md`](docs/PACKAGING.md) — PC に入れるパッケージのルール
 - [`docs/RELEASING.md`](docs/RELEASING.md) — リリースの作り方
 - [`docs/REPOSITORY-LAYOUT.md`](docs/REPOSITORY-LAYOUT.md) — ディレクトリ構成・外部リポジトリ・パッチ列

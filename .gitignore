@@ -44,6 +44,7 @@ __pycache__/
 
 # Fetched sources and downloads (scripts/fetch-pinned.sh, boot/fetch-busybox.sh)
 /boot/linux*/
+/tools/kedl/
 /boot/src/
 /boot/dl/
 /boot/initramfs-kyf31.cpio.gz

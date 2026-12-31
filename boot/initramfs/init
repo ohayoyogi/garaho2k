@@ -305,7 +305,8 @@ save_boot_log() (
 	fi
 )
 # END boot log
-(sleep 20; save_boot_log) &
+# (not in the installer image, which writes nothing before it is told to)
+grep -qw kyf31.nolog /proc/cmdline || (sleep 20; save_boot_log) &
 # Unattended tests: a script on userdata, started on every boot (e.g. to resume a
 # night test after a watchdog reset). Remove the file to stop it.
 if [ -f /data/local/kyf31/boot-hook.sh ]; then

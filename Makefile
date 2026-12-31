@@ -3,7 +3,7 @@
 SHELL := /bin/sh
 OUT_DIR ?= $(CURDIR)/out
 
-.PHONY: help ui ui-test debs device-config prepare-ruffle flashlite standby wroomd emulator emulator-deb kernel rootfs-init initramfs cache-payload boot-image lk2nd mesa micromidp libcamera rootfs check
+.PHONY: help ui ui-test debs device-config prepare-ruffle flashlite standby wroomd emulator emulator-deb kernel rootfs-init initramfs cache-payload boot-image install-image kedl lk2nd mesa micromidp libcamera rootfs check
 
 help:
 	@echo "Garaho2k build targets:"
@@ -22,6 +22,8 @@ help:
 	@echo "  make initramfs       - Assemble boot/initramfs-kyf31.cpio.gz from boot/rootfs-init"
 	@echo "  make cache-payload   - boot/out/extlinux-DEVICE.tar.gz for /cache (after kernel and initramfs)"
 	@echo "  make boot-image      - Kernel and initramfs for starting from RAM (fastboot boot), DEVICE=kyf31|kyf39"
+	@echo "  make install-image   - boot/out/boot-install[-kyf39].img, the RAM image for scripts/first-install.py"
+	@echo "  make kedl            - Fetch the pinned KEDL tool into tools/kedl"
 	@echo "  make lk2nd           - Fetch the pinned lk2nd, build and AVB1-sign it (DEVICE=kyf31|kyf39)"
 	@echo "  make mesa            - Optional: build the A304 Mesa for trying the GPU, install /usr/local/mesa-a304"
 	@echo "  make micromidp       - Build micromidp (KDDIP, mss synth), install /opt/micromidp in the rootfs"
@@ -74,6 +76,12 @@ cache-payload:
 boot-image:
 	./tools/scripts/mm_chroot.sh '/work/garaho2k/boot/mk-boot.sh $(DEVICE)'
 
+install-image:
+	./tools/scripts/mm_chroot.sh 'INSTALL=1 /work/garaho2k/boot/mk-boot.sh $(DEVICE)'
+
+kedl:
+	./scripts/fetch-pinned.sh kedl tools/kedl
+
 lk2nd:
 	./boot/build-lk2nd.sh $(DEVICE)
 
@@ -114,4 +122,6 @@ check:
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; sh ./rootfs/mk-kyf31-config.sh "$$tmp" >/dev/null && test -f "$$tmp"/kyf31-config_*_all.deb
 	@echo "Testing the rules for packages for PCs..."
 	@python3 scripts/test-deb-footprint.py 2>&1 | tail -n 1 | grep -qx OK
+	@echo "Testing the first installation's checks..."
+	@python3 boot/tests/test-first-install.py 2>&1 | tail -n 1 | grep -qx OK
 	@echo "All host checks passed."

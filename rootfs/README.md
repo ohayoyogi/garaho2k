@@ -74,7 +74,8 @@ rootfs/compare-rootfs.sh t            # 実機の記録（docs/rootfs）と比�
 
 ## まだ無いもの
 
-- 入れ替えのスクリプト。最初の入れ方は `../docs/BUILD-AND-DEPLOY.md` 3-3。広げると約 1.8 GB で、
+- 使っている実機の rootfs を新しいものと入れ替えるスクリプト（初めて入れるときのものは
+  `../scripts/first-install.py`、手順は `../docs/PHONE-INSTALL.md`）。広げると約 1.8 GB で、
   /data は 4 GB なので、古いものと並べて置くと余裕が少ない。入れ替えるときは、上の「端末ごとのデータ」を移す。
 - ビルド用のパッケージを除いた、実機用だけの rootfs（`packages-build.txt`）。除くと、
   それらが依存で入れていた共有ライブラリが足りなくなるので、先に名前で並べる必要がある。

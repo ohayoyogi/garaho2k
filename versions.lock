@@ -29,6 +29,7 @@ MICRO_SMAF_SYNTH_COMMIT="f91b193c12b74954eb71f573a40a9c68ea600224"
 # Kyocera EDL flashing tool (unmodified upstream)
 KEDL_REPO="https://github.com/sonic011gamer/kedl.git"
 KEDL_BRANCH="master"
+KEDL_COMMIT="4cd0eae0caa74ddfe862cb064748bfa211d31a6c"
 
 # --- Patched Upstream Base Revisions (see patches/*/) ---
 

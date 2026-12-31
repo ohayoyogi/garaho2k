@@ -36,12 +36,13 @@ DEVICE=kyf39 G2K_WORKSPACE=/別の場所 scripts/build-all.sh
 
 ## 3. 端末への入れ方と戻し方
 
-作ったものを入れる手順は [`BUILD-AND-DEPLOY.md`](BUILD-AND-DEPLOY.md) の 3 にあります。その前と後の、次のことは別の文書に書きます（準備中）。
-
 | 文書 | 中身 |
 |---|---|
-| `docs/PHONE-INSTALL.md` | 端末を買った状態から、KEDL の用意、保全のダンプ、lk2nd の書き込みまで。続きは `BUILD-AND-DEPLOY.md` 3-2 から。使うスクリプトは `tools/scripts/` に置く |
-| `docs/PHONE-RESTORE.md` | 前の版に戻す、元の Android に戻す |
+| [`PHONE-INSTALL.md`](PHONE-INSTALL.md) | 未改造の端末の中身を保存して、初めて入れるまで |
+| [`PHONE-RESTORE.md`](PHONE-RESTORE.md) | 前の版に戻す、元の Android に戻す |
+| [`BUILD-AND-DEPLOY.md`](BUILD-AND-DEPLOY.md) の 3 | 個々の道具と、入れた後の更新 |
+
+リリースの前に、2 つの文書の最後にある「確認の状況」を、試した結果に合わせて直します。
 
 ## 4. 公開
 

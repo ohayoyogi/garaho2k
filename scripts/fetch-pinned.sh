@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 # Check out one of the external repositories pinned in versions.lock at its commit.
-#   fetch-pinned.sh linux-kyf31|linux-kyf39|lk2nd-kyf31|lk2nd-kyf39|micromidp|settings-daemons DEST
+#   fetch-pinned.sh linux-kyf31|linux-kyf39|lk2nd-kyf31|lk2nd-kyf39|micromidp|settings-daemons|kedl DEST
 # DEST is created (shallow, only that commit) or, if it is already a checkout, moved to the
 # commit. Private repositories need git credentials for github.com.
 set -eu
@@ -15,6 +15,7 @@ case $1 in
 	lk2nd-kyf39) url=$LK2ND_REPO; rev=$LK2ND_KYF39_COMMIT ;;
 	micromidp) url=$MICROMIDP_REPO; rev=$MICROMIDP_COMMIT ;;
 	settings-daemons) url=$SETTINGS_DAEMONS_REPO; rev=$SETTINGS_DAEMONS_COMMIT ;;
+	kedl) url=$KEDL_REPO; rev=$KEDL_COMMIT ;;
 	*) echo "unknown repository $1" >&2; exit 2 ;;
 esac
 D=$2
