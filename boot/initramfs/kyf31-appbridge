@@ -9,7 +9,9 @@
 #   usb-request:    mtp 1 | mtp 0                       -> kyf31-mtp on | off
 #     usb-mtp       on | off | error (written by kyf31-mtp)
 #     camera/preview.ppm  replaced atomically while previewing (kyf31-pixcam -p)
-#     camera/status       appended: focusing ID | shooting ID | done ID PATH | error ID MSG
+#     camera/status       appended: focusing ID | shooting ID | captured ID (the phone may
+#                         move again) | done ID PATH | error ID MSG
+# After captured, the next shoot may be sent: photos are saved behind it, in order.
 # Photos are delivered with the UI user's own rights. The camera's model-specific parts
 # (sensor, modes, tuning) come from kyf31-camera-profile.
 . /bin/kyf31-session
@@ -127,6 +129,13 @@ pv_size=
 # kyf31-pixcam -p prints its converged 3A line when stopped; the next preview and the shot
 # start from it (exposure_us=N gain=N red=N blue=N ...)
 STATE=/run/kyf31-pixcam.state
+# On a model whose preview runs in the photos' own mode, a photo is a frame of the running
+# preview: nothing stops and nothing starts for it.
+live=
+[ -n "$CAM_SENSOR" ] && [ "$CAM_PREVIEW" = "$CAM_STILL" ] && live=1
+save_dir=
+saver_pid=
+last_stamp=
 pv_init() {	# us,gain,red,blue,focus (focus -1: not focused)
 	sed -n 's/^exposure_us=\([0-9]*\) gain=\([0-9]*\) red=\([0-9]*\) blue=\([0-9]*\) focus=\(-*[0-9]*\).*/\1,\2,\3,\4,\5/p' "$STATE" 2>/dev/null | tail -1
 }
@@ -141,9 +150,9 @@ lens_release() {
 	[ -n "$lens_held" ] && exec 4>&-
 	lens_held=
 }
-preview_stop() {
+preview_stop() {	# [USR1]: let it finish focusing first, for the shot
 	[ -n "$pv_pid" ] || return 0
-	kill -TERM "$pv_pid" 2>/dev/null
+	kill -"${1:-TERM}" "$pv_pid" 2>/dev/null
 	wait "$pv_pid" 2>/dev/null
 	pv_pid=
 	[ -s $STATE.new ] && mv $STATE.new $STATE
@@ -161,12 +170,20 @@ preview_start() {
 		st "error preview カメラの経路を設定できません"
 		return
 	fi
+	[ -z "$live" ] || live_size=$(cam_output_size 2>&3)
 	lens_hold
 	init=$(pv_init)
+	old=$(stat -c %i "$CAM/preview.ppm" 2>/dev/null)
 	kyf31-pixcam $(cam_pixcam_opts) -p "$CAM/preview.ppm" -s "$pv_size" ${init:+-I $init} \
-		> $STATE.new 2>&3 3>&- &
+		${live:+-o "$save_dir/snap"} > $STATE.new 2>&3 3>&- 5>&- &
 	pv_pid=$!
-	sleep 1
+	# until its first picture (a new file), or a second
+	n=0
+	while [ "$n" -lt 20 ] && kill -0 "$pv_pid" 2>/dev/null &&
+	      [ "$(stat -c %i "$CAM/preview.ppm" 2>/dev/null)" = "$old" ]; do
+		usleep 50000
+		n=$((n + 1))
+	done
 	if ! kill -0 "$pv_pid" 2>/dev/null; then
 		wait "$pv_pid" 2>/dev/null
 		pv_pid=
@@ -199,7 +216,62 @@ valid_id() {
 	[ "${#1}" -le 64 ]
 }
 
+# "YYYYmmdd_HHMMSS" of now, with _2 and so on for more photos in the same second
+photo_stamp() {
+	stamp=$(date +%Y%m%d_%H%M%S)
+	if [ "$stamp" = "$last_stamp" ]; then
+		stamps=$((stamps + 1))
+		stamp=${stamp}_$stamps
+	else
+		last_stamp=$stamp
+		stamps=1
+	fi
+}
+
+# Photos on their way to the UI user, one after the other: "FRAME SIZE ID NAME" lines
+save_loop() {
+	while read -r frame size id name; do
+		if cam_jpeg "$frame" "$size" "$frame.jpg" 2>&3 && deliver_photo "$name" < "$frame.jpg"; then
+			st "done $id $PICS/$name"
+		else
+			st "error $id 写真を保存できません"
+		fi
+		rm -f "$frame" "$frame.jpg"
+	done
+}
+
+# A frame of the running preview; it is saved in the background.
+shoot_live() {
+	id=$1
+	st "shooting $id"
+	rm -f "$save_dir/snap"
+	kill -USR2 "$pv_pid" 2>/dev/null
+	# A running focus sweep is finished first, which takes a few seconds.
+	n=0
+	while [ ! -e "$save_dir/snap" ] && [ "$n" -lt 1000 ] && kill -0 "$pv_pid" 2>/dev/null; do
+		usleep 10000
+		n=$((n + 1))
+	done
+	if [ ! -e "$save_dir/snap" ]; then
+		st "error $id 撮影に失敗しました"
+		return
+	fi
+	photo_stamp
+	frame=$save_dir/$stamp
+	mv "$save_dir/snap" "$frame"
+	st "captured $id"
+	echo "$frame $live_size $id ${UI_MODEL}_$stamp.jpg" >&5
+	# 12 MB of RAM each: let the saving catch up after a few
+	while [ "$(ls "$save_dir" | grep -c '^[0-9_]*$')" -gt 4 ] && kill -0 "$saver_pid" 2>/dev/null; do
+		usleep 50000
+	done
+}
+
 shoot() {
+	if [ -n "$live" ] && [ -n "$pv_pid" ] && kill -0 "$pv_pid" 2>/dev/null; then
+		shoot_live "$1"
+		return
+	fi
 	id=$1
 	resume=$pv_size
 	[ -n "$pv_pid" ] || resume=
@@ -207,8 +279,8 @@ shoot() {
 		st "error $id この機種のカメラには対応していません"
 		return
 	fi
-	preview_stop
 	st "focusing $id"
+	preview_stop USR1
 	shot_dir=$(mktemp -d "$L/run/kyf31-shot.XXXXXX") || {
 		st "error $id 撮影に失敗しました"
 		[ -z "$resume" ] || preview_start "$resume"
@@ -221,7 +293,7 @@ shoot() {
 	[ -n "$resume" ] && init=$(pv_init)
 	# kyf31-pixshot prints the converged 3A line, "captured" once the sensor is free, then
 	# the JPEG. The preview comes back while the JPEG is still being written.
-	PIXINIT=$init setsid kyf31-pixshot "$tmp" > "$out" 2>&3 3>&- &
+	PIXINIT=$init setsid kyf31-pixshot "$tmp" > "$out" 2>&3 3>&- 5>&- &
 	sp=$!
 	shot=
 	while kill -0 $sp 2>/dev/null; do
@@ -231,13 +303,17 @@ shoot() {
 		usleep 50000
 	done
 	[ -z "$shot" ] && [ -s $out ] && st "shooting $id"
-	grep -q '^captured$' $out && [ -n "$resume" ] && preview_start "$resume"
+	if grep -q '^captured$' $out; then
+		st "captured $id"
+		[ -z "$resume" ] || preview_start "$resume"
+	fi
 	wait $sp
 	ok=$?
 	sp=
 	while IFS= read -r l; do log "shot: $l"; done < $out
 	if [ $ok = 0 ] && [ -s "$L$tmp" ]; then
-		name=${UI_MODEL}_$(date +%Y%m%d_%H%M%S).jpg
+		photo_stamp
+		name=${UI_MODEL}_$stamp.jpg
 		if deliver_photo "$name" < "$L$tmp"; then
 			st "done $id $PICS/$name"
 		else
@@ -256,6 +332,14 @@ camera_loop() {
 	set -f	# request words are data, never globs
 	shot_dir=
 	sp=
+	if save_dir=$(mktemp -d /run/kyf31-photos.XXXXXX) && mkfifo "$save_dir/jobs"; then
+		save_loop < "$save_dir/jobs" &
+		saver_pid=$!
+		exec 5> "$save_dir/jobs"
+	else
+		live=
+		exec 5> /dev/null
+	fi
 	stop_camera() {
 		preview_stop
 		if [ -n "$sp" ]; then
@@ -263,6 +347,10 @@ camera_loop() {
 			wait "$sp" 2>/dev/null
 		fi
 		[ -z "$shot_dir" ] || rm -rf "$shot_dir"
+		# what was taken is still saved
+		exec 5>&-
+		[ -z "$saver_pid" ] || wait "$saver_pid"
+		[ -z "$save_dir" ] || rm -rf "$save_dir"
 		exit 0
 	}
 	trap stop_camera TERM INT HUP
@@ -291,8 +379,8 @@ usb_pid=$!
 [ -e "$RT/usb-mtp" ] || { [ -e /data/local/kyf31/mtp-on ] && echo on || echo off; } > "$RT/usb-mtp"
 stop_bridge() {
 	kill -TERM "$camera_pid" "$audio_pid" "$usb_pid" 2>/dev/null
-	killall kyf31-pixcam 2>/dev/null
 	wait "$camera_pid" "$audio_pid" "$usb_pid"
+	killall kyf31-pixcam 2>/dev/null
 	exec 3>&-
 	wait "$log_pid"
 	exit 0

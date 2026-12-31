@@ -3,6 +3,8 @@
 bananui 用のカメラ画面です。C、bananui2、GLib/GIO、Pango/Cairo を使います。
 撮影処理と音声機器の操作はアプリに含めず、外部ブリッジに要求します。端末では撮影した写真を UI セッションのユーザーの `$HOME/Pictures` に保存します。
 
+右ソフトキー（写真）で、`$HOME/Pictures` の最も新しい写真を開きます。左キーで前の写真、右キーで次の写真に移り、戻る・決定・側面キーでカメラに戻ります。
+
 ```
 meson setup _build --prefix=/usr/local
 ninja -C _build

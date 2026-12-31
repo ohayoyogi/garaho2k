@@ -10,15 +10,26 @@
  *   kyf31-pixcam -e us -g gain                   set an exposure on the sensor's mode
  *   kyf31-pixcam [-R] -c in.nv12 WxH out.ppm     convert the last NV12 frame of a file
  *                                                (-R: turned upright; out "-": stdout)
+ *     [-k I/N]                                   with -R: only strip I (from 0) of N, cut
+ *                                                between rows of 16 lines
+ *   kyf31-pixcam -j strip.jpg...                 join the strips' JPEGs (cjpeg -restart 1)
+ *                                                into one on stdout, without a loss
  *   kyf31-pixcam -p out.ppm [-s WxH] [-i ms]     preview: keep exposure and white balance
  *                                                converging and replace out.ppm (binary P6,
  *                                                turned upright, fitted into WxH) every ms
- *                                                until SIGTERM/SIGINT, focusing
+ *                                                until SIGTERM/SIGINT, or SIGUSR1 to
+ *                                                finish a running focus sweep (or make
+ *                                                the first one) before stopping; focusing
  *                                                continuously (not with -n); keep the
  *                                                lens subdev open elsewhere, or it parks
+ *     [-o snap.nv12]                             at SIGUSR2, write a whole frame there (by
+ *                                                renaming) without stopping: the first one
+ *                                                exposed after the signal and in focus
  *
  *   -S sensor -L lens -T tuning                  the subdevs' names (ov8858, bu64243) and
  *                                                the colour tuning ("": none)
+ *   -r 90|270                                    how far clockwise "upright" turns the
+ *                                                frame, with -R and -p (90); before -c
  *   -B black                                     the sensor's black level (RAW10) for the
  *                                                PIX subdev (it stays set; default: kept)
  *
@@ -38,6 +49,7 @@
 #include <linux/v4l2-subdev.h>
 #include <linux/videodev2.h>
 #include <math.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -45,10 +57,13 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
 #define NBUF		4
+#define NBUF_BIG	3	/* full resolution: 12 MB each, from 128 MB of CMA */
+#define BIG_WIDTH	2000	/* wider frames are the full-resolution mode's */
 #define FOCUS_MAX	1023
 
 struct buf {
@@ -58,7 +73,9 @@ struct buf {
 
 static int vfd, sfd, pfd, lfd = -1;
 static struct buf bufs[NBUF];
+static double frame_ms;		/* when the frame dq() returned was complete */
 static unsigned int width, height, stride;
+static int turn = 90;		/* clockwise from the sensor's picture to an upright one */
 static unsigned int lines_active;	/* the sensor mode's height */
 static int verbose;
 /* white balance step: 1 for a still, smaller for the live preview (or the hue hunts) */
@@ -179,6 +196,7 @@ static int dq(void)
 
 	if (xioctl(vfd, VIDIOC_DQBUF, &b) < 0)
 		die("VIDIOC_DQBUF");
+	frame_ms = b.timestamp.tv_sec * 1e3 + b.timestamp.tv_usec / 1e3;
 	return b.index;
 }
 
@@ -207,6 +225,19 @@ static int frame_after(int n)
 
 /* ---------------------------------------------------------------- statistics */
 
+/*
+ * The frames are mapped uncached, where every byte read costs a trip to the RAM: work on
+ * copies of the lines that are needed. slot: which of the copies to replace.
+ */
+#define MAX_WIDTH 4096
+static const uint8_t *line_copy(int slot, const uint8_t *line, unsigned int from, unsigned int len)
+{
+	static uint8_t copies[4][MAX_WIDTH];
+
+	memcpy(copies[slot] + from, line + from, len);
+	return copies[slot];
+}
+
 struct stats {
 	double y;		/* centre-weighted mean luma */
 	double r, g, b;		/* linear means of near-neutral pixels */
@@ -229,10 +260,16 @@ static void get_stats(const uint8_t *img, struct stats *s)
 	unsigned int n = 0, clip = 0;
 
 	memset(s, 0, sizeof(*s));
-	for (unsigned int y = 0; y < height; y += 8) {
-		for (unsigned int x = 0; x < width; x += 8) {
-			int Y = img[(size_t)y * stride + x];
-			const uint8_t *c = uv + (size_t)(y / 2) * stride + (x & ~1u);
+	/* as many samples in full resolution as in the binned mode */
+	const unsigned int step = width > BIG_WIDTH ? 16 : 8;
+
+	for (unsigned int y = 0; y < height; y += step) {
+		const uint8_t *luma = line_copy(0, img + (size_t)y * stride, 0, width);
+		const uint8_t *chroma = line_copy(1, uv + (size_t)(y / 2) * stride, 0, width);
+
+		for (unsigned int x = 0; x < width; x += step) {
+			int Y = luma[x];
+			const uint8_t *c = chroma + (x & ~1u);
 			double U = c[0] - 128.0, V = c[1] - 128.0;
 			/* centre weighting: 3 in the middle third, 1 elsewhere */
 			double w = (x > width / 3 && x < 2 * width / 3 &&
@@ -265,11 +302,33 @@ static double sharpness(const uint8_t *img)
 	unsigned int y0 = height * 35 / 100, y1 = height * 65 / 100;
 	double e = 0;
 
+	/*
+	 * In full resolution, neighbouring pixels differ by noise more than by focus: compare
+	 * means of 2x2 pixels, as the binned mode's are.
+	 */
+	if (width > BIG_WIDTH) {
+		for (unsigned int y = y0; y + 3 < y1; y += 4) {
+			const uint8_t *in = img + (size_t)y * stride, *l[4];
+
+			for (int i = 0; i < 4; i++)
+				l[i] = line_copy(i, in + (size_t)i * stride, x0 & ~1u,
+						 x1 - (x0 & ~1u));
+			for (unsigned int x = x0 & ~1u; x + 3 < x1; x += 2) {
+				int a = l[0][x] + l[0][x + 1] + l[1][x] + l[1][x + 1];
+				int b = l[0][x + 2] + l[0][x + 3] + l[1][x + 2] + l[1][x + 3];
+				int c = l[2][x] + l[2][x + 1] + l[3][x] + l[3][x + 1];
+
+				e += ((b - a) * (b - a) + (c - a) * (c - a)) / 16.0;
+			}
+		}
+		return e;
+	}
 	for (unsigned int y = y0; y < y1; y += 2) {
-		const uint8_t *l = img + (size_t)y * stride;
+		const uint8_t *l = line_copy(0, img + (size_t)y * stride, x0, x1 + 1 - x0);
+		const uint8_t *m = line_copy(1, img + (size_t)(y + 1) * stride, x0, x1 - x0);
 
 		for (unsigned int x = x0; x < x1; x++) {
-			int d = l[x + 1] - l[x], d2 = l[x + stride] - l[x];
+			int d = l[x + 1] - l[x], d2 = m[x] - l[x];
 
 			e += d * d + d2 * d2;
 		}
@@ -500,61 +559,142 @@ static inline void yuv_rgb(int Y, int u, int v, uint8_t *o)
 	o[2] = b < 0 ? 0 : b > 255 ? 255 : b;
 }
 
-static int convert(const char *in, const char *size, const char *out, int rotate)
+/*
+ * The rotated conversion runs on all CPUs, in bands of output rows. The caller writes the
+ * bands in order as they are ready, so that the JPEG encoder works at the same time.
+ */
+#define BAND 64
+static struct {
+	const uint8_t *in;
+	uint8_t *out;
+	unsigned int w, h, top, rows, next, bands;
+	unsigned char *ready;
+	pthread_mutex_t lock;
+	pthread_cond_t cond;
+} rot = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER };
+
+static void *rotate_bands(void *arg)
+{
+	unsigned int w = rot.w, h = rot.h;
+	int back = turn == 270, step = back ? -1 : 1;
+
+	(void)arg;
+	for (;;) {
+		unsigned int b, x0, x1;
+
+		pthread_mutex_lock(&rot.lock);
+		b = rot.next < rot.bands ? rot.next++ : rot.bands;
+		pthread_mutex_unlock(&rot.lock);
+		if (b == rot.bands)
+			return NULL;
+		/* output row x is input column x, or for 270 degrees the xth from the end */
+		x0 = rot.top + b * BAND;
+		x1 = b + 1 < rot.bands ? x0 + BAND : rot.top + rot.rows;
+		/* tiles, so that neither the reads nor the writes stride across the frame */
+		for (unsigned int ty = 0; ty < h; ty += 32)
+			for (unsigned int tx = x0; tx < x1; tx += 32)
+				for (unsigned int y = ty; y < ty + 32 && y < h; y++) {
+					const uint8_t *Y = rot.in + (size_t)y * w;
+					const uint8_t *C = rot.in + (size_t)w * h +
+							   (size_t)(y / 2) * w;
+
+					unsigned int ix = back ? w - 1 - tx : tx;
+					uint8_t *o = rot.out + ((size_t)(tx - rot.top) * h +
+								(back ? y : h - 1 - y)) * 3;
+
+					for (unsigned int x = tx; x < tx + 32 && x < x1; x++) {
+						yuv_rgb(Y[ix], C[ix & ~1u] - 128,
+							C[(ix & ~1u) + 1] - 128, o);
+						ix += step;
+						o += (size_t)h * 3;
+					}
+				}
+		pthread_mutex_lock(&rot.lock);
+		rot.ready[b] = 1;
+		pthread_cond_signal(&rot.cond);
+		pthread_mutex_unlock(&rot.lock);
+	}
+}
+
+static int convert(const char *in, const char *size, const char *out, int rotate,
+		   unsigned int strip, unsigned int strips)
 {
 	unsigned int w, h;
 	size_t fs;
-	uint8_t *d, *row;
-	FILE *f, *o;
-	long len;
+	const uint8_t *d;
+	uint8_t *row;
+	FILE *o;
+	struct stat st;
+	size_t skip, page = sysconf(_SC_PAGESIZE);
+	int fd;
 
 	if (sscanf(size, "%ux%u", &w, &h) != 2)
 		return 2;
 	fs = (size_t)w * h * 3 / 2;
-	f = fopen(in, "rb");
-	if (!f)
+	if (!fs)
+		return 2;
+	fd = open(in, O_RDONLY);
+	if (fd < 0 || fstat(fd, &st) < 0)
 		die(in);
-	fseek(f, 0, SEEK_END);
-	len = ftell(f);
-	if (len < (long)fs) {
+	if ((size_t)st.st_size < fs) {
 		fprintf(stderr, "%s: short\n", in);
 		return 1;
 	}
-	fseek(f, len / fs * fs - fs, SEEK_SET);	/* the last whole frame */
-	d = malloc(fs);
+	skip = st.st_size / fs * fs - fs;	/* the last whole frame */
+	d = mmap(NULL, fs + skip % page, PROT_READ, MAP_PRIVATE, fd, skip - skip % page);
 	row = malloc((size_t)w * 3);
-	if (!d || !row || fread(d, 1, fs, f) != fs)
+	if (d == MAP_FAILED || !row)
 		die("read");
-	fclose(f);
+	d += skip % page;
+	close(fd);
 
 	o = strcmp(out, "-") ? fopen(out, "wb") : stdout;
 	if (!o)
 		die(out);
 	if (rotate) {
 		/*
-		 * Turned 90 degrees clockwise (the sensor's mount angle): out(x, y) is
-		 * in(y, h - 1 - x). Converted in tiles into a whole image, so that neither
-		 * the reads nor the writes stride across the 8 MP frame for every pixel.
+		 * Turned 90 degrees clockwise, out(x, y) is in(y, h - 1 - x); turned 270,
+		 * in(w - 1 - y, x).
 		 */
-		unsigned int ow = h, oh = w;
-		uint8_t *img = malloc((size_t)ow * oh * 3);
+		unsigned int ow = h;
+		/* the strip's output rows; each is an input column */
+		unsigned int top = strip * (w / 16) / strips * 16;
+		unsigned int end = strip + 1 == strips ? w : (strip + 1) * (w / 16) / strips * 16;
+		unsigned int oh = end - top;
+		long cpus = strips > 1 ? 0 : sysconf(_SC_NPROCESSORS_ONLN);
+		pthread_t t[8];
+		int n = 0;
 
-		if (!img)
+		rot.in = d;
+		rot.w = w;
+		rot.h = h;
+		rot.top = top;
+		rot.rows = oh;
+		rot.bands = (oh + BAND - 1) / BAND;
+		rot.out = malloc((size_t)ow * oh * 3);
+		rot.ready = calloc(rot.bands, 1);
+		if (!rot.out || !rot.ready)
 			die("malloc");
-		for (unsigned int ty = 0; ty < h; ty += 32)
-			for (unsigned int tx = 0; tx < w; tx += 32)
-				for (unsigned int y = ty; y < ty + 32 && y < h; y++) {
-					const uint8_t *Y = d + (size_t)y * w;
-					const uint8_t *C = d + (size_t)w * h + (size_t)(y / 2) * w;
-
-					for (unsigned int x = tx; x < tx + 32 && x < w; x++)
-						yuv_rgb(Y[x], C[x & ~1u] - 128, C[(x & ~1u) + 1] - 128,
-							img + ((size_t)x * ow + (h - 1 - y)) * 3);
-				}
+		while (n < cpus && n < 8 && !pthread_create(&t[n], NULL, rotate_bands, NULL))
+			n++;
+		if (!n)
+			rotate_bands(NULL);
 		fprintf(o, "P6\n%u %u\n255\n", ow, oh);
-		if (fwrite(img, 1, (size_t)ow * oh * 3, o) != (size_t)ow * oh * 3)
-			die("write");
-		free(img);
+		for (unsigned int b = 0; b < rot.bands; b++) {
+			unsigned int y0 = b * BAND, y1 = y0 + BAND < oh ? y0 + BAND : oh;
+			size_t bytes = (size_t)(y1 - y0) * ow * 3;
+
+			pthread_mutex_lock(&rot.lock);
+			while (!rot.ready[b])
+				pthread_cond_wait(&rot.cond, &rot.lock);
+			pthread_mutex_unlock(&rot.lock);
+			if (fwrite(rot.out + (size_t)y0 * ow * 3, 1, bytes, o) != bytes)
+				die("write");
+		}
+		while (n > 0)
+			pthread_join(t[--n], NULL);
+		free(rot.out);
+		free(rot.ready);
 	} else {
 		fprintf(o, "P6\n%u %u\n255\n", w, h);
 		for (unsigned int y = 0; y < h; y++) {
@@ -567,20 +707,148 @@ static int convert(const char *in, const char *size, const char *out, int rotate
 		}
 	}
 	free(row);
-	free(d);
 	if (fclose(o) != 0)
+		die("write");
+	return 0;
+}
+
+/*
+ * Join JPEGs of horizontal strips, made with the same tables and a restart marker after
+ * every row of blocks. The coded data is independent between restarts, so it only needs the
+ * markers counted through and the whole height in the header.
+ */
+static uint8_t *read_all(const char *path, size_t *len)
+{
+	FILE *f = fopen(path, "rb");
+	struct stat st;
+	uint8_t *d;
+
+	if (!f || fstat(fileno(f), &st) < 0)
+		die(path);
+	*len = st.st_size;
+	d = malloc(*len + 1);
+	if (!d || fread(d, 1, *len, f) != *len)
+		die(path);
+	fclose(f);
+	return d;
+}
+
+/* the offset of the coded data, or 0; *sof: of the frame header's height */
+static size_t jpeg_header(const uint8_t *d, size_t len, size_t *sof, int *restarts)
+{
+	size_t p = 2;
+
+	*sof = 0;
+	*restarts = 0;
+	if (len < 4 || d[0] != 0xff || d[1] != 0xd8 || d[len - 2] != 0xff || d[len - 1] != 0xd9)
+		return 0;
+	while (p + 4 <= len && d[p] == 0xff) {
+		size_t n = d[p + 2] << 8 | d[p + 3];
+
+		if (n < 2 || p + 2 + n > len)
+			return 0;
+		if (d[p + 1] == 0xc0 && n >= 8)		/* baseline only */
+			*sof = p + 5;
+		if (d[p + 1] == 0xdd)
+			*restarts = 1;
+		if (d[p + 1] == 0xda)
+			return *sof ? p + 2 + n : 0;
+		p += 2 + n;
+	}
+	return 0;
+}
+
+static int join(int n, char **paths)
+{
+	unsigned int height = 0, marker = 0;
+	size_t first = 0, sof = 0;
+	uint8_t *head = NULL;
+
+	for (int pass = 0; pass < 2; pass++) {
+		for (int i = 0; i < n; i++) {
+			size_t len, data, s;
+			int restarts;
+			uint8_t *d = read_all(paths[i], &len);
+
+			data = jpeg_header(d, len, &s, &restarts);
+			if (!data || !restarts) {
+				fprintf(stderr, "%s: not a strip\n", paths[i]);
+				return 1;
+			}
+			if (!pass) {
+				unsigned int h = d[s] << 8 | d[s + 1];
+
+				height += h;
+				/* only the last may end within a row of blocks */
+				if (i + 1 < n && h % 16) {
+					fprintf(stderr, "%s: %u lines\n", paths[i], h);
+					return 1;
+				}
+				d[s] = d[s + 1] = 0;
+				if (!i) {
+					head = d;
+					first = data;
+					sof = s;
+					continue;
+				}
+				if (data != first || memcmp(d, head, first)) {
+					fprintf(stderr, "%s: other settings\n", paths[i]);
+					return 1;
+				}
+			} else {
+				size_t end = len - 2, from = data;
+
+				if (i) {
+					putchar(0xff);
+					putchar(0xd0 + marker++ % 8);
+				}
+				for (size_t p = data; p + 1 < end; p++) {
+					if (d[p] != 0xff || d[p + 1] < 0xd0 || d[p + 1] > 0xd7)
+						continue;
+					d[p + 1] = 0xd0 + marker++ % 8;
+				}
+				fwrite(d + from, 1, end - from, stdout);
+			}
+			free(d);
+		}
+		if (!pass) {
+			if (height > 65535)
+				return 1;
+			head[sof] = height >> 8;
+			head[sof + 1] = height;
+			fwrite(head, 1, first, stdout);
+			free(head);
+		}
+	}
+	putchar(0xff);
+	putchar(0xd9);
+	if (fflush(stdout) || ferror(stdout))
 		die("write");
 	return 0;
 }
 
 /* ------------------------------------------------------------------ preview */
 
-static volatile sig_atomic_t stop;
+static volatile sig_atomic_t stop;	/* 1: now, 2: once focused */
+
+static volatile sig_atomic_t snap;	/* a photo is wanted */
+static double snap_ms;			/* since when; set before snap */
+
+static double now_ms(void);
+
+static void on_snap(int sig)
+{
+	(void)sig;
+	if (!snap)
+		snap_ms = now_ms();
+	snap = 1;
+}
 
 static void on_signal(int sig)
 {
-	(void)sig;
-	stop = 1;
+	if (sig == SIGUSR1 && stop)
+		return;
+	stop = sig == SIGUSR1 ? 2 : 1;
 }
 
 static double now_ms(void)
@@ -592,8 +860,7 @@ static double now_ms(void)
 }
 
 /*
- * Write one NV12 frame as a P6 turned 90 degrees clockwise (the sensor's mount angle, as
- * kyf31-pixshot's jpegtran -rotate 90), scaled to fit into maxw x maxh, and rename it
+ * Write one NV12 frame as a P6 turned upright (-r, as the photos), scaled to fit into maxw x maxh, and rename it
  * over out so that a reader never sees a partial file.
  */
 static int write_preview(const uint8_t *img, const char *out, unsigned int maxw,
@@ -603,39 +870,76 @@ static int write_preview(const uint8_t *img, const char *out, unsigned int maxw,
 	double sc = fmin((double)maxw / height, (double)maxh / width);
 	unsigned int ow = height * sc, oh = width * sc, x, y;
 	char tmp[4096];
-	uint8_t *row;
+	uint8_t *rgb;
 	FILE *o;
 
 	if (!ow || !oh || snprintf(tmp, sizeof(tmp), "%s.tmp", out) >= (int)sizeof(tmp))
 		return -1;
-	row = malloc((size_t)ow * 3);
+	rgb = malloc((size_t)ow * oh * 3);
 	o = fopen(tmp, "wb");
-	if (!row || !o) {
-		free(row);
+	if (!rgb || !o) {
+		free(rgb);
 		if (o)
 			fclose(o);
 		return -1;
 	}
-	fprintf(o, "P6\n%u %u\n255\n", ow, oh);
-	for (y = 0; y < oh; y++) {
-		unsigned int sx = y / sc;
+	/* the input's lines are the output's columns */
+	for (x = 0; x < ow; x++) {
+		unsigned int ry = x / sc, sy;
+		const uint8_t *l, *l2 = NULL, *c;
 
-		if (sx >= width)
-			sx = width - 1;
-		for (x = 0; x < ow; x++) {
-			unsigned int ry = x / sc, sy;
-			const uint8_t *C;
-
-			if (ry >= height)
-				ry = height - 1;
-			sy = height - 1 - ry;
-			C = img + (size_t)stride * height + (size_t)(sy / 2) * stride + (sx & ~1u);
-			yuv_rgb(img[(size_t)sy * stride + sx], C[0] - 128, C[1] - 128, row + 3 * x);
+		if (ry >= height)
+			ry = height - 1;
+		sy = turn == 270 ? ry : height - 1 - ry;
+		if (width > BIG_WIDTH) {
+			/* the mean of the block that shares a chroma sample: less noise */
+			l = line_copy(0, img + (size_t)(sy & ~1u) * stride, 0, width);
+			l2 = line_copy(1, img + (size_t)(sy | 1) * stride, 0, width);
+		} else {
+			l = line_copy(0, img + (size_t)sy * stride, 0, width);
 		}
-		fwrite(row, 1, (size_t)ow * 3, o);
+		c = line_copy(2, img + (size_t)stride * height + (size_t)(sy / 2) * stride, 0, width);
+		for (y = 0; y < oh; y++) {
+			unsigned int sx = y / sc, sc2;
+
+			if (sx >= width)
+				sx = width - 1;
+			if (turn == 270)
+				sx = width - 1 - sx;
+			sc2 = sx & ~1u;
+			yuv_rgb(l2 ? (l[sc2] + l[sc2 + 1] + l2[sc2] + l2[sc2 + 1] + 2) >> 2 : l[sx],
+				c[sc2] - 128, c[sc2 + 1] - 128, rgb + ((size_t)y * ow + x) * 3);
+		}
 	}
-	free(row);
+	fprintf(o, "P6\n%u %u\n255\n", ow, oh);
+	fwrite(rgb, 3, (size_t)ow * oh, o);
+	free(rgb);
 	if (fclose(o) != 0 || rename(tmp, out) != 0) {
+		unlink(tmp);
+		return -1;
+	}
+	return 0;
+}
+
+/* One frame as a file of its own, complete when it appears */
+static int write_snap(const uint8_t *img, const char *out)
+{
+	char tmp[4096];
+	unsigned int lines = height * 3 / 2;
+	FILE *o;
+	int bad = 0;
+
+	if (snprintf(tmp, sizeof(tmp), "%s.tmp", out) >= (int)sizeof(tmp))
+		return -1;
+	o = fopen(tmp, "wb");
+	if (!o)
+		return -1;
+	if (stride == width)
+		bad = fwrite(img, width, lines, o) != lines;
+	else
+		for (unsigned int y = 0; !bad && y < lines; y++)
+			bad = fwrite(img + (size_t)y * stride, width, 1, o) != 1;
+	if (fclose(o) != 0 || bad || rename(tmp, out) != 0) {
 		unlink(tmp);
 		return -1;
 	}
@@ -710,7 +1014,16 @@ static int caf_frame(const uint8_t *img, double af_us)
 		return caf.phase != 0;
 	}
 	if (caf.phase == 3) {
-		/* back on the best position after the sweep: remember how it looks */
+		struct stats s;
+
+		/*
+		 * Back on the best position after the sweep: remember how it looks. Measured
+		 * here, because a preview that starts focused has not run step_3a yet: with
+		 * no brightness to compare, the next frames would look like another scene
+		 * and start a sweep for nothing.
+		 */
+		get_stats(img, &s);
+		last_y = s.y;
 		caf.peak = e;
 		caf.luma = last_y;
 		caf.focus = caf.best;
@@ -757,19 +1070,32 @@ int main(int argc, char **argv)
 	const char *sensor = "ov8858", *lens = "bu64243";
 	int black = -1;
 	int set_gain = 128, max_set = 0, rotate = 0, nflag = 0;
-	const char *preview = NULL;
+	const char *preview = NULL, *snap_path = NULL;
+	unsigned int strip = 0, strips = 1, nbuf;
 	unsigned int pw = 240, ph = 427;
 	double interval = 200, af_us = 33000;
 	double init_us = 0;
 	int init_gain = 0, init_red = 0, init_blue = 0, init_focus = -1;
 
-	while ((opt = getopt(argc, argv, "Rc:nf:t:m:ve:g:T:S:L:B:p:s:i:I:a:")) != -1) {
+	while ((opt = getopt(argc, argv, "Rr:c:nf:t:m:ve:g:T:S:L:B:p:s:i:I:a:k:jo:")) != -1) {
 		switch (opt) {
 		case 'c':
 			if (argc - optind != 2)
 				return 2;
-			return convert(optarg, argv[optind], argv[optind + 1], rotate);
+			return convert(optarg, argv[optind], argv[optind + 1], rotate, strip, strips);
+		case 'k':
+			if (sscanf(optarg, "%u/%u", &strip, &strips) != 2 || !strips ||
+			    strips > 64 || strip >= strips)
+				return 2;
+			break;
+		case 'j': return optind < argc ? join(argc - optind, argv + optind) : 2;
+		case 'o': snap_path = optarg; break;
 		case 'R': rotate = 1; break;
+		case 'r':
+			turn = atoi(optarg);
+			if (turn != 90 && turn != 270)
+				return 2;
+			break;
 		case 'n': noaf = 1; nflag = 1; break;
 		case 'f': maxframes = atoi(optarg); break;
 		case 't': target = atof(optarg); break;
@@ -799,10 +1125,12 @@ int main(int argc, char **argv)
 		default:
 			fprintf(stderr, "usage: %s [-n] [-v] [-f frames] [-t target-luma] [-m max-exposure-ms]\n"
 				"          [-I us,gain,red,blue] [-a af-exposure-ms]\n"
-				"       %s [-R] -c in.nv12 WxH out.ppm|-\n"
-				"       %s -p out.ppm [-s WxH] [-i ms] [-t target] [-m max-exposure-ms]\n"
+				"       %s [-R [-r 90|270] [-k strip/strips]] -c in.nv12 WxH out.ppm|-\n"
+				"       %s -j strip.jpg...\n"
+				"       %s -p out.ppm [-r 90|270] [-s WxH] [-i ms] [-t target] [-m max-exposure-ms]\n"
+				"          [-o snap.nv12] (SIGUSR1: focus, then stop; SIGUSR2: snap)\n"
 				"       (all but -c: [-S sensor] [-L lens] [-T tuning] [-B black])\n",
-				argv[0], argv[0], argv[0]);
+				argv[0], argv[0], argv[0], argv[0]);
 			return 2;
 		}
 	}
@@ -876,16 +1204,21 @@ int main(int argc, char **argv)
 	f.fmt.pix_mp.height = height;
 	f.fmt.pix_mp.pixelformat = V4L2_PIX_FMT_NV12;
 	f.fmt.pix_mp.num_planes = 1;
+	if (width > MAX_WIDTH || (width | height) & 1) {
+		fprintf(stderr, "%ux%u: unexpected size\n", width, height);
+		return 1;
+	}
 	if (xioctl(vfd, VIDIOC_S_FMT, &f) < 0)
 		die("VIDIOC_S_FMT");
 	stride = f.fmt.pix_mp.plane_fmt[0].bytesperline;
 
-	struct v4l2_requestbuffers rb = { .count = NBUF, .type = f.type,
+	nbuf = width > BIG_WIDTH ? NBUF_BIG : NBUF;
+	struct v4l2_requestbuffers rb = { .count = nbuf, .type = f.type,
 					  .memory = V4L2_MEMORY_MMAP };
 
-	if (xioctl(vfd, VIDIOC_REQBUFS, &rb) < 0 || rb.count < NBUF)
+	if (xioctl(vfd, VIDIOC_REQBUFS, &rb) < 0 || rb.count < nbuf || rb.count > NBUF)
 		die("VIDIOC_REQBUFS");
-	for (i = 0; i < NBUF; i++) {
+	for (i = 0; i < (int)rb.count; i++) {
 		struct v4l2_plane pl[1] = {};
 		struct v4l2_buffer b = { .type = f.type, .memory = V4L2_MEMORY_MMAP,
 					 .index = i, .m.planes = pl, .length = 1 };
@@ -913,7 +1246,7 @@ int main(int argc, char **argv)
 	if (preview) {
 		struct sigaction sa = { .sa_handler = on_signal };
 		double last = 0, ccm_at = -1;
-		int n = 0, ccm_gain = 0, have_tuning = !load_tuning(tuning) && nawb > 1;
+		int n = 0, swept = 0, ccm_gain = 0, have_tuning = !load_tuning(tuning) && nawb > 1;
 
 		/* a preview must stay live: cap the exposure unless told otherwise */
 		if (!max_set)
@@ -933,9 +1266,37 @@ int main(int argc, char **argv)
 		sigaction(SIGTERM, &sa, NULL);
 		sigaction(SIGINT, &sa, NULL);
 		sigaction(SIGHUP, &sa, NULL);
+		sigaction(SIGUSR1, &sa, NULL);
+		sa.sa_handler = on_snap;
+		sigaction(SIGUSR2, &sa, NULL);
 		signal(SIGPIPE, SIG_IGN);
-		while (!stop) {
+		while (stop != 1) {
+			if (stop == 2) {
+				/* one sweep at most: a featureless scene has no peak */
+				if (!caf.on || (caf.phase == 0 && (caf.peak > 0 || swept)))
+					break;
+				if (caf.phase == 0) {
+					caf_start(af_us);
+					swept = 1;
+				}
+			}
 			i = dq();
+			/* a photo of the exposure that is set, before the next step changes it */
+			if (snap && snap_path && caf.on && caf.phase == 0 && caf.peak <= 0 && !swept) {
+				caf_start(af_us);
+				swept = 1;
+			} else if (snap && snap_path && caf.phase == 0) {
+				double start = frame_ms - (lines_active * line_us + exposure_us()) / 1e3;
+
+				if (start >= snap_ms) {
+					int bad = write_snap(bufs[i].p, snap_path);
+
+					fprintf(stderr, "snap%s: exposed from %.0f ms after the request for %.0f ms, read at %.0f, written at %.0f\n",
+						bad ? " failed" : "", start - snap_ms, exposure_us() / 1e3,
+						frame_ms - snap_ms, now_ms() - snap_ms);
+					snap = 0;
+				}
+			}
 			if (!caf_frame(bufs[i].p, af_us) && n % 3 == 2)
 				step_3a(bufs[i].p, target, max_us, &red, &blue);
 			/* a new matrix shifts every hue: change it only for a real change */

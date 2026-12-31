@@ -30,5 +30,5 @@ for case in kyf31:KYF31 kyf39:KYF39 none:KYF31; do
 done
 rm "$KYF31_DT_COMPATIBLE"
 test "$(model_of)" = KYF31
-grep -q 'name=${UI_MODEL}_$(date' "$I/kyf31-appbridge"
+test "$(grep -c '${UI_MODEL}_$stamp\.jpg' "$I/kyf31-appbridge")" = 2
 echo "USB, MTP and photo names follow the device tree"

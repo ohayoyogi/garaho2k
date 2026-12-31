@@ -24,12 +24,12 @@ lens=$(cam_node v4l-subdev "$CAM_LENS") || exit 1
 pixcam="kyf31-pixcam $(cam_pixcam_opts)"
 # The lens parks when its subdev is closed: hold it open until the shot is taken
 exec 3<>$lens
-cam_route "$CAM_PREVIEW" || exit 1
 case $PIXINIT in
 *,*,*,*,[0-9]*)
 	set -- $(echo "$PIXINIT" | tr , ' ')
 	a="exposure_us=$1 gain=$2 red=$3 blue=$4 focus=$5" ;;
 *)
+	cam_route "$CAM_PREVIEW" || exit 1
 	a=$($pixcam ${NOAF:+-n} ${PIXINIT:+-I $PIXINIT} $PIXCAM) || exit 1 ;;
 esac
 echo "$a"
@@ -39,14 +39,16 @@ cam_route $size || exit 1
 size=$(cam_output_size) || exit 1
 $pixcam -e $exposure_us -g $gain >/dev/null
 [ "$focus" -ge 0 ] 2>/dev/null && $C /usr/bin/v4l2-ctl -d $lens --set-ctrl=focus_absolute=$focus
+# The exposure and the white balance are set before the stream starts, so its first frame has
+# them already; one is dropped for the lens to settle.
 # The frame and the conversion stay in the initramfs's tmpfs (the chroot's /tmp is on eMMC)
 t=$(mktemp -d)
 $C /usr/bin/v4l2-ctl -d $video --set-fmt-video=width=${size%x*},height=${size#*x},pixelformat=NV12 \
-	--stream-mmap=3 --stream-skip=${SKIP:-3} --stream-count=1 --stream-to=- > $t/f.nv12 2>/dev/null
+	--stream-mmap=3 --stream-skip=${SKIP:-1} --stream-count=1 --stream-to=- > $t/f.nv12 2>/dev/null
 exec 3>&-
 # the sensor is free again from here: a caller may restart its preview
 echo captured
-kyf31-pixcam -R -c $t/f.nv12 $size - | $C cjpeg -quality 92 > "$R$out.part" &&
+cam_jpeg $t/f.nv12 $size "$R$out.part" &&
 	[ -s "$R$out.part" ] && mv "$R$out.part" "$R$out"
 rm -rf $t "$R$out.part"
 [ -s "$R$out" ] || exit 1
