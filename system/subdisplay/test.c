@@ -119,6 +119,18 @@ int main(void){
   snprintf(p,sizeof p,"%s/pm8916-bms-vm/present",ps);f=fopen(p,"w");assert(f);fputs("0\n",f);fclose(f);assert(battery()==-1);
   setenv("BANANUI_POWER_SUPPLY_DIR","/nonexistent",1);assert(battery()==-1&&charging()==0);unsetenv("BANANUI_POWER_SUPPLY_DIR");
   char cmd[600];snprintf(cmd,sizeof cmd,"rm -rf %s",ps);assert(!system(cmd));}
+/* The way up, from the phone's profile */
+ {char ini2[]="/tmp/subdisplay-dev-XXXXXX";int f2=mkstemp(ini2);assert(f2>=0);close(f2);
+  const struct{const char *text;int want;}c[]={{"[display]\nsubdisplay=true\nsubdisplay-rotation=180\n",180},
+   {"[display]\nsubdisplay=true\n",0},{"[display]\r\nsubdisplay-rotation=180\r\n",180},{"[display]\nsubdisplay-rotation=90\n",0},
+   {"[parts]\nsubdisplay-rotation=180\n",0},{"[display]\nsubdisplay-rotation=180\n[parts]\ntv=false\n",180}};
+  for(size_t i=0;i<sizeof c/sizeof *c;i++){FILE *f=fopen(ini2,"w");assert(f);fputs(c[i].text,f);fclose(f);assert(read_rotation(ini2)==c[i].want);}
+  assert(!unlink(ini2));assert(read_rotation(ini2)==0);
+  uint8_t up[H][W];upside_down=0;render(1794394800+9*3600,87,1);memcpy(up,image,sizeof up);
+  upside_down=1;render(1794394800+9*3600,87,1);
+  for(int y=0;y<H;y++)for(int x=0;x<W;x++)assert(image[y][x]==up[H-1-y][W-1-x]);
+  upside_down=0;}
+ puts("PASS: rotation from the profile, picture turned by 180 degrees");
  puts("PASS: shell.ini override, owner, links, openat2 fallback, regular file and size checks");
  puts("PASS: resources NULL EFAULT regression, capacity, driver selection, pending SIGTERM, retry release");
  puts("PASS: CRTC on/off, fb blank, lid state, padded pitch, dirty framebuffer");

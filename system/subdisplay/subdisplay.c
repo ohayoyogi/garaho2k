@@ -84,6 +84,12 @@ static int charging(void) {
  if(d)closedir(d);
  return yes;
 }
+static int upside_down;
+/* The panel sits the other way up in some phones: turn the finished picture by 180 degrees. */
+static void turn(void){
+ uint8_t *a=image[0],*b=a+sizeof image-1;
+ while(a<b){uint8_t t=*a;*a++=*b;*b--=t;}
+}
 static void render(time_t now,int bat,int charge) {
  struct tm t; char b[40]; gmtime_r(&now,&t); /* Caller supplies UTC epoch + JST offset. */
  memset(image,0,sizeof image);strftime(b,sizeof b,"%H:%M",&t);text(34,0,b,2);
@@ -91,6 +97,7 @@ static void render(time_t now,int bat,int charge) {
  if(bat<0)snprintf(b,sizeof b,"BAT ?%% %s",charge?"+":"");
  else snprintf(b,sizeof b,"BAT %d%% %s",bat,charge?"+":"");
  text(34,28,b,1);
+ if(upside_down)turn();
 }
 /* Minimal PNG writer: grayscale, zlib stored block, no external codec. */
 static uint32_t crc(const uint8_t *p,size_t n) {uint32_t c=~0u;while(n--){c^=*p++;for(int k=0;k<8;k++)c=(c>>1)^(0xedb88320u&-(c&1));}return ~c;}
@@ -316,7 +323,28 @@ static void retry_display(struct display *d,int *delay,const sigset_t *mask){
  release(d);wait_events(NULL,0,*delay*1000,mask);
  if(*delay<30)*delay=*delay>15?30:*delay*2;
 }
+/* [display] subdisplay-rotation (0 or 180) in the phone's profile, which the UI toolkit
+ * installs under the name of the device tree's compatible. Anything else is 0. */
+static int read_rotation(const char *path){
+ FILE *f=fopen(path,"re");if(!f)return 0;
+ char l[256];int display=0,v=0;
+ while(fgets(l,sizeof l,f)){
+  l[strcspn(l,"\r\n")]=0;
+  if(*l=='['){display=!strcmp(l,"[display]");continue;}
+  if(display&&!strncmp(l,"subdisplay-rotation=",20))v=!strcmp(l+20,"180")?180:0;
+ }
+ fclose(f);return v;
+}
+static int rotation(void){
+ const char *path=getenv("KYF31_DEVICE_INI");if(path&&*path)return read_rotation(path);
+ char c[128],p[256];FILE *f=fopen("/proc/device-tree/compatible","re");if(!f)return 0;
+ size_t n=fread(c,1,sizeof c-1,f);fclose(f);c[n]=0;	/* the first of the names, a string of its own */
+ if(!n||strchr(c,'/'))return 0;
+ snprintf(p,sizeof p,"/data/local/trixie/usr/local/share/bananui/devices/%s.ini",c);
+ return read_rotation(p);
+}
 int main(int argc,char **argv){
+ upside_down=rotation()==180;
  if(argc>=3&&!strcmp(argv[1],"--dump")){
  time_t now=argc>3?(time_t)strtoll(argv[3],NULL,10):time(NULL);int bat=argc>4?atoi(argv[4]):battery();int ch=argc>5?atoi(argv[5]):charging();
  render(now+9*3600,bat,ch);if(png(argv[2])){perror("PNG");return 1;}return 0;}
