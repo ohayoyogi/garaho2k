@@ -19,7 +19,7 @@
 | `system/subdisplay/` | 背面 128×36 有機 EL サブ画面・開閉スリープ管理デーモン (C) | MIT（DRM のヘッダーは各ファイルの表示による） |
 | `ui/libbananui/` | UI ツールキット・デバイスプロファイル・日本語マルチタップ入力（`subprojects/igel-interpreter` 同梱） | `LGPL-3.0-or-later` (`COPYING.md`) |
 | `ui/shell/` | Wayland シェル・ホーム画面・待ち受け・通知・クイック設定・画面録画 | `GPL-3.0-or-later` (`COPYING.md`) |
-| `ui/apps/` | 統合アプリスイート（設定・カメラ・動画・J2ME/KJX・メモ帳・電卓・ファイル・連絡先・SMS・TV・GPS） | MIT（Wi-Fi の設定は `GPL-3.0-or-later`） (`COPYING.md`, `LICENSES/`) |
+| `ui/apps/` | 統合アプリスイート（設定・カメラ・動画・J2ME/KJX・メモ帳・電卓・ファイル・連絡先・SMS・TV・GPS） | MIT（Wi-Fi の設定は `GPL-3.0-or-later`、`patches/libbananui-input.patch` は `LGPL-3.0-or-later`） (`COPYING.md`, `LICENSES/`) |
 | `ui/clock/` | 時計・目覚ましアラーム（`feedbackd` 連携） | `GPL-3.0-or-later` (`COPYING.md`) |
 | `ui/browser/` | テンキー・ソフトキー操作向け WebKitGTK 6.0 ブラウザ | `GPL-3.0-or-later` (`LICENSE`) |
 | `ui/flashlite/` | Flash Lite プレーヤー (Rust / Ruffle 組み込み) | MIT OR Apache-2.0 |
@@ -69,8 +69,8 @@
 | `boot/`, `rootfs/`, `docs/`, `patches/feedbackd/`, `devices/common/`, `devices/kyocera-kyf31/` | `kyf31-mainline` | `docs-reproduce` |
 | `tools/` | `kyf31-tools` | `main`（+ `rust_cross.sh`, `amd64_chroot.sh`） |
 | `system/wroomd/` | `wroomd` | `powersave-restart` |
-| `system/sysd/` | 一般ユーザーの UI の代わりに特権の操作（スリープ、機内モード、Wi-Fi の設定、録画の保存など）をするデーモン (C) | `GPL-3.0-or-later` |
-| `system/login1-shim/` | ModemManager にスリープを知らせる代役と、モバイルデータのアドレスの設定 (C) | MIT |
+| `system/sysd/` | なし（`garaho2k` で新しく作った） | – |
+| `system/login1-shim/` | なし（`garaho2k` で新しく作った） | – |
 | `system/callaudio/` | `callaudio` | `main` |
 | `system/subdisplay/` | `kyf31-subdisplay` | `unplug-timer` |
 | `ui/libbananui/` | `libbananui` | `debian-packaging`（`device-profile` を含む） |
