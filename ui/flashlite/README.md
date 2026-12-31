@@ -74,6 +74,7 @@ CPU 描画は変化した範囲だけを描き直します。前のフレーム�
 - fscommand2 の `GetMaxVolumeLevel` は 10、`GetVolumeLevel` は `/etc/bananui/audio.ini` の `[volume]` の `media` を返します。`muted=true` または `master=0` なら 0、音量を読めなければ -1 です。設定ファイルは `BANANUI_AUDIO_CONFIG` で差し替えられます。
 - 振動は feedbackd の `org.sigxcpu.Feedback.Haptic.Vibrate` を専用スレッドから呼びます。`DBUS_SESSION_BUS_ADDRESS` がなければ振動しません。
 
+## 待受
 
 待受用には `flashlite-run --wallpaper "$XDG_RUNTIME_DIR/standby-flash.frame" --size 240x427 --fps 12 --quality low FILE.swf` を使います。音声・キー・ネットワーク・端末への操作を無効にします。表示領域は showAll、余白は黒です。共有ファイルはリトルエンディアンの `BFW1`、幅、高さ、stride、形式（1 = XRGB8888）、シーケンス（各 32 ビット）の 24 バイトヘッダーと画素で構成します。シーケンスは書き込み中に奇数、完了時に偶数となり、読み手はコピー前後が同じ偶数であることを確認します。ファイルの削除は呼び出し元が行います。
 
