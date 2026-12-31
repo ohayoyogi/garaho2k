@@ -23,6 +23,10 @@ wroomd の実装では、発信開始は `outgoing` + `initializing`、相手の
 閉じ、ほかに `active` があれば開いたままにします。`ending` / `unknown` では開きません。
 オブジェクト削除と wroomd の消失も監視し、再起動後の既存通話も取得します。
 
+ModemManager では、`active` の通話か、発信（`outgoing`）で `dialing` / `ringing-out` の通話が
+1件でもあれば音声経路を開きます。着信の呼び出し中や保留では開きません。
+`terminated` の通話は ModemManager が残すので、数えません。
+
 PCM は S16_LE、モノラル、8000 Hz で再生・録音の両方を開き、それぞれ設定・prepare して
 start します。音声データの読み書きはしません。音声カードが消えた場合は通知を受けてカードとの接続を切断し、
 音声が必要な通話が続く間だけ、1、2、4、8、16、30秒（以後30秒）の間隔で再試行します。
@@ -65,5 +69,5 @@ gdbus call --system --dest de.abscue.obp.CallAudio \
 通話中はこのサービスがコーデック経路を占有するため、別の音声設定ツールとの同時操作は
 避けてください。SIGTERM / SIGINT による正常終了時は復元します。強制終了や停電時は復元できません。
 
-テストは `dbus-run-session` のプライベートバス上に疑似 wroomd と疑似 ALSA を置き、
+テストは `dbus-run-session` のプライベートバス上に疑似 wroomd（または疑似 ModemManager）と疑似 ALSA を置き、
 実際の音声カードとモデムを使用しません。
