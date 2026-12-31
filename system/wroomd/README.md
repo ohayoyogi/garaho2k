@@ -101,30 +101,30 @@ Each device type has:
 Only one device type is currently implemented, so the infrastructure for supporting multiple devices is still missing a few things, although it has improved since the first commit.
 
 
-### SMS送信
+### SMS 送信
 
 スロットの `SendMessage(s number, s text) -> s reference` は受付番号を直ちに返します。
 `MessageSending(s reference, s number, s text)` を発行してから送信を開始し、
-`MessageSent(s reference, s number, s text, b success, s detail)` でQMI結果を通知します。
+`MessageSent(s reference, s number, s text, b success, s detail)` で QMI 結果を通知します。
 成功はモデムによる受付であり、相手端末への配達確認ではありません。
-本文または宛先が不正な場合はD-Busエラーになり、送信しません。
+本文または宛先が不正な場合は D-Bus エラーになり、送信しません。
 
-GSM-7（拡張表を含む）は単独160 septets、連結153 septetsです。UCS-2は単独70文字、
-連結67文字です。連結参照番号は8ビット、最大255パートです。GSM-7のESCペアを分割せず、
-UCS-2にない補助文字は拒否します。連結の各パートは順番に1回だけ送信し、失敗時は残りの送信を中止します。
-失敗の `detail` には、既に受け付けたパート数、数値のQMIエラー、ある場合はRP/TP causeを含めます。
-各パートで60秒以内に応答がなければ結果不明とし、自動再送しません。
+GSM-7（拡張表を含む）は単独 160 septets、連結 153 septets です。UCS-2 は単独 70 文字、
+連結 67 文字です。連結参照番号は 8 ビット、最大 255 パートです。GSM-7 の ESC ペアを分割せず、
+UCS-2 にない補助文字は拒否します。連結の各パートは順番に 1 回だけ送信し、失敗時は残りの送信を中止します。
+失敗の `detail` には、既に受け付けたパート数、数値の QMI エラー、ある場合は RP/TP cause を含めます。
+各パートで 60 秒以内に応答がなければ結果不明とし、自動再送しません。
 再送すると、受付済みのパートも重複して課金される可能性があります。
 
-送信設定はwroomd起動時の環境（`/etc/default/wroomd` の読込み方法）で指定します。
+送信設定は wroomd 起動時の環境（`/etc/default/wroomd` の読込み方法）で指定します。
 
-- `WROOMD_SMS_SMSC_PREFIX=1`（既定）：TPDUの前に既定SMSCを示す `00` を追加します。
-  `0` ではTPDUだけを渡します。SMSCの実際の番号を推測・上書きしません。
-- `WROOMD_SMS_IMS=1`（既定）：Raw SendのTLV `0x13` を1にします。
-  `0` では明示的に0にし、`auto` ではこのTLVを省略します。自動フォールバックはしません。
+- `WROOMD_SMS_SMSC_PREFIX=1`（既定）：TPDU の前に既定 SMSC を示す `00` を追加します。
+  `0` では TPDU だけを渡します。SMSC の実際の番号を推測・上書きしません。
+- `WROOMD_SMS_IMS=1`（既定）：Raw Send の TLV `0x13` を 1 にします。
+  `0` では明示的に 0 にし、`auto` ではこの TLV を省略します。自動フォールバックはしません。
 
-既定値はLTEのIMS SMSと一般的な3GPP PDU形式からの推定です。KYF31での送信は未確認のため、確認が必要です。
-QMI Raw Sendのフィールド定義は
-[libqmiのWMS定義](https://github.com/linux-mobile-broadband/libqmi/blob/main/data/qmi-service-wms.json)
-の `0x0020` に対応します。受信ACKのIMS指定は別のTLV `0x12` です。
+既定値は LTE の IMS SMS と一般的な 3GPP PDU 形式からの推定です。KYF31 での送信は未確認のため、確認が必要です。
+QMI Raw Send のフィールド定義は
+[libqmi の WMS 定義](https://github.com/linux-mobile-broadband/libqmi/blob/main/data/qmi-service-wms.json)
+の `0x0020` に対応します。受信 ACK の IMS 指定は別の TLV `0x12` です。
 受信した SMS の保存と日本語の画面は、`ui/apps/apps/messages/` の `bananui-smsd` と `bananui-messages` が受け持ちます。

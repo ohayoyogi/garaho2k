@@ -10,7 +10,7 @@
 
 - **物理キー操作 & かなマルチタップ入力**: 十字キー + 決定 + 4 つのソフトキー（F1〜F4）+ クリア/終話キー、トグル/逆送り（`#`）対応のかな入力
 - **Flash Lite 待ち受け & コンテンツ**: Ruffle ベースの `ui/flashlite`（`FSCommand2`・端末フォント・電話機キー・Shift_JIS・`tiny-skia` 差分描画）と自作待ち受け SWF 群（`ui/flashlite-standby`）
-- **J2ME / EZアプリ (KJX) & SMAF 音源**: `micromidp` + `micro-smaf-synth`（マイコン動作を想定した軽量 SMAF ソフトウェアシンセサイザ）と `ui/apps` のデータフォルダ統合
+- **J2ME / EZ アプリ (KJX) & SMAF 音源**: `micromidp` + `micro-smaf-synth`（マイコン動作を想定した軽量 SMAF ソフトウェアシンセサイザ）と `ui/apps` のデータフォルダ統合
 - **ガラケー固有ハードウェアの連動**: 折りたたみ開閉連動スリープ、背面 0.9 インチ有機 EL サブディスプレイ（`system/subdisplay`）、RGB 着信 LED・バイブレータ（`patches/feedbackd`）、ワンセグ・カメラ・VoLTE 通話音声（機種による違いと確認の状況は `CHANGELOG.md`）
 
 ---

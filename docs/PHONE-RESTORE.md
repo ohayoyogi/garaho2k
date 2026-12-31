@@ -84,7 +84,7 @@ Type KYF39 to continue, anything else to stop without changes:
 
 ## うまくいかないとき
 
-携帯につながらないときや`DO NOT REBOOT` と出たときは、[PHONE-INSTALL.md](PHONE-INSTALL.md#うまくいかないとき) の表を見てください。
+携帯につながらないときや `DO NOT REBOOT` と出たときは、[PHONE-INSTALL.md](PHONE-INSTALL.md#うまくいかないとき) の表を見てください。
 
 ## 確認の状況
 

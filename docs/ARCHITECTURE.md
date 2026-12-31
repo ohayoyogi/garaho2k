@@ -77,5 +77,5 @@ garaho2k の本体は、`/cache` の `extlinux.conf` から起動できるブー
 | 分野 | 構成 | 役割 |
 |---|---|---|
 | Flash Lite（待ち受け・ゲーム） | `ui/flashlite` + `patches/ruffle/` + `ui/flashlite-standby` | Ruffle に `FSCommand2`・電話機キー・端末フォント・Shift_JIS・`tiny-skia` 差分 CPU 描画を加えたプレーヤーと、自作待ち受け SWF 群 |
-| J2ME / EZアプリ (KJX) | `micromidp` + `micro-smaf-synth`（外部リポジトリ） | Wayland 上で動作する J2ME ランタイムと、マイコン動作を想定した軽量 SMAF ソフトウェアシンセサイザ |
+| J2ME / EZ アプリ (KJX) | `micromidp` + `micro-smaf-synth`（外部リポジトリ） | Wayland 上で動作する J2ME ランタイムと、マイコン動作を想定した軽量 SMAF ソフトウェアシンセサイザ |
 | デスクトップ検証 | `emulator/` | 実機なしで UI・キー配列・モデム模擬を試せる PC 向けエミュレータ |
