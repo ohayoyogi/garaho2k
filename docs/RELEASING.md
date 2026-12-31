@@ -48,7 +48,7 @@ DEVICE=kyf39 G2K_WORKSPACE=/別の場所 scripts/build-all.sh
 ## 4. 公開
 
 1. `git push origin main "v$(cat VERSION)"`
-2. GitHub の Releases に、`CHANGELOG.md` のその版の部分を本文にして作る。付けるもの:
+2. GitHub の Releases に、`docs/releases/<版>.md` を本文にして作る。付けるもの:
    - エミュレータの deb
    - `SHA256SUMS`（`sha256sum FILE... > SHA256SUMS`）
 3. 本文の最初に、緊急通報を確かめていないことを書く。端末用のビルド済みファイルは付けず、ソースから作る手順（`docs/BUILD-AND-DEPLOY.md`）を案内する。
