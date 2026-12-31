@@ -2,9 +2,9 @@
 
 未改造の KYF39 か KYF31 に garaho2k を入れる手順です。**上から順に進めてください。** 2 だけは、機種ごとの文書に移って、終わったらここに戻ります（使うブートローダーが機種で違うためです）。戻すときは [PHONE-RESTORE.md](PHONE-RESTORE.md)、入れた後の更新は [BUILD-AND-DEPLOY.md](BUILD-AND-DEPLOY.md) の「通常の更新」を見てください。
 
-> **未改造の携帯から最初から最後まで通したことは、まだありません。** KYF39 で、前に入れた garaho2k を消してから 3 と 4 を通しました（2026-12-31）。どこまで確かめたかは「[確認の状況](#確認の状況)」にあります。文鎮化やデータの消失が起きても困らない携帯で試してください。
+> **未改造の携帯で、最初から最後まで通したことは、まだありません。** KYF39 で、前に入れた garaho2k を消した状態からの 3 と 4 は通しで確認済みです（2026-12-31）。どこまで確かめたかは「[確認の状況](#確認の状況)」にあります。文鎮化やデータの消失が起きても困らない携帯で試してください。
 
-> **緊急通報（110、118、119）につながるかは確かめていません。** 入れた携帯を、ただ 1 台の電話として使わないでください。
+> **緊急通報（110、118、119）につながるかは確かめていません。** 入れた携帯を、これ 1 台だけの電話として使わないでください。
 
 - 印の無いところは**両機種で共通**です。片方だけのところには【KYF39】【KYF31】、分からないところには【KYF39 では未確認】と書きます。
 - コマンドは、PC の端末で、リポジトリの一番上で実行します。最初に機種を決めてください。新しい端末を開いたら、もう一度実行します。
@@ -14,7 +14,7 @@
   alias fi2k="scripts/first-install.py --device $DEVICE"
   ```
 
-### 道具がすること
+## 道具がすること
 
 書き込みは、道具 [`scripts/first-install.py`](../scripts/first-install.py)（上の `fi2k`）を**段ごとに 1 つずつ**実行して進めます。空き容量、機種、ファイルが壊れていないかの確認と、途中で切れたときの後始末が要るので、中のコマンドを手で打つことは勧めません。
 
@@ -32,16 +32,16 @@
 
 この文書の「中で動くコマンド」は、その中身の説明です。打つためのものではありません。
 
-> **USB の注意: garaho2k の入った携帯は、USB で PC につなぐだけで、パスワード無しで全部を操作できます。** 写真、連絡先、SMS を読むことも、消すこともできます。画面のロックなどでは防げません。携帯を拾った人にも同じことができます。大事な情報を入れたまま手放したり、信用できない PC につないだりしないでください。この版には、切る設定がありません。
+> **USB の注意: garaho2k の入った携帯は、USB で PC につなぐだけで、パスワード無しで全部を操作できます。** 写真、連絡先、SMS を読むことも、消すこともできます。画面のロックなどでは防げません。携帯を拾った人にも同じことができます。大事な情報を入れたまま手放したり、信用できない PC につないだりしないでください。この版には、この機能を切る設定がありません。
 
 ## 全体の流れ
 
 | 段 | すること | 携帯への書き込み |
 |---|---|---|
 | 1 | PC で一式を作る | なし |
-| 2 | ブートローダーの準備（中身の保存を含む）。**機種の文書で行う** | 機種による（KYF31 と KYF39 は `boot`） |
+| 2 | ブートローダーの準備（中身の保存を含む）。**機種の文書で行う** | 機種による（KYF39 と KYF31 は `boot`） |
 | 3 | `install`: 本体と起動ファイルを入れる | **`userdata` と `cache` に追加** |
-| 4 | 起動して `setup-ssh`: SSH の鍵を登録する | なし |
+| 4 | 起動して `setup-ssh`: 携帯の SSH の鍵を PC に登録する | なし |
 
 Android のデータを消したり、初期化したりする処理は入っていません。
 
@@ -50,15 +50,15 @@ Android のデータを消したり、初期化したりする処理は入って
 | | KYF39 | KYF31 |
 |---|---|---|
 | 電話とモバイル通信 | **使わない設定**（`kyf31.nocell`）。Wi-Fi と音は使える | 使う設定。この版で確かめたことは [CHANGELOG](../CHANGELOG.md) にある |
-| 起動オプション | `clk_ignore_unused` が要る（`make` が付けます） | 要らない |
+| 起動オプション | `clk_ignore_unused` が要る（`make` が付ける） | 要らない |
 
 ## 用意するもの
 
 - 電池を十分に充電した携帯と、データ通信のできる USB ケーブル
 - Linux の PC。空き容量は、ビルドに約 15 GB
 - ビルドの環境は [BUILD-AND-DEPLOY.md](BUILD-AND-DEPLOY.md) の 1 のとおり、`build-all.sh` が作ります
-- PC のコマンド: `python3`（3.9 以降）、`fastboot`、`ssh-keygen`、`ssh-keyscan`（Ubuntu では `fastboot`、`openssh-client`）
-- ブートローダーの準備で使うもの。機種の文書にあります（KYF31 と KYF39 は [LK2ND.md](../devices/msm8909/LK2ND.md#用意するもの)。microSD カードと、約 17 GB の空きなど）
+- PC のコマンド: `python3`（3.9 以降）、`fastboot`、`ssh-keygen`、`ssh-keyscan`（Ubuntu ではパッケージ `fastboot`、`openssh-client`）
+- ブートローダーの準備で使うもの。機種の文書にあります（KYF39 と KYF31 は [LK2ND.md](../devices/msm8909/LK2ND.md#用意するもの)。microSD カードと、約 17 GB の空きなど）
 - SSH の鍵 `~/.ssh/id_ed25519`（無ければ `ssh-keygen -t ed25519`）。更新用の `install-cache.sh` がこの名前の鍵を使います
 
 ## 1. PC で一式を作る
@@ -86,7 +86,7 @@ rootfs は機種ごとに設定が違います。**1 つの作業ディレクト
 
 | 機種 | 文書 |
 |---|---|
-| KYF31、KYF39 | [`devices/msm8909/LK2ND.md`](../devices/msm8909/LK2ND.md) の 1 から 3 |
+| KYF39、KYF31 | [`devices/msm8909/LK2ND.md`](../devices/msm8909/LK2ND.md) の 1 から 3 |
 
 **終わりの目印は、`fastboot devices` に携帯が出ることです。** 出たら、ここに戻って 3 に進みます。
 
@@ -118,7 +118,7 @@ Sending 'boot.img' (… KB)                          OKAY [ … ]
 Booting                                            OKAY [ … ]
 ```
 
-少し待つと、PC から見て携帯が USB のネットワークになります。
+少し待つと、携帯が PC から USB のネットワークとして見えるようになります。
 
 ```sh
 ip -4 addr | grep 172.16.42        # 172.16.42.2 が出ること（PC の側のアドレス）
@@ -134,11 +134,11 @@ fi2k install
 
 | 表示 | すること | 携帯への書き込み |
 |---|---|---|
-| `== 1. Check the files on this computer` | rootfs のチェックサム、足りないもの、鍵や個人の設定が混ざっていないかを調べる | なし |
+| `== 1. Check the files on this computer` | rootfs のチェックサムを確かめ、足りないものがないか、鍵や個人の設定が混ざっていないかを調べる | なし |
 | `== 2. Look at the phone (reads only)` | 機種、空き容量、ファイルシステム、すでに入っていないかを調べる | なし（読み取り専用で開く） |
 | `== 3. What will run on the phone next` | これから携帯で動くコマンドを全部表示し、**ここで止まる** | なし |
 | `== 4. Send and unpack the rootfs` | rootfs を `/data/local/trixie.installing` に展開し、チェックサムを確かめる | `userdata` |
-| `== 5. The small files, then /cache` | 鍵などを置き、`/data/local/trixie` に名前を変え、最後に `/cache/extlinux` を置く | `userdata`、`cache` |
+| `== 5. The small files, then /cache` | 鍵などを置き、展開先の名前を `/data/local/trixie` に変え、最後に `/cache/extlinux` を置く | `userdata`、`cache` |
 
 3 で止まったときの表示です。
 
@@ -168,14 +168,14 @@ first-install: cache in place
 Installed. Take the battery out and put it back, then turn the phone on: garaho2k starts.
 ```
 
-（間に、`[PC]` の行と、届いたファイルの `OK` の行が入ります。）KYF39 では、確認の入力も含めて 3 分ほどで終わりました。
+（間に、`[PC]` の行と、届いたファイルの `OK` の行が入ります。）KYF39 の所要時間は、確認の入力も含めて 3 分ほどです（実測）。
 
-**途中で止まったときの戻し方**
+**途中で止まったときの対処**
 
-| 止まった所 | 携帯の状態 | すること |
+| 止まったところ | 携帯の状態 | すること |
 |---|---|---|
 | 1 か 2（`Nothing was written`） | 何も変わっていない | 表示された理由を直して、もう一度 `fi2k install` |
-| 4（`the rootfs was not installed`） | `trixie.installing` が途中まである。起動のしかたは前のまま | もう一度 `fi2k install`。途中のものを消してやり直す |
+| 4（`the rootfs was not installed`） | 展開途中の `trixie.installing` が残っている。起動のしかたは前のまま | もう一度 `fi2k install`。途中のものを消してやり直す |
 | 5（`stopped in "finish"`） | 同じ | 同じ。`installed already` と断られたら、次の行のとおりにする |
 | 5（`stopped in "cache"`） | 本体はあるが、起動ファイルがそろっていない | [PHONE-RESTORE.md](PHONE-RESTORE.md#garaho2k-を携帯から消す) の `remove` で消してから、もう一度 `fi2k install` |
 | `DO NOT REBOOT` | パーティションを正しく外せていない | **電源を切らない。**「[うまくいかないとき](#うまくいかないとき)」へ |
@@ -184,7 +184,7 @@ Installed. Take the battery out and put it back, then turn the phone on: garaho2
 
 ### 3.3 中で動くコマンド
 
-`install` が携帯の中で実行するもののうち、主なところの説明です。全部は `fi2k --dry-run install` で見られます。携帯の RAM で動いている最小限の Linux に、USB の telnet（172.16.42.1）で送っています。
+`install` が携帯の中で実行するもののうち、主なコマンドの説明です。全部は `fi2k --dry-run install` で見られます。コマンドは、携帯の RAM で動いている最小限の Linux に、USB の telnet（172.16.42.1）で送っています。
 
 **調べる（2）。** `ro,noload` は、読み取り専用で、ジャーナルにも触らずに開く指定です。
 
@@ -194,7 +194,7 @@ Installed. Take the battery out and put it back, then turn the phone on: garaho2
 [phone] mount -t ext4 -o ro,noload /dev/mmcblk0p17 /run/fi-cache
 ```
 
-1 行目で、違う機種なら止まります。`userdata` と `cache` は、番号ではなくパーティションの名前で探します（表示の番号は、両機種の値です）。
+1 行目で、違う機種なら止まります。`userdata` と `cache` は、番号ではなくパーティションの名前で探します（表示の番号は、両機種に共通の値です）。
 
 **rootfs を送る（4）。**
 
@@ -207,8 +207,8 @@ Installed. Take the battery out and put it back, then turn the phone on: garaho2
 
 - `rw` で開くと、Android が残したジャーナルが反映されます。Android を普通に起動したときと同じです。
 - 消すのは、前に途中で止まった `trixie.installing` だけです。
-- PC が送る tar を、携帯の `tar` が受け取りながら展開し、同時にチェックサムを計算します。PC の値と違えば、使わずに止まります。
-- PC の側は、進み具合を出すために道具の中で送っていて、`nc` そのものは使いません。
+- PC が送る tar を、携帯側で受け取りながら `tar` で展開し、同時にチェックサムを計算します。PC の値と違えば、使わずに止まります。
+- PC 側は、進み具合を出すために道具自身が送っていて、`nc` コマンドそのものは使いません。
 
 **小さなファイルを置いて、名前を変える（5）。**
 
@@ -260,7 +260,7 @@ fi2k setup-ssh
 [PC] echo 172.16.42.1 > boot/standalone/out/phone-addr
 ```
 
-`Stored the phone's SSH key.` と出れば終わりです。次のコマンドで、パスワードも鍵の質問も無しに携帯の時刻が出れば、つながっています。
+`Stored the phone's SSH key.` と出れば終わりです。次のコマンドで、パスワードも鍵の確認も無しに携帯の時刻が出れば、つながっています。
 
 ```sh
 ssh -o UserKnownHostsFile=boot/standalone/out/known_hosts root@172.16.42.1 date
@@ -269,7 +269,7 @@ ssh -o UserKnownHostsFile=boot/standalone/out/known_hosts root@172.16.42.1 date
 `install-cache.sh` はこの 2 つのファイルを読みます。これで以降の更新は `boot/standalone/out/install-cache.sh` で行えます。`no SSH at 172.16.42.1` と出たら、まだ起動の途中です。少し待ってやり直します。
 
 - 最初は時計が 1970 年になっています。設定から Wi-Fi につなぐと合い、その後は再起動しても合ったままです。
-- 画面、キー、開け閉め、音、Wi-Fi を自分の目で確かめてください。メイン画面が真っ黒なら、もう一度起動します（KYF31 でまれに起きます）。
+- 画面、キー、開け閉め、音、Wi-Fi を自分で確かめてください。メイン画面が真っ黒なら、もう一度起動します（KYF31 でまれに起きます）。
 - 【KYF39】`kyf31.nocell` を付けて起動するので、電話、SMS、モバイル通信は使えません。
 - 新しく入れた携帯は、カーネルのログを残しません。不具合を調べるときは [`kyf31-logs on`](BUILD-AND-DEPLOY.md#動作の記録ログを残す) を実行します。残している間は、起動後 1 分ほど電池を外さないでください（`/cache` に書いている途中で切れると、起動できなくなることがあります）。
 
@@ -277,12 +277,12 @@ ssh -o UserKnownHostsFile=boot/standalone/out/known_hosts root@172.16.42.1 date
 
 | 症状 | すること |
 |---|---|
-| 保存や `boot` の書き込みで止まった、書き込みモードに入れない | 機種の文書を見ます（KYF31 と KYF39 は [LK2ND.md](../devices/msm8909/LK2ND.md#うまくいかないとき)） |
+| 保存や `boot` の書き込みで止まった、書き込みモードに入れない | 機種の文書を見ます（KYF39 と KYF31 は [LK2ND.md](../devices/msm8909/LK2ND.md#うまくいかないとき)） |
 | `cannot reach 172.16.42.1` | PC の USB ネットワークに 172.16.42.2 が付いているか（`ip addr`）を見ます |
-| `DO NOT REBOOT` | `python3 tools/scripts/kyf31_mlsh.py 'cat /proc/mounts'` を見ます。`/run/fi-cache` や `/run/fi-data` が残っていれば `python3 tools/scripts/kyf31_mlsh.py 'sync; umount /run/fi-cache; umount /run/fi-data'` を実行し、消えたことを確かめます |
+| `DO NOT REBOOT` | `python3 tools/scripts/kyf31_mlsh.py 'cat /proc/mounts'` を実行して結果を見ます。`/run/fi-cache` や `/run/fi-data` が残っていれば `python3 tools/scripts/kyf31_mlsh.py 'sync; umount /run/fi-cache; umount /run/fi-data'` を実行し、消えたことを確かめます |
 | `not enough space` | 「[空き容量が足りないとき](#空き容量が足りないとき)」を見ます |
-| `arrived damaged` | 送っている途中で化けたか切れました。ケーブルを確かめて、もう一度行います |
-| 起動ファイルを入れたのに、ブートローダーが fastboot で待つ | `/cache` が正しく外れていません。3 の `fastboot boot` をして `python3 tools/scripts/kyf31_mlsh.py 'mkdir -p /run/c; mount -t ext4 /dev/mmcblk0p17 /run/c && umount /run/c'` を実行すると直ります |
+| `arrived damaged` | 送っている途中でデータが化けたか、通信が切れました。ケーブルを確かめて、もう一度行います |
+| 起動ファイルを入れたのに、ブートローダーが fastboot で待つ | `/cache` が正しく外れていません。3.1 の `fastboot boot` をして `python3 tools/scripts/kyf31_mlsh.py 'mkdir -p /run/c; mount -t ext4 /dev/mmcblk0p17 /run/c && umount /run/c'` を実行すると直ります |
 
 ## 確認の状況
 
@@ -293,12 +293,12 @@ ssh -o UserKnownHostsFile=boot/standalone/out/known_hosts root@172.16.42.1 date
 | `make install-image` のイメージでの起動 | 確認済み | **未確認**（似たオプションの RAM 起動は確認済み） |
 | 未改造の携帯の `userdata` と `cache` を開くこと | **未確認**（保存した中身は ext4 で、空きは足りる） | **未確認** |
 | `install` の中身（書き込みの順番とコマンド） | 確認済み（前の garaho2k を `remove` で消した携帯で） | **未確認**（PC のリハーサルだけ） |
-| 英語の表示と `--dry-run` を付けた今の `first-install.py` と `phone.sh` | **未確認**（PC のリハーサルだけ） | **未確認**（同じ） |
+| 今の `first-install.py` と `phone.sh`（英語の表示と `--dry-run` を含む） | **未確認**（PC のリハーサルだけ） | **未確認**（同じ） |
 | 新しく作った rootfs での初回の起動、`setup-ssh`、Wi-Fi、メニューからの再起動 | 確認済み | **未確認** |
 
 戻す手順の状況は [PHONE-RESTORE.md](PHONE-RESTORE.md#確認の状況) にあります。
 
-PC でのリハーサル（携帯の代わりに、initramfs と同じ busybox と偽の KEDL 装置を使います。ブートローダーの準備の段も試します。root は要りません）:
+PC でのリハーサルです。携帯の代わりに、initramfs と同じ busybox と偽の KEDL 装置を使います。ブートローダーの準備の段も試し、root は要りません。
 
 ```sh
 python3 boot/tests/test-first-install.py
