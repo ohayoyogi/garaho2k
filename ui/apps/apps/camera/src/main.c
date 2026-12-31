@@ -23,6 +23,10 @@ static struct {
     cairo_surface_t *photo;
     GCancellable *reading;
     gboolean gallery, stopping;
+    /* The display is off (the phone was closed, or left alone): no preview then */
+    gboolean dark;
+    const char *unsent;
+    GDBusConnection *bus;
     int selected;
     gint64 started, shooting;
     struct stat stamp, status_stamp;
@@ -91,6 +95,43 @@ static void photo_added(void)
     g_ptr_array_unref(app.photos); app.photos = photos_list(app.directory);
     int index = photos_find(app.photos, current);
     if (index >= 0) app.selected = index; else show_photo((int)app.photos->len - 1);
+}
+/* The bridge serves one request after the other: a stop waits for the photo before it. */
+static void preview(gboolean on)
+{
+    const char *command = on ? "preview-start 240 427\n" : "preview-stop\n";
+    /* It opens its FIFO anew now and then: tick() tries again. */
+    app.unsent = request("%s", command) ? NULL : command;
+}
+/*
+ * The shell turns the display off when the phone is closed or left alone, and has
+ * login1's PrepareForSleep sent then (for the modem); it comes with false when the display
+ * is back. A camera left running would keep a closed phone awake.
+ */
+static void screen_changed(GDBusConnection *bus, const char *sender, const char *path, const char *iface,
+                           const char *signal, GVariant *args, gpointer data)
+{
+    gboolean dark;
+    if (!g_variant_is_of_type(args, G_VARIANT_TYPE("(b)"))) return;
+    g_variant_get(args, "(b)", &dark);
+    if (dark == app.dark || app.stopping) return;
+    app.dark = dark;
+    preview(!dark);
+    if (dark) return;
+    app.started = g_get_monotonic_time();
+    /* The picture from before is not what the camera sees now. */
+    if (!app.id) {
+        g_clear_pointer(&app.frame, cairo_surface_destroy);
+        message("カメラを起動しています", "少々お待ちください");
+    }
+}
+static void bus_ready(GObject *source, GAsyncResult *result, gpointer data)
+{
+    /* Without the bus the camera stays on, as long as the app does. */
+    app.bus = g_bus_get_finish(result, NULL);
+    if (app.bus)
+        g_dbus_connection_signal_subscribe(app.bus, "org.freedesktop.login1", "org.freedesktop.login1.Manager",
+            "PrepareForSleep", "/org/freedesktop/login1", NULL, G_DBUS_SIGNAL_FLAGS_NONE, screen_changed, NULL, NULL);
 }
 static void shutdown_preview(void)
 {
@@ -175,6 +216,7 @@ static void read_status(void)
 static gboolean tick(gpointer data)
 {
     if (app.wnd->closing) { stop(NULL); return G_SOURCE_CONTINUE; }
+    if (app.unsent && request("%s", app.unsent)) app.unsent = NULL;
     read_status();
     struct stat st;
     if (stat(app.preview, &st) == 0 && S_ISREG(st.st_mode) &&
@@ -194,7 +236,7 @@ static gboolean tick(gpointer data)
         }
     }
     gint64 now = g_get_monotonic_time();
-    if (!app.frame && now - app.started >= 5 * G_USEC_PER_SEC) message("カメラを起動できません", app.bridge ? app.bridge : "ブリッジから応答がありません");
+    if (!app.dark && !app.frame && now - app.started >= 5 * G_USEC_PER_SEC) message("カメラを起動できません", app.bridge ? app.bridge : "ブリッジから応答がありません");
     if (app.shooting && now - app.shooting >= 30 * G_USEC_PER_SEC) {
         message("撮影できません", "ブリッジから応答がありません");
         app.shooting = 0; g_clear_pointer(&app.id, g_free);
@@ -308,11 +350,13 @@ int main(void)
     if (stat(app.status_path, &app.status_stamp) == 0) app.offset = app.status_stamp.st_size;
     message("カメラを起動しています", "少々お待ちください");
     if (!request("preview-start 240 427\n")) app.bridge = g_strdup("ブリッジに接続できません");
+    g_bus_get(G_BUS_TYPE_SYSTEM, NULL, bus_ready, NULL);
     guint timer = g_timeout_add(50, tick, NULL);
     g_main_loop_run(app.loop);
     shutdown_preview(); g_source_remove(timer); forget_photo(); bDestroyWindow(app.wnd);
     if (app.frame) cairo_surface_destroy(app.frame);
     if (app.thumbnail) cairo_surface_destroy(app.thumbnail);
+    g_clear_object(&app.bus);
     g_ptr_array_unref(app.photos); g_main_loop_unref(app.loop);
     /* atexit observes stopping and does not use the released request path. */
     g_free(app.request); g_free(app.preview); g_free(app.status_path); g_free(app.message); g_free(app.detail); g_free(app.bridge); g_free(app.carry); g_free(app.id); g_free(app.directory);
