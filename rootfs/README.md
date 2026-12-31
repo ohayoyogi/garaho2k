@@ -19,7 +19,7 @@ rootfs/compare-rootfs.sh t            # 実機の記録（docs/rootfs）と比�
 | `mk-rootfs.sh OUT.tar` | 全体。feedbackd が無ければ先に作り、kyf31-config を作ってから mmdebstrap |
 | `mk-feedbackd.sh [OUT]` | Debian の feedbackd 0.8.2-1 のソースに `../patches/feedbackd/debian-patches` を当てて armhf の .deb を作る（使い捨ての chroot、qemu で 20 分ほど） |
 | `[DEVICE=kyf39] mk-kyf31-config.sh [OUT]` | `kyf31-config_<版>_all.deb`（版は `../VERSION`）。中身は下の表。`devices/common` のファイルを入れ、`devices/kyocera-DEVICE` に同じパスのファイルがあればそちらを使う。feedbackd のテーマは `kyocera,DEVICE.json` の名前で入れる |
-| `mk-labwc.sh`、`mk-modemmanager.sh` | 同じように、パッチを当てた labwc と ModemManager の armhf の .deb を作る（ModemManager は qemu で 1 時間以上） |
+| `mk-labwc.sh`、`mk-modemmanager.sh` | `mk-feedbackd.sh` と同じように、パッチを当てた labwc と ModemManager の armhf の .deb を作る（ModemManager は qemu で 1 時間以上） |
 | `customize.sh` | mmdebstrap の customize hook。ホスト名（`DEVICE`）、時間帯 Asia/Tokyo、空の machine-id、sources.list |
 | `compare-rootfs.sh TREE` | TREE のパッケージ一覧と、パッケージに属さないファイルを作り、実機の記録と比べる（版は比べない） |
 | `packages.txt` | 入れるパッケージ。実機の `apt-mark showmanual` から feedbackd の 3 つを抜き、udev を足したもの |
