@@ -25,7 +25,7 @@
 ## 作り直す
 
 スクリプトは `rootfs/`（使い方は [`rootfs/README.md`](../../rootfs/README.md)）。
-mmdebstrap で minbase と `rootfs/packages.txt` のパッケージを入れ、パッチを当てた `feedbackd` と
+mmdebstrap で minbase と `rootfs/packages.txt` のパッケージを入れ、パッチを当てた `feedbackd`、`labwc`、`ModemManager` と
 自作の設定パッケージ `kyf31-config` を足す。udev は普通にパッケージとして入る。
 
 この一覧と比べるには `rootfs/compare-rootfs.sh TREE`。版は比べない。
