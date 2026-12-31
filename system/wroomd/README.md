@@ -107,24 +107,24 @@ Only one device type is currently implemented, so the infrastructure for support
 `MessageSending(s reference, s number, s text)` を発行してから送信を開始し、
 `MessageSent(s reference, s number, s text, b success, s detail)` でQMI結果を通知します。
 成功はモデムによる受付であり、相手端末への配達確認ではありません。
-本文と宛先が不正な場合はD-Busエラーになり、送信しません。
+本文または宛先が不正な場合はD-Busエラーになり、送信しません。
 
-GSM-7（拡張表を含む）は単独160 septets、連結153 septets、UCS-2は単独70文字、
-連結67文字です。連結参照番号は8ビット、最大255通です。GSM-7のESCペアを分割せず、
-UCS-2にない補助文字は拒否します。連結各部は順番に1回だけ送信し、失敗時に残りを中止します。
-失敗のdetailには既に受け付けた通数、数値のQMIエラー、存在すればRP/TP causeを含めます。
-各部60秒で応答がなければ結果不明とし、自動再送しません。
-再送すると、受付済みの部分も重複して課金される可能性があります。
+GSM-7（拡張表を含む）は単独160 septets、連結153 septetsです。UCS-2は単独70文字、
+連結67文字です。連結参照番号は8ビット、最大255パートです。GSM-7のESCペアを分割せず、
+UCS-2にない補助文字は拒否します。連結の各パートは順番に1回だけ送信し、失敗時は残りの送信を中止します。
+失敗の `detail` には、既に受け付けたパート数、数値のQMIエラー、ある場合はRP/TP causeを含めます。
+各パートで60秒以内に応答がなければ結果不明とし、自動再送しません。
+再送すると、受付済みのパートも重複して課金される可能性があります。
 
-送信設定はwroomd起動時の環境（既存の `/etc/default/wroomd` 読込み方法）で指定します。
+送信設定はwroomd起動時の環境（`/etc/default/wroomd` の読込み方法）で指定します。
 
 - `WROOMD_SMS_SMSC_PREFIX=1`（既定）：TPDUの前に既定SMSCを示す `00` を追加します。
-  `0` はTPDUだけを渡します。SMSCの実際の番号を推測・上書きしません。
+  `0` ではTPDUだけを渡します。SMSCの実際の番号を推測・上書きしません。
 - `WROOMD_SMS_IMS=1`（既定）：Raw SendのTLV `0x13` を1にします。
-  `0` は明示的に0、`auto` はこのTLVを省略します。自動フォールバックはしません。
+  `0` では明示的に0にし、`auto` ではこのTLVを省略します。自動フォールバックはしません。
 
-既定値はLTEのIMS SMSと一般的な3GPP PDU形式からの推定です。KYF31での送信確認は別途必要です。
+既定値はLTEのIMS SMSと一般的な3GPP PDU形式からの推定です。KYF31での送信は未確認のため、確認が必要です。
 QMI Raw Sendのフィールド定義は
 [libqmiのWMS定義](https://github.com/linux-mobile-broadband/libqmi/blob/main/data/qmi-service-wms.json)
-の `0x0020` に対応します。受信ACKのIMS指定は別のTLV `0x12` のままです。
+の `0x0020` に対応します。受信ACKのIMS指定は別のTLV `0x12` です。
 常駐保存と日本語UIは別リポジトリの `kyf31-smsd` と `kyf31-messages` を使用します。
