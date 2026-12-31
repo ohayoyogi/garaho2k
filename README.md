@@ -31,7 +31,7 @@ garaho2k/
 │   ├── kyocera-kyf31/         # KYF31 向けの差分（shell.ini のキー割り当て）
 │   └── kyocera-kyf39/         # KYF39 向けハードウェア差分・DTS/lk2nd 参照定義
 ├── system/                    # ハードウェア・通信デーモン群
-│   ├── wroomd/                # ModemManager が使えないときの、予備のモデムデーモン (Rust)
+│   ├── wroomd/                # ModemManager が使えないときの予備のモデムデーモン (Rust)
 │   ├── callaudio/             # VoLTE 通話音声ルーティングデーモン (C)
 │   ├── subdisplay/            # 背面有機 EL サブディスプレイ・開閉スリープ管理デーモン (C)
 │   ├── sysd/                  # 一般ユーザーの UI の代わりに特権の操作をするデーモン (C)
@@ -44,15 +44,15 @@ garaho2k/
 │   ├── browser/               # テンキー・ソフトキー操作向け WebKitGTK 6.0 ブラウザ
 │   ├── flashlite/             # Flash Lite プレーヤー (Rust / Ruffle 組み込み)
 │   └── flashlite-standby/     # 自作待ち受け Flash SWF ジェネレータ (yozora, sora, hoshino, haguruma)
-├── patches/                   # 大規模 upstream フォークを置き換えるクリーンな git format-patch 列
+├── patches/                   # upstream をフォークせず管理する git format-patch 列
 │   ├── alsa/                  # Flash Lite プレーヤーの ALSA を trixie armhf の 64 ビット時刻に合わせるパッチ
 │   ├── feedbackd/             # Debian feedbackd 0.8.2-1 向け LED 優先度・充電共存・振動パッチ
-│   ├── labwc/                 # Debian labwc 0.8.3 向けパッチ (2 枚) とエミュレータ用の labwc のビルド
+│   ├── labwc/                 # Debian labwc 0.8.3 向けパッチ (2 枚) とエミュレータ向け labwc ビルド
 │   ├── libcamera/             # libcamera v0.8.0 向け長時間露光・CAMSS VFE PIX 3A パッチ (2 枚)
 │   ├── modemmanager/          # ModemManager 1.24 の trixie へのバックポートとパッチ (2 枚)
 │   ├── mesa/                  # Mesa 25.0.7 向け Adreno 304 パッチ 8 枚（識別・シェーダ配置・SoC リセット修正）
 │   └── ruffle/                # Ruffle 向け Flash Lite プロファイル・tiny-skia 描画パッチ (20 枚)
-├── tools/                     # ホスト側 chroot ラッパ・AVB1 署名・KEDL 書き込み・画面キャプチャ道具
+├── tools/                     # ホスト側 chroot ラッパー・AVB1 署名・KEDL 書き込み・画面キャプチャ道具
 ├── emulator/                  # PC デスクトップ上でガラケー UI と物理キー配列を試せるエミュレータ
 └── docs/                      # アーキテクチャ・ビルド/配置ガイド・リポジトリ構成・rootfs 参照記録
 ```
@@ -113,7 +113,11 @@ sudo apt install ./out/debs/garaho2k-emulator_*_amd64.deb
 bananui-emu
 ```
 
-終わるときは、エミュレータのウィンドウを閉じます。起動したターミナルで Ctrl+C を押すか、ターミナルのウィンドウを閉じても終わります。設定やメッセージは `~/.local/share/bananui-emu` に残ります。エミュレータから、PC のホームのほかのファイルの中身を読んだり、書き換えたり、移したり、消したりはできません（権限や日時、画面や音のサーバーとの通信は、この制限の対象外です）。使うファイルは `~/.local/share/bananui-emu/data/bananui-utils/files/` にコピーします。画面の録画（F5）を使うときは、`sudo apt install ffmpeg wf-recorder` も実行します。
+終わるときは、エミュレータのウィンドウを閉じます。起動したターミナルで Ctrl+C を押すか、ターミナルのウィンドウを閉じても終わります。
+
+設定やメッセージは `~/.local/share/bananui-emu` に残ります。エミュレータから、PC のホームのほかのファイルの中身を読んだり、書き換えたり、移したり、消したりはできません（権限や日時、画面や音のサーバーとの通信は、この制限の対象外です）。使うファイルは `~/.local/share/bananui-emu/data/bananui-utils/files/` にコピーします。
+
+画面の録画（F5）を使うときは、`sudo apt install ffmpeg wf-recorder` も実行します。
 
 deb が PC に足すのは、エミュレータと、それが使うライブラリだけです。ログイン画面やほかのアプリの設定は変えません（[パッケージのルール](docs/PACKAGING.md)）。消すときは `sudo apt autoremove --purge garaho2k-emulator` を実行します（`~/.local/share/bananui-emu` は残るので、要らなければ手で消します）。
 
