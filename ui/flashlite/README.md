@@ -1,6 +1,6 @@
 # flashlite-player
 
-KYF31 向けの Ruffle ベース Flash Lite プレーヤーです。Wayland の全画面表示とキー操作に対応し、待受とデータフォルダから使います。
+KYF31 向けの Ruffle ベース Flash Lite プレーヤーです。Wayland の全画面表示とキー操作に対応し、待受、データフォルダ、ブラウザから使います。
 
 ## ビルド
 
