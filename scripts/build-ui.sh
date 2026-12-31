@@ -1,5 +1,6 @@
 #!/bin/sh
-# Build and install the Garaho2k Meson UI & daemon components in dependency order.
+# SPDX-License-Identifier: MIT
+# Build and install the garaho2k Meson UI & daemon components in dependency order.
 # Run inside trixie_chroot.sh (for armhf target) or amd64_chroot.sh (for desktop emulator),
 # or pass --trixie / --amd64 from the host to enter the chroot automatically.
 #
@@ -36,7 +37,6 @@ ui/apps
 ui/clock
 ui/browser
 system/callaudio
-system/subdisplay
 system/sysd
 system/login1-shim
 work/settings-daemons
@@ -64,4 +64,4 @@ for comp in $COMPONENTS; do
 	ninja -C "$bdir" install
 done
 ldconfig 2>/dev/null || true
-echo "=== Garaho2k Meson components built and installed to $PREFIX ==="
+echo "=== garaho2k Meson components built and installed to $PREFIX ==="

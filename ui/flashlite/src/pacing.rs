@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 use std::time::{Duration, Instant};
 /// A render can only be scheduled after the compositor grants a frame callback.
 pub struct FramePacer {

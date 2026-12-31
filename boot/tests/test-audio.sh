@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Exercise softvol creation, card replacement and the bridge without ALSA.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

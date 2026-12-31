@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 set -e
 if [ "$1" = remove ] || [ "$1" = deconfigure ]; then
 	for f in /etc/gai.conf /etc/umtprd/umtprd.conf; do

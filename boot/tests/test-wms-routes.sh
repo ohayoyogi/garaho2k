@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Test save-once, rollback verification and marker retention with no modem.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Split a KYF31 full eMMC dump into partitions and verify each one against the
 device using kedl's read-only 0xA7 (dword-sum) checksum.
 
 Usage: kyf31_verify_dump.py FULL_IMG OUT_DIR [--no-device]
-Requires the device in KEDL mode (0482:0a7f) unless --no-device is given.
+Requires the device in KEDL mode (0482:0a7f) unless --no-device is given. OUT_DIR/device-id
+tells later which phone the dump is of (a hash of its serial number).
 """
 import argparse
 import binascii
@@ -80,6 +82,8 @@ def main():
         if not qdl.connect():
             sys.exit("KEDL device not found")
         try:
+            (outdir / "device-id").write_text(
+                hashlib.sha256(str(qdl._sahara._serial).encode()).hexdigest() + "\n")
             qdl.read_gpt()
             dev = qdl.partitions
             for row in rows:

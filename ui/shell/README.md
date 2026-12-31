@@ -1,5 +1,5 @@
-Bananui's user-facing shell, to be used with [phoc](https://gitlab.gnome.org/World/Phosh/phoc)
-and intended as a simple keypad-oriented replacement for phosh.
+Bananui's user-facing shell, to be used with [labwc](https://github.com/labwc/labwc) (`data/labwc`)
+or [phoc](https://gitlab.gnome.org/World/Phosh/phoc), and intended as a simple keypad-oriented replacement for phosh.
 
 This repository contains a lot of code taken from phosh, slightly modified
 to work with Bananui.
@@ -90,6 +90,9 @@ battery-percent=false
 ```
 
 ### Mobile data and airplane mode
+
+This section describes the wroomd backend. With ModemManager, the default, the same settings
+apply, `bananui-mm-net` configures the interface and ModemManager holds the connection.
 
 The shell keeps the radios in line with `shell.ini` and watches the file, so the
 settings app only writes it:

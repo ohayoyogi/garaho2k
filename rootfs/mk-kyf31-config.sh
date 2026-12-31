@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Build kyf31-config_VERSION_all.deb into OUT from devices/ and the files that
 # already live elsewhere in this repository (they are taken from there, not copied twice).
 # Needs only dpkg-deb; runs on any host.
@@ -13,7 +14,7 @@ umask 022
 R=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 M=$(dirname -- "$R")
 OUT=${1:-$R/out}
-VERSION=${VERSION:-1.0}
+VERSION=${VERSION:-$(cat "$M/VERSION")}
 DEVICE=${DEVICE:-kyf31}
 case $DEVICE in
 	kyf31|kyf39) ;;
@@ -47,6 +48,13 @@ put 644 "$(cfg udev/90-feedbackd.rules)" etc/udev/rules.d/90-feedbackd.rules
 put 644 "$(cfg feedbackd/theme.json)" "usr/share/feedbackd/themes/kyocera,$DEVICE.json"
 put 644 "$M/patches/feedbackd/sound/org.sigxcpu.Feedback.service" \
 	usr/local/share/dbus-1/services/org.sigxcpu.Feedback.service
+# Programs from Debian that stay out of the app menu
+for f in "$C"/applications/*.desktop; do
+	put 644 "$f" "usr/local/share/applications/${f##*/}"
+done
+# Which release the phone's system is
+mkdir -p "$P/usr/share/garaho2k"
+echo "$VERSION" > "$P/usr/share/garaho2k/version"
 # (The fontconfig links in /etc/fonts/conf.d come from fontconfig-config's debconf defaults.)
 
 mkdir -p "$P/DEBIAN"

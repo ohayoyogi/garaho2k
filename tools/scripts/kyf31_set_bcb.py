@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Write (or clear) the bootloader control block in the KYF31 misc partition
 over KEDL so that aboot boots into recovery on the next power-on.
 

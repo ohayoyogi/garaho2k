@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Run right after TWRP comes up: wait for adb in recovery, disable the stock
 # recovery auto-restore on /system, then verify recovery and misc.
 set -u

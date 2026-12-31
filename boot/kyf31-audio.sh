@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Route playback on the KYF31 (mainline, QDSP6) to one output and set the microphone.
 #   kyf31-audio [speaker|earpiece|headphones]     (default speaker)
 #   kyf31-audio volume [MASTER MUTED]              re-apply only the volume (MASTER 0..10,

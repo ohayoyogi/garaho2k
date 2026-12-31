@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 set -eu
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
@@ -30,9 +31,20 @@ run_log() {
 	(set +e; save_boot_log) || rc=$?
 	[ "$rc" = "$1" ]
 }
+# kyf31-logs: whether the phone keeps its logs
+mkdir bin
+printf '#!/bin/sh\n[ "$1" = wanted ] && [ -e "%s/keep" ]\n' "$PWD" > bin/kyf31-logs
+chmod +x bin/kyf31-logs
+PATH=$PWD/bin:$PATH
 trace= fault=
 log=data/local/kyf31/bootlog/current
 echo 'userdata /data ext4' > proc/mounts
+# Off: nothing on /data, nothing in /cache, not even after a reset
+echo previous > sys/fs/pstore/console
+run_log 0
+[ ! -e data ] && [ ! -e calls ]
+rm sys/fs/pstore/console
+touch keep
 for i in 1 2 3 4 5; do run_log 0; done
 [ ! -e calls ]
 [ -s "$log.3" ]

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Each model's camera settings, and the media pipeline and pixcam options built from them.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

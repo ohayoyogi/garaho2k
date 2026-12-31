@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Sign an Android boot image with an AVB 1.0 BootSignature, counting the QCDT.
 
 AOSP 5.1's boot_signer measures header + kernel + ramdisk + second and truncates the

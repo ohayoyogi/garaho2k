@@ -1,34 +1,33 @@
-# 依存ライブラリと検証基準
-
-アプリ本体と共通UIライブラリは別々に管理する。libbananuiのソース自体はこのリポジトリに含めない。
+# 依存ライブラリ
 
 ## libbananui
 
-2026-11-09のホスト試験で使用した基準：
+アプリは、同じリポジトリの [`ui/libbananui/`](../libbananui/) にある libbananui（pkg-config の名前は `bananui2`）を使います。libbananui のライセンスは LGPL-3.0-or-later で、アプリの MIT ライセンスとは別です。
+
+[`patches/libbananui-input.patch`](patches/libbananui-input.patch) は、libbananui の文字入力の修正です。`src/input.c` と `src/input_method.c` だけを変え、公開 API と ABI は変えません。UTF-8 の文字の削除とカーソルの処理、空の文字列での範囲外の参照、文字列の解放を直します。パッチの著作権とライセンス（LGPL-3.0-or-later）は [patches/README.md](patches/README.md) にあります。
+
+この修正は、`ui/libbananui/` にすでに入っています。garaho2k でビルドするときに、パッチを当てる必要はありません。`ui/libbananui/` にはその後の変更もあるので、パッチはそのままでは当たりません。
+
+パッチは、上流の libbananui に当てるときのために残しています。元にした上流のコミットは次のとおりです。
 
 - libbananui: `aa7edf259fb27036682d23556f6c92c5be6560b2`
-- igel-interpreterサブモジュール: `4fcf8c8e4522209485454d343f14cacf6ea922a7`
-- 上記libbananuiへ[入力の修正](patches/libbananui-input.patch)を適用。
+- igel-interpreter サブモジュール: `4fcf8c8e4522209485454d343f14cacf6ea922a7`
 
-これはユーザーの動作版から取得したソースと元コミット情報に基づく記録。修正を取り込んだフォークのURL・コミットはまだ確定していない。libbananui側の独立した履歴へ移した後は、そのコミットをここに記録する。
-
-適用はlibbananuiのチェックアウト内で行う（`/path/to/bananui-utilities`はこのリポジトリの絶対パスに置き換える）：
+上流の libbananui のチェックアウトの中で、次のように当てます（`/path/to/garaho2k` は、このリポジトリの絶対パスに置き換えます）。同じ修正が入っている版には、二重に当てないでください。
 
 ```sh
-git apply --check /path/to/bananui-utilities/patches/libbananui-input.patch
-git apply /path/to/bananui-utilities/patches/libbananui-input.patch
+git apply --check /path/to/garaho2k/ui/apps/patches/libbananui-input.patch
+git apply /path/to/garaho2k/ui/apps/patches/libbananui-input.patch
 ```
 
-パッチは`src/input.c`と`src/input_method.c`だけを変更し、公開API・ABIは変えない。UTF-8の削除・カーソル、空文字の範囲外参照、文字列の解放を修正する。上流への投稿・取込みは未実施。同等の修正が取り込まれた版では二重適用しない。
+## ビルドに要るもの
 
-libbananuiとこのパッチのライセンスはLGPL-3.0-or-later。アプリのMITライセンスとは区別する。[パッチの著作権・ライセンス](patches/README.md)を参照。
+- アプリ: Meson 0.56 以降、Ninja、C コンパイラ、pkg-config、GLib 2.74 以降、GIO、Pango と Cairo。libbananui をビルドするときは、libbananui の依存も要ります。
+- `apps/` の下のアプリ: `gio-unix-2.0`。GPS は libm も使います。
+- テレビと動画: FFmpeg（libavformat、libavcodec、libavutil、libswscale、libswresample）、ALSA、スレッド。テレビは既定で無効です（`-Dtv=enabled` で有効）。
+- 設定アプリの音量の確認音: GSound（任意。既定は `-Dsettings_sound_preview=auto`）。
 
-## その他
+## 動かすときに要るもの
 
-Meson >= 0.56、Ninja、Cコンパイラ、pkg-config、GLib >= 2.74、GIO、Pango/Cairoがアプリのビルドに必要。libbananuiのビルドには同ライブラリ側の依存関係も必要。
-
-表示はWayland、メモの共通入力はtext-input-v3と対応IMEを使用する。日本語のかな漢字変換はBananuiシェルの既存IMEで確認した。日本語表示には対応フォントも必要。
-
-追加アプリには gio-unix-2.0、GPS には libm、TV には FFmpeg (libavformat, libavcodec, libavutil, libswscale, libswresample)、ALSA、スレッドが必要。TV は既定で無効。GPS は NMEA FIFO、カメラは外部サービス、TV は外部チューナーを使用する。既定のチューナーコマンドは `kyf31-isdbt` で、`BANANUI_TV_TUNER` で変更できる。シェルやサービスの提供が必要。
-
-設定アプリの音量確認音には GSound が任意で必要（`-Dsettings_sound_preview=auto` が既定）。
+- 表示は Wayland です。文字入力には text-input-v3 と、対応する IME を使います。日本語のかな漢字変換は、Bananui のシェルの IME を使います。日本語を表示するには、日本語のフォントも要ります。
+- アプリによっては、外のプログラムやサービスを使います。GPS は NMEA の FIFO、カメラは撮影のブリッジ、テレビはチューナーのコマンドを使います。チューナーのコマンドは既定で `kyf31-isdbt` で、`BANANUI_TV_TUNER` で変えられます。

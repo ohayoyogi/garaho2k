@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! The host's audio policy. Only the D-Bus worker reads the services.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Suppression {

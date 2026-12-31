@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Build the phone's labwc (Debian's 0.8.3 with ./debian-patches) for a private directory, for
 # systems whose own labwc is too old. Used by scripts/build-emulator-deb.sh in Ubuntu 24.04.
 #   build-private.sh SOURCES PREFIX DESTDIR WORKDIR

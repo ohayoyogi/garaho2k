@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Take a photo with the KYF31's main camera under mainline Linux: libcamera (software ISP)
 # in the Debian chroot debayers, cjpeg encodes, jpegtran turns it upright.
 #   kyf31-shot [out.jpg [WxH]]     (default /tmp/shot.jpg in the chroot, 3264x2448)

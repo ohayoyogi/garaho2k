@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Minimal org.freedesktop.login1 stand-in for ModemManager's sleep monitor.
  *
  * Owns org.freedesktop.login1 on the bus in DBUS_SYSTEM_BUS_ADDRESS and implements

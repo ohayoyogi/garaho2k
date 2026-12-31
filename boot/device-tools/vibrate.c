@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* vibrate DEV [MS]: play a rumble effect on a force-feedback input device for MS ms. */
 #include <fcntl.h>
 #include <linux/input.h>

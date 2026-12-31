@@ -1,12 +1,13 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 work="$root/work/package"
 mkdir -p "$root/work" "$root/out"
 for archive in feedbackd_0.8.2.orig.tar.xz feedbackd_0.8.2-1.debian.tar.xz; do
   if [ ! -f "$root/work/$archive" ]; then
-    echo "ソースアーカイブがありません: $root/work/$archive" >&2
-    echo "Debian の feedbackd 0.8.2-1 ソースから取得して配置してください。" >&2
+    echo "source archive not found: $root/work/$archive" >&2
+    echo "Put it there from Debian's feedbackd 0.8.2-1 source." >&2
     exit 1
   fi
 done

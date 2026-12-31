@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Run a shell command on the KYF31 mainline initramfs over telnet and print its output.
 
   kyf31_mlsh.py 'uname -a'          # exit status of the command is passed through

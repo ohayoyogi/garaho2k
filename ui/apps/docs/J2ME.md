@@ -1,28 +1,51 @@
 # J2ME アプリ管理
 
-Bananui J2ME は `micromidp-linuxdev` の suite store を読み、登録済み MIDlet の一覧、起動、登録、削除を行う小さな管理画面です。アプリ一覧を別のデータベースへ複製せず、runtime が返す suite ID と MIDlet の順序を使います。
+Bananui J2ME は、garaho2k（KYF31 と KYF39 で動く Debian の携帯 OS）で J2ME アプリを扱う管理画面です。ソースコードは `ui/apps/src/j2me-app.c` と `src/j2me.c` にあります。
 
-## ランタイムとの境界
+Bananui J2ME は、実行環境 micromidp（`micromidp-linuxdev`）の suite store を読み込みます。登録済みの MIDlet の一覧表示、起動、登録、削除を行います。アプリの一覧を別のデータベースに写さず、実行環境が返す suite ID と MIDlet の順番を使います。
 
-現在対応するランタイムはmicromidpだけです。汎用のJ2ME管理規格や、別ランタイムでも動く共通プロトコルがあるとは扱いません。
+## 役割と境界
 
-- データフォルダはJAR/JADを管理アプリへ渡すだけで、micromidpのコマンドや登録形式を知りません。
-- `src/j2me-app.c`は一覧・選択・確認画面と子プロセスの実行状態を扱います。ネイティブの応答行を直接解釈しません。
-- `src/j2me.c`がmicromidp用の接続処理です。引数、応答形式、IDの検証、Waylandとapp IDの指定はここへ集約します。
+対応する実行環境は micromidp だけです。汎用の J2ME 管理規格や、別の実行環境と共通のプロトコルがあるものとは扱いません。
 
-別ランタイムへ対応する場合は、この接続処理と設定を追加・変更します。画面とデータフォルダは再利用する方針ですが、ランタイムごとの機能差に伴う画面調整まで不要とは保証しません。実装が一つの段階では、プラグイン機構や新しい共通サーバーは追加しません。
+micromidp は phoneME をもとにした J2ME の実行環境です。別のリポジトリにあります。取得元と固定コミットは `versions.lock` の `MICROMIDP_*` に書いてあります。`scripts/build-micromidp.sh` が micromidp を端末の `/opt/micromidp` に配置します。
 
-## 対応するランタイム
+処理の役割は、次の 3 つに分かれています。
 
-管理画面は、Wayland 表示と一覧・登録・起動・削除のコマンドを備えた `micromidp-linuxdev` を必要とします。対象ランタイムは `--list-suites`、`--install-only`、`--suite ID --midlet ORDINAL`、`--remove-suite ID`、Wayland 表示、`--app-id`、および version 1 の行プロトコルを実装している必要があります。古い runtime は一覧を読み込めず、利用可能な操作を始められません。
+- データフォルダ（`src/files.c`）は、`.jar`、`.kjx`、`.jad` のファイルを管理画面に渡します。データフォルダは micromidp のコマンドや登録の形式を知りません。
+- `src/j2me-app.c` は、一覧、選択、確認の画面と、子プロセスの状態を扱います。実行環境の応答の行を直接は読みません。
+- `src/j2me.c` は、micromidp とのつなぎを担当します。引数、応答の形式、ID の検証、Wayland と app ID の指定をこのファイルにまとめます。
 
-runtime 本体と MIDP 資材を用意し、実行ファイルは起動可能に、`lib-dir` は runtime が読む資材を含むディレクトリにしてください。runtime のビルド方法とオプションは microMIDP リポジトリの `docs/LINUX.md` と `docs/LINUX-DEVICE-LAUNCHER.md` を参照してください。
+別の実行環境に対応するときは、このつなぎと設定を追加します。画面とデータフォルダは使い回す方針です。ただし、実行環境ごとの機能の差で画面の直しが必要になることがあります。実装が 1 つのうちは、プラグインの仕組みや共通のサーバーは作りません。
 
-## 設定
+## 必要な実行環境
 
-`$XDG_CONFIG_HOME/bananui-utils/runtime.ini` に `[runtime]` セクションを作ります。`XDG_CONFIG_HOME` が未設定なら `~/.config` を使います。
+管理画面は、次の機能に対応した `micromidp-linuxdev` を必要とします。
 
-ファイルが無く、`/opt/micromidp` に micromidp が入っていれば（`scripts/build-micromidp.sh`）、それを使います。このときの設定は、`executable`、`lib-dir`、`keymap`（`kyf31.keymap`）、`launcher`（`micromidp-launch`）がそのディレクトリのもので、`scale=fit` です。ファイルがあるときは書いた値だけを使い、足りない項目をこの既定で補うことはありません。
+- `--list-suites`
+- `--install-only`
+- `--suite ID --midlet ORDINAL`
+- `--remove-suite ID`
+- Wayland の表示
+- `--app-id`
+- version 1 の行プロトコル
+
+古い実行環境では、一覧を読み込めません。実行ファイルには実行権限を付けてください。`lib-dir` には、実行環境が読む資材のディレクトリを指定します。ビルドの方法とオプションは、micromidp のリポジトリの `docs/LINUX.md` と `docs/LINUX-DEVICE-LAUNCHER.md` にあります。
+
+## 設定（runtime.ini）
+
+設定ファイルは `$XDG_CONFIG_HOME/bananui-utils/runtime.ini` です。`XDG_CONFIG_HOME` が未設定のときは、`~/.config/bananui-utils/runtime.ini` を使います。設定は `[runtime]` に書きます。
+
+設定ファイルが無く、`/opt/micromidp` に次の 4 つがそろっている場合は、そのディレクトリの内容を使います。対象ディレクトリは環境変数 `BANANUI_MICROMIDP_DIR` で変えられます。
+
+- `micromidp-linuxdev`
+- `lib`
+- `keymaps/kyf31.keymap`
+- `micromidp-launch`
+
+このとき、`executable`、`lib-dir`、`keymap`、`launcher` にはそのディレクトリのパスを使います。`scale` は `fit` になります。端末はふつうこの形で動きます。設定ファイルがあるときは、設定ファイルに書いた値だけを使います。足りない項目を既定の値で補いません。
+
+設定の例は次のとおりです。
 
 ```ini
 [runtime]
@@ -42,53 +65,112 @@ lib-dir=/absolute/path/to/runtime/lib
 # scale=2
 ```
 
-`launcher` を指定すると、MIDlet の起動だけを `executable` ではなくこのプログラムに任せます。引数は `--suite ID --midlet ORDINAL` と、指定があれば `--screen` と `--scale` です。表示・キー割当て・保存先はランチャー側が決め、`--screen` と `--scale` はランチャーの既定値のあとに VM へ渡されて優先されます。KYF31 ではシェルの `micromidp-launch` を指定します。こうすると、管理画面から起動した MIDlet も F2 や待受から直接起動した MIDlet と同じ 1 つの VM になります。前の VM は終了してから起動され、終話キーの中断・終了ダイアログも効きます。ランチャーは `data-dir` と同じ suite store を使う必要があります。ランチャー経由で起動した MIDlet は管理画面から独立して動きます。MIDlet の画面に入力先が移ると管理画面は閉じ、15 秒たっても画面が開かないときは理由を表示して残ります。
+### 設定項目
 
-`scale` は MIDP の画面をウィンドウにどう広げるかで、`integer`（整数倍、micromidp の既定）、`fit`（ウィンドウいっぱい）、`none`（等倍）、または `2` や `1.5` のような倍率から選びます。倍率は MIDP の 1 ピクセルを画面の何ピクセルで描くかで、大きすぎて入らないときはウィンドウに収まるよう縮めます。micromidp は Wayland の小数倍率に対応しているので、画面のピクセルは表示倍率（`shell.ini` の `[display] scale`）をかけた実際の画素です。KYF31（480 ピクセル幅）では 240x320 の MIDlet が `fit` でも `2` でも 480x640 で描かれます。
+| 項目 | 必須 | 説明 |
+| --- | --- | --- |
+| `executable` | 必須 | `micromidp-linuxdev` の絶対パスを指定します。 |
+| `lib-dir` | 必須 | 実行環境が読む資材のディレクトリの絶対パスを指定します。 |
+| `data-dir` | 任意 | データの保存先です。省略時は `$XDG_DATA_HOME/bananui-utils/j2me` を使います。`XDG_DATA_HOME` が未設定なら `$HOME/.local/share` を基準にします。 |
+| `cache-dir` | 任意 | キャッシュの保存先です。省略時は `$XDG_CACHE_HOME/bananui-utils/j2me` を使います。`XDG_CACHE_HOME` が未設定なら `$HOME/.cache` を基準にします。 |
+| `keymap` | 任意 | 物理キーの割り当てファイルを絶対パスで指定します。指定したファイルが無いと、設定の誤りになります。 |
+| `font` | 任意 | MIDlet の中の日本語に使う BDF フォントを指定します。管理画面のフォントとは別です。未指定のときは、実行環境に組み込みの欧文フォントを使います。 |
+| `scale` | 任意 | MIDP の画面をウィンドウに合わせる方法を指定します。 |
+| `screen` | 任意 | MIDlet から見える画面の大きさを `幅x高さ`（16〜1024）で指定します。micromidp の既定は `240x320` です。 |
+| `launcher` | 任意 | MIDlet の起動だけを任せるプログラムを絶対パスで指定します。指定したファイルが無いと、設定の誤りになります。 |
 
-`screen` は MIDlet から見える画面の大きさ（`幅x高さ`、16〜1024、micromidp の既定は 240x320）です。176x208 などの機種向けに作られた MIDlet はこれを合わせます。
+### 保存先（data-dir と cache-dir）
 
-`[app:名前]` のグループは、その名前（一覧に出る MIDlet-Name）のアプリだけ `screen` と `scale` を変えます。書かなかった項目は `[runtime]` の値を使います。
+項目を省略したときに、古い `/tmp/mmdata` や `/tmp/mmcache` があり、動かしているユーザーのものであれば、そちらを使います。管理画面と `micromidp-launch` は同じ場所を使います。
 
-`executable` と `lib-dir` は必須の絶対パスです。`data-dir` と `cache-dir` の通常の保存先は、それぞれ `$XDG_DATA_HOME/bananui-utils/j2me` と `$XDG_CACHE_HOME/bananui-utils/j2me` です。XDG の変数が未設定なら、それぞれ `$HOME/.local/share` と `$HOME/.cache` を基準にします。設定を省略した項目に対応する旧ディレクトリ（`/tmp/mmdata`、`/tmp/mmcache`）があり、実行ユーザーが所有している場合は、互換性のためそちらを優先します。ランタイムの画面表示には Wayland を使い、`launcher` がなければ Bananui の画面と同じ `org.bananui.J2ME` app ID で起動します。
+### 表示とキーの割り当て
 
-物理キーを操作する場合は、実行環境に合う`keymap`を指定してください。現在のmicromidpは未指定時に空の割当てになるため、画面が出てもキーで操作できません。PCでの確認にはruntime側の`targets/linuxdev/keymaps/pc-keyboard.keymap`を使います（Escapeが終話）。KYF31用には同ディレクトリの`kyf31.keymap`がありますが、今回変更版の実機入力は未検証です。
+表示には Wayland を使います。`launcher` を指定しないときは、管理画面と同じ app ID（`org.bananui.J2ME`）で起動します。
 
-MIDlet内で日本語を表示する場合は、runtimeが対応する日本語BDFフォントを`font`に指定します。管理画面の日本語フォントとは別です。未指定時はruntime内蔵の欧文フォントを使います。
+micromidp は、`keymap` の指定が無いとキーの割り当てが空になります。そのため、画面が出てもキーで操作できません。端末では `keymaps/kyf31.keymap` を使います。KYF31 と KYF39 で同じファイルです。PC では実行環境の `targets/linuxdev/keymaps/pc-keyboard.keymap` を使います。PC 用の割り当てでは、Escape が終話キーです。
 
-設定に誤りがある場合は画面に理由と設定ファイルの場所を表示します。設定を直した後、設定画面の F5／＃で再読込できます。一覧画面のF5／＃はアプリ一覧を更新します。
+### ランチャー（launcher）
+
+`launcher` を指定すると、MIDlet の起動だけを `executable` ではなくこのプログラムに任せます。管理画面は `--suite ID --midlet ORDINAL` を渡します。`screen` や `scale` の指定があれば、`--screen` と `--scale` も渡します。
+
+表示、キーの割り当て、保存先は、ランチャーが決めます。`--screen` と `--scale` はランチャーの既定のあとに VM に渡るため、こちらの指定が優先されます。ランチャーは `data-dir` と同じ suite store を使う必要があります。
+
+端末では、シェルの `micromidp-launch`（`ui/shell/data/micromidp/micromidp-launch`）を使います。このファイルは `scripts/build-micromidp.sh` が `/opt/micromidp/` に配置します。`micromidp-launch` を使うことで、管理画面から起動した MIDlet も、ワンタッチキーや待ち受けから直接起動した MIDlet と同じ 1 つの VM になります。前の VM を終えてから新しい MIDlet を起動します。終話キーの中断と終了のダイアログも効きます。
+
+ランチャーで起動した MIDlet は、管理画面とは別に動きます。MIDlet の画面に入力が移ると、管理画面は閉じます。15 秒たっても画面が開かないときは、管理画面は理由を表示して残ります。
+
+### 画面サイズと倍率（screen と scale）
+
+`scale` には、次の値を使えます。
+
+- `integer`: 整数倍にします（micromidp の既定）。
+- `fit`: ウィンドウいっぱいに表示します。
+- `none`: 等倍で表示します。
+- 数値（例: `2`、`1.5`）: MIDP の 1 ピクセルを、画面の何ピクセルで描くかを指定します。
+
+指定した大きさがウィンドウに入らないときは、収まるように縮めます。micromidp は Wayland の小数倍率に対応しています。画面のピクセルは、表示倍率（`shell.ini` の `[display] scale`）をかけた実際の画素です。幅 480 ピクセルの KYF31 では、240x320 の MIDlet は `fit` でも `2` でも 480x640 で描かれます。
+
+`screen` は、176x208 などの機種向けの MIDlet に画面の大きさを合わせるときに使います。
+
+### アプリごとの設定
+
+`[app:名前]` のグループを使うと、1 つのアプリだけ `screen` と `scale` を変えられます。グループ名の「名前」には、一覧に出る MIDlet-Name を書きます。書かない項目は `[runtime]` の値を使います。
+
+### 設定の誤りと読み直し
+
+設定に誤りがあると、画面に理由と設定ファイルの場所を出します。設定を直したら、設定の画面で F5 か `#` を押して読み直します。一覧の画面で F5 か `#` を押すと、一覧を更新します。
 
 ## 操作
 
-- 一覧画面で上下キーを押すとアプリを選びます。決定キーで詳細を開きます。
-- 詳細画面で上下キーを押すと MIDlet を選び、決定キーまたは左ソフトキーで起動します。MIDlet が終了すると一覧へ戻ります。
-- 一覧画面の左ソフトキーからデータフォルダの JAR 選択画面を開けます。`.jar` を選ぶと登録確認が出ます。登録後は一覧を更新します。
-- データフォルダから JAR を開くと管理画面へ渡します。ローカルの JAR が対象です。JAD、ネットワーク上のファイルは現在登録できません。登録を取り消すとファイル選択からやり直せます。
-- 詳細画面の右ソフトキーまたは Delete キーで削除確認を開きます。削除すると MIDlet と RMS など suite に属する保存データも削除されます。
-- 終話キーで画面を閉じます。`launcher` を使わない場合、MIDlet 実行中なら runtime に終了を依頼し、一定時間応答しない場合に停止します。
+### 一覧画面
 
-一覧の登録・削除は非同期で実行し、一定時間応答がない場合は処理を中止します。起動中の MIDlet は runtime の Wayland 表示ウィンドウで操作します。管理画面の操作は直列化されます。同じ suite store を別の runtime プロセスから同時に変更する使い方はサポートしません。
+- 上下キーでアプリを選び、決定キーで詳細画面を開きます。
+- 左ソフトキーでデータフォルダの選択画面（`--pick-j2me`）を開きます。
+- JAR か KJX を選ぶと、登録の確認が出ます。登録の後に一覧を更新します。
+- F5 か `#` で一覧を更新します。
 
-## ファイル形式と安全な再登録
+### 詳細画面
 
-ランタイムは `hello`、suite 行、MIDlet 行、件数、`bye` を含む version 1 の行プロトコルを返します。管理画面は UTF-8、件数、順序、suite ID、終端を検証し、不完全な一覧は表示しません。
+- 上下キーで MIDlet を選び、決定キーか左ソフトキーで起動します。
+- `launcher` を使わないときは、MIDlet が終わると一覧に戻ります。
+- 右ソフトキーか Delete キーで削除の確認が出ます。削除すると、MIDlet と、RMS など suite の保存データも消えます。
 
-ランタイムの従来のファイル名索引は同じ名前の異なる JAR を区別できないため、再利用前に suite ID の存在とインストール済み JAR の内容を照合します。異なる内容なら既存アプリや保存データを維持し、新しい JAR の登録をエラーにします。更新したい場合は別のファイル名で追加し、古い suite を削除してください。
+### データフォルダからの登録と終了
 
-## 開発者向け確認
+- データフォルダで JAR か KJX を開くと、ファイルが管理画面に渡ります。
+- 対象は、この携帯の中のファイルだけです。JAD とネットワーク上のファイルは登録できません。
+- JAD を渡すと、「JADは未対応です。JARかKJXを選択してください」と表示されます。
+- 登録を取り消すと、ファイルの選択からやり直せます。
+- 終話キーで管理画面を閉じます。`launcher` を使わないときに MIDlet が動いていると、管理画面は実行環境に終了を頼みます。しばらく応答がなければ止めます。
 
-utilities のビルド後、`meson test -C build` で保存・一覧応答・引数生成の試験を実行できます。Wayland の画面を含む結合試験は phoc セッションで行い、合成 runtime fixture による UI 動作と、実際の phoneME runtime による JAR 登録・一覧・起動・削除の確認を区別します。
+### 処理の進め方
 
-## 確認結果（2026-11-10）
+登録と削除は非同期で動きます。しばらく応答がなければ、処理をやめます。管理画面の操作は 1 つずつ順に行います。同じ suite store を別の実行環境のプロセスから同時に変える使い方はできません。
 
-- phoc の合成 runtime 試験で、JAR 選択、登録確認、複数 MIDlet の選択、実行子プロセスの終了と管理画面への復帰、削除の取消・確定、通常のデータフォルダから既存管理画面への JAR 受け渡しを確認しました。
-- 32-bit i386 phoneME と Wayland runtime をビルドし、実際の `size.jar` を AMS に登録しました。suite ID 2 と `SizeMIDlet` が一覧に現れ、選択起動で実際に描画し、EndCall で終了することを確認しました。phoc 上の管理画面でも登録、一覧、起動、EndCall による復帰、suite ID による削除を確認しました。
-- `targets/linuxdev/test/smoke.py` は Size、RMS、AudioTest を含む全チェックが成功しました。同じファイル名で内容が異なる JAR を拒否し、元の suite が残ること、suite ID による削除、空一覧も確認しています。
-- WSL 上では 58 件の utilities ASan/UBSan/リーク試験と `scripts/check.sh` が成功しました。linuxdev の 206 件の i386 unit checks は、keymap 資料を Linux のローカル `/tmp` に置いて実行した場合に成功しました。Windows マウント上では 32-bit のディレクトリ列挙が 1 件失敗したため、テスト対象資料をローカル `/tmp` に移して確認しています。
+## 一覧の形式と同じ名前の JAR
 
-phoc の実画面試験には PC 用 keymap を指定しました（Escape を EndCall として扱います）。今回の画面試験では音声出力は確認しておらず、日本語フォントも設定していません。KYF31 の物理キー入力および実機動作はこの変更では確認していません。
+実行環境は、`hello`、suite の行、MIDlet の行、件数、`bye` からなる version 1 の行プロトコルで一覧を返します。管理画面は、UTF-8、件数、順番、suite ID、終わりの行を確かめます。欠けた一覧は表示しません。
 
-`scripts/smoke-j2me.sh`は合成runtimeの画面試験です。実際のruntimeとの結合には、micromidp付属のSizeMIDletをビルドして次を実行します。Bananui shell、phoc、wtype、grim、D-Bus、ripgrepが必要です。runtimeのディレクトリは`micromidp-linuxdev`と`lib/`を含むものを指定します。既存のsuite storeは使わず、一時フォルダで登録・起動・削除します。
+実行環境のファイル名による索引は、名前が同じで中身が違う JAR を区別できません。そのため、使い回す前に suite ID があるかと、入っている JAR の中身を照らし合わせます。中身が違えば、今のアプリと保存データを残し、新しい JAR の登録をエラーにします。アプリを更新したいときは、別のファイル名で追加し、古い suite を削除してください。
+
+## 開発者向けの試験
+
+次の試験は `ui/apps` で実行します。
+
+- `meson test -C build`: 保存、一覧の応答、引数の作り方を確かめます。
+- `scripts/smoke-j2me.sh`: 合成の実行環境を使う画面の試験です。phoc の上で動きます。
+- `scripts/smoke-j2me-native.sh`: 本物の実行環境との試験です。
+
+`scripts/smoke-j2me-native.sh` は、今の suite store を使いません。一時フォルダで登録、起動、削除を行います。実行には、micromidp に付いてくる SizeMIDlet のビルドと、次の環境が必要です。
+
+- Bananui のシェル
+- phoc
+- wtype
+- grim
+- D-Bus
+- ripgrep
+
+実行環境のディレクトリには、`micromidp-linuxdev` と `lib/` が含まれるものを指定します。
 
 ```sh
 BU_TEST_PREFIX=PREFIX \
@@ -97,3 +179,7 @@ BU_MICROMIDP_SIZE_JAR=/absolute/path/to/size.jar \
 BU_MICROMIDP_KEYMAP=/absolute/path/to/pc-keyboard.keymap \
 sh scripts/smoke-j2me-native.sh
 ```
+
+## 実機での確認状況
+
+実機での確認状況は、[CHANGELOG.md](../../../CHANGELOG.md) の「できること」を参照してください。

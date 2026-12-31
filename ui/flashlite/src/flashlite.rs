@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! Flash Lite identity and FSCommand2 for the KYF31.
 use crate::device::DeviceInfo;
 use ruffle_core::FlashLiteProfile;

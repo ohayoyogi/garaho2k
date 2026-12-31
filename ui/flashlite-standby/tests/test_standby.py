@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 import os, struct, tempfile, unittest
 import math
 import haguruma, hoshino, make_standby

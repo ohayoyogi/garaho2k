@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Print the root of the system tools (WiFi, ssh, the modem's helpers, camera and sound
 # tools): the trixie UI rootfs once it has them, else the older Debian 12 chroot.
 # kyf31.sysroot=linux on the kernel command line forces the Debian 12 one.

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Run micromidp-linuxdev on the KYF31 under mainline Linux, inside the Debian armhf chroot
 # at /data/local/linux (the same one kyf31_mm.sh uses from TWRP). Talks to the phone over
 # the initramfs's telnet (kyf31_mlsh.py); the console is taken off the screen meanwhile.

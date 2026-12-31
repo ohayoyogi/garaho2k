@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Unpack the rootfs tarball made by `make rootfs` as $G2K_WORKSPACE/rootfs-trixie-armhf,
 # the tree trixie_chroot.sh and rust_cross.sh use (and the image of the phone's
 # /data/local/trixie). An existing tree is moved aside to rootfs-trixie-armhf.old.

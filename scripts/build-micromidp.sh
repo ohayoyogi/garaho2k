@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Fetch the pinned micromidp and micro-smaf-synth (versions.lock), build the Linux phoneME
 # stack with the KDDI profile and the Wayland frontend with the FM synth (VKVM_SYNTH=mss) in
 # the Debian build chroot, and install the runtime as /opt/micromidp in the trixie rootfs,
@@ -22,7 +23,14 @@ make -C targets/linuxdev RUNNER_ARCH=armhf LINUX_BUILD_ROOT='$B/linux' LINUXDEV_
 	WAYLAND=1 VKVM_SYNTH=mss runtime
 # micromidp does not ship a Japanese font; without lib/unifont.hex only Latin text is drawn.
 # unifont_jp.hex has the Japanese glyph shapes, unifont.hex the Chinese ones.
-install -m 644 /usr/share/unifont/unifont_jp.hex '$B/linuxdev/armhf/runtime/lib/unifont.hex'"
+install -m 644 /usr/share/unifont/unifont_jp.hex '$B/linuxdev/armhf/runtime/lib/unifont.hex'
+# The licenses go with the program, as in scripts/build-micromidp-pc.sh.
+mkdir -p '$B/linuxdev/armhf/runtime/licenses'
+cp legal/* '$B/linuxdev/armhf/runtime/licenses/'
+for f in LICENSE THIRD_PARTY_NOTICES.md; do
+	cp \"third_party/micro-smaf-synth/\$f\" '$B/linuxdev/armhf/runtime/licenses/'micro-smaf-synth-\"\$f\"
+done
+cp /usr/share/doc/unifont/copyright '$B/linuxdev/armhf/runtime/licenses/unifont-copyright'"
 RT=$B/linuxdev/armhf/runtime
 ls -l "$RT/micromidp-linuxdev"
 [ "${1:-}" != --no-install ] || exit 0

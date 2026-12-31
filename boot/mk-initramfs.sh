@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Assemble initramfs-kyf31.cpio.gz from rootfs-init/ (busybox-static, modules, tools)
 # with the scripts from initramfs/ and the micromidp launcher from tools/scripts.
 # rootfs-init/ comes from mk-rootfs-init.sh.  KBUILD=DIR: kernel build dir (default build/).
@@ -15,7 +16,7 @@ for u in '[-S sensor]' 'SIGUSR1: focus' '[-r 90|270]'; do
 	grep -aqF -e "$u" "$RF/bin/kyf31-pixcam" || { echo "$RF has a kyf31-pixcam without $u: run boot/mk-rootfs-init.sh again" >&2; exit 1; }
 done
 install -m 755 "$M/initramfs/init" "$RF/init"
-for f in kyf31-net kyf31-udhcpc kyf31-services kyf31-ui kyf31-bananui kyf31-session kyf31-uins kyf31-status kyf31-appbridge kyf31-camera-profile kyf31-sysroot kyf31-wwan kyf31-mtp kyf31-hangwatch kyf31-kmsglog; do
+for f in kyf31-net kyf31-udhcpc kyf31-services kyf31-ui kyf31-bananui kyf31-session kyf31-uins kyf31-status kyf31-appbridge kyf31-camera-profile kyf31-sysroot kyf31-wwan kyf31-mtp kyf31-hangwatch kyf31-kmsglog kyf31-logs kyf31-data-users; do
 	install -m 755 "$M/initramfs/$f" "$RF/bin/$f"
 done
 # Audio routing/volume and the camera tools the app bridge calls
@@ -40,6 +41,9 @@ for d in "$M"/../devices/kyocera-*/camera.conf; do
 	m=${d%/camera.conf}
 	install -m 644 "$d" "$RF/etc/kyf31-camera/${m##*/kyocera-}.conf"
 done
+# Which release this is, for the kernel log and "cat /etc/garaho2k-version"
+mkdir -p "$RF/etc"
+cp "$M/../VERSION" "$RF/etc/garaho2k-version"
 # The micromidp launcher from tools/scripts; without it, keep the one already staged.
 if [ -f "$M/../tools/scripts/kyf31_ml_launcher.sh" ]; then
 	install -m 755 "$M/../tools/scripts/kyf31_ml_launcher.sh" "$RF/bin/kyf31-launcher"

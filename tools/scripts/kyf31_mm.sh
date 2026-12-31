@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Run micromidp-linuxdev on the KYF31 from TWRP, inside the Debian armhf chroot at
 # /data/local/linux. TWRP's GUI is frozen (SIGSTOP) while micromidp owns the screen.
 #

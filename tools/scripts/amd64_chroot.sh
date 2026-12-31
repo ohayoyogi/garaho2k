@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Run a command in the Debian 13 amd64 rootfs used to build and try the bananui emulator
 # on the host. Like trixie_chroot.sh, but native, and with the host's runtime directory so
 # that a nested compositor can open a window on the host desktop.
@@ -23,7 +24,8 @@ if [ ! -e "$C/work/garaho2k" ]; then
     mkdir -p "$C/work/garaho2k"
     mount --bind "$G2K" "$C/work/garaho2k"
 fi
-mount --bind "$RUN" "$C$RUN"
+# Without a login session (a server, a build machine) there is none, and only building works.
+[ ! -d "$RUN" ] || mount --bind "$RUN" "$C$RUN"
 chroot --userspec="$U" "$C" env -i HOME=/tmp PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     G2K_ROOT=/work/garaho2k LC_ALL=C.UTF-8 XDG_RUNTIME_DIR="$RUN" bash -c "$CMD"
 ' _ "$C" "$K" "$G2K" "$USERSPEC" "$RUN" "$1"

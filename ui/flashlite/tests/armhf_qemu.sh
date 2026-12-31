@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
 # Run on the host with the trixie armhf libraries, without a privileged chroot.
 set -eu
 if (( $# < 3 || $# > 4 )); then

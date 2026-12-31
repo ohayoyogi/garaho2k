@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # WROOMD_NET_HOOK for the KYF31, run by wroomd in the trixie root: puts a wroomd data
 # network's IPv4 address on its interface (wwan0) and takes it off again.
 #

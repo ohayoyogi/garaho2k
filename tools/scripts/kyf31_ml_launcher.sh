@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Runs on the KYF31 under mainline Linux (the bring-up initramfs, busybox sh) and stands
 # in for a launcher: it runs micromidp-linuxdev in the Debian chroot on /data and gives
 # the screen back to the console however micromidp ends. kyf31_ml_mm.sh pushes this file

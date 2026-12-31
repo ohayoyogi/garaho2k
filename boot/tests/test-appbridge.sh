@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Exercise request parsing and photo delivery without the camera or a chroot.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

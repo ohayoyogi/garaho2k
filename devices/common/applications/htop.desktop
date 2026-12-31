@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+# Hides Debian's entry of the same name from the app menu: /usr/local/share comes first in
+# XDG_DATA_DIRS, and an update of the package does not touch this file. The program stays.
+[Desktop Entry]
+Type=Application
+Name=Htop
+Exec=htop
+Terminal=true
+NoDisplay=true

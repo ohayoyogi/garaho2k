@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # with-fake-wifi.sh COMMAND [ARGS...] runs a command with a local Wi-Fi fixture.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

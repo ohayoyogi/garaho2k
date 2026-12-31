@@ -17,9 +17,11 @@ ninja -C _build install
 ## Testing
 
 You can use [phoc](https://gitlab.gnome.org/World/Phosh/phoc) as a wayland
-compositor for testing apps.
+compositor for testing apps. The examples are not built by default.
 
 ```
+meson setup _build -Dexamples=true    # or: meson configure _build -Dexamples=true
+ninja -C _build
 phoc -E _build/examples/bananui-uitest
 phoc -E _build/examples/bananui-menutest
 ```

@@ -21,6 +21,9 @@ font, image codec or timezone database required. Run in the initramfs namespace.
   `/sys/power/wakeup_count` handshake. It stays awake while the USB gadget is
   configured (a PC is attached), a `kyf31-pix*` camera process runs, a kernel
   wake lock is held, or `/run/kyf31-nosleep` exists.
+- Turn the picture by 180 degrees when the phone's profile
+  (`/usr/local/share/bananui/devices/<compatible>.ini`) says `subdisplay-rotation=180` in
+  `[display]`. Read once at the start; `KYF31_DEVICE_INI` replaces the path in tests.
 - Try the `shell.ini` path in `KYF31_SHELL_INI` before the usual user and
   system paths. Each candidate must be a regular file of at most 64 KiB.
 - SIGTERM/SIGINT disable display and release buffers. flock prevents duplicate

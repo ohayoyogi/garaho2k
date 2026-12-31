@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 # Fake login1 clients and MM bearers on an isolated private bus.
 import errno
 import os

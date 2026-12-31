@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Resume a kedl full eMMC dump: re-read an overlap before the end of the
 existing file, check it matches, then append the remaining sectors.
 

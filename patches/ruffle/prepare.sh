@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Prepare ui/ruffle-player from upstream Ruffle at RUFFLE_BASE_COMMIT + patches/ruffle/*.patch.
 # Usage: prepare.sh [--from LOCAL_RUFFLE_GIT] [TARGET_DIR]
 set -eu

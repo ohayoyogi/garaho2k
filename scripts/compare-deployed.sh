@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Compare what this tree built with a manifest taken from the phone
 # (docs/rootfs/deployed-manifest-*.txt: "md5  place:path"):
 #   /cache/extlinux/F  boot/out/extlinux-kyf31/extlinux/F  (boot/mk-cache-payload.sh)

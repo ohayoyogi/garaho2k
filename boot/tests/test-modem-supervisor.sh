@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Run the supervisor against short-lived fake children and a virtual clock.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

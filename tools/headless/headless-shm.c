@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Test-only fallback for a root-owned /dev/shm in the emulated rootfs.
  * Product binaries and phone sessions do not use this preload library. */
 #define _GNU_SOURCE

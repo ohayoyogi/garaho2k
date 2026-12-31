@@ -1,0 +1,67 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# kyf31-logs: whether the phone keeps its kernel logs, for finding out why it hung or reset.
+#   kyf31-logs status | on | off | clear     off keeps what was saved, clear deletes it
+#   kyf31-logs wanted                        for init and the loggers: exit status only
+#   kyf31-logs start | stop                  the logger of this boot (stop: before /data goes)
+# On: the whole kernel log of the last 8 boots (kyf31-kmsglog, in $D/kmsg), the state at boot
+# of the last 4 ($D/bootlog), and after a reset the previous boot's last messages (/cache/pstore).
+# A new installation keeps none. One from before this setting has the kmsg directory, and goes
+# on as it was: the choice is written down the first time, so that clear does not change it.
+D=${KYF31_DATA:-/data}/local/kyf31
+RUN=${KYF31_RUN:-/run}
+state=$D/logs
+pidfile=$RUN/kyf31-kmsglog.pid
+
+data() { [ -n "${KYF31_DATA:-}" ] || grep -q ' /data ' /proc/mounts; }
+choose() {
+	mkdir -p "$D" && echo "$1" > "$state.new" && mv -f "$state.new" "$state"
+}
+wanted() {
+	data || return 1
+	if [ ! -e "$state" ] && [ -d "$D/kmsg" ]; then choose on; fi
+	[ "$(cat "$state" 2>/dev/null)" = on ]
+}
+stop() {
+	pid=$(cat "$pidfile" 2>/dev/null) || return 0
+	# The logger is a session of its own, with its cat and awk; just started, it is not yet.
+	n=0
+	while kill -0 "$pid" 2>/dev/null || kill -0 "-$pid" 2>/dev/null; do
+		sig=TERM
+		[ "$n" -lt 20 ] || sig=KILL
+		[ "$n" -lt 40 ] || return 1
+		kill -$sig "$pid" 2>/dev/null
+		kill -$sig "-$pid" 2>/dev/null
+		n=$((n + 1))
+		sleep 0.1
+	done
+	rm -f "$pidfile"
+}
+start() {
+	[ -e "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null && return 0
+	setsid kyf31-kmsglog < /dev/null > /dev/null 2>&1 &
+	# setsid runs it in its place, so this is its number: known at once to a stop
+	echo $! > "$pidfile"
+}
+
+case ${1:-} in
+wanted) wanted ;;
+status)
+	if wanted; then echo on; else echo off; fi
+	du -sh "$D/kmsg" "$D/bootlog" 2>/dev/null ;;
+on)
+	data || { echo "kyf31-logs: /data is not mounted" >&2; exit 1; }
+	choose on && start && echo "on: from now on, in $D/kmsg and $D/bootlog" ;;
+off)
+	data || { echo "kyf31-logs: /data is not mounted" >&2; exit 1; }
+	choose off && stop && echo "off: what was saved is still there (kyf31-logs clear deletes it)" ;;
+clear)
+	data || { echo "kyf31-logs: /data is not mounted" >&2; exit 1; }
+	was=off
+	wanted && was=on
+	choose "$was" && stop && rm -rf "$D/kmsg" "$D/bootlog" && echo "deleted"
+	[ "$was" = off ] || start ;;
+start) if wanted; then start; fi ;;
+stop) stop ;;
+*) echo "usage: kyf31-logs status | on | off | clear" >&2; exit 2 ;;
+esac

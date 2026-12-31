@@ -6,7 +6,7 @@ UI セッションは既定で一般ユーザーの `phone` で起動し、設�
 
 ## ビルド
 
-trixie armhf 環境で trixie main の `deb` と `deb-src` を有効にし、このディレクトリから実行します。APT の操作は root で実行します。
+trixie armhf 環境で trixie main の `deb` と `deb-src` を有効にし、このディレクトリから以下を実行します。APT の操作は root で行います。
 
 ```sh
 apt-get update
@@ -21,10 +21,12 @@ mmdebstrap と armhf の qemu-user binfmt があるビルドホストでは、�
 
 ## インストール
 
-生成したパッケージを KYF31 の trixie に置き、root で `apt install wlr-randr ./labwc_0.8.3-1+kyf31.1_armhf.deb` を実行します。
-
-パッチのライセンスは labwc と同じ GPL-2.0-only です。
+生成したパッケージを KYF31 の trixie に置き、そのディレクトリに移動して root で `apt install wlr-randr ./labwc_0.8.3-1+kyf31.1_armhf.deb` を実行します。
 
 ## エミュレータの deb への同梱
 
-`build-private.sh` は、同じ版と修正の labwc を、Ubuntu 24.04 で専用のフォルダ用にビルドします（wlroots と wayland を中に含む）。版を上げるときは、`build.sh` と `versions.lock` の両方を直してください。
+`build-private.sh` は、同じ版に同じ修正を加えた labwc を、Ubuntu 24.04 で専用ディレクトリ向けにビルドします（wlroots と wayland を同梱）。版を上げるときは、`build.sh` と `versions.lock` の両方を更新してください。
+
+## ライセンス
+
+パッチのライセンスは labwc と同じ GPL-2.0-only です。

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Download the crates.io archive prepare.sh starts from to patches/alsa/dl/ and check it.
 # Runs on the host (the build chroot, where prepare.sh runs, has no curl/wget).
 set -eu

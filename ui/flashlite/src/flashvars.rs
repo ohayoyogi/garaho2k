@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 use percent_encoding::percent_decode;
 use ruffle_core::swf::{Encoding, SHIFT_JIS, UTF_8};
 

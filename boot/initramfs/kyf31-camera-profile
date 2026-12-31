@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # The phone's camera, sourced by kyf31-appbridge and kyf31-pixshot. Both phones take the
 # same path through the SoC (CSIPHY0 -> CSID0 -> ISPIF0 -> the VFE32 pixel path, the
 # hardware ISP) and have the same focus motor; what differs is described by the model's

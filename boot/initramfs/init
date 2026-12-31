@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # KYF31 mainline bring-up initramfs: get a shell over USB networking.
 #   phone 172.16.42.1 (USB NCM, also ECM/RNDIS-free: Linux hosts only), telnet port 23
 #   (only from 172.16.42.2, the address udhcpd gives the host)
@@ -31,7 +32,7 @@ say() {
 # The model from the DT (kyocera,kyf31 or kyocera,kyf39) names the host
 model=$(tr '\0' '\n' < /proc/device-tree/compatible 2>/dev/null | sed -n 's/^kyocera,//p' | head -n 1)
 hostname ${model:-kyf31}
-say "started, kernel $(cat /proc/sys/kernel/osrelease)"
+say "started, garaho2k $(cat /etc/garaho2k-version 2>/dev/null), kernel $(cat /proc/sys/kernel/osrelease)"
 
 # USB gadget: NCM network + ACM serial
 G=/config/usb_gadget/g1
@@ -115,9 +116,9 @@ for w in /sys/class/watchdog/watchdog*; do
 done
 # Always-on hang monitoring (this phone is a test device): where an awake freeze waits
 # (kyf31-hangwatch), hung tasks after 30 s, the sleep steps in the log, and the console
-# (so the ramoops) kept on through suspend so a hang there leaves its last lines. The
-# whole log of each boot goes to /data as well (kyf31-kmsglog), so the 256 KiB ramoops
-# only has to hold the end.
+# (so the ramoops) kept on through suspend so a hang there leaves its last lines. If the
+# phone is set to keep its logs (kyf31-logs), the whole log of each boot goes to /data as
+# well, and the 256 KiB ramoops only has to hold the end.
 setsid kyf31-hangwatch < /dev/null > /dev/null 2>&1 &
 echo 30 > /proc/sys/kernel/hung_task_timeout_secs
 echo 20 > /proc/sys/kernel/hung_task_warnings
@@ -208,6 +209,12 @@ cache_clear() {
 save_boot_log() (
 	log=
 	mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+	keep=yes
+	if awk '$2=="/data" {found=1} END {exit !found}' /proc/mounts; then
+		kyf31-logs wanted || keep=no
+	fi
+	# Nothing is kept, except for the boot that was asked to save its log.
+	[ "$keep" = yes ] || grep -q kyf31.logreboot /proc/cmdline || exit 0
 	if awk '$2=="/data" {found=1} END {exit !found}' /proc/mounts; then
 		dir=/data/local/kyf31/bootlog
 		if mkdir -p "$dir"; then
@@ -298,7 +305,8 @@ save_boot_log() (
 	fi
 )
 # END boot log
-(sleep 20; save_boot_log) &
+# (not in the installer image, which writes nothing before it is told to)
+grep -qw kyf31.nolog /proc/cmdline || (sleep 20; save_boot_log) &
 # Unattended tests: a script on userdata, started on every boot (e.g. to resume a
 # night test after a watchdog reset). Remove the file to stop it.
 if [ -f /data/local/kyf31/boot-hook.sh ]; then

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Exercise the real AVM1 focus and selection state in both player profiles.
 use flashlite_player::{device, flashlite, input};
 use ruffle_core::{

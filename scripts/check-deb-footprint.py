@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Say what a .deb adds to a desktop PC, and fail if it is more than the program itself.
 
   scripts/check-deb-footprint.py FILE.deb

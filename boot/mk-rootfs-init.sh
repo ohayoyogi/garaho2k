@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Build boot/rootfs-init/, the base tree that mk-initramfs.sh adds the init scripts to:
 #   - static busybox from the pinned Debian package (boot/fetch-busybox.sh) and a symlink
 #     for each of its applets

@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Flash an image to the KYF31 boot or recovery partition over KEDL, with checks.
 
-Usage: kyf31_flash_part.py PART IMAGE [--expect CURRENT.img] [--write]
+Usage: kyf31_flash_part.py PART IMAGE [--expect CURRENT.img] [--device-id FILE] [--write]
 
   PART            boot or recovery (nothing else is allowed)
   IMAGE           what to write; padded with zeros to the partition size
   --expect FILE   refuse to write unless the partition currently holds FILE
                   (compared by the device-side 0xA7 dword sum, zero-padded)
+  --device-id F   refuse unless this is the phone that kyf31_verify_dump.py wrote F for
   --write         without it, only connect and run the checks
 
 After writing, the partition is checked with the same device-side sum.
 """
 import argparse
+import hashlib
 import os
 import sys
 from pathlib import Path
@@ -43,9 +46,11 @@ def main():
     ap.add_argument("part", choices=sorted(PARTS))
     ap.add_argument("image")
     ap.add_argument("--expect")
+    ap.add_argument("--device-id")
     ap.add_argument("--write", action="store_true")
     args = ap.parse_args()
 
+    device_id = Path(args.device_id).read_text().strip() if args.device_id else None
     lba, sectors = PARTS[args.part]
     size = sectors * 512
     data, want = padded_sum(args.image, size)
@@ -60,6 +65,8 @@ def main():
     if not qdl.connect():
         sys.exit("KEDL handshake failed; nothing written")
     try:
+        if device_id and hashlib.sha256(str(qdl._sahara._serial).encode()).hexdigest() != device_id:
+            sys.exit("this is another phone than the backup's; nothing written")
         qdl.read_gpt()
         p = qdl.partitions.get(args.part)
         if not p or p["first_lba"] != lba or p["sectors"] != sectors:

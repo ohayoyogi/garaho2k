@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Build the desktop emulator as one Debian package for Ubuntu 24.04 (amd64):
 #   out/debs/garaho2k-emulator_VERSION_amd64.deb
 # Install it with "sudo apt install ./FILE.deb" and start it with "bananui-emu".
@@ -20,6 +21,11 @@ set -eu
 G2K=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
 if [ "${1:-}" != --in-chroot ]; then
+	missing=
+	for c in git sudo curl python3 mmdebstrap; do
+		command -v $c >/dev/null || missing="$missing $c"
+	done
+	[ -z "$missing" ] || { echo "install on the host first:$missing" >&2; exit 1; }
 	K=${G2K_WORKSPACE:-$(cd "$G2K/.." && pwd)}
 	tree=$K/rootfs-noble-amd64
 	packages="meson ninja-build gcc dpkg-dev pkgconf gettext python3
@@ -36,7 +42,6 @@ if [ "${1:-}" != --in-chroot ]; then
 		unifont make zip unzip file"
 	packages=$(echo $packages)
 	if [ ! -e "$tree" ]; then
-		command -v mmdebstrap >/dev/null || { echo "install mmdebstrap on the host first" >&2; exit 1; }
 		m=${UBUNTU_MIRROR:-http://archive.ubuntu.com/ubuntu}
 		sudo mmdebstrap --mode=root --variant=minbase --architectures=amd64,i386 \
 			--include="$packages" \
@@ -47,9 +52,14 @@ if [ "${1:-}" != --in-chroot ]; then
 		exit 1
 	fi
 	mkdir -p "$G2K/out/debs"
-	# The version follows the commit; a later commit is a newer package.
-	version=0.1.0+git$(git -C "$G2K" log -1 --format=%cd.%h --date=format:%Y%m%d%H%M%S)
-	[ -z "$(git -C "$G2K" status --porcelain)" ] || version=$version+local
+	# The release's own version for the commit that carries its tag. Before that, versions
+	# that follow the commit, a later one being newer, and all older than the release.
+	version=$(cat "$G2K/VERSION")
+	if [ "$(git -C "$G2K" tag --points-at HEAD "v$version")" != "v$version" ] ||
+	   [ -n "$(git -C "$G2K" status --porcelain)" ]; then
+		version=$version~git$(git -C "$G2K" log -1 --format=%cd.%h --date=format:%Y%m%d%H%M%S)
+		[ -z "$(git -C "$G2K" status --porcelain)" ] || version=$version+local
+	fi
 	. "$G2K/versions.lock"
 	sources=$G2K/out/sources
 	unchecked=$G2K/out/emulator-deb
@@ -133,13 +143,11 @@ tar -C "$stage$prefix" -xf "$java"
 install -D -m 644 "$G2K/ui/shell/data/micromidp/micromidp.desktop" \
 	"$stage$prefix/share/applications/micromidp.desktop"
 
-# Without the headers, the toolkit's examples and the phone's session files.
+# Without the headers and the phone's session files.
 cp -a "$stage$prefix"/. "$root$prefix/"
 cd "$root$prefix"
 rm -rf include lib/pkgconfig lib/libigi.a lib/libbananui2.so etc share/wayland-sessions
-rm -f bin/bananui-uitest bin/bananui-menutest bin/bananui-session bin/inputdlg-client \
-	share/applications/de.abscue.obp.Bananui.UITest.desktop \
-	share/applications/de.abscue.obp.Bananui.MenuTest.desktop
+rm -f bin/bananui-session bin/inputdlg-client
 # Ubuntu's own builds of these. Their packages recommend feedbackd (a service and udev rules)
 # and, through anthy-common, kasumi (an application in the menu).
 lib=/usr/lib/x86_64-linux-gnu
@@ -153,7 +161,7 @@ ln -s /usr/share/icons share/icons
 ln -s /usr/share/glib-2.0 share/glib-2.0
 cat > "$root/usr/bin/bananui-emu" <<EOT
 #!/bin/sh
-# Garaho2k desktop emulator (see bananui-emu --help)
+# garaho2k desktop emulator (see bananui-emu --help)
 p=$prefix
 export PATH="\$p/bin:\$p/libexec:\$PATH" XDG_DATA_DIRS="\$p/share"
 exec "\$p/bin/bananui-emu" "\$@"
@@ -162,7 +170,7 @@ chmod 755 "$root/usr/bin/bananui-emu"
 ln -s "../lib/$name/bin/bananui-emu-modem-ctl" "$root/usr/bin/bananui-emu-modem-ctl"
 
 {
-	echo "Garaho2k desktop emulator, https://github.com/ohayoyogi/garaho2k"
+	echo "garaho2k desktop emulator, https://github.com/ohayoyogi/garaho2k"
 	for comp in ui/libbananui ui/shell ui/apps ui/clock emulator; do
 		for f in debian/copyright COPYING.md LICENSE; do
 			[ -f "$G2K/$comp/$f" ] || continue
@@ -171,7 +179,8 @@ ln -s "../lib/$name/bin/bananui-emu-modem-ctl" "$root/usr/bin/bananui-emu-modem-
 			break
 		done
 	done
-	printf '\n===== system/sysd =====\n\nGPL-3.0-or-later\n'
+	printf '\n===== system/sysd, ui/clock and bin/bananui-settings =====\n\n'
+	echo 'GPL-3.0-or-later. On Debian and Ubuntu: /usr/share/common-licenses/GPL-3'
 	. "$G2K/versions.lock"
 	printf '\n===== bin/labwc =====\n\nGPL-2.0-only, with wlroots and wayland (MIT) inside. Built from\n'
 	printf '%s\n' "$LABWC_ORIG" "$WLROOTS_ORIG" "$WLROOTS_DEBIAN" "$WAYLAND_ORIG"
@@ -210,8 +219,8 @@ Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: $libs, wlr-randr, dbus-daemon, libglib2.0-bin, python3, xkb-data, shared-mime-info, adwaita-icon-theme, fonts-noto-cjk
 Recommends: alsa-utils
 Suggests: ffmpeg, wf-recorder
-Description: Garaho2k phone interface in a window on a PC
- Runs the interface of Garaho2k, a Linux system for Japanese feature phones, on
+Description: garaho2k phone interface in a window on a PC
+ Runs the interface of garaho2k, a Linux system for Japanese feature phones, on
  an ordinary desktop: the screen and the phone's keys in one window, with a fake
  modem and battery. It does not use the network, the modem or the power settings
  of the PC. Start it with "bananui-emu".

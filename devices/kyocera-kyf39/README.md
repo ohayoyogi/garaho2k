@@ -20,24 +20,24 @@ MSM8909 世代の後継ガラホ向けターゲット定義ディレクトリで
 
 機種名ではなく、機能や種類で見分けている部分です。KYF39 のために分岐を足す必要はありません。
 
-- 電池と充電器：`power_supply` の `type`（Battery / USB / Mains）で探します。KYF31 の `smb1357` と KYF39 の `smb347-usb` のどちらでも動きます（サブ画面の時計、設定アプリ、`kyf31-sleep-cycle`）。
-- 充電 LED：`rgb:indicator` のトリガーのうち、`*-charging-orange-full-green` の名前のものを選びます（USB の充電器を優先）。
+- 電池と充電器：サブ画面の時計、設定アプリ、`kyf31-sleep-cycle` は `power_supply` の `type`（Battery / USB / Mains）で探すため、KYF31 の `smb1357` と KYF39 の `smb347-usb` のどちらでも動きます。
+- 充電 LED：`rgb:indicator` のトリガのうち、`*-charging-orange-full-green` という名前のものを選びます（USB の充電器を優先）。
 - WCNSS の較正データ：`/system/etc/firmware/wlan/prima` に無ければ `/system/etc/wifi` から取ります（KYF39 では前者が絶対パスのリンクのため）。
 - ホスト名：DT の `kyocera,<機種>` から付けます。
 - キー：`ui/libbananui/data/devices/kyocera,kyf39.ini`（DT の compatible で選ばれます）。
 - 部品の有無：同じファイルの `[parts]` に書きます。`false` の部品が要るアプリ（`.desktop` の `X-Bananui-Requires`）と設定は、メニューやキー割り当てに出ません。KYF39 では `tv`（ワンセグ）と `touchpad`（キー面タッチ）が `false` です。
 - 機種名：USB の製品名、MTP の名前、写真のファイル名、Flash Lite が返す機種名は、DT の `kyocera,<機種>` から付けます。
-- カメラ：アプリとブリッジ（`kyf31-appbridge`）は共通です。センサーの名前、Bayer の順、プレビューと撮影のモード、黒レベル、色の調整は、このディレクトリの `camera.conf` に書きます（`kyf31-camera-profile` が DT の compatible で選びます）。
+- カメラ：アプリとブリッジ（`kyf31-appbridge`）は共通です。センサの名前、Bayer の順、プレビューと撮影のモード、黒レベル、色の調整は、このディレクトリの `camera.conf` に書きます（`kyf31-camera-profile` が DT の compatible で選びます）。
 - ビルド：`make kernel|cache-payload|lk2nd|device-config DEVICE=kyf39` と `boot/mk-boot.sh kyf39`。設定パッケージは、`devices/common/` の設定に、このディレクトリの `config-pkg/` のファイルを足したものです。同じパスのファイルがあれば、こちらを使います。
 
 ## ブートローダ・DTB 参照先（`versions.lock`）
 
-- **Linux カーネル / DTS**: `LINUX_KYF39_BRANCH` = `kyf39`（`qcom-msm8909-kyocera-kyf39.dts`）。公開の `kyf31` に、L17 の電圧の修正、SMB358 の充電制御、通知 LED の電源の設定、メインカメラを足したもの
-  - `&pm8916_l17` は PM8916 PLDO の 12.5 mV 刻みに合わせて `3037500` uV（`3040000` では `qcom_rpm_smd_regulator` が `-EINVAL` で失敗する）
-  - SMB358 は `summit,keep-config`：IC の設定はブートローダが残した値（4.2 V / 450 mA）のまま使い、ドライバは充電の許可と温度だけを扱う。`devices/msm8909/kernel.config` の `CONFIG_CHARGER_SMB347=y` と `CONFIG_GENERIC_ADC_THERMAL=y` が要る（KYF31 の DT には該当するノードが無いので、KYF31 では何もしない）
-  - LV5216 の `sanyo,rgb-led-on-vled`：通知 LED（充電ランプ）は、昇圧した電源（VLED）が無いと光らない。KYF31 の LED は無しで光るので、KYF31 の DT には付けない
-  - カメラ：OV8856 を `blsp_i2c1` の 0x10、BU64243 を 0x0c に置く。MCLK は 24 MHz（`ov8856` に 24 MHz の対応を足した）。`link-frequencies` は 360 MHz だけにする。720 MHz の全画素モードは画素レートが 288 Mpix/s で、VFE（266.67 MHz）の pix 経路があふれて端末がリセットする。360 MHz では、全画素（3280x2464）を 1 ラインの長さ 2 倍、15 fps で出す。`devices/msm8909/kernel.config` の `CONFIG_VIDEO_OV8856=y` が要る
-- **lk2nd**: `LK2ND_KYF39_BRANCH` = `kyf39` (`37f279ff81633109673f9f408186c87add5c307f`, `msm8909-kyocera-kyf39.dts`)
+- **Linux カーネル / DTS**：`LINUX_KYF39_BRANCH` = `kyf39`（`qcom-msm8909-kyocera-kyf39.dts`）。公開の `kyf31` に、L17 の電圧の修正、SMB358 の充電制御、通知 LED の電源の設定、メインカメラを足したものです。
+  - `&pm8916_l17` は PM8916 PLDO の 12.5 mV 刻みに合わせて `3037500` uV にします（`3040000` では `qcom_rpm_smd_regulator` が `-EINVAL` で失敗します）。
+  - SMB358 は `summit,keep-config`：IC の設定はブートローダが残した値（4.2 V / 450 mA）のまま使い、ドライバは充電の許可と温度だけを扱います。`devices/msm8909/kernel.config` の `CONFIG_CHARGER_SMB347=y` と `CONFIG_GENERIC_ADC_THERMAL=y` が要ります（KYF31 の DT には該当するノードがないので、KYF31 では何もしません）。
+  - LV5216 の `sanyo,rgb-led-on-vled`：通知 LED（充電ランプ）は、昇圧した電源（VLED）がないと光りません。KYF31 の LED はなしで光るので、KYF31 の DT には付けません。
+  - カメラ：OV8856 を `blsp_i2c1` の 0x10、BU64243 を 0x0c に置きます。MCLK は 24 MHz（`ov8856` に 24 MHz の対応を足しました）。`link-frequencies` は 360 MHz だけにします。720 MHz の全画素モードは画素レートが 288 Mpix/s で、VFE（266.67 MHz）の pix 経路があふれて端末がリセットします。360 MHz では、1 ラインの長さを 2 倍にし、全画素（3280×2464）を 15 fps で出します。`devices/msm8909/kernel.config` の `CONFIG_VIDEO_OV8856=y` が要ります。
+- **lk2nd**：`LK2ND_KYF39_BRANCH` = `kyf39`（`msm8909-kyocera-kyf39.dts`）。使い方は [`../msm8909/LK2ND.md`](../msm8909/LK2ND.md) を参照してください。
 
 ## 作り方
 
@@ -58,6 +58,6 @@ KYF39 の /cache の起動オプションには `kyf31.nocell` が付きます�
 
 ## 充電とスリープ
 
-- 電池が 12〜42 ℃のときだけ充電します。スリープ中も充電を続け、ケーブルがある間は 60 秒ごとに起きて温度を確かめます。
+- 電池が 12〜42 ℃のときだけ充電します。スリープ中も充電を続け、ケーブルが挿さっている間は 60 秒ごとに起きて温度を確かめます。
 - スリープ中にケーブルを挿すと、充電 IC の STAT（GPIO 58）で起きます。
-- 状態は `smb347-usb`（type USB）と `pm8916-bms-vm`（Battery）に出ます。
+- 状態は `smb347-usb`（type USB）と `pm8916-bms-vm`（type Battery）に出ます。

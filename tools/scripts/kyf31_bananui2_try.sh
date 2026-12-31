@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Deploy the prepared bundle into userdata and run it for this RAM-boot session.
 # Run only when device testing is allowed. Never called by the offline task.
 set -euo pipefail

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Original AVM1 fixtures for Clear and the right soft key."""
 import sys
 from pathlib import Path

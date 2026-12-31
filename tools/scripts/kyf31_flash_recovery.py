@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Flash an image to the KYF31 recovery partition over KEDL and verify it.
 
 Usage: kyf31_flash_recovery.py IMAGE [--write]

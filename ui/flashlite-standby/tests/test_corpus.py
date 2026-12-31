@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 import os, struct, tempfile, unittest, zlib
 import make_corpus
 from tools.swfdump import parse

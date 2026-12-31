@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # Sourced by mk-rootfs.sh and mk-feedbackd.sh: the Debian mirror to use.
 # SNAPSHOT=YYYYMMDDTHHMMSSZ takes trixie as it was at that time from snapshot.debian.org
 # (only to rebuild with the versions the phone was tested with; not needed otherwise).

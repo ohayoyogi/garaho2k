@@ -1,4 +1,4 @@
-# Ruffle Flash Lite Patch Series (Garaho2k)
+# Ruffle Flash Lite Patch Series (garaho2k)
 
 - **Upstream Repository**: https://github.com/ruffle-rs/ruffle.git
 - **Base Commit**: `ba256098319cc30ca524d0af6188022c3301b8b1`

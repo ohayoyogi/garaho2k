@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Exercise the moved root, using only temporary mounts and fake device trees.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

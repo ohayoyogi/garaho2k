@@ -92,7 +92,9 @@ subdir('src')
 if get_option('gtk_doc')
   subdir('docs')
 endif
-subdir('examples')
+if get_option('examples')
+  subdir('examples')
+endif
 subdir('themes')
 subdir('tests')
 

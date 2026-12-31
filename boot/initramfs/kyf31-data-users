@@ -1,0 +1,50 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# kyf31-data-users [kill]: the processes that keep /data from being unmounted: an open file,
+# the working directory, the program itself or a mapped file on it. With kill, end them (the
+# caller and its parents excepted). For the shutdown, after everything known has been stopped.
+D=${KYF31_DATA:-/data}
+skip=" 1 $$ "
+p=$PPID
+while [ -n "$p" ] && [ "$p" -gt 1 ]; do
+	skip="$skip$p "
+	p=$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$p/status" 2>/dev/null)
+done
+# All of /proc at once: a program per process and file would take seconds on the phone.
+users() {
+	{
+		ls -l /proc/[0-9]*/cwd /proc/[0-9]*/exe /proc/[0-9]*/root 2>/dev/null
+		ls -l /proc/[0-9]*/fd/ 2>/dev/null
+		grep -l " $D/" /proc/[0-9]*/maps 2>/dev/null
+	} | awk -v d="$D" -v skip="$skip" '
+		function used(pid) { if (!seen[pid]++ && !index(skip, " " pid " ")) print pid }
+		/^\/proc\/[0-9]+\/fd\/:$/ { split($0, p, "/"); fdpid = p[3]; next }
+		/^\/proc\/[0-9]+\/maps$/ { split($0, p, "/"); used(p[3]); next }
+		(i = index($0, " -> ")) {
+			to = substr($0, i + 4)
+			if (to != d && index(to, d "/") != 1) next
+			from = substr($0, 1, i - 1); sub(/.* /, "", from)
+			if (split(from, p, "/") >= 4) used(p[3]); else used(fdpid)
+		}'
+}
+found=$(users)
+for pid in $found; do
+	echo "$pid $({ tr '\0' ' ' < "/proc/$pid/cmdline" | cut -c1-60; } 2>/dev/null)"
+done
+[ "${1:-}" = kill ] || exit 0
+# KILL more than once: a process may start a child between the look and the kill, and the child
+# has the files open too.
+for sig in TERM KILL KILL KILL; do
+	[ -n "$found" ] || break
+	kill -$sig $found 2>/dev/null
+	n=0
+	while [ "$n" -lt 10 ]; do
+		alive=
+		for pid in $found; do ! kill -0 "$pid" 2>/dev/null || alive=1; done
+		[ -n "$alive" ] || break
+		sleep 0.1
+		n=$((n + 1))
+	done
+	found=$(users)
+done
+[ -z "$found" ]

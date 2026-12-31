@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Build ModemManager 1.24.2-2+kyf31.3 (patches/modemmanager) for armhf in a throwaway trixie
 # chroot made by mmdebstrap, and copy the .deb files to OUT. The source package comes from
 # Debian's unstable (deb-src only; everything else, build dependencies included, is trixie's).

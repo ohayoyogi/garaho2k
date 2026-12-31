@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Bundle the UI rootfs files for the settings/camera/TV apps, the launch fallback and the
 # micromidp end-key dialog (bananui-shell kyf31-device) and wroomd, as paths relative to /data/local/trixie.
 # No phone access. Output: out/apps/apps.tar.gz + apps.sha256

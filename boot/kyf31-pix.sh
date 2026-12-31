@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Capture processed NV12 frames from the KYF31's OV8858 through the VFE32 pixel path
 # (hardware demosaic, colour conversion), with fixed exposure and gain (no 3A there yet).
 #   kyf31-pix [frames [out.nv12 [exposure [again]]]]   (default 8 frames, /tmp/pix.nv12)

@@ -1,4 +1,4 @@
-# Mesa Patch Series for Qualcomm Adreno 304 (Garaho2k)
+# Mesa Patch Series for Qualcomm Adreno 304 (garaho2k)
 
 - **Upstream Repository**: https://gitlab.freedesktop.org/mesa/mesa.git
 - **Base Tag / Commit**: `mesa-25.0.7` (`742a20f48c59e8649533c84c4d49dd95b403f5da`)

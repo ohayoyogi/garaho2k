@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Cellular data on the KYF31: kyf31-wwan up [APN] | down | status
 # kyf31-modem maps the modem's QMI and data ports at boot; this starts a data call with
 # kyf31-wds.py (run with the chroot's python3) and puts its address on wwan0. The default

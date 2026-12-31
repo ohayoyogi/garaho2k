@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """In-memory Wi-Fi control socket for a disposable sysd root."""
 import argparse
 import re

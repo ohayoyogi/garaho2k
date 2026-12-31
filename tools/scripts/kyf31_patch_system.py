@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Apply a sector-level patch to the KYF31 system partition over KEDL.
 
 Usage: kyf31_patch_system.py ORIG_IMG NEW_IMG RANGES_JSON [--write] [--revert]

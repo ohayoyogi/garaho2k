@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Generate original, deterministic SWF test content without dependencies."""
 import math, os, struct, sys
 from swfgen.core import *

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 import binascii
 from pathlib import Path
 import struct

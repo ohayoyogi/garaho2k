@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Build labwc for armhf in a temporary trixie chroot, like mk-feedbackd.sh.
 # Usage: mk-labwc.sh [OUT] (default: rootfs/out/labwc)
 # KEYRING=FILE: Debian archive keys, for a host whose debian-archive-keyring has no trixie keys.

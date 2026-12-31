@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Grab the KYF31 framebuffer over adb (TWRP/root) and save the visible page as PNG.
 
 Usage: kyf31_fbshot.py OUT.png

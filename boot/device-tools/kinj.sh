@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # kinj.sh DEV CODE...: press and release each key code on an evdev node (32-bit input_event)
 dev=$1; shift
 oct() { printf '\\%03o' $1; }

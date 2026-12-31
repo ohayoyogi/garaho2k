@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Offline command construction and fallback tests; never contact the phone."""
 import subprocess
 import unittest

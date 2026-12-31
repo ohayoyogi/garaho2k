@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 set -eu
 script=$(cd "$(dirname "$0")/../standalone/out" && pwd)/cache-update.sh
 runner=sh

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
 # KYF31: this file overrides feedbackd's rule of the same name. The stock
 # indicator and torch rules must not change the charging trigger at startup.
 ACTION=="remove", GOTO="kyf31_feedbackd_end"

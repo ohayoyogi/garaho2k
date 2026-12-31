@@ -1,4 +1,5 @@
 #!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
 """Rename the UI's data between homes while its services are stopped."""
 import argparse
 import contextlib

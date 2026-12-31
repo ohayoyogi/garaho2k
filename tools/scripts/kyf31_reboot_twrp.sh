@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Reboot the KYF31 into TWRP, from TWRP or from rooted Android, without touching a key.
 #
 # `adb reboot recovery` from TWRP boots Android: TWRP's kernel does not leave the reboot

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Make the KYF31's Debian trixie armhf rootfs (the tree that goes to /data/local/trixie) as a
 # tarball, from Debian and this repository only:
 #   1. mmdebstrap, variant "minbase" (as the phone's debootstrap), plus packages.txt;
@@ -50,7 +51,7 @@ for p in feedbackd feedbackd-common libfeedback-0.0-0 gir1.2-lfb-0.0 libfeedback
 	cp "$FB"/${p}_*+kyf31_*.deb "$D/"
 done
 cp "$labwc_deb" "$MM/modemmanager_${mm_version}_armhf.deb" "$MM/libmm-glib0_${mm_version}_armhf.deb" "$D/"
-cp "$R"/out/kyf31-config_*_all.deb "$D/"
+cp "$R/out/kyf31-config_$(cat "$R/../VERSION")_all.deb" "$D/"
 
 PKGS=$(grep -v '^#' "$R/packages.txt" | paste -sd, -)
 [ "${BUILD_TREE:-0}" != 1 ] || PKGS=$PKGS,$(grep -v '^#' "$R/packages-buildtree.txt" | paste -sd, -)

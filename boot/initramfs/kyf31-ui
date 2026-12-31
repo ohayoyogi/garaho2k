@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Start bananui when installed, otherwise micromidp, and restart it
 # when it exits. Skipped with kyf31.noui on the kernel command line. Gives up after 5
 # exits within 30 s each, so a broken install does not flicker forever.

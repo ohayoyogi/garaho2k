@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Take a photo with the main camera through the VFE32 pixel path (hardware ISP):
 # kyf31-pixcam converges exposure, white balance and focus on the NV12 preview in the
 # preview's mode (CAM_PREVIEW), then one frame is taken in the photos' mode (CAM_STILL) with

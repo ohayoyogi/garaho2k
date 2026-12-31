@@ -1,5 +1,6 @@
 #!/bin/sh
-# Build Debian binary packages (.deb) for Garaho2k components that carry debian/ packaging,
+# SPDX-License-Identifier: MIT
+# Build Debian binary packages (.deb) for garaho2k components that carry debian/ packaging,
 # plus the device configuration package (kyf31-config).
 #
 # Usage:
@@ -28,7 +29,7 @@ for comp in ui/libbananui ui/shell ui/apps; do
 	echo "=== Building Debian package: $comp ==="
 	cd "$G2K/$comp"
 	if [ "$comp" != "ui/libbananui" ]; then
-		printf 'libbananui2 0 libbananui2-0 (>= 0.1.0~kyf31)\n' > debian/shlibs.local
+		printf 'libbananui2 0 libbananui2-0 (>= 0.1.0)\n' > debian/shlibs.local
 	fi
 	dpkg-buildpackage -us -uc -b -d > "$LOG/$name.log" 2>&1 || {
 		rm -f debian/shlibs.local

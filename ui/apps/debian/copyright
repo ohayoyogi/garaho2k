@@ -29,6 +29,14 @@ License: MIT
  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  SOFTWARE.
 
+Files: apps/settings/src/wifi.c apps/settings/src/wifi.h apps/settings/tests/test-wifi.c
+Copyright: 2026 ohayoyogi
+License: GPL-3+
+ This code is licensed under the GNU General Public License version 3 or any
+ later version, and so is the settings program (bananui-settings) that it is
+ built into. On Debian systems the full text is available in
+ /usr/share/common-licenses/GPL-3.
+
 Files: patches/libbananui-input.patch
 Copyright: 2023 The OpenBananaProject contributors
  2026 ohayoyogi

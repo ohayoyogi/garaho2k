@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Small AVM1 assembler and disassembler. All strings are ASCII/UTF-8 bytes."""
 import struct
 

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Services that need /data: the system rootfs's mounts (kyf31-sysroot), dropbear (ssh,
 # keys only), the clock (SNTP), timezone. Started by init after userdata is mounted.
 R=$(kyf31-sysroot)

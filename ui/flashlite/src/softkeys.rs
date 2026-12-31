@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! Client for the bananui soft-key protocol.
 use std::{
     io::{Read, Write},

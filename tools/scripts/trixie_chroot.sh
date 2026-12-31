@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Run a command in the Debian 13 (trixie) armhf rootfs that is meant for the KYF31's
 # /data (bananui). Runs through the host's qemu-arm binfmt (flag F, so nothing is copied
 # into the rootfs). Mounts live in a private mount namespace (unshare -m) and vanish on

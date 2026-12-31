@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Download the busybox-static package pinned in versions.lock to boot/dl/ and check it.
 # Runs on the host (the build chroot has no curl/wget). boot/mk-rootfs-init.sh uses it.
 set -eu
