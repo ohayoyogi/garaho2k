@@ -143,13 +143,11 @@ tar -C "$stage$prefix" -xf "$java"
 install -D -m 644 "$G2K/ui/shell/data/micromidp/micromidp.desktop" \
 	"$stage$prefix/share/applications/micromidp.desktop"
 
-# Without the headers, the toolkit's examples and the phone's session files.
+# Without the headers and the phone's session files.
 cp -a "$stage$prefix"/. "$root$prefix/"
 cd "$root$prefix"
 rm -rf include lib/pkgconfig lib/libigi.a lib/libbananui2.so etc share/wayland-sessions
-rm -f bin/bananui-uitest bin/bananui-menutest bin/bananui-session bin/inputdlg-client \
-	share/applications/de.abscue.obp.Bananui.UITest.desktop \
-	share/applications/de.abscue.obp.Bananui.MenuTest.desktop
+rm -f bin/bananui-session bin/inputdlg-client
 # Ubuntu's own builds of these. Their packages recommend feedbackd (a service and udev rules)
 # and, through anthy-common, kasumi (an application in the menu).
 lib=/usr/lib/x86_64-linux-gnu
