@@ -66,6 +66,14 @@
 #define NBUF_BIG	3	/* full resolution: 12 MB each, from 128 MB of CMA */
 #define BIG_WIDTH	2000	/* wider frames are the full-resolution mode's */
 #define FOCUS_MAX	1023
+/*
+ * Autofocus: the coarse steps over the whole range, then the fine ones around the best.
+ * A near object's contrast peak is about 100 wide, and in a dim room little higher than
+ * the noise: steps of 128 can miss it. Stop early after 256 without an improvement.
+ */
+#define FOCUS_COARSE	64
+#define FOCUS_FINE	32
+#define FOCUS_DOWN	(256 / FOCUS_COARSE)
 
 struct buf {
 	uint8_t *p;
@@ -451,7 +459,7 @@ static int step_3a(const uint8_t *img, double target, double max_us, int *red, i
 
 /*
  * Contrast at each lens position, keeping the sharpest. With early set, stop once the
- * contrast has fallen clearly for two positions in a row after a peak: most scenes are
+ * contrast has fallen clearly for FOCUS_DOWN positions after a peak: most scenes are
  * far away, so the sweep from 0 (infinity) usually ends after a few positions.
  */
 static int focus_sweep(int from, int to, int step, int best, int early)
@@ -473,7 +481,7 @@ static int focus_sweep(int from, int to, int step, int best, int early)
 			bs = e;
 			best = p;
 			down = 0;
-		} else if (early && e < bs * 0.85 && ++down >= 2) {
+		} else if (early && e < bs * 0.85 && ++down >= FOCUS_DOWN) {
 			break;
 		}
 	}
@@ -1040,7 +1048,7 @@ static void caf_start(double af_us)
 	caf.bs = -1;
 	caf.down = 0;
 	caf.best = 0;
-	caf.step = 128;
+	caf.step = FOCUS_COARSE;
 	caf.end = FOCUS_MAX;
 	caf_move(0);
 	if (verbose)
@@ -1101,17 +1109,18 @@ static int caf_frame(const uint8_t *img, double af_us)
 		caf.bs = e;
 		caf.best = caf.pos;
 		caf.down = 0;
-	} else if (caf.phase == 1 && e < caf.bs * 0.85 && ++caf.down >= 2) {
+	} else if (caf.phase == 1 && e < caf.bs * 0.85 && ++caf.down >= FOCUS_DOWN) {
 		caf.pos = caf.end;	/* past the peak */
 	}
 	if (caf.pos + caf.step <= caf.end) {
 		caf_move(caf.pos + caf.step);
 	} else if (caf.phase == 1) {
-		int from = caf.best < 96 ? 0 : caf.best - 96;
+		int from = caf.best < FOCUS_COARSE ? 0 : caf.best - FOCUS_COARSE;
 
 		caf.phase = 2;
-		caf.step = 32;
-		caf.end = caf.best + 96 > FOCUS_MAX ? FOCUS_MAX : caf.best + 96;
+		caf.step = FOCUS_FINE;
+		caf.end = caf.best + FOCUS_COARSE > FOCUS_MAX ? FOCUS_MAX :
+							 caf.best + FOCUS_COARSE;
 		caf_move(from);
 	} else {
 		if (caf.t0 > 0)
@@ -1426,9 +1435,11 @@ int main(int argc, char **argv)
 			set_exposure(af_us, g0 * t0 / af_us + 0.5);
 			q(frame_after(2));
 		}
-		focus = focus_sweep(0, FOCUS_MAX, 128, 0, 1);
-		focus = focus_sweep(focus < 96 ? 0 : focus - 96,
-				    focus + 96 > FOCUS_MAX ? FOCUS_MAX : focus + 96, 32, focus, 0);
+		focus = focus_sweep(0, FOCUS_MAX, FOCUS_COARSE, 0, 1);
+		focus = focus_sweep(focus < FOCUS_COARSE ? 0 : focus - FOCUS_COARSE,
+				    focus + FOCUS_COARSE > FOCUS_MAX ? FOCUS_MAX :
+								       focus + FOCUS_COARSE,
+				    FOCUS_FINE, focus, 0);
 		set_ctrl(lfd, V4L2_CID_FOCUS_ABSOLUTE, focus);
 		if (fast)
 			set_exposure(t0, g0);
