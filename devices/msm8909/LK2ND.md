@@ -111,7 +111,7 @@ fi2k write-boot ~/$DEVICE-backup boot/out/lk2nd-$DEVICE/lk2nd-$DEVICE-signed.img
 
 - `/cache` に起動ファイルが無いか、正しく外れていなければ、電源を入れるだけで待ちます。
 - 起動ファイルがあるときは、電源を入れ、lk2nd が始まるところ（5 秒の間）で電源キーを 1 秒ほど押したままにします。
-- garaho2k が起動していれば、USB でつないで次を実行しても入れます【KYF39 では未確認】。
+- garaho2k が起動していれば、USB でつないで次を実行しても入れます（両機種で確認済み。`timed out` と出ますが、正常です）。
 
   ```sh
   python3 tools/scripts/kyf31_mlsh.py "sync; chroot /data/local/trixie python3 -c 'import ctypes; ctypes.CDLL(None).syscall(88, 0xfee1dead, 672274793, 0xA1B2C3D4, b\"bootloader\")'"

@@ -2,7 +2,7 @@
 
 garaho2k を入れた KYF39 か KYF31 を、前の版に戻す手順と、garaho2k を消す手順です。元の Android に戻すにはブートローダーも戻すので、続きは機種の文書にあります。入れ方は [PHONE-INSTALL.md](PHONE-INSTALL.md) です。コマンドの前の準備（`DEVICE` と `fi2k`）と USB の注意も、そちらと同じです。
 
-> **消す手順は、まだ実機で試していません。** どこまで確かめたかは「[確認の状況](#確認の状況)」にあります。
+> 消す手順は、KYF39 で確かめました（2026-12-31）。KYF31 では試していません。どこまで確かめたかは「[確認の状況](#確認の状況)」にあります。
 
 ```sh
 export DEVICE=kyf39        # KYF31 なら kyf31
@@ -41,7 +41,7 @@ fi2k remove
 
 `remove` は、手作業の更新で残した控え（`trixie.prev-…` など）を消さず、名前だけを表示します。
 
-消した後は、電源を入れるとブートローダーが fastboot で待ちます。入れ直すときは [PHONE-INSTALL.md](PHONE-INSTALL.md#3-本体を入れる) の 3 から、Android に戻すときは次へ進みます。
+消した後は、電源を入れるとブートローダーが fastboot で待ちます。続けて入れ直すときは、電源を入れ直さずに、そのまま `fi2k install` を実行できます（[PHONE-INSTALL.md](PHONE-INSTALL.md#3-本体を入れる) の 3）。Android に戻すときは次へ進みます。
 
 ## 元の Android に戻す
 
@@ -68,4 +68,4 @@ fi2k remove
 |---|---|---|
 | `install-cache.sh` での更新 | 確認済み | 確認済み |
 | `install-cache.sh rollback` | 確認済み | 確認済み |
-| `remove` | **未確認**（PC のリハーサルだけ） | **未確認**（同じ） |
+| `remove` | 確認済み | **未確認**（PC のリハーサルだけ） |
