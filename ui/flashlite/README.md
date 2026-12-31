@@ -14,7 +14,7 @@ make
 make install DESTDIR=/tmp/flashlite-install CARGO_TARGET_DIR="$CARGO_TARGET_DIR"
 ```
 
-trixie armhf の `libasound2t64` 向けには `G2K_ALSA_TIME64=1` が必要です。`tools/scripts/rust_cross.sh` はこれを自動で渡します。単独の `make` でも `PKG_CONFIG_SYSROOT_DIR`（空のときはホストのルート）に Debian の `libasound2t64:armhf.list` があれば有効になります。パッケージ情報のない trixie 用 sysroot では明示的に渡してください。bookworm armhf は `G2K_ALSA_TIME64=0` を使います。未指定の armv7 向け Cargo ビルドは警告を出して従来の time32 のままにします。ほかのターゲットでは設定を無視します。
+trixie armhf の `libasound2t64` 向けには `G2K_ALSA_TIME64=1` が必要です。`tools/scripts/rust_cross.sh` はこれを自動で渡します。単独の `make` でも `PKG_CONFIG_SYSROOT_DIR`（空のときはホストのルート）に Debian の `libasound2t64:armhf.list` があれば有効になります。パッケージ情報のない trixie 用 sysroot では明示的に渡してください。bookworm armhf は `G2K_ALSA_TIME64=0` を使います。`G2K_ALSA_TIME64` を指定しない armv7 向けの Cargo ビルドは警告を出して従来の time32 のままにします。ほかのターゲットでは設定を無視します。
 
 ## キー操作
 
@@ -47,12 +47,13 @@ FLASHLITE_KEYS='2:]:24' cargo run -- \
 `--scale 1|2` はオフスクリーン描画倍率です。既定は 1 で、端末での計測では 2 より高速です。画面への拡大は最近傍補間です。`--stats` は 10 秒ごとの FPS、フレーム処理時間の平均・最大と RSS を stderr に出します。
 
 ヘッドレス描画検証には `EGL_PLATFORM=surfaceless cargo run --no-default-features -- --display none --audio none --frames 3 --dump /tmp/frames --stats movie.swf` を使います。PNG は各フレームの確認用です。
+
 ## Flash Lite
 
 - `--profile auto|fl11|fl21|fl30|none`（既定 `auto`）: SWF 4 以下は Flash Lite 1.1、5〜7 は 2.1、8 以上は 3.0 として `$version` と `_cap*` を設定します。`none` は通常の Flash Player として再生します。
 - fscommand2 は `src/flashlite.rs` が答えます。対応するのは電池（5 段階）、電源、言語（`ja`）、機種名、日時、`SetSoftKeys`/`ResetSoftKeys`（ソフトキーバーの表示）、`SetQuality`、`StartVibrate`/`StopVibrate`（feedbackd）、`Quit` です。`GetDeviceID` など未対応のコマンドは -1 を返します。`FLASHLITE_TRACE=1` で呼び出しとキー入力を stderr に出します。`FLASHLITE_PROFILE=1` で 100 フレームごとに段階別の平均時間（tick、render、gpu、present）を出します。`--quality low|medium|high` で既定の画質を変えられます（ソフトウェア描画では low が速い）。
 
-描画は既定で CPU（Ruffle の `render/tinyskia`、tiny-skia でメモリ上の画素に直接描く）です。`--renderer gl` または `FLASHLITE_RENDERER=gl` で wgpu の OpenGL（llvmpipe）に戻せます。`FLASHLITE_GPU=1` の A304 経路では `flashlite-run` が gl を選びます。端末での比較（2026-11-24、画質 high、60 フレーム）: buturn は 1 フレーム 18 ms と 67 ms、CPU 時間 1.3 秒と 11.7 秒。RSS は machiuke01 で 29 MB と 114 MB。CPU 描画はビットマップキャッシュ・フィルター・アルファマスク・レイヤーが要る合成モードに対応しません（マスクされる側をそのまま描きます）。
+描画は既定で CPU（Ruffle の `render/tinyskia`、tiny-skia でメモリ上の画素に直接描く）です。`--renderer gl` または `FLASHLITE_RENDERER=gl` で wgpu の OpenGL（llvmpipe）に戻せます。`FLASHLITE_GPU=1` の A304 経路では `flashlite-run` が gl を選びます。端末での比較（2026-11-24、画質 high、60 フレーム。値は CPU 描画、gl の順）: buturn は 1 フレーム 18 ms と 67 ms、CPU 時間 1.3 秒と 11.7 秒。RSS は machiuke01 で 29 MB と 114 MB。CPU 描画はビットマップキャッシュ・フィルター・アルファマスク・レイヤーが要る合成モードに対応しません（マスクされる側をそのまま描きます）。
 
 CPU 描画は変化した範囲だけを描き直します。前のフレームの描画命令と比べて変わった命令の新旧の外接矩形を集め、周りに 8 px の余白を付けた範囲（作業用の画像）に、重なる命令だけを描き直します。マスクや合成のグループが変わったとき、背景色・画面サイズ・画質が変わったとき、描き直す量が全体の 7 割を超えるときは全体を描きます。変化した範囲だけの描き直しにより、待受 20 秒の CPU 時間は sora で約半分、yozora（星を個別のスプライトにした版）で 2.0 秒から 0.9 秒に減ります。
 
