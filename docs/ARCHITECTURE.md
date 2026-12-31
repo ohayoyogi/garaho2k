@@ -13,7 +13,7 @@
 | SoC / PMIC | MSM8909 (Cortex-A7 ×4) / PM8916 | 同左 | 1 GB RAM / 8 GB eMMC。32-bit ARM (`armhf`) |
 | メイン画面 | 480×854 FWVGA MIPI DSI (`jdi`) | 480×854 FWVGA MIPI DSI (`jdi` / `djn1` / `djn2`) | メインラインに MDP3 DRM ドライバが無いため、`msm-mdp3-lite` でブートローダー初期化済みパイプラインを引き継ぐ |
 | 背面サブ画面 | 128×36 モノクロ OLED (`LD7032`) | 同左 | メイン画面 (`card0`) と分離した `card1` として `system/subdisplay` が描画 |
-| 物理キー | 十字・決定・4 ソフトキー・テンキー・通話/クリア/終話・刻印 F5〜F7・サイドキー・開閉センサ | 同左（刻印 F5〜F7・キー面タッチ・ワンセグ・赤外線なし） | すべての操作を物理キーのみで完結させる。機種差は `ui/libbananui/data/devices/<compatible>.ini` で吸収 |
+| 物理キー | 十字・決定・4 ソフトキー・テンキー・通話/クリア/終話・ワンタッチキー 3 つ（刻印 F1〜F3、Linux の `KEY_F5`〜`KEY_F7`）・サイドキー・開閉センサ | 同左（ワンタッチキー・キー面タッチ・ワンセグ・赤外線なし） | すべての操作を物理キーのみで完結させる。機種差は `ui/libbananui/data/devices/<compatible>.ini` で吸収 |
 | 充電 IC / USB | SMB1357 / microUSB | SMB358 / USB Type-C | 端末の `boot`/`recovery`/`system` は OS 側書き込み保護。初回のみブートローダーを準備し（この 2 機種は `boot` に `lk2nd` を書く）、以降は `/cache` と `/data` で更新 |
 
 ---
@@ -68,7 +68,7 @@ garaho2k の本体は、`/cache` の `extlinux.conf` から起動できるブー
 ## 6. 音・振動・LED・通信
 
 - **音声・通知**: ALSA 直接駆動（`dmix` + `softvol`、PipeWire/PulseAudio 不使用）。振動・RGB LED・通知音は、[`patches/feedbackd/`](../patches/feedbackd/) のパッチを適用した Debian `feedbackd 0.8.2-1` と端末別テーマ（`kyocera,kyf31.json` / `kyocera,kyf39.json`）で制御します。
-- **モデム・Wi-Fi**: `boot/kyf31-modem.sh` が端末固有の `modem` / `system` パーティションからファームウェアを読み取り専用で展開し、QDSP6 音声および WCNSS（Wi-Fi `wlan0`）を起動します。EFS は実パーティションを直接書き換えず、`rmtfs` によりファイルコピー上で扱います。モデム・SMS・データ通信管理は ModemManager（[`patches/modemmanager/`](../patches/modemmanager/)、補助に `system/login1-shim`）、VoLTE 通話音声経路は `system/callaudio` が担います。ModemManager の部品がそろっていないとき、または `shell.ini` で選んだときは、予備の `system/wroomd` で動きます。KYF39 は電話の機能を使わない設定（`kyf31.nocell`）です。
+- **モデム・Wi-Fi**: `boot/kyf31-modem.sh` が端末固有の `modem` パーティションを読み取り専用で mount してファームウェアに使い（`system` パーティションからは Wi-Fi の較正データなど一部のファイルだけを写します）、QDSP6 音声および WCNSS（Wi-Fi `wlan0`）を起動します。EFS は実パーティションを直接書き換えず、`rmtfs` によりファイルコピー上で扱います。モデム・SMS・データ通信管理は ModemManager（[`patches/modemmanager/`](../patches/modemmanager/)、補助に `system/login1-shim`）、VoLTE 通話音声経路は `system/callaudio` が担います。ModemManager の部品がそろっていないとき、または `shell.ini` で選んだときは、予備の `system/wroomd` で動きます。KYF39 は電話の機能を使わない設定（`kyf31.nocell`）です。
 
 ---
 
