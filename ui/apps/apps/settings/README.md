@@ -41,9 +41,9 @@ wroomd のときは、変更の反映に wroomd の再起動が必要です。Mo
 
 ## 追加設定ページ（settings.d）
 
-起動時に `$XDG_DATA_DIRS/bananui/settings.d/*.ini` をディレクトリ順、ファイル名順に読みます。未設定時は GLib の既定値 `/usr/local/share:/usr/share` を使います。先に読み込んだページ ID が優先され、重複や不正なファイルは標準エラーに警告を出力して読み飛ばします。組み込みページの ID は `display`、`standby`、`volume`、`manner`、`keys`、`input`、`battery`、`wifi`、`cellular`、`info` です。
+起動時に `$XDG_DATA_DIRS/bananui/settings.d/*.ini` をディレクトリ順、ファイル名順に読みます。`$XDG_DATA_DIRS` が未設定のときは GLib の既定値 `/usr/local/share:/usr/share` を使います。先に読み込んだページ ID が優先され、重複や不正なファイルは標準エラーに警告を出力して読み飛ばします。組み込みページの ID は `display`、`standby`、`volume`、`manner`、`keys`、`input`、`battery`、`wifi`、`cellular`、`info` です。
 
-GKeyFile 形式です。`[page]` に必須の `id`、`title`、任意の `after`、`file`、`section`、`note` を指定します。`after` の参照先がなければ末尾に置きます。設定ファイルは `/etc/bananui` 内のファイル名で、同名の `~/.config/bananui` のファイルが存在すればそちらを使います。`shell.ini` と `home.ini` は環境変数による上書きも使います。
+GKeyFile 形式です。`[page]` に必須の `id`、`title`、任意の `after`、`file`、`section`、`note` を指定します。`after` の参照先がなければ末尾に置きます。`file` には `/etc/bananui` 内のファイル名を指定します。同名のファイルが `~/.config/bananui` にある場合はそちらを使います。`shell.ini` と `home.ini` は環境変数による上書きも使います。
 
 `[item:ID]` は記載順に表示し、必須の `label`、`type` を指定します。値を保存する項目では `key` と、ページまたは項目の `file`、`section` を指定します。任意の `default`、`message`（保存成功時）、`note`（選択画面）も指定できます。選択肢と数値には次を指定します。
 
