@@ -1,4 +1,4 @@
-> ビルドとインストールのコマンドは utilities リポジトリのルートで実行してください。TV は `-Dtv=enabled` を指定します。
+> ビルドとインストールのコマンドは `ui/apps/` で実行してください。TV は `-Dtv=enabled` を指定します。
 
 # メッセージ
 
@@ -15,7 +15,7 @@ meson test -C build --print-errorlogs
 meson install -C build
 ```
 
-アプリ、保存デーモン、日本語のdesktopファイル、root向けのシステムD-Bus所有権設定を導入します。
+アプリ、保存デーモン、日本語のdesktopファイル、rootと`phone`ユーザー向けのシステムD-Bus所有権設定を導入します。
 D-Bus設定を新しく導入した場合は、既存の起動方法で設定を再読込してください（再読込しない場合は、次の起動時から有効になります）。
 既定のモデムデーモンは ModemManager です。wroomd でも動きます。
 
@@ -108,7 +108,7 @@ IMS送信、かな入力、長文入力時の表示、スリープ復帰、複�
 
 ```sh
 BANANUI_SMS_DIR="$PWD/build/demo-state" BANANUI_CONTACTS_DIR="$PWD/build/demo-contacts" \
-  dbus-run-session -- build/fake-wroomd --demo
+  dbus-run-session -- build/apps/messages/fake-wroomd --demo
 ```
 
 `tests/shot-app.sh` は既存のプライベートセッションバスの中でテスト用の疑似デーモン、保存デーモン、アプリをまとめて起動する補助スクリプトです。
