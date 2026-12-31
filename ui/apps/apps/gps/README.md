@@ -1,4 +1,4 @@
-> ビルドとインストールのコマンドは utilities リポジトリのルートで実行してください。TV は `-Dtv=enabled` を指定します。
+> ビルドとインストールのコマンドは `ui/apps/` で実行してください。TV は `-Dtv=enabled` を指定します。
 
 # 現在地
 
@@ -99,4 +99,4 @@ meson test -C build --print-errorlogs
 デーモン終了時の停止を確認します。
 座標データは35度・135度などの架空の値です。
 
-ライセンスは MIT です。描画補助は同じツリーの messages-app の `ui.h` に基づきます。
+ライセンスは MIT です。描画補助は同じツリーの `apps/messages/src/ui.h` に基づきます。
