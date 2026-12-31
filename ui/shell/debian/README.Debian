@@ -1,10 +1,18 @@
-デバイス固有の設定
-==================
-bananui-session.service は互換性のため root の VT 7 セッションとして動作します。
-適切な権限分離とログイン方式は各デバイスで設定してください。
-/etc/bananui/phoc.ini をベースに、shell.ini の scale が追加されます。
-phoc は [output:*] を解釈しないため、/sys/class/drm の各コネクタ（DSI-1 など）について
-[output:名前] に scale を書きます。ベースの scale 行は使われません。
-蓋、外部画面、キーボード配列、power-request FIFO の処理は含みません。
-デバイス側で systemd の drop-in または /etc/bananui/session.d/*.sh を
-用意してください。フックは phoc の起動前にシェルから読み込まれます。
+bananui-shell の Debian パッケージ
+==================================
+このパッケージは、Debian の端末で Bananui を VT 7 のセッションとして動かす
+bananui-session.service を入れます。garaho2k の携帯では、このサービスは使いません。
+携帯では initramfs のスクリプト（boot/initramfs/kyf31-bananui）が、一般ユーザー phone で
+コンポジタの labwc（部品がそろわないときは phoc）を起動します。
+
+bananui-session.service
+-----------------------
+- root の VT 7 のセッションとして動きます。権限の分け方とログインの方法は、
+  端末ごとに設定してください。
+- /usr/libexec/bananui-system-session が phoc を起動します。/etc/bananui/phoc.ini に
+  shell.ini の scale を足した設定を、$XDG_RUNTIME_DIR/phoc.ini に作ります。
+- phoc は [output:*] を解釈しません。そのため、/sys/class/drm の各コネクタ（DSI-1 など）に
+  ついて [output:名前] に scale を書きます。/etc/bananui/phoc.ini の scale の行は使いません。
+- 蓋、外部の画面、キーボードの配列、power-request FIFO は扱いません。必要なら、端末の側で
+  systemd の drop-in か /etc/bananui/session.d/*.sh を用意してください。
+  session.d のフックは、phoc を起動する前に読み込まれます。
