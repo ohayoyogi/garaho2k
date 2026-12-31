@@ -27,7 +27,7 @@ ninja -C _build-suite install
 数字キーで文字を入力し、＃で入力モードを切り替えます。決定は、未確定文字があればその確定、確定後は入力終了です。入力終了後は左ソフトで保存、決定で再編集できます。
 右ソフトで取り消しできます。クリアは編集中に 1 文字削除、700ms の長押しで文節削除、
 入力終了後は取り消しです。空欄で保存すると既定 APN の指定を外します。
-変更の反映には wroomd の再起動が必要です。シェルの `[cellular] apn` に個別指定が残っている場合や、
+wroomd のときは、変更の反映に wroomd の再起動が必要です。ModemManager のときは、シェルの `[cellular] apn` が空なら、シェルがこの APN でつなぎます。シェルの `[cellular] apn` に個別指定が残っている場合や、
 モデムのプロファイルに APN がある場合はそちらが優先されます。
 通信と機内モードのスイッチは `shell.ini` の `[cellular] data` と `[radio] airplane` を使います。
 
@@ -54,7 +54,7 @@ GKeyFile 形式です。`[page]` に必須の `id`、`title`、任意の `after`
 - `launch`: `exec` をシェル構文で引数に分解し、シェルを介さず起動。
 - `page`: `page` に同じファイル内のページ ID。
 
-サブページは `[page:ID]` で追加し、`title` と `nested=true` を指定します。項目の `owner=ID` で所属ページを選びます（省略時は先頭ページ）。単一の `choice` / `file` / `number` 項目を持つサブページは、その選択肢を直接表示します。例えば flashlite-player の `data/settings.d/flash.ini` を参照してください。ページファイルの変更は設定アプリの再起動後に反映されます。
+サブページは `[page:ID]` で追加し、`title` と `nested=true` を指定します。項目の `owner=ID` で所属ページを選びます（省略時は先頭ページ）。単一の `choice` / `file` / `number` 項目を持つサブページは、その選択肢を直接表示します。例えば `ui/flashlite/data/settings.d/flash.ini` を参照してください。ページファイルの変更は設定アプリの再起動後に反映されます。
 
 無線 LAN のインターフェースは既定で `wlan0` です。環境変数 `BANANUI_WIFI_IFACE` で変更できます。
 
