@@ -5,7 +5,7 @@ KYF31 と KYF39 の両方の rootfs に入る設定です。機種で違うも�
 | パス | 中身 | 入れるスクリプト |
 |---|---|---|
 | `config-pkg/` | 設定パッケージ `kyf31-config` のソース（`home.ini`、`input-method.ini`、IPv4 優先の `gai.conf`、`DEBIAN/`） | `rootfs/mk-kyf31-config.sh` |
-| `feedbackd/theme.json` | 通知 LED・バイブレータ・効果音の feedbackd テーマ。`kyocera,<機種>.json` の名前で入る | 同上、`patches/feedbackd/install.sh` |
+| `feedbackd/theme.json` | 通知 LED・バイブレータ・効果音の feedbackd テーマ。`kyocera,<機種>.json` の名前で入る | `rootfs/mk-kyf31-config.sh`、`patches/feedbackd/install.sh` |
 | `udev/90-feedbackd.rules` | LED とバイブレータの権限 | 同上 |
 | `browser/` | ブラウザの起動スクリプト、設定、`.desktop` | `scripts/install-rootfs.sh` |
 | `session/bananui-session-user` | UI のユーザーを `root` と `phone` の間で切り替える道具 | `scripts/install-rootfs.sh` |
