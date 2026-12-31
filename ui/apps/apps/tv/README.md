@@ -1,4 +1,4 @@
-> ビルドとインストールのコマンドは utilities リポジトリのルートで実行してください。TV を有効にするには `-Dtv=enabled` を指定します。
+> ビルドとインストールのコマンドは `ui/apps/` で実行してください。TV を有効にするには `-Dtv=enabled` を指定します。
 
 # bananui-tv
 
@@ -39,7 +39,7 @@ bananui-shell に画面の減光と消灯を止めてもらう。
 ## ビルド
 
 ```sh
-meson setup _build --prefix=/usr/local
+meson setup _build --prefix=/usr/local -Dtv=enabled
 ninja -C _build
 meson test -C _build
 ```
