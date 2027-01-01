@@ -92,7 +92,7 @@ make libcamera                    # boot/src/libcamera-armhf.tgz
 
 #### GPU（Adreno 304）検証用 Mesa（任意）
 
-通常は画面も Flash も CPU 描画のため Mesa のビルドは不要であり、既定の `build-all.sh` にも含めません。GPU 描画を試す場合のみビルドします（一括ビルドでは `GPU=1` を指定）。
+通常は画面も Flash も CPU 描画のため Mesa のビルドは不要であり、既定では `build-all.sh` にも含めません。GPU 描画を試す場合のみビルドします（`build-all.sh` に含める場合は `GPU=1` を指定）。
 
 ```sh
 make mesa                         # patches/mesa 適用済み Mesa を /usr/local/mesa-a304 へビルド（trixie 内、1〜2 時間）
@@ -203,7 +203,7 @@ installer=boot/standalone/out/install-cache.sh
 - `/cache/.kyf31-update/` で必須 4 ファイル、`SHA256SUMS`、設定内容、および DTB と端末 `/proc/device-tree/compatible` の一致を検証します（機種不一致時は終了値 14 で中断）。
 - 検証後、tar の SHA-256 先頭 16 桁を世代名としたファイルを `extlinux/` 直下へ配置し、現設定を `extlinux.conf.prev` に退避してから同一ファイルシステム上の 1 回の `rename` で `extlinux.conf` を切り替えます。切り替え後、どちらの設定からも参照されない旧世代ファイルを削除します。
 - **初回更新後は、`zImage-dtb`・`initramfs.cpio.gz`・`<device>.dtb` を手動で上書きしないでください。** 世代名付きファイルが使われるため手動上書きは反映されず、初回更新直後は元の無印ファイルがロールバック先になっています（2 回目の更新で自動削除されます）。`status` と `rollback` はファイルの有無だけを見るため、中身の変更には気づきません。
-- **再起動前に必ず** `/cache`（`mmcblk0p17`）が正常にアンマウントされ、ext4 の `RECOVER` フラグが残っていないことを確認してください。lk2nd はジャーナルを回復できないため、フラグが残っていると起動しなくなります。
+- **処理が中断した場合や `/cache` を手動で操作した場合は、再起動前に必ず** `/cache`（`mmcblk0p17`）がアンマウントされ、ext4 の `RECOVER` フラグ（`tune2fs -l` では `needs_recovery`）が残っていないことを確認してください。lk2nd はジャーナルを回復できないため、フラグが残っていると起動しなくなります。確認の手順は下の「終了値と障害時の確認」を参照してください。
 
 #### 終了値と障害時の確認
 
