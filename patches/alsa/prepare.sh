@@ -16,7 +16,12 @@ tmp=$(mktemp -d "$here/src/build.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 printf '%s  %s\n' "$sha" "$archive" | sha256sum -c -
 tar -xzf "$archive" -C "$tmp"
-(cd "$tmp/$crate" && GIT_CEILING_DIRECTORIES="$tmp" git apply "$here/0001-armhf-time64.patch")
+if command -v git > /dev/null; then
+    (cd "$tmp/$crate" && GIT_CEILING_DIRECTORIES="$tmp" git apply "$here/0001-armhf-time64.patch")
+else
+    # The build tree of the emulator's package has none.
+    patch -s -d "$tmp/$crate" -p1 < "$here/0001-armhf-time64.patch"
+fi
 dest=$here/src/$crate
 if [ -d "$dest" ]; then
     diff -qr "$dest" "$tmp/$crate" || {

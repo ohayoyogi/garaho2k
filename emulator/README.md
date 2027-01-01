@@ -30,6 +30,17 @@ bananui-emu --headless      # no window, for scripted screenshots (grim -o HEADL
 
 The Ubuntu package bundles `micromidp` (32-bit x86 build with its required 32-bit libraries, launched via `micromidp-launch`). Copy a `.jar` or `.kjx` file into `data/bananui-utils/files/` inside the state directory, open it from the data folder app to register it, and run it from the J2ME app (`F6` or long-press `F4`). J2ME audio goes to `aplay`, and network-capable MIDlets use the PC's network.
 
+### Flash Lite
+
+The Ubuntu package bundles `flashlite-player` (based on Ruffle). Copy a `.swf` file into `data/bananui-utils/files/` inside the state directory and open it from the data folder app. Clear or End closes it. `F3` (Mail) changes the drawing quality. Sound goes to the host sound server.
+
+To use a `.swf` file as the standby screen, select it in the data folder app and choose 待受に設定 from the menu. Four standby movies made for garaho2k are included in the package:
+
+```sh
+mkdir -p ~/.local/share/bananui-emu/data/bananui-utils/files
+cp /usr/lib/garaho2k-emulator/share/bananui/standby/*.swf ~/.local/share/bananui-emu/data/bananui-utils/files/
+```
+
 ### Key bindings
 
 | Phone key (also on the on-screen keypad) | PC key |

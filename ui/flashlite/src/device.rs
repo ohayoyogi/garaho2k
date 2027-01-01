@@ -48,6 +48,13 @@ pub fn model() -> &'static str {
 }
 
 /// KYF31 where the device tree names no Kyocera phone (a PC).
+/// The emulator has a battery of its own (emulator/bananui-emu).
+pub fn power_supply_dir() -> std::path::PathBuf {
+    std::env::var_os("BANANUI_POWER_SUPPLY_DIR")
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| "/sys/class/power_supply".into(), Into::into)
+}
+
 fn model_from(compatible: &[u8]) -> String {
     compatible
         .split(|&b| b == 0)
@@ -88,7 +95,7 @@ impl Kyf31Device {
 
 impl DeviceInfo for Kyf31Device {
     fn battery_percent(&self) -> Option<u8> {
-        Self::battery_at(Path::new("/sys/class/power_supply"))
+        Self::battery_at(&power_supply_dir())
     }
     fn signal_percent(&self) -> Option<u8> {
         self.signal.as_ref()?.percent()
