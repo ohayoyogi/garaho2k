@@ -2,7 +2,7 @@
 
 garaho2k は、2000 年代の日本の携帯電話（ガラケー）の操作感とコンテンツ再生を再現するソフトウェアです。京セラの折りたたみ携帯電話 KYF31 と KYF39 を対象とし、メインライン Linux カーネルと Debian 13（`trixie` `armhf`）上で動作します。
 
-現在のバージョンは 0.1.0（2026-12-31、初回公開版）です。開発の初期段階のため、一部の機能や手順に制限があります（詳細は [`CHANGELOG.md`](CHANGELOG.md) をご覧ください）。日常使いのスマートフォンの代替を目的としたものではありません。
+現在のバージョンは 0.1.1（2027-01-01）です。開発の初期段階のため、一部の機能や手順に制限があります（詳細は [`CHANGELOG.md`](CHANGELOG.md) をご覧ください）。日常使いのスマートフォンの代替を目的としたものではありません。
 
 > **緊急通報（110、118、119）には使用しないでください。** 生命や安全に関わる連絡には、必ず別の電話を使用してください。
 
@@ -20,9 +20,9 @@ garaho2k は、2000 年代の日本の携帯電話（ガラケー）の操作感
 
 ## 配布ファイル
 
-[0.1.0 のリリースページ](https://github.com/ohayoyogi/garaho2k/releases/tag/v0.1.0) で、次のファイルを配布しています。
+[0.1.1 のリリースページ](https://github.com/ohayoyogi/garaho2k/releases/tag/v0.1.1) で、次のファイルを配布しています。
 
-- `garaho2k-emulator_0.1.0_ubuntu24.04_amd64.deb`: Ubuntu 24.04（amd64）向けのデスクトップエミュレータです。PC 上で garaho2k の画面を表示し、アプリを動かせます。
+- `garaho2k-emulator_0.1.1_ubuntu24.04_amd64.deb`: Ubuntu 24.04（amd64）向けのデスクトップエミュレータです。PC 上で garaho2k の画面を表示し、アプリを動かせます。
   - モデムとバッテリーはシミュレーションで、実際の通話や SMS の送受信は行いません（J2ME アプリの通信は PC のネットワークを使用します）。
   - ワンセグ（テレビ）、ブラウザ、Flash を使った待ち受け画面は含まれていません。
 - `SHA256SUMS`: 上記ファイルの SHA-256 チェックサムです。
@@ -35,11 +35,11 @@ garaho2k は、2000 年代の日本の携帯電話（ガラケー）の操作感
 
 ### 配布パッケージからのインストール
 
-[0.1.0 のリリースページ](https://github.com/ohayoyogi/garaho2k/releases/tag/v0.1.0) から `garaho2k-emulator_0.1.0_ubuntu24.04_amd64.deb` と `SHA256SUMS` をダウンロードし、保存先ディレクトリで実行します。
+[0.1.1 のリリースページ](https://github.com/ohayoyogi/garaho2k/releases/tag/v0.1.1) から `garaho2k-emulator_0.1.1_ubuntu24.04_amd64.deb` と `SHA256SUMS` をダウンロードし、保存先ディレクトリで実行します。
 
 ```sh
 sha256sum -c SHA256SUMS
-sudo apt install ./garaho2k-emulator_0.1.0_ubuntu24.04_amd64.deb
+sudo apt install ./garaho2k-emulator_0.1.1_ubuntu24.04_amd64.deb
 bananui-emu
 ```
 
@@ -161,7 +161,7 @@ garaho2k/
 
 ## 関連リポジトリ
 
-カーネル、ブートローダー、別リポジトリで管理しているランタイムは本リポジトリに含めず、`versions.lock` で URL とコミット SHA を固定しています。配布物のソースコードは、`v0.1.0` タグおよび `versions.lock` が参照するリポジトリ・ファイルから入手できます。
+カーネル、ブートローダー、別リポジトリで管理しているランタイムは本リポジトリに含めず、`versions.lock` で URL とコミット SHA を固定しています。配布物のソースコードは、`v0.1.1` タグおよび `versions.lock` が参照するリポジトリ・ファイルから入手できます。
 
 - [`linux-msm8909`](https://github.com/ohayoyogi/linux-msm8909): KYF31 / KYF39 向けメインライン Linux カーネル
 - [`lk2nd`](https://github.com/ohayoyogi/lk2nd): KYF31 / KYF39 向けブートローダー
