@@ -1,6 +1,6 @@
 # Debian trixie (armhf) packages for the KYF31's /data/local/trixie, installed by mk-rootfs.sh
 # on top of mmdebstrap's "minbase" variant (the phone's rootfs was debootstrap minbase).
-# Taken from `apt-mark showmanual` on the phone (docs/rootfs/manual-20261207.txt), with:
+# Taken from `apt-mark showmanual` on the phone (rootfs/reference/manual-20261207.txt), with:
 #  - feedbackd, feedbackd-common, libfeedback-dev left out: mk-feedbackd.sh builds the
 #    patched 0.8.2-1+kyf31 packages, installed after this list;
 #  - udev added: the phone had it unpacked with dpkg -x, outside dpkg;
@@ -8,7 +8,7 @@
 #  - wlr-randr added: the labwc session sets the display scale with it.
 # The phone's rootfs started as the build rootfs, so this list also holds the build tools
 # and -dev packages (packages-build.txt names them). No versions: any current trixie works;
-# the versions the phone was tested with are in docs/rootfs/packages-20261207.tsv.
+# the versions the phone was tested with are in rootfs/reference/packages-20261207.tsv.
 adwaita-icon-theme
 alsa-utils
 anthy

@@ -1,158 +1,192 @@
 # garaho2k
 
-**garaho2k** は、折りたたみ式 Android フィーチャーフォン（「ガラホ」: 京セラ KYF31 / KYF39 などの実機）の上でメインライン Linux と Debian 13 (`trixie` `armhf`) を動かし、**2000 年代日本のガラパゴスケータイ文化・操作感を物理キーと実機ハードウェアで体験するレトロ再現環境**です。
+garaho2k は、2000 年代の日本の携帯電話（ガラケー）の操作感とコンテンツ再生を再現するソフトウェアです。京セラの折りたたみ携帯電話 KYF31 と KYF39 を対象とし、メインライン Linux カーネルと Debian 13（`trixie` `armhf`）上で動作します。
 
-日常使いのスマートフォンの代替ではなく、当時の物理インターフェースとソフトウェア文化を手元で味わうことに主眼を置いています。
+現在のバージョンは 0.1.0（2026-12-31、初回公開版）です。開発の初期段階のため、一部の機能や手順に制限があります（詳細は [`CHANGELOG.md`](CHANGELOG.md) をご覧ください）。日常使いのスマートフォンの代替を目的としたものではありません。
 
-**いまの版は 0.1.0 です。試してもらう段階の版で、確かめていないところが残っています。** できること、既知の不具合は [`CHANGELOG.md`](CHANGELOG.md) にあります。
+> **緊急通報（110、118、119）には使用しないでください。** 生命や安全に関わる連絡には、必ず別の電話を使用してください。
 
-> **緊急通報（110、118、119）につながるかは確かめていません。** 命や安全に関わる連絡には、必ず別の電話を使ってください。
+## 主な機能
 
-- **物理キー操作 & かなマルチタップ入力**: 十字キー + 決定 + 4 つのソフトキー（F1〜F4）+ クリア/終話キー、トグル/逆送り（`#`）対応のかな入力
-- **Flash Lite 待ち受け & コンテンツ**: Ruffle ベースの `ui/flashlite`（`FSCommand2`・端末フォント・電話機キー・Shift_JIS・`tiny-skia` 差分描画）と自作待ち受け SWF 群（`ui/flashlite-standby`）
-- **J2ME / EZ アプリ (KJX) & SMAF 音源**: `micromidp` + `micro-smaf-synth`（マイコン動作を想定した軽量 SMAF ソフトウェアシンセサイザ）と `ui/apps` のデータフォルダ統合
-- **ガラケー固有ハードウェアの連動**: 折りたたみ開閉連動スリープ、背面 0.9 インチ有機 EL サブディスプレイ（`system/subdisplay`）、RGB 着信 LED・バイブレータ（`patches/feedbackd`）、ワンセグ・カメラ・VoLTE 通話音声（機種による違いと確認の状況は `CHANGELOG.md`）
+機種ごとの動作確認状況と制限事項は [`CHANGELOG.md`](CHANGELOG.md) にまとめています。
 
----
+- 十字キー、ソフトキー、テンキーなどの物理キーによる操作
+- かなのマルチタップ入力（トグル入力、`#` キーで逆送り）とかな漢字変換
+- Flash Lite の待ち受け画面およびコンテンツの表示
+- J2ME と EZ アプリ（KJX）の実行（動作はアプリによって異なります）および着メロ（SMAF）の再生
+- 折りたたみの開閉に連動したスリープ、背面サブディスプレイ、着信ランプ、バイブレータへの対応
+- カメラ、ブラウザ、画面録画
+- ワンセグ（KYF31 のみ）
 
-## ディレクトリ構成
+## 配布ファイル
 
-これまで約 21 個に分散していたユーザーランド・起動スクリプト・パッチ・設定パッケージを、履歴とコンポーネント単位のライセンスを保持したまま単一リポジトリに集約しています。
+[0.1.0 のリリースページ](https://github.com/ohayoyogi/garaho2k/releases/tag/v0.1.0) で、次のファイルを配布しています。
 
-```text
-garaho2k/
-├── Makefile                   # トップレベルの一括ビルド・検証エントリポイント
-├── versions.lock              # 外部独立リポジトリ (linux, lk2nd, micromidp 等) と upstream 基底コミット固定表
-├── boot/                      # initramfs, ブートイメージ作成, モデム/音声/カメラ/ワンセグ等の端末補助ツール
-├── rootfs/                    # mmdebstrap による Debian trixie armhf rootfs 再現レシピ・設定パッケージ生成
-├── devices/                   # SoC・端末別の宣言的設定とカーネル設定
-│   ├── common/                # 両機種で使う設定（ブラウザ・セッション・udev・feedbackd テーマ・config-pkg の共通分）
-│   ├── msm8909/               # 両機種共通のカーネル設定 (kernel.config) とブートローダーの文書 (LK2ND.md)
-│   ├── kyocera-kyf31/         # KYF31 向けの差分（shell.ini のキー割り当て）
-│   └── kyocera-kyf39/         # KYF39 向けハードウェア差分・DTS/lk2nd 参照定義
-├── system/                    # ハードウェア・通信デーモン群
-│   ├── wroomd/                # ModemManager が使えないときの予備のモデムデーモン (Rust)
-│   ├── callaudio/             # VoLTE 通話音声ルーティングデーモン (C)
-│   ├── subdisplay/            # 背面有機 EL サブディスプレイ・開閉スリープ管理デーモン (C)
-│   ├── sysd/                  # 一般ユーザーの UI の代わりに特権の操作をするデーモン (C)
-│   └── login1-shim/           # ModemManager にスリープを知らせる代役と、モバイルデータの設定 (C)
-├── ui/                        # Bananui ベース UI スタック & アプリケーション群
-│   ├── libbananui/            # UI ツールキット・デバイスプロファイル・日本語マルチタップ入力
-│   ├── shell/                 # Wayland シェル (labwc の上で動く)・ホーム画面・クイック設定・画面録画
-│   ├── apps/                  # 統合アプリスイート (設定, カメラ, 動画, J2ME/KJX, メモ帳, ファイル, 連絡先, SMS, TV, GPS)
-│   ├── clock/                 # 時計・目覚ましアラーム (feedbackd 連携)
-│   ├── browser/               # テンキー・ソフトキー操作向け WebKitGTK 6.0 ブラウザ
-│   ├── flashlite/             # Flash Lite プレーヤー (Rust / Ruffle 組み込み)
-│   └── flashlite-standby/     # 自作待ち受け Flash SWF ジェネレータ (yozora, sora, hoshino, haguruma)
-├── patches/                   # upstream をフォークせず管理する git format-patch 列
-│   ├── alsa/                  # Flash Lite プレーヤーの ALSA を trixie armhf の 64 ビット時刻に合わせるパッチ
-│   ├── feedbackd/             # Debian feedbackd 0.8.2-1 向け LED 優先度・充電共存・振動パッチ
-│   ├── labwc/                 # Debian labwc 0.8.3 向けパッチ (2 枚) とエミュレータ向け labwc ビルド
-│   ├── libcamera/             # libcamera v0.8.0 向け長時間露光・CAMSS VFE PIX 3A パッチ (2 枚)
-│   ├── modemmanager/          # ModemManager 1.24 の trixie へのバックポートとパッチ (2 枚)
-│   ├── mesa/                  # Mesa 25.0.7 向け Adreno 304 パッチ 8 枚（識別・シェーダ配置・SoC リセット修正）
-│   └── ruffle/                # Ruffle 向け Flash Lite プロファイル・tiny-skia 描画パッチ (20 枚)
-├── tools/                     # ホスト側 chroot ラッパー・AVB1 署名・KEDL 書き込み・画面キャプチャ道具
-├── emulator/                  # PC デスクトップ上でガラケー UI と物理キー配列を試せるエミュレータ
-└── docs/                      # アーキテクチャ・ビルド/配置ガイド・リポジトリ構成・rootfs 参照記録
-```
+- `garaho2k-emulator_0.1.0_ubuntu24.04_amd64.deb`: Ubuntu 24.04（amd64）向けのデスクトップエミュレータです。PC 上で garaho2k の画面を表示し、アプリを動かせます。
+  - モデムとバッテリーはシミュレーションで、実際の通話や SMS の送受信は行いません（J2ME アプリの通信は PC のネットワークを使用します）。
+  - ワンセグ（テレビ）、ブラウザ、Flash を使った待ち受け画面は含まれていません。
+- `SHA256SUMS`: 上記ファイルの SHA-256 チェックサムです。
 
-詳細な設計・手順・構成は以下を参照してください：
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — garaho2k の全体設計と技術選定
-- [`docs/BUILD-AND-DEPLOY.md`](docs/BUILD-AND-DEPLOY.md) — ビルド・実機配置・検証手順（端末用のできあがったファイルは配っていません。ここの手順で作ります）
-- [`docs/PHONE-INSTALL.md`](docs/PHONE-INSTALL.md) — 携帯に初めて入れる手順（ここから順に進めます）
-- [`devices/msm8909/LK2ND.md`](devices/msm8909/LK2ND.md) — KYF31 と KYF39 のブートローダー: 中身の保存、lk2nd の書き込み、元の Android への戻し方
-- [`docs/PHONE-RESTORE.md`](docs/PHONE-RESTORE.md) — 前の版に戻す手順、garaho2k を消す手順
-- [`docs/BOOTLOADER.md`](docs/BOOTLOADER.md) — garaho2k 本体がブートローダーに求めること（別の機種で動かしたい人向け）
-- [`docs/PACKAGING.md`](docs/PACKAGING.md) — PC に入れるパッケージのルール
-- [`docs/RELEASING.md`](docs/RELEASING.md) — リリースの作り方
-- [`docs/REPOSITORY-LAYOUT.md`](docs/REPOSITORY-LAYOUT.md) — ディレクトリ構成・外部リポジトリ・パッチ列
-- [`LICENSES.md`](LICENSES.md) — 部分ごとのライセンス
+携帯電話向けのビルド済みイメージは配布していません。ソースコードからビルドしてインストールしてください。
 
----
+## エミュレータのインストールとアンインストール
 
-## クイックスタート
+携帯電話がなくても、Ubuntu 24.04（amd64）の PC で garaho2k を試せます。`.deb` パッケージが追加するのはエミュレータ本体と依存ライブラリのみで、ログイン画面や他アプリの設定は変更しません（方針の詳細は [`docs/development/packaging.md`](docs/development/packaging.md) をご覧ください）。
 
-ビルド環境は `tools/scripts/` の mount namespace 分離 chroot（`mm_chroot.sh`, `trixie_chroot.sh`, `rust_cross.sh`, `amd64_chroot.sh`）を使用します。
+### 配布パッケージからのインストール
+
+[0.1.0 のリリースページ](https://github.com/ohayoyogi/garaho2k/releases/tag/v0.1.0) から `garaho2k-emulator_0.1.0_ubuntu24.04_amd64.deb` と `SHA256SUMS` をダウンロードし、保存先ディレクトリで実行します。
 
 ```sh
-# 利用可能なターゲット一覧
-make help
+sha256sum -c SHA256SUMS
+sudo apt install ./garaho2k-emulator_0.1.0_ubuntu24.04_amd64.deb
+bananui-emu
+```
 
-# ホスト側でのスクリプト構文チェックと kyf31-config.deb 生成テスト
-make check
+### ソースコードからのビルドとインストール
 
-# UI・システムデーモン一式のビルドと単体テスト (trixie armhf chroot)
-make ui-test
+ビルドには `git`、`make`、`sudo`、`curl`、`python3`、`mmdebstrap` が必要です。
 
-# Debian パッケージ (.deb) 一式のビルド (out/debs/)
-make debs
+```sh
+sudo apt install git make sudo curl python3 mmdebstrap
+```
 
-# Ruffle ソースツリー展開・パッチ適用 -> Flash Lite プレーヤーのクロスビルド
-make prepare-ruffle
-make flashlite
+`garaho2k` ディレクトリで以下を実行すると、`out/debs/` に `.deb` パッケージを生成してインストール・起動します（初回のみ、ビルド用と検証用の Ubuntu 環境約 2 GB を `garaho2k` と同階層に作成します）。
 
-# PC デスクトップ向けエミュレータの deb (Ubuntu 24.04 用。使い方は次の節)
+```sh
 make emulator-deb
-
-# Debian trixie armhf rootfs アーカイブの再生成
-make rootfs
-```
-
----
-
-## PC でエミュレータを試す
-
-実機がなくても、Linux のデスクトップで待ち受けやアプリを動かせます。画面と電話のキーが 1 つのウィンドウに出ます。モデムと電池は模擬なので、電話や SMS の実際の通信はしません（J2ME アプリの通信は、PC のネットワークを使います）。
-
-Ubuntu 24.04（amd64）を使い、`garaho2k` の中で次を実行します。
-
-```sh
-make emulator-deb       # deb を作る（受け取った deb を入れるなら不要）
 sudo apt install ./out/debs/garaho2k-emulator_*_amd64.deb
 bananui-emu
 ```
 
-終わるときは、エミュレータのウィンドウを閉じます。起動したターミナルで Ctrl+C を押すか、ターミナルのウィンドウを閉じても終わります。
+### アンインストール
 
-設定やメッセージは `~/.local/share/bananui-emu` に残ります。エミュレータから、PC のホームのほかのファイルの中身を読んだり、書き換えたり、移したり、消したりはできません（権限や日時、画面や音のサーバーとの通信は、この制限の対象外です）。使うファイルは `~/.local/share/bananui-emu/data/bananui-utils/files/` にコピーします。
+```sh
+sudo apt autoremove --purge garaho2k-emulator
+```
 
-画面の録画（F5）を使うときは、`sudo apt install ffmpeg wf-recorder` も実行します。
+設定やメッセージは `~/.local/share/bananui-emu` に残ります。不要な場合は手動で削除してください。
 
-deb が PC に足すのは、エミュレータと、それが使うライブラリだけです。ログイン画面やほかのアプリの設定は変えません（[パッケージのルール](docs/PACKAGING.md)）。消すときは `sudo apt autoremove --purge garaho2k-emulator` を実行します（`~/.local/share/bananui-emu` は残るので、要らなければ手で消します）。
+## エミュレータの使い方と制限事項
 
-deb を作るには `git`、`make`、`sudo`、`curl`、`python3`、`mmdebstrap` が必要です（`sudo apt install git make sudo curl python3 mmdebstrap`）。初回だけ、ビルド用とチェック用の Ubuntu の環境（合わせて約 2 GB）を `garaho2k` の隣に作ります。
+### 操作方法とデータ保存先
 
-| 電話のキー | PC のキー |
+画面と携帯電話のキーが 1 つのウィンドウに表示されます。終了するには、ウィンドウや起動元ターミナルを閉じるか、ターミナルで `Ctrl+C` を押します。
+
+- 設定やメッセージは `~/.local/share/bananui-emu` に保存されます。
+- エミュレータ内で使うファイルは `~/.local/share/bananui-emu/data/bananui-utils/files/` にコピーします。
+- 画面録画（`F5`）を使う場合は `sudo apt install ffmpeg wf-recorder` を実行してください。
+
+2 ウィンドウ表示や着信・SMS のシミュレーションなど、詳しい使い方は [`emulator/README.md`](emulator/README.md) をご覧ください。
+
+### キー対応表
+
+| 携帯電話のキー | PC のキー |
 |---|---|
 | 十字キー / 決定 | 矢印キー / Enter |
 | 左右のソフトキー | F1 / F2 |
 | メール / ブラウザ | F3 / F4 |
 | クリア | BackSpace |
 | 通話 / 終話（待ち受けに戻る） | F9 / F10 |
-| 0〜9 | 数字キー |
-| `*` / `#` | F11 / F12（テンキーの `*` / `/` でも可） |
+| `0`〜`9` | 数字キー |
+| `*` / `#` | F11 / F12（テンキーの `*` / `/` も使用可能） |
 
-2 ウィンドウでの表示、着信や SMS の模擬など、ほかの使い方は [`emulator/README.md`](emulator/README.md) を参照してください。
+### 制限事項
 
-### 制限
+- データ保存先（`~/.local/share/bananui-emu`）以外のホームディレクトリ内ファイルは、エミュレータから内容の読み取り・書き換え・移動・削除ができません（権限・日時の操作および画面・音声サーバーとの通信は対象外）。
+- 動作確認はヘッドレス Wayland 環境での表示・PC キー操作・オーディオ出力までにとどまっており、GNOME や KDE などのデスクトップ環境、X11、マウスでの画面キー操作、実際の音の聞こえ方は十分に検証されていません。
+- キー割り当てと待ち受け画面の初期設定は KYF31 向けです。
 
-- 動作を確かめたのは、画面を出さない Wayland 環境での表示と、PC のキー操作です。GNOME や KDE などの実際のデスクトップ、ウィンドウに出るキーのマウス操作、X11 は未確認です。音は、PC の音の出口に届くことまで確かめ、耳では聞いていません。
-- テレビ、ブラウザ、Flash の待ち受けは含まれません。
-- キーの割り当てと待ち受けは、初期状態では KYF31 の設定になります。前の版を使ったことがある場合は、`~/.local/share/bananui-emu/config/bananui` を消すと新しい設定になります。
+## 携帯電話（KYF31 / KYF39）へのインストールと復元
 
----
+実機への導入・復元手順は次のガイドにまとめています。
 
-## 外部独立リポジトリ（`versions.lock`）
+- [初回インストール手順](docs/guides/install.md)（最初にご覧ください）
+- [ブートローダー（lk2nd）の準備と復元（KYF31 / KYF39）](docs/guides/bootloader-msm8909.md)
+- [復元とアンインストール手順](docs/guides/restore.md)
+- [ビルド・デプロイ・検証ガイド](docs/development/build-and-deploy.md)
 
-カーネルやブートローダー、単独プロジェクトとして独立性の高いランタイムはこのリポジトリには混ぜず、`versions.lock` で正確なリポジトリ URL とコミット SHA を固定しています。
+> インストール手順では、端末の `boot` パーティションをブートローダー lk2nd に置き換えるため、復元するまで純正 Android は起動しなくなります。Android のデータを消去する処理は含まれませんが、失敗すると端末が起動不能になったりデータを失ったりするおそれがあります。購入時のままの端末でインストールから純正 Android への復元までを一貫して行う手順はまだ通しで検証されていないため、起動不能やデータ消失が起きても問題のない端末でお試しください。
 
-- **`linux`**: メインライン Linux カーネル (`kyf31` / `kyf39`)
-- **`lk2nd`**: KYF31 と KYF39 で使うブートローダー（`/cache` ext4 `extlinux` 起動対応）。garaho2k 本体とは分けて扱います
-- **`micromidp`** & **`micro-smaf-synth`**: J2ME / MIDP / KJX ランタイムおよびマイコン向け軽量 SMAF ソフトウェアシンセサイザ
+## ビルド
 
----
+ビルドには `tools/scripts/` のラッパーを使い、mount namespace を分離した chroot 環境で実行します。詳細は [`docs/development/build-and-deploy.md`](docs/development/build-and-deploy.md) をご覧ください。
+
+```sh
+# 利用可能なターゲット一覧
+make help
+
+# ホスト側でのスクリプト構文チェックと設定パッケージ生成テスト
+make check
+
+# UI・システムデーモン一式のビルドと単体テスト（trixie armhf chroot）
+make ui-test
+
+# deb パッケージ一式の生成（out/debs/）
+make debs
+
+# Ruffle（Flash ランタイム）のソース展開とパッチ適用
+make prepare-ruffle
+# Flash Lite プレーヤーのクロスビルド
+make flashlite
+
+# Ubuntu 24.04（amd64）向けエミュレータの deb パッケージ生成（out/debs/）
+make emulator-deb
+
+# Debian trixie armhf rootfs アーカイブの再生成
+make rootfs
+```
+
+## リポジトリ構成
+
+主なファイルとディレクトリは次のとおりです。詳細は [`docs/architecture/repository-layout.md`](docs/architecture/repository-layout.md) をご覧ください。
+
+```text
+garaho2k/
+├── Makefile        # ビルドと検証のエントリポイント
+├── VERSION         # バージョン番号
+├── versions.lock   # 外部リポジトリと upstream コミット SHA の固定
+├── LICENSES/       # ライセンス本文
+├── boot/           # initramfs、ブートイメージ、端末向け補助ツール
+├── rootfs/         # Debian trixie armhf rootfs 構築レシピと照合ベースライン
+├── devices/        # 機種ごとの設定とカーネル設定
+├── system/         # ハードウェアと通信のデーモン
+├── ui/             # UI ツールキット、シェル、アプリ、ブラウザ、Flash Lite
+├── patches/        # upstream ソフトウェアに対するパッチ列
+├── scripts/        # 一括ビルド、deb 生成、初回インストールのスクリプト
+├── tools/          # ホスト側 chroot、署名、書き込み、撮影・テスト支援ツール
+├── emulator/       # PC 向けエミュレータ
+└── docs/           # ドキュメント（guides / architecture / development / releases）
+```
+
+## 関連リポジトリ
+
+カーネル、ブートローダー、別リポジトリで管理しているランタイムは本リポジトリに含めず、`versions.lock` で URL とコミット SHA を固定しています。配布物のソースコードは、`v0.1.0` タグおよび `versions.lock` が参照するリポジトリ・ファイルから入手できます。
+
+- [`linux-msm8909`](https://github.com/ohayoyogi/linux-msm8909): KYF31 / KYF39 向けメインライン Linux カーネル
+- [`lk2nd`](https://github.com/ohayoyogi/lk2nd): KYF31 / KYF39 向けブートローダー
+- [`micromidp`](https://github.com/ohayoyogi/micromidp): J2ME / MIDP / KJX ランタイム
+- [`micro-smaf-synth`](https://github.com/ohayoyogi/micro-smaf-synth): 軽量 SMAF ソフトウェアシンセサイザ
+
+## ドキュメント
+
+全体の案内は [`docs/README.md`](docs/README.md) にまとめています。
+
+- [`CHANGELOG.md`](CHANGELOG.md) — 機能ごとの動作確認状況、制限事項、注意事項
+- [`docs/guides/install.md`](docs/guides/install.md) — 携帯電話への初回インストール手順
+- [`docs/guides/bootloader-msm8909.md`](docs/guides/bootloader-msm8909.md) — KYF31 / KYF39 のブートローダー（lk2nd）の準備と復元
+- [`docs/guides/restore.md`](docs/guides/restore.md) — ロールバック、garaho2k の削除、Android への復元手順
+- [`docs/architecture/overview.md`](docs/architecture/overview.md) — 全体設計とアーキテクチャ概要
+- [`docs/architecture/bootloader-spec.md`](docs/architecture/bootloader-spec.md) — ブートローダー要件仕様（他機種対応向け）
+- [`docs/architecture/repository-layout.md`](docs/architecture/repository-layout.md) — リポジトリ構成、パッチ列、外部リポジトリ一覧
+- [`docs/development/build-and-deploy.md`](docs/development/build-and-deploy.md) — ビルド、実機デプロイ、運用・検証ガイド
+- [`docs/development/packaging.md`](docs/development/packaging.md) — デスクトップ向けパッケージング方針
+- [`docs/development/releasing.md`](docs/development/releasing.md) — リリース手順
+- [`emulator/README.md`](emulator/README.md) — PC エミュレータの詳細（英語）
+- [`LICENSES.md`](LICENSES.md) — コンポーネント別ライセンス一覧
 
 ## ライセンス
 
-自作の部分は、特に記載がない限り [MIT](LICENSE) です。UI の多くと通信のデーモンは GPL-3.0-or-later、`ui/libbananui` は LGPL-3.0-or-later、Flash Lite プレーヤーは MIT OR Apache-2.0、自作の待ち受け Flash は CC BY 4.0 です。部分ごとの一覧と、まとめて配るときの条件は [`LICENSES.md`](LICENSES.md) にあります。
+独自に作成した部分は特記がない限り [MIT](LICENSE) です。UI の多くと通信デーモンは GPL-3.0-or-later、`ui/libbananui` は LGPL-3.0-or-later、Flash Lite プレーヤーは MIT OR Apache-2.0、自作の待ち受け用 Flash は CC BY 4.0 です。
+
+各コンポーネントのライセンスと再配布条件は [`LICENSES.md`](LICENSES.md)、ライセンス本文は `LICENSES/` をご覧ください。

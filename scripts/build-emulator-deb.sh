@@ -11,7 +11,7 @@
 # Everything lives in its own prefix, away from the host's programs. The shell lists every
 # application in XDG_DATA_DIRS, so the launcher script shows it only that prefix.
 # The phone's labwc and a few libraries are in there too: Ubuntu 24.04's labwc is too old, and
-# these packages bring other programs along (docs/PACKAGING.md).
+# these packages bring other programs along (docs/development/packaging.md).
 #
 # The package gets into out/debs only if scripts/check-deb-footprint.py finds that it leaves
 # the rest of the PC alone.

@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 # Compare what this tree built with a manifest taken from the phone
-# (docs/rootfs/deployed-manifest-*.txt: "md5  place:path"):
+# (rootfs/reference/deployed-manifest-*.txt: "md5  place:path"):
 #   /cache/extlinux/F  boot/out/extlinux-kyf31/extlinux/F  (boot/mk-cache-payload.sh)
 #   initramfs:/F       boot/initramfs-kyf31.cpio.gz
 #   trixie:/F          $G2K_WORKSPACE/rootfs-trixie-armhf/F
@@ -11,7 +11,7 @@
 set -eu
 G2K=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 K=${G2K_WORKSPACE:-$(cd "$G2K/.." && pwd)}
-MAN=${1:-$(ls "$G2K"/docs/rootfs/deployed-manifest-*.txt | tail -1)}
+MAN=${1:-$(ls "$G2K"/rootfs/reference/deployed-manifest-*.txt | tail -1)}
 R=$K/rootfs-trixie-armhf
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT

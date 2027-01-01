@@ -1,13 +1,9 @@
-# Ruffle Flash Lite Patch Series (garaho2k)
+# Ruffle Flash Lite Patch Series
 
 - **Upstream Repository**: https://github.com/ruffle-rs/ruffle.git
 - **Base Commit**: `ba256098319cc30ca524d0af6188022c3301b8b1`
-- **Expected Patched Tree SHA**: `27d7128d48ff1292e49a9c69cde14d03bbaec2f0`
-- **Replaces**: `ruffle-kyf31` (`phone-keycodes`)
 
-`ui/flashlite/Cargo.toml` imports `ruffle_core` and `ruffle_render*` from `../ruffle-player`
-(`ui/ruffle-player`, gitignored in `garaho2k`). Running `./patches/ruffle/prepare.sh`
-prepares `ui/ruffle-player` with this patch series starting at the upstream base.
+`ui/flashlite/Cargo.toml` imports `ruffle_core` and `ruffle_render*` from `../ruffle-player` (`ui/ruffle-player`, gitignored). Running `./patches/ruffle/prepare.sh` prepares that tree from the pinned upstream commit with this patch series applied.
 
 ## Patches (0001–0020)
 
@@ -30,11 +26,11 @@ prepares `ui/ruffle-player` with this patch series starting at the upstream base
 17. `0017-audio-Seek-PCM-using-the-encoded-sample-width.patch` — Fix 8-bit PCM seeks and test 8/16-bit mono/stereo offsets.
 18. `0018-audio-Support-output-streams-that-open-on-demand.patch` — Keep the mixer across PCM reconfiguration and omit the clock for closed or suppressed timeline audio.
 19. `0019-audio-Complete-sounds-on-the-null-backend.patch` — Complete discarded sounds even with audio disabled and skip silent timeline tracks.
-20. `0020-audio-Remember-suppression-between-movie-frames.patch` — Track the host generation per movie clip so a mute between frames cannot restart a stream.
+20. `0020-audio-Remember-suppression-between-movie-frames.patch` — Track host generation per movie clip so muting between frames cannot restart a stream.
 
 ## Optional Patch (`optional/`)
 
-- `optional/0001-wgpu-No-multisampling-on-freedreno-a3xx.patch`: Disables MSAA on Freedreno `a3xx` when experimenting with `wgpu` GL rendering (`ui/flashlite` uses `tiny-skia` CPU rendering on device).
+- `optional/0001-wgpu-No-multisampling-on-freedreno-a3xx.patch`: Disables MSAA on Freedreno `a3xx` when experimenting with `wgpu` GL rendering (`ui/flashlite` uses `tiny-skia` CPU rendering by default).
 
 ## Usage
 

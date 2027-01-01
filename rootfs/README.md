@@ -1,110 +1,82 @@
-# KYF31 の Debian rootfs を作る
+# Debian rootfs の構築（KYF31 / KYF39）
 
-`/data/local/trixie`（Debian 13 trixie armhf）を、Debian とこのリポジトリだけから作るスクリプト。
-実機の中身の記録と照合の材料は `../docs/rootfs/`。
+端末の `/data/local/trixie`（Debian 13 `trixie` `armhf`）を、Debian 公式リポジトリと本リポジトリのみから構築するスクリプト群です。照合用のベースライン記録は [`reference/`](reference/README.md) にあります。
 
 ## 使い方
 
-Debian のホストで、root で動かす。mmdebstrap 1.3 以上と、armhf の qemu-user binfmt が要る。
-ふだんはリポジトリの一番上で `make rootfs` を使う。`tools/scripts/mm_chroot.sh` のビルド用 chroot（Debian 12、`tools/scripts/mk-build-env.sh` が作る）には両方ある。
+Debian ホスト上で root 権限（`mmdebstrap` 1.3 以降および `armhf` 用 `qemu-user` binfmt が必要）で実行します。通常はリポジトリルートから `make rootfs` を実行します（`tools/scripts/mm_chroot.sh` のビルド用 chroot に必要ツールが揃っています）。
 
 ```sh
-make rootfs                           # out/rootfs-trixie-armhf.tar
+make rootfs                           # out/rootfs-trixie-armhf.tar を生成
 mkdir t && sudo tar -C t -xf out/rootfs-trixie-armhf.tar
-rootfs/compare-rootfs.sh t            # 実機の記録（docs/rootfs）と比べる
+rootfs/compare-rootfs.sh t            # ベースライン記録（rootfs/reference/）と照合
 ```
 
-| スクリプト・ファイル | すること |
+### スクリプト・ファイル一覧
+
+| ファイル | 役割 |
 |---|---|
-| `mk-rootfs.sh OUT.tar` | 全体。feedbackd が無ければ先に作り、kyf31-config を作ってから mmdebstrap |
-| `mk-feedbackd.sh [OUT]` | Debian の feedbackd 0.8.2-1 のソースに `../patches/feedbackd/debian-patches` を当てて armhf の .deb を作る（使い捨ての chroot、qemu で 20 分ほど） |
-| `[DEVICE=kyf39] mk-kyf31-config.sh [OUT]` | `kyf31-config_<版>_all.deb`（版は `../VERSION`）。中身は下の表。`devices/common` のファイルを入れ、`devices/kyocera-DEVICE` に同じパスのファイルがあればそちらを使う。feedbackd のテーマは `kyocera,DEVICE.json` の名前で入れる |
-| `mk-labwc.sh`、`mk-modemmanager.sh` | `mk-feedbackd.sh` と同じように、パッチを当てた labwc と ModemManager の armhf の .deb を作る（ModemManager は qemu で 1 時間以上） |
-| `customize.sh` | mmdebstrap の customize hook。ホスト名（`DEVICE`）、時間帯 Asia/Tokyo、空の machine-id、sources.list |
-| `compare-rootfs.sh TREE` | TREE のパッケージ一覧と、パッケージに属さないファイルを作り、実機の記録と比べる（版は比べない） |
-| `packages.txt` | 入れるパッケージ。実機の `apt-mark showmanual` から feedbackd の 3 つを抜き、udev を足したもの |
-| `packages-build.txt` | `packages.txt` のうち、ビルドにしか使わないもの（記録だけ。まだ抜いていない） |
+| `mk-rootfs.sh OUT.tar` | rootfs 全体の構築。パッチ済みパッケージと `kyf31-config` を用意してから `mmdebstrap` を実行 |
+| `mk-feedbackd.sh [OUT]` | Debian `feedbackd 0.8.2-1` に `../patches/feedbackd/debian-patches` を適用し `armhf` `.deb` をビルド（qemu 下で約 20 分） |
+| `mk-labwc.sh`、`mk-modemmanager.sh` | パッチ済み `labwc`・`ModemManager` の `armhf` `.deb` をビルド（`ModemManager` は qemu 下で 1 時間以上） |
+| `[DEVICE=kyf39] mk-kyf31-config.sh [OUT]` | 設定パッケージ `kyf31-config_<版>_all.deb` を生成（バージョンは `../VERSION`）。`devices/common` をベースに `devices/kyocera-<機種>` で上書きし、feedbackd テーマを `kyocera,<機種>.json` として収録 |
+| `customize.sh` | `mmdebstrap` の customize hook（ホスト名、タイムゾーン `Asia/Tokyo`、空の `machine-id`、`sources.list`） |
+| `compare-rootfs.sh TREE` | パッケージ一覧と未所有ファイル一覧を生成し、`reference/` の記録と照合（バージョン番号は比較しない） |
+| `packages.txt` | 導入パッケージ一覧（`feedbackd` 系を除き `udev`・`seatd`・`wlr-randr` を追加） |
+| `packages-build.txt` | `packages.txt` のうちビルド専用パッケージの一覧（将来の軽量化用メモ） |
 
-### 版
-版は固定しない。いまの trixie の最新が入る。実機で動作確認したときの版は `../docs/rootfs/packages-20261207.tsv` にあるが、要件ではない。
-同じ版で作り直したいとき（新しい版で動かなくなり、切り分けたいときなど）だけ
-`SNAPSHOT=20261124T000000Z` のように snapshot.debian.org の時点を指定する。
+### パッケージバージョンの扱い
 
-### 実機の rootfs と同じにしたこと
-- ドキュメント、man、翻訳、ヘッダー、`/usr/lib/gcc`、`/usr/lib/llvm-19` は、dpkg の path-exclude で入れない（実機の rootfs の写しで除いたものに合わせるため）。copyright のファイルは残す。
-- 実機の rootfs にはビルド用のパッケージ（コンパイラ、`-dev`）も入っているので、パッケージとしては入れる。中のヘッダーなどは上のとおり入れない（`BUILD_TREE=1` のときだけ残す）。
+パッケージバージョンは固定せず、ビルド時点の `trixie` 最新版を取得します。特定の過去時点で再現して原因を切り分けたい場合のみ、`SNAPSHOT=20261124T000000Z` のように `snapshot.debian.org` のタイムスタンプを指定してください。
 
-## kyf31-config パッケージ
+### 容量削減オプション
 
-元に `../` がないものは、`../devices/common/` からの相対パス。
+- 通常ビルドでは `dpkg` の `path-exclude` によりドキュメント、man、翻訳、ヘッダ、`/usr/lib/gcc`、`/usr/lib/llvm-19` を除外します（`copyright` ファイルは残します）。
+- `BUILD_TREE=1` を指定した場合のみ、ビルド用ツリーとしてヘッダ類を残します。
 
-| 置き場所 | 元 |
+## `kyf31-config` パッケージの内容
+
+元パスに `../` がないものは `../devices/common/` からの相対パスです。`/etc` 配下は conffile のため、端末上での設定変更はパッケージ更新で上書きされません。
+
+| 配置先 | ソース |
 |---|---|
-| `/etc/bananui/shell.ini` | `../devices/kyocera-DEVICE/config-pkg/etc/bananui/shell.ini`（機種ごと。KYF31 のものは実機のもので、機内モードだけ off） |
-| `/etc/bananui/home.ini` | `config-pkg/etc/bananui/home.ini`（実機のもの） |
-| `/etc/bananui/input-method.ini` | `config-pkg/etc/bananui/input-method.ini`（右ソフトキーで後変換） |
-| `/etc/gai.conf` | `config-pkg/gai.conf`（IPv4 を優先）を `/etc/gai.conf.kyf31` に置き、`/etc/gai.conf` はそれへの symlink。Debian のものは `/etc/gai.conf.debian` に divert |
-| `/etc/umtprd/umtprd.conf` | `../boot/initramfs/umtprd.conf`。gai.conf と同じく `.kyf31` と symlink |
+| `/etc/bananui/shell.ini` | `../devices/kyocera-DEVICE/config-pkg/etc/bananui/shell.ini` |
+| `/etc/bananui/home.ini` | `config-pkg/etc/bananui/home.ini` |
+| `/etc/bananui/input-method.ini` | `config-pkg/etc/bananui/input-method.ini` |
+| `/etc/gai.conf` | `config-pkg/gai.conf`（IPv4 優先）を `/etc/gai.conf.kyf31` に配置しシンボリックリンク（Debian 既定は `.debian` へ divert） |
+| `/etc/umtprd/umtprd.conf` | `../boot/initramfs/umtprd.conf`（`gai.conf` と同様に divert） |
 | `/etc/libinput/local-overrides.quirks` | `../boot/initramfs/local-overrides.quirks` |
 | `/etc/asound.conf` | `../patches/feedbackd/sound/asound.conf` |
 | `/etc/udev/rules.d/90-feedbackd.rules` | `udev/90-feedbackd.rules` |
-| `/etc/udev/rules.d/80-bananui-touchpad-off.rules` | `../devices/kyocera-kyf31/config-pkg/`（bananui-shell の `data/` の写し。KYF31 だけ） |
+| `/etc/udev/rules.d/80-bananui-touchpad-off.rules` | `../devices/kyocera-kyf31/config-pkg/`（KYF31 のみ） |
 | `/usr/share/feedbackd/themes/kyocera,DEVICE.json` | `feedbackd/theme.json` |
-| `/usr/local/share/dbus-1/services/org.sigxcpu.Feedback.service` | `../patches/feedbackd/sound/`（feedbackd を KYF31_SOUND=ring で起動） |
+| `/usr/local/share/dbus-1/services/org.sigxcpu.Feedback.service` | `../patches/feedbackd/sound/` |
 
-`/etc` のファイルは conffile なので、実機で書き換えた設定はパッケージの更新で消えない。
+## ベース rootfs に含めないもの
 
-## rootfs に入れないもの
+- **garaho2k 本体のプログラム群**（`/usr/local`、`/opt`）: [ビルド・デプロイ・検証ガイド](../docs/development/build-and-deploy.md) の手順でビルドして追加インストールします（D-Bus ポリシー、アイコン、`/etc/default/wroomd` を含む）。
+- **起動時に initramfs が生成するファイル**: `/etc/bananui/phoc-kyf31.ini`、`/etc/xkb/`、`/usr/share/X11/xkb/symbols/kyf31`、`keycodes/evdev` 追記。
+- **ファームウェア**: 起動時に端末の `modem` パーティション（p1）を `/usr/lib/firmware` へ読み取り専用マウントします。
+- **端末固有データ**: dropbear ホスト鍵、`/root/.ssh/authorized_keys`、Wi-Fi 設定（`/data/local/kyf31/wifi/`）、モデム EFS コピー、ユーザーデータ（`/var/lib/bananui`、`/var/lib/wroomd`）、`machine-id`（初回インストール時に `scripts/first-install.py` が生成）。SMS 経路の復元マーカーがある場合は `/var/lib/bananui-modem`（`root`、ディレクトリ `0700`・ファイル `0600`）も引き継ぎます。
 
-- **自作のプログラム**（/usr/local、/opt）：各リポジトリでビルドして rootfs の上に入れる
-  （`../docs/BUILD-AND-DEPLOY.md`、`../boot/standalone/out/apps/`）。D-Bus のポリシー、アイコン、
-  `/etc/default/wroomd` もそちらで入る。
-- **起動のたびに initramfs が書くもの**：`/etc/bananui/phoc-kyf31.ini`、`/etc/xkb/`、
-  `/usr/share/X11/xkb/symbols/kyf31`、`keycodes/evdev` への 1 行。
-- **ファームウェア**：rootfs には無い。起動時に、端末のモデムパーティション（p1）を
-  `/usr/lib/firmware` に読み取り専用で mount している。
-- **端末ごとのデータ**：ssh のホスト鍵（dropbear が初回に作る）、`/root/.ssh/authorized_keys`、
-  Wi-Fi の設定（`/data/local/kyf31/wifi/`、rootfs の外）、モデムの EFS の写し、
-  SMS・通話履歴・連絡先・アラーム（`/var/lib/bananui`、`/var/lib/wroomd`）、machine-id。
-  入れ替えるとき、SMS 経路のバックアップと復元マーカーがある場合は次回起動での照合に必要なので、
-  `/var/lib/bananui-modem` を所有者・権限ごと移す（root、ディレクトリ 0700、ファイル 0600）。
-  実機に入れるときに machine-id を作る（`scripts/first-install.py` は `/proc/sys/kernel/random/uuid` から作る）。
+## モデムバックエンドの切り替え
 
-## まだ無いもの
-
-- 使っている実機の rootfs を新しいものと入れ替えるスクリプト（初めて入れるときのものは
-  `../scripts/first-install.py`、手順は `../docs/PHONE-INSTALL.md`）。広げると約 1.8 GB で、
-  /data は 4 GB なので、古いものと並べて置くと余裕が少ない。入れ替えるときは、上の「端末ごとのデータ」を移す。
-- ビルド用のパッケージを除いた、実機用だけの rootfs（`packages-build.txt`）。除くと、
-  それらが依存で入れていた共有ライブラリが足りなくなるので、先にパッケージ名を明示しておく必要がある。
-
-## ModemManager
-
-既定のモデムバックエンドは ModemManager（以下 MM）。`mk-rootfs.sh` が
-`rootfs/mk-modemmanager.sh` で armhf のパッケージを作り、rootfs に入れる
-（labwc も `rootfs/mk-labwc.sh` で同じ）。すでにある rootfs に入れるときは、
-対象の trixie rootfs 内で次の 2 つを同時にインストールする。
+既定のモデムバックエンドは ModemManager です。`mk-rootfs.sh` がパッチ済み ModemManager を組み込みます。既存の rootfs へ手動導入する場合は、rootfs 内で 2 パッケージを同時にインストールしてください。
 
 ```sh
 apt install ./modemmanager_1.24.2-2+kyf31.3_armhf.deb ./libmm-glib0_1.24.2-2+kyf31.3_armhf.deb
 ```
 
-`scripts/build-ui.sh` と `scripts/install-rootfs.sh` で shim とネットワーク
-ヘルパーを入れる。後者は D-Bus のサービス定義も配置し、起動順序をブート
-スクリプトに任せる。ビルド成果物がそろっていれば 3 ファイルまとめて
-配置する。既定は MM だが、MM 本体・shim・ネットワークヘルパーの
-うち実行できないものがあれば、wroomd で起動する。
-
-wroomd を使うには、システムの `/etc/bananui/shell.ini`（root 所有）に以下を
-追加して再起動する。`backend=mm` に変えるか追加した行を消して再起動すると、MM に戻る。
+ModemManager 本体・`login1-shim`・ネットワークヘルパーのいずれかが欠けている場合は自動的に `wroomd` で起動します。明示的に `wroomd` を使用する場合は、root 所有の `/etc/bananui/shell.ini` に以下を追記して再起動してください（`backend=mm` へ変更または行を削除すると ModemManager へ戻ります）。
 
 ```ini
 [modem]
 backend=wroomd
 ```
 
-元の SMS 経路の
-バックアップと復元マーカーは root 専用（0700）の `/var/lib/bananui-modem`
-に置く。wroomd の起動前に現在の経路を照合し、一致すればマーカーを削除する。
-不一致なら復元・照合し、マーカーを残して次回起動時にも確認する。モデムが
-変更を書き込めるように、復元後は再起動や電源オフまで約 3 分待つ。
+SMS 経路のバックアップおよび復元マーカーは `/var/lib/bananui-modem`（`0700`）に保存されます。`wroomd` 起動前に現在経路を照合し、不一致時は復元を実行します（モデム側への反映を待つため、復元後は再起動・電源断まで約 3 分間待ってください）。
+
+## 既知の制限
+
+- 稼働中端末の rootfs をデータを保持したまま丸ごと入れ替える自動スクリプトは用意していません（初回導入は `scripts/first-install.py` を使用。手動で入れ替える場合は上記の端末固有データを退避・復元してください）。
+- `packages.txt` にはビルド用パッケージ（`packages-build.txt`）が含まれたままです。これらを除外した軽量ランタイム専用 rootfs を作る場合は、間接依存している共有ライブラリを明示追加する必要があります。

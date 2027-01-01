@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Put garaho2k on a phone for the first time, and take it off again (docs/PHONE-INSTALL.md,
-docs/PHONE-RESTORE.md).
+"""Put garaho2k on a phone for the first time, and take it off again (docs/guides/install.md,
+docs/guides/restore.md).
 
   first-install.py backup DIR            KEDL: read the whole eMMC into DIR and check it
   first-install.py write-boot DIR LK2ND  KEDL: replace the stock boot with lk2nd
@@ -132,7 +132,7 @@ def wait_kedl(what):
     note("\n" + what)
     if DRY:
         return
-    print("Put the phone into KEDL mode (devices/msm8909/LK2ND.md, step 2), connect USB, then press Enter: ",
+    print("Put the phone into KEDL mode (docs/guides/bootloader-msm8909.md, step 2), connect USB, then press Enter: ",
           end="", flush=True)
     try:
         input()
@@ -247,7 +247,7 @@ def check_lk2nd(path, device):
 def flash_boot(d, image, expect):
     if kedl(TOOLS / "kyf31_flash_part.py", "boot", Path(image).absolute(), "--expect", Path(expect).absolute(),
             "--device-id", d / "parts/device-id", "--write"):
-        die("the writing is not complete. Read the messages above, then devices/msm8909/LK2ND.md: "
+        die("the writing is not complete. Read the messages above, then docs/guides/bootloader-msm8909.md: "
             "the troubleshooting table")
 
 
@@ -469,8 +469,8 @@ def install(a):
             rc = step(a.host, stage, name, stage, timeout=300, shown=True)
             if rc:
                 die(f"stopped in \"{name}\" (exit {rc}). " +
-                    ("DO NOT REBOOT the phone: see docs/PHONE-INSTALL.md" if rc == 17
-                     else "See the troubleshooting table in docs/PHONE-INSTALL.md"))
+                    ("DO NOT REBOOT the phone: see docs/guides/install.md" if rc == 17
+                     else "See the troubleshooting table in docs/guides/install.md"))
     finally:
         remote(a.host, f"rm -rf {stage}")
     if DRY:
@@ -495,7 +495,7 @@ def remove(a):
             "Android's apps and data stay, and so does lk2nd in boot (restore-boot brings Android back)."])
         rc = step(a.host, stage, "remove", timeout=900, shown=True)
         if rc:
-            die("not everything was deleted. " + ("DO NOT REBOOT the phone: see docs/PHONE-INSTALL.md" if rc == 17
+            die("not everything was deleted. " + ("DO NOT REBOOT the phone: see docs/guides/install.md" if rc == 17
                                                   else "Run the remove step again"))
     finally:
         remote(a.host, f"rm -rf {stage}")

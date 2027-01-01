@@ -27,7 +27,7 @@ uses FCI's own GPL driver code for the FC8180 instead, from a Samsung kernel tre
 The KYF31 DT has the tuner on the SPI controller (`tuner@0` under `blsp_spi6`, with the
 two GPIOs in `dtv_default`); bind spidev to it:
 
-```
+```sh
 insmod spidev.ko bufsiz=16384
 echo spidev > /sys/bus/spi/devices/spi0.0/driver_override
 echo spi0.0 > /sys/bus/spi/drivers/spidev/bind

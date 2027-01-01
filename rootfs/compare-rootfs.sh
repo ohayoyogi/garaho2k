@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # Compare a rootfs tree (unpacked mk-rootfs.sh output, or a copy of the phone's) with the
-# record from the phone in docs/rootfs/. Versions are not compared: they are a record of what
+# record from the phone in rootfs/reference/. Versions are not compared: they are a record of what
 # the phone was tested with, not a requirement.
 # Needs dpkg and python3 on the host; reads the tree only.
 #
@@ -10,7 +10,7 @@
 set -eu
 [ $# -ge 1 ] || { echo "usage: $0 TREE [OUTDIR]" >&2; exit 2; }
 R=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-DOC=$(dirname -- "$R")/docs/rootfs
+DOC=$R/reference
 T=$(CDPATH= cd -- "$1" && pwd)
 O=${2:-$(mktemp -d)}
 mkdir -p "$O"
@@ -29,7 +29,7 @@ try:
 except FileNotFoundError: pass
 inst = [l.split("\t")[1].split(":")[0] for l in open(O + "/packages.tsv") if l.startswith("ii")]
 open(O + "/manual.txt", "w").write("".join(p + "\n" for p in sorted(set(inst) - auto)))
-# files no package owns (same rules as docs/rootfs/unowned-*.txt)
+# files no package owns (same rules as rootfs/reference/unowned-*.txt)
 owned = set()
 for f in glob.glob(T + "/var/lib/dpkg/info/*.list"):
     owned.update(l.rstrip("\n") for l in open(f, errors="replace"))

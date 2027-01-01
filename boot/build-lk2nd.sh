@@ -5,7 +5,7 @@
 # lk2nd/certs, which is what the phones' stock aboot accepts).
 #   build-lk2nd.sh [kyf31|kyf39]       (default kyf31)
 # Output: boot/out/lk2nd-DEV/lk2nd-DEV-signed.img, for writing to the boot partition with
-# KEDL once (docs/BUILD-AND-DEPLOY.md).
+# KEDL once (docs/development/build-and-deploy.md).
 # The same settings as the build on the KYF31: 5 s escape window, charger-only starts
 # power off again (PON policy 1).
 set -eu

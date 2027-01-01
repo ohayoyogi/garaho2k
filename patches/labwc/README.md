@@ -1,12 +1,15 @@
-# KYF31 用 labwc
+# labwc パッチ
 
-Debian trixie の labwc 0.8.3-1 に、実 UID/GID と実効 UID/GID が一致する場合の root 起動許可と、起動時のカーソル非表示を追加します。`LABWC_HIDE_CURSOR_AT_START=1` を指定すると、最初のポインタ移動（相対・絶対）またはボタン入力までカーソルを隠します。
+Debian `trixie` の `labwc 0.8.3-1` に対し、以下の変更を加えるパッチ一式です。
 
-UI セッションは既定で一般ユーザーの `phone` で起動し、設定で root に切り替えられます。[セッションの切り替え手順](../../docs/BUILD-AND-DEPLOY.md#3-4-ui-セッションのユーザー切り替え)を参照してください。
+- 実 UID/GID と実効 UID/GID が一致する場合の root 起動許可
+- `LABWC_HIDE_CURSOR_AT_START=1` 指定時の起動時カーソル非表示（最初のポインタ移動またはボタン入力まで非表示）
+
+UI セッションは既定で一般ユーザー `phone` で起動し、設定により root へ切り替えられます（[UI セッションのユーザー切り替え](../../docs/development/build-and-deploy.md#4-5-ui-セッションのユーザー切り替え)）。
 
 ## ビルド
 
-trixie armhf 環境で trixie main の `deb` と `deb-src` を有効にし、このディレクトリから以下を実行します。APT の操作は root で行います。
+`trixie` `armhf` 環境で `trixie main` の `deb` と `deb-src` を有効にし、本ディレクトリから実行します（APT 操作は root 権限）。
 
 ```sh
 apt-get update
@@ -15,18 +18,22 @@ apt-get build-dep -y labwc=0.8.3-1
 ./build.sh
 ```
 
-`build.sh` は一時ディレクトリで Debian ソースを取得し、パッチを `debian/patches/series` に追加します。版を `0.8.3-1+kyf31.1` に更新し、`dpkg-buildpackage -b -uc -us` で quilt パッチの適用とバイナリビルドを行います。出力は `patches/labwc/out/`（第 1 引数で変更可）です。
+`build.sh` は一時ディレクトリで Debian ソースを取得し、バージョンを `0.8.3-1+kyf31.1` としてパッチを適用・ビルドします。出力先は `patches/labwc/out/`（第 1 引数で変更可能）です。
 
-mmdebstrap と armhf の qemu-user binfmt があるビルドホストでは、リポジトリ直下から `sudo rootfs/mk-labwc.sh` でもビルドできます。出力は `rootfs/out/labwc/` です。`MIRROR` と `SNAPSHOT` は feedbackd と共通です。
+`mmdebstrap` と `armhf` 用 `qemu-user` binfmt を備えたホストでは、リポジトリルートから `sudo rootfs/mk-labwc.sh` でもビルドできます（出力先 `rootfs/out/labwc/`。環境変数 `MIRROR`・`SNAPSHOT` は `mk-feedbackd.sh` と共通）。
 
 ## インストール
 
-生成したパッケージを KYF31 の trixie に置き、そのディレクトリに移動して root で `apt install wlr-randr ./labwc_0.8.3-1+kyf31.1_armhf.deb` を実行します。
+生成した `.deb` を端末の rootfs 内へコピーし、root 権限でインストールします。
 
-## エミュレータの deb への同梱
+```sh
+apt install wlr-randr ./labwc_0.8.3-1+kyf31.1_armhf.deb
+```
 
-`build-private.sh` は、同じ版に同じ修正を加えた labwc を、Ubuntu 24.04 で専用ディレクトリ向けにビルドします（wlroots と wayland を同梱）。版を上げるときは、`build.sh` と `versions.lock` の両方を更新してください。
+## エミュレータ向け同梱ビルド
+
+`build-private.sh` は、同一バージョン・同一パッチの `labwc` を Ubuntu 24.04 の専用プレフィックス向け（wlroots・wayland 同梱）にビルドします。バージョンを更新する際は `build.sh` と `versions.lock` の両方を更新してください。
 
 ## ライセンス
 
-パッチのライセンスは labwc と同じ GPL-2.0-only です。
+パッチのライセンスは `labwc` と同じ GPL-2.0-only です。

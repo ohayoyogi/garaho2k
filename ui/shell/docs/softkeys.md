@@ -66,8 +66,7 @@ configure. Changing this safely requires managing buffers still in compositor
 use and testing resize while a frame is pending; it is left unchanged here.
 The fixed bar is present before apps map. In phoc, fullscreen clients cover TOP
 and ignore the exclusive zone; clients using this bar must reserve the bottom
-40 logical pixels in their own drawing. Verify overlay interactions on the
-target compositor.
+40 logical pixels in their own drawing.
 
 ## Isolated incoming-call fixture
 

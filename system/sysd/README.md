@@ -1,33 +1,33 @@
-# Wi-Fi control
+# bananui-sysd
 
-`bananui-sysd` accepts root and the configured UI UID on its Unix
-`SOCK_SEQPACKET` socket. The UI leaves the wpa_supplicant control socket to
-the root daemon, which validates the SSID, key and network ID before sending
-control commands. Each request fits in a single packet of up to 256 bytes. Replies are
-limited to 128 bytes per packet.
-Requests use printable ASCII. Hex fields use lowercase digits.
+`bananui-sysd` is a root daemon that performs privileged operations on behalf of the unprivileged UI session (`phone`), such as wake locks, airplane mode, LED trigger grants, screen recording handoff, and Wi-Fi configuration.
+
+It listens on a Unix `SOCK_SEQPACKET` socket (typically `/run/bananui-sys/control`) and accepts connections only from `root` and the configured UI UID.
+
+## Wi-Fi control protocol
+
+The UI delegates `wpa_supplicant` control socket operations to `bananui-sysd`, which validates SSIDs, passphrases, and network IDs before issuing commands.
+
+- Requests are single printable-ASCII packets of up to 256 bytes; replies are up to 128 bytes.
+- Hex fields use lowercase hexadecimal digits.
 
 | Request | Success reply | Behavior |
-| --- | --- | --- |
-| `wifi-status` | `ok wpa_state=<state> rssi=<dBm>` | Existing shell status protocol, including its existing errors. |
-| `wifi-current` | `ok <state> <dBm> <ssidhex or ->` | STATUS and, when connected, SIGNAL_POLL. A missing RSSI uses the existing -90 dBm fallback. |
-| `wifi-scan` | `ok` | Starts a scan. `err busy` means a scan is already in progress. |
-| `wifi-results` | `ok <count>` | Stores up to 24 results on this client connection, descending by signal. Hidden SSIDs are omitted and duplicates keep their strongest result. |
-| `wifi-result <index>` | `ok <dBm> <security> <ssidhex>` | Reads a zero-based row from that snapshot. Security is `open`, `psk`, `sae`, `eap` or `wep`. The `eap` label also covers unsupported protected modes such as OWE. |
-| `wifi-networks` | `ok <count>` | Stores up to 24 saved networks on this client connection. |
-| `wifi-network <index>` | `ok <id> <flag> <ssidhex>` | Reads a zero-based saved row. The flag is `current`, `disabled` or `-`. |
-| `wifi-add <ssidhex> <keyhex or ->` | `ok <id>` | Adds and configures the new network, chooses it as below, removes older networks with the same SSID, and saves the configuration. `-` requests an open network. Success indicates the configuration was saved. Association and DHCP have their own timing. |
-| `wifi-add-sae <ssidhex> <keyhex>` | `ok <id>` | As above, with SAE and required protected management frames. |
-| `wifi-select <id>` | `ok` | Chooses a saved network: gives it a priority above every other saved network, selects it, enables the others again without connecting, and saves the configuration. `err unknown` means no saved network has that ID. |
+|---|---|---|
+| `wifi-status` | `ok wpa_state=<state> rssi=<dBm>` | Status protocol used by the shell, preserving existing error replies. |
+| `wifi-current` | `ok <state> <dBm> <ssidhex or ->` | Queries `STATUS` and, when connected, `SIGNAL_POLL` (missing RSSI falls back to `-90` dBm). |
+| `wifi-scan` | `ok` | Starts a scan (`err busy` if already scanning). |
+| `wifi-results` | `ok <count>` | Captures up to 24 scan results per connection, sorted by descending signal strength (omitting hidden SSIDs and deduplicating by strongest signal). |
+| `wifi-result <index>` | `ok <dBm> <security> <ssidhex>` | Reads a 0-based row from the captured scan snapshot. `security` is `open`, `psk`, `sae`, `eap`, or `wep` (`eap` also covers unsupported protected modes such as OWE). |
+| `wifi-networks` | `ok <count>` | Captures up to 24 saved networks on this client connection. |
+| `wifi-network <index>` | `ok <id> <flag> <ssidhex>` | Reads a 0-based saved network row. `flag` is `current`, `disabled`, or `-`. |
+| `wifi-add <ssidhex> <keyhex or ->` | `ok <id>` | Adds and configures a network (`-` for open), selects it, removes older entries with the same SSID, and saves the configuration. |
+| `wifi-add-sae <ssidhex> <keyhex>` | `ok <id>` | Same as `wifi-add`, using WPA3-SAE with required PMF. |
+| `wifi-select <id>` | `ok` | Gives the network the highest priority, selects it, re-enables other networks without connecting, and saves (`err unknown` if not found). |
 | `wifi-remove <id>` | `ok` | Removes a saved network and saves the configuration. |
 
-SSIDs are 1–32 bytes. Passphrases are 8–63 printable ASCII bytes. IDs are
-nonnegative decimal integers. Unknown requests, including unknown `wifi-*`
-requests, and malformed add or remove requests return `error invalid`.
-Other new Wi-Fi command errors use `err <reason>`. Datagrams are read up to 4096 bytes and incomplete table rows are
-discarded. An add refuses a detectably truncated saved list. Mutations are
-serialized, with a five-second transaction deadline plus up to one second
-for cleanup when an ID was allocated. If adding, configuring or selecting
-the new network fails, cleanup removes only the new network when its ID is
-known. After selection succeeds, a removal or save error leaves the new
-network in the running supplicant.
+### Validation and error handling
+
+- SSIDs: 1–32 bytes. Passphrases: 8–63 printable ASCII bytes. Network IDs: non-negative decimal integers.
+- Unknown requests and malformed `add`/`remove` requests return `error invalid`; other Wi-Fi command failures return `err <reason>`.
+- `wpa_supplicant` datagrams are read up to 4096 bytes and incomplete table rows are discarded. `wifi-add*` refuses to proceed if the saved network list appears truncated.
+- Mutating operations are serialized with a 5-second deadline (plus up to 1 second for cleanup when a network ID was allocated). If adding, configuring, or selecting fails, cleanup removes the newly allocated network; if removal of old duplicates or saving fails after selection succeeds, the new network remains active in `wpa_supplicant`.

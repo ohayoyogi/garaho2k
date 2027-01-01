@@ -28,7 +28,7 @@ style as Phosh. Older code is written without any specific style.
 Contributions are welcome. For a list of contributors, see <https://git.abscue.de/obp/bananui/shell/-/graphs/main>.
 
 
-### KYF31 keypad and power
+### Keypad and power
 
 Hold EndCall for at least 1.5 seconds to open the power menu. A short press
 ends calls; otherwise it closes the app in front and shows the standby at once
@@ -142,4 +142,4 @@ D-pad selects, # changes page, Enter commits, Back or left softkey cancels.
 Pages contain ASCII punctuation, Japanese symbols, and kaomoji. The right
 softkey retains Japanese post-conversion. Star retains kana voicing behavior.
 
-The shell's system soft-key protocol is described in [docs/softkeys.md](docs/softkeys.md).
+The shell's system soft-key protocol is described in [docs/softkeys.md](docs/softkeys.md), and the standby screen and notifications are documented in [docs/standby.md](docs/standby.md) (Japanese).

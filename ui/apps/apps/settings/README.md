@@ -1,69 +1,37 @@
-bananui の設定アプリです（KYF31 で開発）。C、bananui2、GLib/GIO、Pango/Cairo を使います。
+# 設定アプリ（`bananui-settings`）
 
-```
-meson setup _build-suite --prefix=/usr/local   # at the top of bananui-utilities
+> ビルド・テスト・インストールのコマンドは `ui/apps/` で実行してください。
+
+Bananui 用のシステム設定アプリケーションです（C、`bananui2`、GLib/GIO、Pango/Cairo）。
+
+## ビルド
+
+```sh
+meson setup _build-suite --prefix=/usr/local
 ninja -C _build-suite
 meson test -C _build-suite --print-errorlogs
 ninja -C _build-suite install
 ```
 
-「キー割り当て」では機種にあるキーの短押しと長押し（側面キーは短押しのみ）に、
-ホーム、アプリ切替、マナーモード、録画の開始・停止、タッチパッド、「何もしない」、アプリの起動を
-割り当てられます。メールとブラウザの割り当ては待受でのみ有効です。選択肢は今の値を選んだ状態で
-開きます。`toast:` のように一覧にない値は、今の値として先頭に出します。
+音量変更時の確認音再生には任意依存として GSound を使用します（Meson オプション `settings_sound_preview`、既定 `auto`）。
 
-「画面とスリープ」では明るさ、表示サイズ、暗転・消灯・消灯後のスリープ時間、閉じたときの
-スリープ時間を設定できます。時間は今の値を表示し、0 は「しない」とします。
-暗転と消灯は無操作からの時間、スリープは消灯してからの時間です。
-`shell.ini` の `[power] dim-after`、`blank-after`、`suspend-after-blank` はシェルが毎秒読み直します。
-`suspend-on-close` は外側画面のサービスが読みます。
+## 主な設定ページ
 
-表示サイズはシステムの `shell.ini` の `[display] scale` に保存します。選択肢は 1.75 / 2 / 2.25 / 2.5 倍で、画面の再起動が必要と表示します。設定アプリは自動で
-シェルを終了しません。端末では、起動スクリプトがこの設定をコンポジター（labwc）の出力へ渡します。
+- **キー割り当て**: 端末が持つキーの短押し・長押し（サイドキーは短押しのみ）へホーム、アプリ切替、マナーモード、録画、タッチパッド、何もしない、アプリ起動を割り当てます。メール / ブラウザキーは待ち受け時のみ有効です。
+- **画面とスリープ**: 明るさ、表示倍率（`shell.ini` `[display] scale`: `1.75` / `2` / `2.25` / `2.5`、反映にはシェル再起動が必要）、暗転・消灯・消灯後スリープ（`shell.ini` `[power]`、`0` で無効）、閉じたときのスリープ（`suspend-on-close`）を設定します。
+- **音量**: 全体（`master`、既定 5）、メディア（`media`、既定 10）、着信音・通知（`ring`、既定 10）、ミュートを `/etc/bananui/audio.ini` へ保存し、`audio-request` FIFO へ通知します。
+- **無線 LAN**: 既定インターフェース `wlan0`（`BANANUI_WIFI_IFACE` で変更可）を `bananui-sysd` 経由でスキャン・接続・削除します。
+- **モバイルデータ**: データ通信・機内モード（`shell.ini`）の切替、`wwan0` の状態表示、および既定 APN（`/etc/default/wroomd` の `WROOMD_DEFAULT_APN`、半角英数字・ドット・ハイフン 100 文字以内）の編集を行います。
+- **端末情報**: カーネル、稼働時間、電池残量・電圧、`/` 空き容量を表示します（端末識別情報は表示しません）。
 
-「モバイルデータ」では、データ通信のオン・オフ、APN の編集、機内モードの切り替えができ、
-`wwan0` の状態とアドレスを表示します。通信と機内モードのスイッチは `shell.ini` の `[cellular] data` と `[radio] airplane` を使います。
-APN は `/etc/default/wroomd` の `WROOMD_DEFAULT_APN` に保存し、
-他の行をそのまま残して原子的に更新します。半角英数字・ドット・ハイフンの 100 文字以内です。
-数字キーで文字を入力し、＃で入力モードを切り替えます。決定は、未確定文字があればその確定、確定後は入力終了です。入力終了後は左ソフトで保存、決定で再編集できます。
-右ソフトで取り消しできます。クリアは編集中に 1 文字削除、700ms の長押しで文節削除、
-入力終了後は取り消しです。空欄で保存すると既定 APN の指定を外します。
-wroomd のときは、変更の反映に wroomd の再起動が必要です。ModemManager のときは、シェルの `[cellular] apn` が空なら、シェルがこの APN でつなぎます。シェルの `[cellular] apn` に個別指定が残っている場合や、
-モデムのプロファイルに APN がある場合はそちらが優先されます。
+### 検証用環境変数
 
-「端末情報」はカーネル、起動からの時間、電池残量と電圧、`/` の空き容量を表示します。
-電池は `power_supply` 以下の `type=Battery` を自動検出します。端末識別情報は表示しません。
+`BANANUI_SYSTEM_SHELL_CONFIG`（既定 `/etc/bananui/shell.ini`）、`BANANUI_WROOMD_CONFIG`（`/etc/default/wroomd`）、`BANANUI_POWER_SUPPLY_DIR`（`/sys/class/power_supply`）、`BANANUI_AUDIO_CONFIG`（`/etc/bananui/audio.ini`）、`BANANUI_AUDIO_REQUEST`、`BANANUI_SYS_DIR` でパスを差し替えられます。
 
-検証時のパスは環境変数 `BANANUI_SYSTEM_SHELL_CONFIG`（既定 `/etc/bananui/shell.ini`）、
-`BANANUI_WROOMD_CONFIG`（既定 `/etc/default/wroomd`）、`BANANUI_POWER_SUPPLY_DIR`
-（既定 `/sys/class/power_supply`）で指定できます。待機時間などは `$XDG_CONFIG_HOME/bananui/shell.ini` があればそちらを優先します。
+## 追加設定ページ（`settings.d`）
 
-無線 LAN のインターフェースは既定で `wlan0` です。環境変数 `BANANUI_WIFI_IFACE` で変更できます。
+起動時に `$XDG_DATA_DIRS/bananui/settings.d/*.ini`（未設定時は `/usr/local/share:/usr/share`）を順に読み込み、外部パッケージから設定ページを追加できます（組み込みページ ID: `display`、`standby`、`volume`、`manner`、`keys`、`input`、`battery`、`wifi`、`cellular`、`info`）。
 
-「音量」では全体、メディア、着信音・通知の音量を 0〜10 で変更し、ミュートを切り替えます。 音量を変更すると、操作が止まってから短い確認音が鳴ります（消音・ミュート中は鳴りません）。
-`/etc/bananui/audio.ini` の `[volume]` に `master`（既定 5）、`media` と `ring`
-（既定 10）、`muted`（`true` / `false`）を保存します。メディアは通常のアプリ音、
-着信音・通知は着信音、SMS 音、アラーム音です。変更時は FIFO
-`audio-request` にそれぞれ `volume N`、`media N`、`ring N`、
-`mute 0|1` を改行付きで送ります。パスは検証用の環境変数
-`BANANUI_AUDIO_CONFIG` と `BANANUI_AUDIO_REQUEST` で変更できます。
-FIFO の基準ディレクトリは `BANANUI_SYS_DIR`、`/run/bananui-sys`（存在する場合）、`/run/bananui` の順で選びます。
-
-確認音の再生には GSound が必要です（任意依存）。suite の Meson オプション `settings_sound_preview` は既定で `auto` です。
-
-## 追加設定ページ（settings.d）
-
-起動時に `$XDG_DATA_DIRS/bananui/settings.d/*.ini` をディレクトリ順、ファイル名順に読みます。`$XDG_DATA_DIRS` が未設定のときは GLib の既定値 `/usr/local/share:/usr/share` を使います。先に読み込んだページ ID が優先され、重複や不正なファイルは標準エラーに警告を出力して読み飛ばします。組み込みページの ID は `display`、`standby`、`volume`、`manner`、`keys`、`input`、`battery`、`wifi`、`cellular`、`info` です。
-
-GKeyFile 形式です。`[page]` に必須の `id`、`title`、任意の `after`、`file`、`section`、`note` を指定します。`after` の参照先がなければ末尾に置きます。`file` には `/etc/bananui` 内のファイル名を指定します。同名のファイルが `~/.config/bananui` にある場合はそちらを使います。`shell.ini` と `home.ini` は環境変数による上書きも使います。
-
-`[item:ID]` は記載順に表示し、必須の `label`、`type` を指定します。値を保存する項目では `key` と、ページまたは項目の `file`、`section` を指定します。任意の `default`、`message`（保存成功時）、`note`（選択画面）も指定できます。選択肢と数値には次を指定します。
-
-- `choice`: `choices=値:表示;値:表示`。
-- `toggle`: `true` / `false` を保存。
-- `number`: 整数 `min`、`max`、正の `step`、任意の `unit`。
-- `file`: `glob` にファイルのパターン。フルパスを保存し、ファイル名を表示。
-- `launch`: `exec` をシェル構文で引数に分解し、シェルを介さず起動。
-- `page`: `page` に同じファイル内のページ ID。
-
-サブページは `[page:ID]` で追加し、`title` と `nested=true` を指定します。項目の `owner=ID` で所属ページを選びます（省略時は先頭ページ）。単一の `choice` / `file` / `number` 項目を持つサブページは、その選択肢を直接表示します。例えば `ui/flashlite/data/settings.d/flash.ini` を参照してください。ページファイルの変更は設定アプリの再起動後に反映されます。
+- GKeyFile 形式で `[page]`（必須: `id`、`title`、任意: `after`、`file`、`section`、`note`）と `[item:ID]`（必須: `label`、`type`）を記述します。
+- 対応する `type`: `choice`（`choices=値:表示;...`）、`toggle`、`number`（`min` / `max` / `step` / `unit`）、`file`（`glob`）、`launch`（`exec`）、`page`。
+- サブページは `[page:ID]`（`nested=true`）と項目の `owner=ID` で構成します。実装例は `ui/flashlite/data/settings.d/flash.ini` を参照してください。変更はアプリ再起動後に反映されます。

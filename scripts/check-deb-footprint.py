@@ -4,7 +4,7 @@
 
   scripts/check-deb-footprint.py FILE.deb
 
-The rules are in docs/PACKAGING.md. Checked are the package's own files and scripts, and
+The rules are in docs/development/packaging.md. Checked are the package's own files and scripts, and
 every package that apt would add with it (Depends and Recommends) to a standard Ubuntu
 24.04 desktop. Nothing is installed: apt only simulates it, in a small Ubuntu tree next to
 the repository (rootfs-noble-check, made on the first run; needs sudo and mmdebstrap), and

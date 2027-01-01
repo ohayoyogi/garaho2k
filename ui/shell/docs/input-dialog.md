@@ -1,4 +1,4 @@
-# bananui input dialog protocol, version 1 (draft by me; both sides implement exactly this)
+# Bananui input dialog protocol (version 1)
 
 Purpose: an application (first user: micromidp, a Java ME runtime that is NOT a GLib program and
 may be built without Wayland) asks the shell to open the OS text entry dialog for one text field.

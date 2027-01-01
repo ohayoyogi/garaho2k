@@ -1,105 +1,80 @@
 # Bananui Utilities 0.2
 
-テンキーで使う Bananui 向けのメモ帳、電卓、データフォルダ、J2ME アプリ管理、電話帳、メッセージ、現在地、カメラ、動画、テレビ、設定のアプリ集。MIT License。
+テンキー操作向けの Bananui アプリケーション集です。メモ帳、電卓、データフォルダ、J2ME アプリ管理、電話帳、メッセージ、現在地、カメラ、動画、テレビ、設定アプリを収録しています。
 
-追加アプリのビルドは `meson setup build -Dtv=enabled` と `meson compile -C build`。`contacts`、`messages`、`gps`、`camera`、`video`、`tv`、`settings` の feature オプションで個別に切り替えられる。テレビは既定で無効。設定アプリ（`apps/settings`）は、他のパッケージが `bananui/settings.d/*.ini` を置くとページが増える（[apps/settings/README.md](apps/settings/README.md)）。
+追加アプリは `meson setup build -Dtv=enabled`・`meson compile -C build` のように、`contacts`・`messages`・`gps`・`camera`・`video`・`tv`・`settings` の feature オプションで個別に切り替えられます（`tv` のみ既定で無効）。設定アプリ（`apps/settings`）は `bananui/settings.d/*.ini` によりページを追加できます（[`apps/settings/README.md`](apps/settings/README.md)）。
 
 ## ライセンス
 
-アプリ、共通コア、テスト、ビルド設定、スクリプト、アプリ用テーマとdesktopファイル、文書は[MIT License](COPYING.md)。Copyright (c) 2026 ohayoyogi。ただし、設定アプリの Wi-Fi の部分（`apps/settings/src/wifi.c`、`wifi.h`、そのテスト）は GPL-3.0-or-later で、それを組み込んだ `bananui-settings` も GPL-3.0-or-later になる。
+アプリ本体、共通コア、テスト、ビルド設定、スクリプト、テーマ、`.desktop` ファイル、ドキュメントは [MIT License](COPYING.md)（Copyright (c) 2026 ohayoyogi）です。ただし、設定アプリの Wi-Fi 機能（`apps/settings/src/wifi.c`・`wifi.h` およびそのテスト）は GPL-3.0-or-later であり、これを組み込んだ `bananui-settings` バイナリも GPL-3.0-or-later となります。
 
-`patches/libbananui-input.patch`はlibbananui由来のコードを含むため、LGPL-3.0-or-laterとして扱う。著作権表示とライセンス本文は[patches/README.md](patches/README.md)を参照。依存ライブラリはそれぞれのライセンスに従う。
+`patches/libbananui-input.patch` は `libbananui` 由来コードを含むため LGPL-3.0-or-later です（詳細は [`patches/README.md`](patches/README.md)）。
 
-## アプリ
+---
+
+## 収録アプリ（ルート直下）
 
 ### メモ帳
 
-- 一覧、新規作成、複数行編集、保存、再読込み、削除確認。
-- 日本語の入力・かな漢字変換は Bananui の共通 IME と既存の `bInputWidget` を使う。アプリ専用の変換エンジンは追加しない。
-- メモは UTF-8 の `<UUID>.txt`。先頭の空でない行を一覧の見出しにする。保存上限は 1 件 16KiB。日本語は概ね数千文字。
-- 編集から 500ms 後に下書きを自動保存し、次の起動で復元する。正式な保存は左ソフトキー。保存できない場合はエラーを表示し、通常の終了操作では編集内容を残して終了を止める。
-- 保存先の内容が別の操作で変更されていれば上書きを止め、別メモとして保存する選択肢を出す。時刻の細かさだけに依存せず、内容の SHA-256 とファイルの etag を使って確認する。
-- 削除したメモはアプリの `.trash` フォルダへ移す。復元用の画面はない。中の UTF-8 ファイルは手動で読める。
-- 同じユーザーの同じ session D-Bus では、単一インスタンスで起動する。
+- 一覧、新規作成、複数行編集、保存、再読み込み、削除確認に対応します。
+- 日本語入力・変換は Bananui 共通 IME と `bInputWidget` を使用します。
+- UTF-8 の `<UUID>.txt`（上限 16 KiB）として `$XDG_DATA_HOME/bananui-utils/notes/`（未設定時は `~/.local/share/bananui-utils/notes/`、`--data-dir PATH` で変更可）に保存します。ファイル権限は `0600`、新規ディレクトリは `0700` です。
+- 編集から 500 ms 後に下書き（`.draft.ini`）を自動保存します。外部変更を検知した場合は SHA-256 と etag で比較して上書きを防止し、別メモ保存を提案します。
+- 削除したメモは `.trash` フォルダへ移動します（復元画面なし、手動復元可）。同一セッションバス上では単一インスタンスで起動します。
 
 | 画面 | キー | 操作 |
 |---|---|---|
-| 一覧 | 上下／決定 | 選択／開く |
+| 一覧 | 上下 / 決定 | 選択 / 開く |
 | 一覧 | 左ソフト（F1） | 新規作成 |
-| 一覧 | 右ソフト（F2） | 削除の確認 |
-| 一覧 | クリア／Escape | 終了 |
+| 一覧 | 右ソフト（F2） | 削除確認 |
+| 一覧 | クリア / Escape | 終了 |
 | 編集 | 左ソフト（F1） | 保存 |
-| 編集 | 右ソフト（F2） | 一覧へ。未保存なら保存／破棄／編集継続を選ぶ |
-| 編集 | 決定 | 改行。IME の変換中は先に変換を確定する |
-| 編集 | 方向／クリア | カーソル移動／一文字消去。変換中は IME の操作を優先 |
-
-数字キーの文字割当て、`#` の入力モード切替、変換キーはシェルの共通 IME 設定に従う。既定で右ソフトが後変換に割り当てられている場合、変換中はまず決定で確定してから一覧へ戻る操作を行う。終話キーはシェルの共通動作が優先される。
-
-保存先は通常 `$XDG_DATA_HOME/bananui-utils/notes/`、未設定なら `~/.local/share/bananui-utils/notes/`。メモのファイルは 0600、新規ディレクトリは 0700 で作る。`--data-dir PATH` でテスト用の保存先を指定できる。下書きは同じフォルダの `.draft.ini`。壊れた下書きは別名で退避し、黙って上書きしない。
-
-下書きは最後の入力から 500ms の間隔で保存する。強制終了・電源断・保存先の障害時に、直前の全キー入力の保存を保証するものではない。未読・通話・端末のサスペンド等の制御は行わない。
+| 編集 | 右ソフト（F2） | 一覧へ（未保存時は保存・破棄・継続を選択） |
+| 編集 | 決定 | 改行（IME 変換中は先に確定） |
+| 編集 | 方向 / クリア | カーソル移動 / 1 文字消去（変換中は IME 優先） |
 
 ### 電卓
+
+入力順に計算する方式（`2+3×4=` は `20`）で、最大 12 桁相当の浮動小数点計算を行います。PC キーボードの `+ - * / . =` にも対応します。履歴・メモリー・関数計算は対象外です。
 
 | キー | 操作 |
 |---|---|
 | 数字 | 数値入力（12 桁まで） |
-| 上／下／左／右 | ＋／−／×／÷ |
-| 決定 | 計算。続けて押すと直前の演算を繰り返す |
-| ＊／＃ | 小数点／符号反転 |
-| クリア | 入力中の一文字を消去 |
-| 左ソフト（F1） | 全消去 |
-| 右ソフト（F2） | 終了 |
-
-入力した順に計算する方式。`2＋3×4＝` は 20 になる。表示は最大 12 桁相当、計算は浮動小数点で行う。ゼロ除算や桁あふれでは説明を表示し、数字の入力でやり直せる。PC 用には `+ - * / . =` も受け付ける。履歴・メモリー演算・関数計算は範囲外。
+| 上 / 下 / 左 / 右 | `＋` / `−` / `×` / `÷` |
+| 決定 | 計算（続けて押すと直前の演算を反復） |
+| `*` / `#` | 小数点 / 符号反転 |
+| クリア | 1 文字消去 |
+| 左ソフト（F1） / 右ソフト（F2） | 全消去 / 終了 |
 
 ### データフォルダ
 
-本体と追加の保存先を選び、方向キーと決定でフォルダを移動する。左ソフトキーの操作一覧から、名前変更、通常ファイルのコピー・切取り・貼付け、新しいフォルダ、削除確認、詳細表示、保存先の切替を選べる。右ソフト／クリアで上の階層か前の画面へ戻る。終話キーでアプリを終了する。
+本体ストレージ（既定 `$XDG_DATA_HOME/bananui-utils/files`、`--root PATH` で変更可）およびマウント済みリムーバブルストレージ（`--sd-root PATH` で明示可）を閲覧・操作します。
 
-- 本体の既定フォルダ：`$XDG_DATA_HOME/bananui-utils/files`（未設定なら `~/.local/share/bananui-utils/files`）。`--root PATH` で変更できる。
-- 追加の保存先：マウント済みで取り外し可能な保存先を GIO で列挙する。`--sd-root PATH` で SD として表示するフォルダを明示することもできる。カードの自動マウントは行わない。
-- テキスト：128KiB 以内の UTF-8 を折返し表示し、上下キーでスクロール。
-- 画像：GdkPixbuf が扱える形式を縮小プレビュー。元の画像は変更しない。32MiB／6,400 万画素を超える画像はプレビューしない。
-- JAR/KJX/JAD：J2ME アプリ管理へファイルを渡す。登録は管理画面側の確認後に行う。登録できるのは JAR と KJX で、JAD は未対応と表示する。対応範囲は J2ME 側の説明を参照。
-- その他のファイル：関連付けられたアプリで開く。
-
-同名の既存ファイルは上書きしない。コピー・切取りは単独の通常ファイルが対象で、フォルダの再帰コピーは行わない。シンボリックリンクは一覧へ表示するが、リンク先へ移動したり内容を開いたりしない。保存先が取り外された場合はエラーを表示する。
-
-削除操作では、対象を同じ保存先の `.bananui-trash/<UUID>/<元の名前>` へ移動する。フォルダの内容も保持する。完全削除とごみ箱の復元画面はない。復元が必要なら保存先のごみ箱から手動で戻せる。
-
-J2ME アプリ管理からのファイル選択には `--pick-j2me` を使う。この場合は通常のデータフォルダと別の選択画面を開き、JAR/KJX/JAD を管理画面へ渡すと選択画面を閉じる。
+- 左ソフトの操作メニューから、名前変更、通常ファイルのコピー・切り取り・貼り付け、新規フォルダ作成、削除確認、詳細表示、保存先切替を実行できます（既存同名ファイルは上書きしません）。
+- テキスト（128 KiB 以内の UTF-8）および画像（GdkPixbuf 対応形式、32 MiB・6,400 万画素以下）のプレビューに対応します。
+- `.jar` / `.kjx` は J2ME アプリ管理へ渡して登録できます（`.jad` は非対応）。その他のファイルは関連付けアプリで開きます。
+- 削除対象は同一保存先の `.bananui-trash/<UUID>/<元の名前>` へ移動します。
+- `--pick-j2me` オプションで J2ME アプリ管理からのファイル選択画面として起動します。
 
 ### J2ME アプリ管理
 
-micromidp の登録済みアプリを一覧し、詳細・起動・登録確認・削除確認を提供する。suite store の一覧と永続 ID を runtime から取得し、アプリ側で独自の登録データベースを作らない。実行時は、Wayland のコンポジタ（既定は labwc）へ接続する micromidp を使う。
+`micromidp`（`micromidp-linuxdev`）の suite store を読み込み、登録済み MIDlet の一覧表示・起動・登録・削除を行います。設定ファイル（`$XDG_CONFIG_HOME/bananui-utils/runtime.ini`）と操作の詳細は [`docs/J2ME.md`](docs/J2ME.md) を参照してください。
 
-実行ファイルと runtime 資材の場所は `$XDG_CONFIG_HOME/bananui-utils/runtime.ini` で設定する。対応版と設定・操作は [docs/J2ME.md](docs/J2ME.md) を参照。
-管理画面と `micromidp-launch` は `[runtime]` の `data-dir` と `cache-dir` を共用する。未指定なら実行ユーザーが所有する既存の `/tmp/mmdata` と `/tmp/mmcache`、それもなければ XDG のデータ／キャッシュディレクトリ内の `bananui-utils/j2me` を使う。
+---
 
 ## 構成
 
-- `src/note-store.*`：GLib/GIO だけに依存する保存・一覧・下書きの処理。
-- `src/calculator.*`：GLib と標準数学ライブラリだけに依存する計算処理。
-- `src/file-store.*`：保存先の階層移動、ファイル操作、ゴミ箱、テキスト読出し。
-- `src/files.c`：データフォルダの画面、プレビュー、他アプリへの受渡し。
-- `src/j2me.*`、`src/j2me-app.c`：runtime の一覧応答・起動引数と管理画面。
-- `src/notes.c`、`src/calculator-app.c`、`src/ui.*`：Bananui／Cairo／Pango の表示とキー操作。
-- `.desktop` ファイル：Notes、Calculator、Files、J2ME の 4 件。`apps/` の下のアプリは、それぞれのディレクトリで自分の `.desktop` ファイルを入れる。既存のメニューに通常のアプリとして登録できる。
+- `src/note-store.*`、`src/calculator.*`、`src/file-store.*`、`src/j2me.*`: UI に依存しないコア処理（GLib/GIO ベース）
+- `src/notes.c`、`src/calculator-app.c`、`src/files.c`、`src/j2me-app.c`、`src/ui.*`: Bananui / Cairo / Pango の表示とキー操作
+- `apps/`: 追加アプリ群（`camera`、`contacts`、`gps`、`messages`、`settings`、`tv`、`video`）。個別の仕様は各ディレクトリの `README.md` を参照してください。
 
-ここに挙げたアプリは、独自のシェル専用 D-Bus API や KYF31 のデバイスノードには依存しない（テレビなど `apps/` の下のアプリは、それぞれの README を参照）。表示は libbananui、入力は Wayland の text-input-v3 と対応 IME が利用できる環境を前提とする。別の UI へ移す場合も、保存・計算のコアは分けて流用できる。
+依存ライブラリと `patches/libbananui-input.patch` の詳細は [`DEPENDENCIES.md`](DEPENDENCIES.md) を参照してください。
 
-## 共通入力部品の修正
+---
 
-前提とする libbananui は `src/input.c` と `src/input_method.c` の修正を含む。内容は、空欄を IME へ報告する際の範囲外参照、UTF-8 削除時に余計な領域まで読む処理、別文書を設定した後にカーソルが UTF-8 の途中へ残る問題の修正と、文字列の解放の整理。公開 API・ABI は変更していない。
+## ビルドとテスト
 
-このアプリは修正版で確認しており、古いライブラリをそのまま使う前提にはしない。依存版と修正の適用方法は [DEPENDENCIES.md](DEPENDENCIES.md) を参照。ライブラリ本体はこのリポジトリに含めず、当面は再現用の差分だけを `patches/` に保持する。
-
-## ホストでビルド・確認
-
-Ubuntu 24.04／WSL2 で確認した。開発に必要な依存は Meson、Ninja、C コンパイラ、GLib/GIO、Pango/Cairo、GdkPixbuf、librsvg、Wayland/protocols、xkbcommon。日本語表示には Noto CJK 等のフォントが必要。画面試験には phoc、wtype、grim、D-Bus を使う。
-
-必要な修正を適用した libbananui を先にビルド・インストールし、このリポジトリのルートで次を実行する。
+開発依存: Meson、Ninja、C コンパイラ、GLib/GIO、Pango/Cairo、GdkPixbuf、librsvg、Wayland/protocols、xkbcommon、日本語フォント（Noto CJK 等）、インストール済みの `libbananui`（画面スモークテストには `phoc`、`wtype`、`grim`、`dbus` が必要）。
 
 ```sh
 meson setup build --prefix="$HOME/.local"
@@ -108,28 +83,13 @@ meson test -C build --print-errorlogs
 meson install -C build
 ```
 
-libbananui を専用 prefix へ配置した場合は、その `lib/pkgconfig`（環境によっては `lib/<triplet>/pkgconfig`）を `PKG_CONFIG_PATH` へ追加し、実行時の共有ライブラリ検索パスも設定する。Meson のインストール先も必要に応じて同じ prefix にする。
-
-保存・計算、ファイル操作、J2ME の応答・引数のテストは `meson test` で実行する。画面試験には Wayland セッションが必要。`build/test-input-widget` は稼働中のコンポジタと対応する入力環境に接続する回帰試験で、自動テストには登録していない。
-
-保存・計算・ファイル操作・J2ME の応答と引数を UI なしでメモリ検査する場合（C コンパイラ、pkg-config、GLib/GIO の開発ファイルが必要）：
+別 prefix に `libbananui` を導入した場合は `PKG_CONFIG_PATH` と共有ライブラリ検索パスを設定してください。
 
 ```sh
+# コアモジュールの ASan メモリ検査
 sh scripts/check-core-asan.sh
-```
 
-データフォルダの画面試験は次で実行できる。`PREFIX` は libbananui と Bananui シェルを配置したテスト用 prefix へ置き換える。合成ファイルだけを用意し、独立した headless phoc セッションで名前変更、コピー、ゴミ箱、プレビューを確認する。JAR 受渡しの試験用受信プログラムは引数だけを検査し、本物の J2ME ランタイムの試験とは区別している。
-
-```sh
+# データフォルダ / J2ME 管理のヘッドレス画面テスト（合成データ・合成ランタイム使用）
 BU_TEST_PREFIX=PREFIX sh scripts/smoke-files.sh
-```
-
-J2ME アプリ管理の画面試験は次で実行する。合成 runtime とテスト用 Wayland ウィンドウを使い、登録確認、複数 MIDlet の選択、起動引数、管理画面への復帰、削除確認、データフォルダからの受渡しを確認する。この試験では Java を実行しない。実際の micromidp との検証は [docs/J2ME.md](docs/J2ME.md) に記録する。
-
-```sh
 BU_TEST_PREFIX=PREFIX sh scripts/smoke-j2me.sh
 ```
-
-画面試験の確認範囲（2026-11-09、独立した headless phoc セッション、合成したメモデータ）：日本語変換、保存・再起動・下書き復元、未保存の破棄確認、外部変更時の別メモ保存、ゴミ箱、電卓のキー操作。入力部品の検証対象：空欄、511 バイト＋終端のバッファ境界、31 行の移動・スクロール、日本語のカーソル。シェルを含む統合試験の手順・画面記録は KYF31 側の構成記録で管理する。
-
-ビルドしたホスト用バイナリは x86_64。ARM 端末向けには対象環境に合わせたビルドが必要。
