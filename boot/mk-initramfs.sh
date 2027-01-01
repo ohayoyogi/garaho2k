@@ -32,7 +32,8 @@ install -m 644 "$KB/drivers/media/v4l2-core/v4l2-mem2mem.ko" \
 if [ -f "$KB/usb_f_fs/usb_f_fs.ko" ]; then
 	install -m 644 "$KB/usb_f_fs/usb_f_fs.ko" "$RF/lib/modules/"
 fi
-install -m 644 "$M/device-tools/kyf31-wms-routes" "$RF/bin/kyf31-wms-routes"
+install -m 644 "$M/device-tools/kyf31-mm-start" "$RF/bin/kyf31-mm-start"
+rm -f "$RF/bin/kyf31-wms-routes" # from a build of 0.1.1 or earlier
 install -m 644 "$M/device-tools/kyf31-wds.py" "$RF/bin/kyf31-wds.py"
 install -m 755 "$M/kyf31-pixshot.sh" "$RF/bin/kyf31-pixshot"
 # Each model's camera (kyf31-camera-profile picks one by the DT's compatible)

@@ -17,7 +17,7 @@
  */
 #pragma once
 
-#include "dbus/wroomd-dbus.h"
+#include "dbus/cellular-dbus.h"
 
 G_BEGIN_DECLS
 
@@ -27,11 +27,11 @@ G_DECLARE_FINAL_TYPE (BshCellularManager, bsh_cellular_manager, BSH, CELLULAR_MA
 
 BshCellularManager *bsh_cellular_manager_get_default     (void);
 GPtrArray          *bsh_cellular_manager_get_sim_slots   (BshCellularManager   *self);
-gboolean bsh_cellular_slot_is_selectable (WroomdDBusWroomdSlot *slot);
-WroomdDBusWroomdSlot *bsh_cellular_manager_get_emergency_slot (BshCellularManager *self,
+gboolean bsh_cellular_slot_is_selectable (BshCellularSlot *slot);
+BshCellularSlot *bsh_cellular_manager_get_emergency_slot (BshCellularManager *self,
                                                              const char *number);
 const char         *bsh_cellular_manager_get_slot_name   (BshCellularManager   *self,
-                                                          WroomdDBusWroomdSlot *slot);
+                                                          BshCellularSlot *slot);
 gboolean            bsh_cellular_manager_is_modem_locked (BshCellularManager   *self);
 gboolean            bsh_cellular_manager_has_calls       (BshCellularManager   *self);
 void bsh_cellular_manager_start_power_save (BshCellularManager *self, gboolean asleep);
@@ -46,13 +46,13 @@ gboolean            bsh_cellular_manager_set_airplane_mode (BshCellularManager *
 
 gboolean bsh_cellular_manager_uses_mm (void);
 gboolean bsh_cellular_manager_action_finish (GObject *source, GAsyncResult *result, GError **error);
-void bsh_cellular_manager_call_action (WroomdDBusWroomdCall *call, gboolean accept,
+void bsh_cellular_manager_call_action (BshCellularCall *call, gboolean accept,
                                       GAsyncReadyCallback callback, gpointer data);
-void bsh_cellular_manager_dial (WroomdDBusWroomdSlot *slot, const char *number,
+void bsh_cellular_manager_dial (BshCellularSlot *slot, const char *number,
                                GAsyncReadyCallback callback, gpointer data);
-void bsh_cellular_manager_unlock (WroomdDBusWroomdSlot *slot, const char *kind, const char *pin,
+void bsh_cellular_manager_unlock (BshCellularSlot *slot, const char *kind, const char *pin,
                                  GAsyncReadyCallback callback, gpointer data);
-void bsh_cellular_manager_set_slot_active (WroomdDBusWroomdSlot *slot, gboolean active,
+void bsh_cellular_manager_set_slot_active (BshCellularSlot *slot, gboolean active,
                                           GAsyncReadyCallback callback, gpointer data);
 
 G_END_DECLS

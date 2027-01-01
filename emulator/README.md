@@ -1,6 +1,6 @@
 # bananui emulator
 
-Desktop emulator that runs the garaho2k / bananui feature-phone UI (`labwc` + `bananui-shell` + apps) in a window on an ordinary Linux desktop. A fake modem stands in for ModemManager or wroomd, and the battery and backlight are simulated; nothing touches the host's radios, modem, or power management.
+Desktop emulator that runs the garaho2k / bananui feature-phone UI (`labwc` + `bananui-shell` + apps) in a window on an ordinary Linux desktop. A fake modem stands in for ModemManager, and the battery and backlight are simulated; nothing touches the host's radios, modem, or power management.
 
 ## Running
 
@@ -12,10 +12,9 @@ bananui-emu --two-windows   # nested screen and keypad in separate windows
 bananui-emu --no-keypad     # nested screen only
 bananui-emu --scale 1       # change the phone UI scale
 bananui-emu --headless      # no window, for scripted screenshots (grim -o HEADLESS-1)
-bananui-emu --modem-backend wroomd
 ```
 
-- The compositor is `labwc` (0.8 or later, for `-S` and the input method protocol; the Ubuntu package bundles the patched build) and the default modem backend is fake ModemManager. `--modem-backend` exports `BANANUI_MODEM_BACKEND` for the entire session.
+- The compositor is `labwc` (0.8 or later, for `-S` and the input method protocol; the Ubuntu package bundles the patched build).
 - The default window shows the screen above the keypad. Mouse/touch operates the keypad, and PC keys forward phone keys while focused (the screen itself does not respond to clicks). If screencopy is unavailable, the launcher falls back to two windows (focus the keypad window to forward PC keys).
 - Closing the window (either window in two-window mode), pressing `Ctrl+C`, or closing the launching terminal terminates all emulator processes cleanly.
 - `bananui-sysd` runs on a scratch tree so screen recording works (`F5`; requires `wf-recorder` and `ffmpeg`). `bananui-alarmd` rings alarms while the emulator is running. Audio goes to the host sound server.
@@ -60,7 +59,7 @@ bananui-emu-modem-ctl sim absent
 bananui-emu-modem-ctl data on
 ```
 
-With the default ModemManager backend, multipart SMS, registration, SIM lock, and SIM hot-swap events are also supported (for a wroomd session, export `BANANUI_MODEM_BACKEND=wroomd` in the control terminal):
+Multipart SMS, registration, SIM lock, and SIM hot-swap events are also supported:
 
 ```sh
 bananui-emu-modem-ctl sms-multipart 090-0000-0001 '連結テスト'
@@ -77,20 +76,9 @@ bananui-emu-modem-ctl modem-export present
 
 Multipart SMS emits `Added` in `RECEIVING` state and publishes the assembled text after ~2 seconds. Data changes Bearer properties with a documentation-only IPv4 address (no real traffic is sent).
 
-## Fake modem implementation (`bananui-emu-modem`)
+## Fake modem (`bananui-emu-modem-mm`)
 
-`bananui-emu-modem` is a wroomd-compatible fake modem written in C with GLib/GDBus. It owns `de.abscue.obp.Wroomd` on the emulator's private bus (`DBUS_SYSTEM_BUS_ADDRESS`) and must never be pointed at the real system bus. Sent and received SMS are appended to `${XDG_STATE_HOME:-$HOME/.local/state}/bananui-emu-modem/messages.log`.
-
-| Interface | Supported members |
-|---|---|
-| `ObjectManager` | Slot, network, and call add/remove signals |
-| `Wroomd` | `Version` |
-| `Slot` | SIM, registration, signal, roaming properties; `Activate`, `Deactivate`, `Dial`, `SetPowerSave`, `SetRadioPower`, `SendMessage`, SMS signals |
-| `Network` | APN, IPv4/IPv6 state and settings; `Start`, `StartWithApn`, `Stop` |
-| `Call` | `Number`, `Direction`, `State`; `Accept`, `Hangup` |
-| `Emulator` | `Execute` (used by `bananui-emu-modem-ctl`) |
-
-Not simulated in the wroomd fake modem: real data traffic, multiple simultaneous calls or SIMs, PIN unlock, SMS segmentation/delivery reports, radio power persistence across restarts.
+`bananui-emu-modem-mm` owns `org.freedesktop.ModemManager1` on the emulator's private bus (`DBUS_SYSTEM_BUS_ADDRESS`) and must never be pointed at the real system bus.
 
 ## Building and testing
 
@@ -101,12 +89,12 @@ meson test -C _build --print-errorlogs
 meson install -C _build
 ```
 
-- The `private-bus-mm` test runs installed clients (`bananui-smsd`, `bananui-calllogd`, `kyf31-callaudio` with an isolated ALSA config) and checks shell notifications when run as an unprivileged user with `labwc`, `wlr-randr`, `grim`, and `dbus-monitor`.
+- The `private-bus` test runs installed clients (`bananui-smsd`, `bananui-calllogd`, `kyf31-callaudio` with an isolated ALSA config) and checks shell notifications when run as an unprivileged user with `labwc`, `wlr-randr`, `grim`, and `dbus-monitor`.
 
 ### Headless screenshot script
 
 ```sh
-BANANUI_MODEM_BACKEND=mm SHOT_RUNTIME_DIR=/tmp/emu-shot \
+SHOT_RUNTIME_DIR=/tmp/emu-shot \
     tests/shot.sh "$(command -v bananui-emu-modem-mm)" "$PWD/bananui-emu-modem-ctl" /tmp/emu-frames
 ```
 

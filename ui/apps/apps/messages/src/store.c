@@ -104,69 +104,34 @@ gboolean sms_outgoing(const char *slot, const char *id, const char *number, cons
     }
     close(lock); return ok;
 }
-static gboolean receive(const char *slot, const char *number, const char *text, const char *time, guint16 ref, guint8 total, guint8 part, gboolean mm, char **stored, GError **error)
+gboolean sms_receive(const char *slot, const char *number, const char *text, const char *time, char **stored, GError **error)
 {
     int lock = sms_lock("sms.lock", FALSE, error); if (lock < 0) return FALSE;
     g_autoptr(GKeyFile) f = sms_load(error); gboolean ok = FALSE;
     if (!f) { close(lock); return FALSE; }
     if (stored) *stored = NULL;
-    gboolean multi = total > 0 && part > 0 && part <= total;
-    // De-duplicate retransmissions, including ones after a multipart message completed.
-    g_autofree char *stamp = g_strdup_printf("%s\n%s\n%s\n%u\n%u\n%u\n%s",mm ? "mm" : slot,number,time,ref,total,part,text);
+    // ModemManager may offer the same SMS after a failed Delete or a modem restart. The
+    // stamp must stay as it is: the stored messages are known by its digest.
+    g_autofree char *stamp = g_strdup_printf("mm\n%s\n%s\n0\n0\n0\n%s",number,time,text);
     g_autofree char *digest = g_compute_checksum_for_string(G_CHECKSUM_SHA256,stamp,-1);
     g_autofree char *hashkey = g_strconcat("seen-",digest,NULL);
     g_auto(GStrv) groups = g_key_file_get_groups(f,NULL);
-    char *id = NULL;
     for (guint i=0; groups[i]; i++) {
-        if (g_key_file_has_key(f,groups[i],hashkey,NULL)) {
-            // MM may offer the same SMS after a failed Delete or a modem restart.
-            // Re-sync before allowing deletion, even if a previous directory fsync failed.
-            ok = !mm || atomic_save(f,error);
-            if (ok && stored && g_key_file_get_boolean(f,groups[i],"notify",NULL))
-                *stored = g_strdup(groups[i]);
-            goto done;
-        }
-        if (!multi || g_str_equal(groups[i],"形式")) continue;
-        g_autofree char *peer = g_key_file_get_string(f,groups[i],"number",NULL);
-        g_autofree char *source = g_key_file_get_string(f,groups[i],"slot",NULL);
-        g_autofree char *state = g_key_file_get_string(f,groups[i],"status",NULL);
-        g_autofree char *key = g_strdup_printf("part-%u",part);
-        if (g_strcmp0(peer,number)==0 && g_strcmp0(source,slot)==0 && g_strcmp0(state,"partial")==0 &&
-            g_key_file_get_integer(f,groups[i],"reference",NULL)==ref && g_key_file_get_integer(f,groups[i],"total",NULL)==total &&
-            g_get_real_time()-g_key_file_get_int64(f,groups[i],"created",NULL) < G_TIME_SPAN_DAY && !g_key_file_has_key(f,groups[i],key,NULL)) { id=g_strdup(groups[i]); break; }
+        if (!g_key_file_has_key(f,groups[i],hashkey,NULL)) continue;
+        // Re-sync before allowing deletion, even if a previous directory fsync failed.
+        ok = atomic_save(f,error);
+        if (ok && stored && g_key_file_get_boolean(f,groups[i],"notify",NULL))
+            *stored = g_strdup(groups[i]);
+        close(lock); return ok;
     }
-    if (!id) id=g_uuid_string_random();
-    if (!multi) put(f,id,slot,number,text,time,"received","received","");
-    else {
-        g_autofree char *key = g_strdup_printf("part-%u",part); g_key_file_set_string(f,id,key,text);
-        g_key_file_set_integer(f,id,"reference",ref); g_key_file_set_integer(f,id,"total",total);
-        GString *body = g_string_new(""); guint received=0;
-        for (guint i=1;i<=total;i++) {
-            g_autofree char *k=g_strdup_printf("part-%u",i); g_autofree char *value=g_key_file_get_string(f,id,k,NULL);
-            if (value) { g_string_append(body,value); received++; } else g_string_append_printf(body,"［%u/%u 未受信］",i,total);
-        }
-        g_autofree char *detail=g_strdup_printf("%u/%u通受信",received,total);
-        put(f,id,slot,number,body->str,time,"received",received==total ? "received" : "partial",detail); g_string_free(body,TRUE);
-    }
-    // Only complete MM messages opt in: wroomd keeps the shell's direct notification.
-    // Old stores have no key and stay quiet.
-    char *status = g_key_file_get_string(f,id,"status",NULL);
-    gboolean complete = mm && g_str_equal(status,"received");
-    g_free(status);
-    if (complete) g_key_file_set_boolean(f,id,"notify",TRUE);
+    g_autofree char *id=g_uuid_string_random();
+    put(f,id,slot,number,text,time,"received","received","");
+    // Messages from before this key stay quiet.
+    g_key_file_set_boolean(f,id,"notify",TRUE);
     g_key_file_set_boolean(f,id,hashkey,TRUE);
     ok=atomic_save(f,error);
-    if (ok && complete && stored) *stored=g_strdup(id);
-    g_free(id);
-done: close(lock); return ok;
-}
-gboolean sms_receive(const char *slot, const char *number, const char *text, const char *time, guint16 ref, guint8 total, guint8 part, char **stored, GError **error)
-{
-    return receive(slot,number,text,time,ref,total,part,FALSE,stored,error);
-}
-gboolean sms_receive_mm(const char *slot, const char *number, const char *text, const char *time, char **stored, GError **error)
-{
-    return receive(slot,number,text,time,0,0,0,TRUE,stored,error);
+    if (ok && stored) *stored=g_strdup(id);
+    close(lock); return ok;
 }
 
 char *sms_address(const char *number)

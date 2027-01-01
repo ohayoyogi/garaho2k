@@ -83,15 +83,15 @@ static void defaults(void)
     GError *error = NULL;
     g_autofree char *dir = g_dir_make_tmp("bananui-defaults-XXXXXX", &error);
     g_assert_no_error(error);
-    g_autofree char *path = g_build_filename(dir, "wroomd", NULL);
+    g_autofree char *path = g_build_filename(dir, "bananui-modem", NULL);
     g_autofree char *lock = g_strconcat(path, ".lock", NULL);
-    const char *original = "# untouched\r\nWROOMD_OTHER='keep $literal'\r\n"
-        "# WROOMD_DEFAULT_APN=comment\r\nWROOMD_DEFAULT_APN_EXTRA=keep\r\n"
-        "  export WROOMD_DEFAULT_APN='old.example'  # comment\r\n"
-        "WROOMD_DEFAULT_APN=\"last.example\"\nLAST=value";
+    const char *original = "# untouched\r\nBANANUI_OTHER='keep $literal'\r\n"
+        "# BANANUI_DEFAULT_APN=comment\r\nBANANUI_DEFAULT_APN_EXTRA=keep\r\n"
+        "  export BANANUI_DEFAULT_APN='old.example'  # comment\r\n"
+        "BANANUI_DEFAULT_APN=\"last.example\"\nLAST=value";
     g_assert_true(g_file_set_contents(path, original, -1, &error));
     g_assert_cmpint(g_chmod(path, 0600), ==, 0);
-    g_autofree char *value = defaults_get_apn(path, &error);
+    g_autofree char *value = defaults_get_apn(path, "/nonexistent", "/nonexistent", &error);
     g_assert_no_error(error);
     g_assert_cmpstr(value, ==, "last.example");
     int old = open(path, O_RDONLY);
@@ -108,10 +108,10 @@ static void defaults(void)
     close(old);
     g_autofree char *result = NULL;
     g_file_get_contents(path, &result, NULL, NULL);
-    g_assert_cmpstr(result, ==, "# untouched\r\nWROOMD_OTHER='keep $literal'\r\n"
-        "# WROOMD_DEFAULT_APN=comment\r\nWROOMD_DEFAULT_APN_EXTRA=keep\r\n"
-        "  export WROOMD_DEFAULT_APN=new.example  # comment\r\n"
-        "WROOMD_DEFAULT_APN=new.example\nLAST=value");
+    g_assert_cmpstr(result, ==, "# untouched\r\nBANANUI_OTHER='keep $literal'\r\n"
+        "# BANANUI_DEFAULT_APN=comment\r\nBANANUI_DEFAULT_APN_EXTRA=keep\r\n"
+        "  export BANANUI_DEFAULT_APN=new.example  # comment\r\n"
+        "BANANUI_DEFAULT_APN=new.example\nLAST=value");
     const char *invalid[] = {"bad\nOTHER=changed", "bad apn", "$(command)", "日本語", "a;b"};
     for (guint i = 0; i < G_N_ELEMENTS(invalid); i++) {
         g_assert_false(defaults_set_apn(path, invalid[i], &error));
@@ -123,7 +123,7 @@ static void defaults(void)
     }
     g_assert_true(defaults_set_apn(path, "", &error));
     g_clear_pointer(&value, g_free);
-    value = defaults_get_apn(path, &error);
+    value = defaults_get_apn(path, "/nonexistent", "/nonexistent", &error);
     g_assert_no_error(error);
     g_assert_cmpstr(value, ==, "");
     /* Append a missing assignment without losing the last line or its comment. */
@@ -131,11 +131,11 @@ static void defaults(void)
     g_assert_true(defaults_set_apn(path, "test-1.example", &error));
     g_clear_pointer(&result, g_free);
     g_file_get_contents(path, &result, NULL, NULL);
-    g_assert_cmpstr(result, ==, "# comment\nOTHER=keep\nWROOMD_DEFAULT_APN=test-1.example\n");
+    g_assert_cmpstr(result, ==, "# comment\nOTHER=keep\nBANANUI_DEFAULT_APN=test-1.example\n");
     /* Reading configuration never evaluates variable or command expansions. */
-    g_file_set_contents(path, "WROOMD_DEFAULT_APN=${OTHER}\n", -1, NULL);
+    g_file_set_contents(path, "BANANUI_DEFAULT_APN=${OTHER}\n", -1, NULL);
     g_clear_pointer(&value, g_free);
-    value = defaults_get_apn(path, &error);
+    value = defaults_get_apn(path, "/nonexistent", "/nonexistent", &error);
     g_assert_null(value);
     g_assert_nonnull(error);
     g_clear_error(&error);
@@ -174,6 +174,36 @@ static gpointer apn_peer(gpointer data)
     return NULL;
 }
 
+/* The setting of a release that had wroomd counts until the first save. */
+static void defaults_old(void)
+{
+    GError *error = NULL;
+    g_autofree char *dir = g_dir_make_tmp("bananui-defaults-XXXXXX", &error);
+    g_assert_no_error(error);
+    g_autofree char *path = g_build_filename(dir, "bananui-modem", NULL);
+    g_autofree char *lock = g_strconcat(path, ".lock", NULL);
+    g_autofree char *old = g_build_filename(dir, "wroomd", NULL);
+    g_autofree char *shipped = g_build_filename(dir, "modem.default", NULL);
+    g_assert_true(g_file_set_contents(shipped, "BANANUI_DEFAULT_APN=shipped.example\n", -1, NULL));
+    const char *original = "WROOMD_DATA_PORT=0\nWROOMD_DEFAULT_APN=old.example\n";
+    g_autofree char *value = defaults_get_apn(path, old, shipped, &error);
+    g_assert_no_error(error);
+    g_assert_cmpstr(value, ==, "shipped.example");
+    g_assert_true(g_file_set_contents(old, original, -1, NULL));
+    g_free(value);
+    value = defaults_get_apn(path, old, shipped, &error);
+    g_assert_no_error(error);
+    g_assert_cmpstr(value, ==, "old.example");
+    g_assert_true(defaults_set_apn(path, "new.example", &error));
+    g_assert_no_error(error);
+    g_free(value);
+    value = defaults_get_apn(path, old, shipped, &error);
+    g_assert_cmpstr(value, ==, "new.example");
+    g_autofree char *kept = NULL;
+    g_assert_true(g_file_get_contents(old, &kept, NULL, NULL));
+    g_assert_cmpstr(kept, ==, original);
+    g_unlink(path); g_unlink(lock); g_unlink(old); g_unlink(shipped); g_rmdir(dir);
+}
 static void defaults_daemon(void)
 {
     if (geteuid() == 0) {
@@ -201,8 +231,8 @@ static void defaults_daemon(void)
     }
     g_assert_cmpint(bound, ==, 0);
     g_assert_cmpint(listen(listener, 2), ==, 0);
-    g_autofree char *path = g_build_filename(dir, "wroomd", NULL);
-    g_assert_true(g_file_set_contents(path, "WROOMD_DEFAULT_APN=unchanged\n", -1, NULL));
+    g_autofree char *path = g_build_filename(dir, "bananui-modem", NULL);
+    g_assert_true(g_file_set_contents(path, "BANANUI_DEFAULT_APN=unchanged\n", -1, NULL));
     g_setenv("BANANUI_SYS_DIR", dir, TRUE);
     GThread *peer = g_thread_new("apn-peer", apn_peer, GINT_TO_POINTER(listener));
     g_assert_true(defaults_save_apn(path, "", &error));
@@ -211,7 +241,7 @@ static void defaults_daemon(void)
     g_assert_error(error, G_FILE_ERROR, G_FILE_ERROR_FAILED);
     g_thread_join(peer);
     close(listener);
-    g_autofree char *value = defaults_get_apn(path, NULL);
+    g_autofree char *value = defaults_get_apn(path, "/nonexistent", "/nonexistent", NULL);
     g_assert_cmpstr(value, ==, "unchanged");
     g_remove(path);
     g_remove(control);
@@ -231,6 +261,7 @@ int main(int argc, char **argv)
     g_test_init(&argc, &argv, NULL);
     g_test_add_func("/ini/preserve-atomic-invalid-new", rewrite);
     g_test_add_func("/defaults/preserve-atomic-apn", defaults);
+    g_test_add_func("/defaults/old-apn", defaults_old);
     g_test_add_func("/defaults/non-root-apn", defaults_daemon);
     g_test_add_func("/mm/technology", mm_technology);
     return g_test_run();

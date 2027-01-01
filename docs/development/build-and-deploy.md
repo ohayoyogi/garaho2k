@@ -14,7 +14,7 @@ garaho2k リポジトリおよび [`versions.lock`](../../versions.lock) で固�
 | スクリプト | 用途 |
 |---|---|
 | `tools/scripts/mm_chroot.sh` | Debian 12 (`amd64`) クロスビルド環境（カーネル、`lk2nd`、`subdisplay`、`micromidp`、`mmdebstrap`） |
-| `tools/scripts/trixie_chroot.sh` | Debian 13 (`trixie` `armhf`) qemu-user 環境（`libbananui`、`shell`、`apps`、`clock`、`browser`、`callaudio`、`bananui-sysd`、`login1-shim`、`settings-daemons`、`wroomd`） |
+| `tools/scripts/trixie_chroot.sh` | Debian 13 (`trixie` `armhf`) qemu-user 環境（`libbananui`、`shell`、`apps`、`clock`、`browser`、`callaudio`、`bananui-sysd`、`login1-shim`、`settings-daemons`） |
 | `tools/scripts/rust_cross.sh` | Rust `armv7-unknown-linux-gnueabihf` クロスビルド環境（`ui/flashlite`） |
 | `tools/scripts/amd64_chroot.sh` | Debian 13 (`trixie` `amd64`) 環境（デスクトップエミュレータ `emulator/`） |
 
@@ -45,9 +45,6 @@ make debs
 
 # 背面 OLED サブ画面デーモン（静的 armhf バイナリ → out/kyf31-subdisplay）
 ./system/subdisplay/build.sh
-
-# wroomd (Rust)
-make wroomd
 ```
 
 [`scripts/build-ui.sh`](../../scripts/build-ui.sh) は `system/sysd` をビルドし、既定の prefix では `/usr/local/sbin/bananui-sysd` に配置します。一般ユーザーセッションでは、この root デーモンがウェイクロックや機内モードなどの特権操作を代行します。
@@ -106,7 +103,7 @@ FLASHLITE_GPU=1 flashlite-run ... # 端末で GPU を使用して Flash を再�
   1. `make rootfs-init KBUILD=...`: [`boot/fetch-busybox.sh`](../../boot/fetch-busybox.sh) で固定版の `busybox-static` を取得・照合し、[`boot/mk-rootfs-init.sh`](../../boot/mk-rootfs-init.sh) が `boot/rootfs-init/` を構築します（busybox、静的バイナリ `kyf31-pixcam`・`kyf31-sntp`・`kyf31-usbtelnet`、`kinj`、`kyf31-camera`、`ld7032.ko`）。
   2. `make initramfs KBUILD=...`: [`boot/mk-initramfs.sh`](../../boot/mk-initramfs.sh) が `boot/initramfs/` のスクリプト、カーネルモジュール（`qcom_bam_dmux`、`rpmsg_wwan_ctrl`、venus、`usb_f_fs.ko`）、各機種カメラ設定（`devices/kyocera-*/camera.conf`）をまとめて `boot/initramfs-kyf31.cpio.gz` を生成します。両機種で共通の initramfs を使用し、カメラ設定は起動時に DT の `compatible` で自動選択します。
   - `kyf31-usbtelnet`（[`boot/device-tools/kyf31-usbtelnet.c`](../../boot/device-tools/kyf31-usbtelnet.c)）は待ち受けを `usb0` と USB ホストアドレスに限定します。initramfs 更新時は手順 1 から作り直し、`/init`・`kyf31-usbtelnet`・`kyf31-services` を一体で更新してください。
-- **rootfs への追加インストール**: [`scripts/install-rootfs.sh`](../../scripts/install-rootfs.sh) が Flash Lite、wroomd、端末スクリプト、ブラウザラッパー・設定、libcamera、Java 起動ファイル、`snd-aloop`・ALSA 設定、`spidev`・`kyf31-isdbt`、セッション移行ツール `/usr/local/sbin/bananui-session-user` を rootfs へ配置します。`DEVICE=kyf39` では KYF39 に存在しない機能（`kyf31-isdbt`、`spidev`、`kyf31-touchwd`）を除外します。
+- **rootfs への追加インストール**: [`scripts/install-rootfs.sh`](../../scripts/install-rootfs.sh) が Flash Lite、ModemManager の補助プログラム、端末スクリプト、ブラウザラッパー・設定、libcamera、Java 起動ファイル、`snd-aloop`・ALSA 設定、`spidev`・`kyf31-isdbt`、セッション移行ツール `/usr/local/sbin/bananui-session-user` を rootfs へ配置します。`DEVICE=kyf39` では KYF39 に存在しない機能（`kyf31-isdbt`、`spidev`、`kyf31-touchwd`）を除外します。
 
 ---
 
@@ -116,7 +113,7 @@ FLASHLITE_GPU=1 flashlite-run ... # 端末で GPU を使用して Flash を再�
 
 ```sh
 tools/scripts/mk-build-env.sh     # build-all の env 段を単独実行（Debian 12 chroot、Rust、JDK 8）
-scripts/build-all.sh              # env → rootfs → ui → wroomd → flashlite → micromidp → libcamera → kernel → install → pack → initramfs → payload → lk2nd → compare
+scripts/build-all.sh              # env → rootfs → ui → flashlite → micromidp → libcamera → kernel → install → pack → initramfs → payload → lk2nd → compare
 FROM=kernel scripts/build-all.sh  # 指定した段から再開
 GPU=1 scripts/build-all.sh        # 検証用 Mesa も合わせてビルド
 ONLY="ui install compare" scripts/build-all.sh   # 指定した段のみ実行

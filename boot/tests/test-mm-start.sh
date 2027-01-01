@@ -1,152 +1,14 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# Test save-once, rollback verification and marker retention with no modem.
+# Test the checks before ModemManager starts: its parts, the SIM and its state, with no modem.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 R=$tmp/root
-store=$R/var/lib/bananui-modem
-mkdir -p "$R/var/lib"
-sed "s|/proc/uptime|$tmp/uptime|g" "$here/../device-tools/kyf31-wms-routes" > "$tmp/routes"
-. "$tmp/routes"
+sed "s|/proc/uptime|$tmp/uptime|g" "$here/../device-tools/kyf31-mm-start" > "$tmp/start"
+. "$tmp/start"
 echo '0.90 0.00' > "$tmp/uptime"
-sync() { :; }
-
-stat() {
-	# Emulate uid 0 for the test directory; still check its actual mode.
-	case "$*" in
-	'-c %u:%a .') printf '0:%s\n' "$(command stat -c %a .)" ;;
-	'-c %u:%a:%h '*) printf '0:%s\n' "$(command stat -c '%a:%h' "$3")" ;;
-	*) command stat "$@" ;;
-	esac
-}
-
-cat > "$tmp/original" <<'ROUTES'
-[/dev/wwan0qmi0] Got 2 SMS routes:
-  Route #0:
-      Message Type: point
-     Message Class: 0
-      Storage Type: none
-    Receipt Action: transfer-only
-  Route #1:
-      Message Type: point
-     Message Class: 1
-      Storage Type: none
-    Receipt Action: transfer-only
-ROUTES
-# Exercise every nickname in the four libqmi 1.36 route enums.
-for tuple in 0:none:transfer-only 1:uim:discard 2:nv:store-and-notify 3:none:transfer-and-ack none:none:unknown cdma:nv:discard; do
-	class=${tuple%%:*}
-	rest=${tuple#*:}
-	sed -e "s/Class: 0/Class: $class/" -e "s/Type: none/Type: ${rest%:*}/" \
-		-e "s/Action: transfer-only/Action: ${rest#*:}/" "$tmp/original" | wms_route_options >/dev/null
-done
-sed 's/transfer-only/store-and-notify/g' "$tmp/original" > "$tmp/changed"
-cp "$tmp/original" "$tmp/current"
-cat > "$tmp/qmicli" <<'QMI'
-#!/bin/sh
-[ "$1" != --device-open-sync ] || shift
-case "$1" in
---wms-get-routes) cat "$fixture/current" ;;
---wms-set-routes=type=point,class=0,storage=none,receipt-action=transfer-only,type=point,class=1,storage=none,receipt-action=transfer-only)
-	case "$restore" in
-	ok) sed 's@\[/dev/wwan0qmi0\]@[/dev/cdc-wdm0]@' "$fixture/original" > "$fixture/current" ;;
-	mismatch) : ;;
-	fail) exit 1 ;;
-	esac
-	;;
-*) exit 1 ;;
-esac
-QMI
-chmod +x "$tmp/qmicli"
-wms_qmi() { fixture="$tmp" restore="$restore" "$tmp/qmicli" "$@"; }
-
-restore=fail
-wms_routes save
-test "$(stat -c %a "$store")" = 700
-test -f "$store/routes-changed"
-test "$(stat -c %a "$store/wms-routes.wroomd")" = 600
-cmp "$tmp/original" "$store/wms-routes.wroomd"
-cp "$tmp/changed" "$tmp/current"
-wms_routes save
-cmp "$tmp/original" "$store/wms-routes.wroomd"
-
-SYS=$tmp
-UI_MODEM_BACKEND=mm
-sed -n '/^restore_routes() {$/,/^}$/p' "$here/../initramfs/kyf31-bananui" > "$tmp/restore"
-. "$tmp/restore"
-wait_modem() { return 0; }
-start_wroomd() { echo started >> "$tmp/wroomd"; }
-# Exercise the actual launch decision, including the marker-only case.
-mkdir -p "$R/usr/local/bin"
-touch "$R/usr/local/bin/wroomd"
-chmod +x "$R/usr/local/bin/wroomd"
-pidof() { return 1; }
-sed -n '/^elif .*usr\/local\/bin\/wroomd/,/^fi$/p' "$here/../initramfs/kyf31-bananui" |
-	sed -e '1s/^elif /if /' -e "s|/run/kyf31-modem-start.lock|$tmp/lock|g" > "$tmp/fallback"
-fallback() {
-	UI_MODEM_BACKEND=mm
-	check_routes
-	test "$UI_MODEM_BACKEND" = wroomd
-	route_status "$route_error"
-	test "$(cat "$SYS/sms-routes")" = "$1"
-	: > "$tmp/wroomd"
-	. "$tmp/fallback"
-	test -s "$tmp/wroomd"
-}
-
-sed 's/transfer-only/bogus/' "$tmp/original" > "$store/wms-routes.wroomd"
-if wms_routes save; then exit 1; fi
-fallback backup-invalid
-test "$(stat -c %a "$SYS/sms-routes")" = 644
-rm "$store/wms-routes.wroomd"
-fallback backup-missing
-if wms_routes save; then exit 1; fi
-test ! -e "$store/wms-routes.wroomd"
-cp "$tmp/original" "$store/wms-routes.wroomd"
-chmod 600 "$store/wms-routes.wroomd"
-check_routes
-test -z "$route_error"
-: > "$tmp/wroomd"
-restore_routes
-test -s "$tmp/wroomd"
-test "$(cat "$SYS/sms-routes")" = restore-failed
-test -f "$store/routes-changed"
-
-for restore in fail mismatch; do
-	if wms_routes restore; then exit 1; fi
-	test -f "$store/routes-changed"
-done
-restore=ok
-restore_routes
-test ! -e "$SYS/sms-routes"
-test -f "$store/routes-changed"
-# An early reboot can lose the write, so this boot must try again.
-cp "$tmp/changed" "$tmp/current"
-restore=fail
-if wms_routes restore; then exit 1; fi
-test -f "$store/routes-changed"
-restore=ok
-wms_routes restore
-test -f "$store/routes-changed"
-# Once the modem keeps the routes, get-routes alone clears the marker.
-restore=fail
-wms_routes restore
-test ! -e "$store/routes-changed"
-cmp "$tmp/original" "$store/wms-routes.wroomd"
-
-rm "$store/wms-routes.wroomd"
-printf 'truncated output\n' > "$tmp/current"
-if wms_routes save; then exit 1; fi
-test ! -e "$store/wms-routes.wroomd"
-test ! -e "$store/routes-changed"
-ln -s "$tmp/original" "$store/routes-changed"
-if wms_routes save; then exit 1; fi
-rm "$store/routes-changed"
-rmdir "$store"
-ln -s "$tmp" "$store"
-if wms_routes save; then exit 1; fi
 
 # Card status as qmicli prints it; the values follow the start-up race seen on the phone.
 card() {
@@ -210,7 +72,7 @@ uim_pause() {
 }
 uim_kmsg() { echo "$*" >> "$tmp/kmsg"; }
 # Card status by time: absent until $present_at, detected until $ready_at, then ready.
-wms_qmi() {
+modem_qmi() {
 	if [ "$clock" -lt "$present_at" ]; then
 		absent "$absent_state"
 	elif [ "$clock" -lt "$ready_at" ]; then
@@ -260,4 +122,4 @@ grep -q 'SIM not ready after 90 s' "$tmp/kmsg"
 run_wait 44 46 absent 120 60; test "$rc" = 0
 run_wait 999 999 absent 120 60; test "$rc" = 3
 test "$clock" = 60
-echo "SMS routes saved once, verified on restoration, and rejected on failure; SIM readiness parsed and awaited"
+echo "SIM readiness parsed and awaited"

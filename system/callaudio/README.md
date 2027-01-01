@@ -1,6 +1,6 @@
 # kyf31-callaudio
 
-KYF31 の VoLTE 用 hostless PCM を、ModemManager（既定）または wroomd の通話状態に合わせて開閉する常駐デーモンです。C / GLib・GIO / alsa-lib で実装されており、ライセンスは GPL-3.0-or-later です。
+KYF31 の VoLTE 用 hostless PCM を、ModemManager の通話状態に合わせて開閉する常駐デーモンです。C / GLib・GIO / alsa-lib で実装されており、ライセンスは GPL-3.0-or-later です。
 
 ## ビルドと起動
 
@@ -21,8 +21,7 @@ meson install -C build
 
 ## 通話状態の判定と PCM 制御
 
-- **ModemManager**: `active`、または発信（`outgoing`）で `dialing` / `ringing-out` の通話が 1 件以上ある間、音声経路を開きます。着信呼び出し中・保留・`terminated` では開きません。
-- **wroomd**: `outgoing` + `initializing`、`outgoing` + `ringing`、または `active` の通話が 1 件以上ある間、音声経路を開きます。着信の `ringing` / `waiting`、`hold` のみ、`ending` / `unknown` では開きません。
+- `active`、または発信（`outgoing`）で `dialing` / `ringing-out` の通話が 1 件以上ある間、音声経路を開きます。着信呼び出し中・保留・`terminated` では開きません。
 - PCM は `S16_LE`・モノラル・8000 Hz で再生・録音の両方を開いて `prepare` / `start` します（音声データの読み書きは行いません）。
 - 音声カードが消失した場合は切断し、通話継続中のみ 1・2・4・8・16・30 秒（以後 30 秒間隔）で再接続を試みます。独自の wake lock は取得しません。
 

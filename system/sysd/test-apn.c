@@ -41,9 +41,9 @@ int main(int argc, char **argv)
 	assert(mkdir("etc", 0755) == 0);
 	assert(mkdir("etc/default", 0755) == 0);
 
-	const char *config = "etc/default/wroomd";
-	const char *temporary = "etc/default/wroomd.tmp";
-	const char *original = "WROOMD_DEFAULT_APN=old\n";
+	const char *config = "etc/default/bananui-modem";
+	const char *temporary = "etc/default/bananui-modem.tmp";
+	const char *original = "BANANUI_DEFAULT_APN=old\n";
 	put(config, original);
 	put(temporary, "stale\n");
 
@@ -67,7 +67,7 @@ int main(int argc, char **argv)
 		return 77;
 	}
 	assert(apn_set("new"));
-	expect(config, "WROOMD_DEFAULT_APN=new\n");
+	expect(config, "BANANUI_DEFAULT_APN=new\n");
 	assert(lstat(temporary, &st) < 0 && errno == ENOENT);
 	return 0;
 }

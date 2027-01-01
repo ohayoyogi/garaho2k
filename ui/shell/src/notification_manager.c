@@ -39,9 +39,7 @@ typedef struct _BshNotificationManager
   unsigned int last_id;
   GPtrArray *entries;
   LfbEvent *sms_led, *missed_led;
-  GFileMonitor *routes;
-  const char *route_warning;
-  guint route_id, failure_id;
+  guint failure_id;
   GDBusProxy *messages;
   gboolean listing, rescan;
   GVariantIter *rows;
@@ -172,7 +170,7 @@ close_entry (BshNotificationManager *self, guint id, guint reason)
 static gboolean
 persistent_warning (BshNotificationManager *self, guint id)
 {
-  return id && (id == self->route_id || id == self->failure_id);
+  return id && id == self->failure_id;
 }
 
 static void
@@ -231,30 +229,6 @@ bsh_notification_manager_add_record(BshNotificationManager *self, const char *ti
                                     const char *text, gboolean popup)
 {
   add_notice(self, "録画", title, text, popup);
-}
-
-static void
-routes_changed (BshNotificationManager *self)
-{
-  g_autofree char *path = bsh_sys_path ("BANANUI_SMS_ROUTES", "sms-routes");
-  g_autofree char *state = NULL;
-  const char *warning = NULL;
-
-  if (g_file_get_contents (path, &state, NULL, NULL)) {
-    g_strchomp (state);
-    if (!strcmp (state, "restore-failed"))
-      warning = "SMSの受信経路を戻せません。再起動時に再試行します。";
-    else if (!strcmp (state, "backup-missing"))
-      warning = "SMSの受信経路のバックアップが見つかりません。";
-    else if (!strcmp (state, "backup-invalid"))
-      warning = "SMSの受信経路のバックアップが壊れています。";
-  }
-  if (self->route_warning == warning)
-    return;
-  self->route_warning = warning;
-  if (self->route_id)
-    close_entry (self, self->route_id, 3);
-  self->route_id = warning ? add_warning (self, "SMS", warning) : 0;
 }
 
 #define MESSAGES "de.abscue.obp.Messages"
@@ -434,12 +408,6 @@ message_signal (GDBusProxy *proxy, const char *sender, const char *signal,
 void
 bsh_notification_manager_watch_sms (BshNotificationManager *self, gboolean mm)
 {
-  g_autofree char *path = bsh_sys_path ("BANANUI_SMS_ROUTES", "sms-routes");
-  g_autoptr(GFile) file = g_file_new_for_path (path);
-  self->routes = g_file_monitor_file (file, G_FILE_MONITOR_NONE, NULL, NULL);
-  if (self->routes)
-    g_signal_connect_swapped (self->routes, "changed", G_CALLBACK (routes_changed), self);
-  routes_changed (self);
   if (!mm)
     return;
 
@@ -805,7 +773,6 @@ bsh_notification_manager_dispose (GObject *object)
   }
   if (g_dbus_interface_skeleton_get_connection (G_DBUS_INTERFACE_SKELETON (self)))
     g_dbus_interface_skeleton_unexport (G_DBUS_INTERFACE_SKELETON (self));
-  g_clear_object (&self->routes);
   g_clear_object (&self->messages);
   g_clear_handle_id (&self->retry, g_source_remove);
   g_clear_pointer (&self->posted, g_ptr_array_unref);

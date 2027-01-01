@@ -84,7 +84,7 @@ right-app=micromidp.desktop
 |---|---|
 | 電池 | `/sys/class/power_supply/*` の `type=Battery`（30 秒周期および udev イベント） |
 | 通信種別・Bluetooth | NetworkManager（不在時は無線状態の定期確認）、BlueZ `/org/bluez/hci0` |
-| 事業者名・電波 | `src/cellular_manager.c`（ModemManager 既定 / wroomd 予備） |
+| 事業者名・電波 | `src/cellular_manager.c`（ModemManager） |
 | 通知 | セッションバス `org.freedesktop.Notifications`（メモリ上に最大 100 件保持） |
 
 ---

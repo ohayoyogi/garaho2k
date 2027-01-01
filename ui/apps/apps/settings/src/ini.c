@@ -60,6 +60,8 @@ gboolean ini_set(const char *path, const char *group, const char *key, const cha
     return ini_set_many(path, group, &key, &value, 1, error);
 }
 
+#define APN_KEY "BANANUI_DEFAULT_APN"
+
 static gboolean valid_apn(const char *value)
 {
     if (strlen(value) > 100) return FALSE;
@@ -70,7 +72,7 @@ static gboolean valid_apn(const char *value)
 
 /* Return the value boundaries, leaving indentation, export, comments and EOLs
  * outside them. Unrelated lines are opaque and are never reserialized. */
-static gboolean apn_assignment(const char *line, gsize *start, gsize *end)
+static gboolean apn_assignment(const char *line, const char *key, gsize *start, gsize *end)
 {
     const char *p = line;
     while (*p == ' ' || *p == '\t') p++;
@@ -78,7 +80,6 @@ static gboolean apn_assignment(const char *line, gsize *start, gsize *end)
         p += 6;
         while (*p == ' ' || *p == '\t') p++;
     }
-    const char *key = "WROOMD_DEFAULT_APN";
     if (!g_str_has_prefix(p, key)) return FALSE;
     p += strlen(key);
     while (*p == ' ' || *p == '\t') p++;
@@ -124,15 +125,24 @@ static char *read_defaults(const char *path, GError **error)
     return data;
 }
 
-char *defaults_get_apn(const char *path, GError **error)
+char *defaults_get_apn(const char *path, const char *old_path, const char *shipped_path, GError **error)
 {
+    const char *key = APN_KEY;
+    /* path is there after the first save. Until then, the setting of a release up to 0.1.1
+     * counts, which is in old_path, and else the one that came with this release. */
+    if (!g_file_test(path, G_FILE_TEST_EXISTS)) {
+        if (g_file_test(old_path, G_FILE_TEST_EXISTS)) {
+            path = old_path;
+            key = "WROOMD_DEFAULT_APN";
+        } else path = shipped_path;
+    }
     g_autofree char *data = read_defaults(path, error);
     if (!data) return NULL;
     g_auto(GStrv) lines = g_strsplit(data, "\n", -1);
     char *value = g_strdup("");
     for (guint i = 0; lines[i]; i++) {
         gsize start, end;
-        if (!apn_assignment(lines[i], &start, &end)) continue;
+        if (!apn_assignment(lines[i], key, &start, &end)) continue;
         g_free(value);
         value = g_strndup(lines[i] + start, end - start);
         gsize len = strlen(value);
@@ -190,7 +200,7 @@ gboolean defaults_set_apn(const char *path, const char *value, GError **error)
         gboolean found = FALSE;
         for (guint i = 0; lines[i]; i++) {
             gsize start, end;
-            if (apn_assignment(lines[i], &start, &end)) {
+            if (apn_assignment(lines[i], APN_KEY, &start, &end)) {
                 g_string_append_len(result, lines[i], start);
                 g_string_append(result, value);
                 g_string_append(result, lines[i] + end);
@@ -200,7 +210,7 @@ gboolean defaults_set_apn(const char *path, const char *value, GError **error)
         }
         if (!found) {
             if (result->len && result->str[result->len - 1] != '\n') g_string_append_c(result, '\n');
-            g_string_append_printf(result, "WROOMD_DEFAULT_APN=%s\n", value);
+            g_string_append_printf(result, APN_KEY "=%s\n", value);
         }
         struct stat st;
         int mode = stat(path, &st) == 0 ? (st.st_mode & 0777) : 0644;

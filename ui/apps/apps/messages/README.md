@@ -2,7 +2,7 @@
 
 > ビルドとインストールのコマンドは `ui/apps/` で実行してください。
 
-Bananui 向けの日本語 SMS アプリ `bananui-messages` と、常駐保存デーモン `bananui-smsd` です（MIT License）。既定の ModemManager および予備の wroomd の双方に対応しています。
+Bananui 向けの日本語 SMS アプリ `bananui-messages` と、常駐保存デーモン `bananui-smsd` です（MIT License）。モデムとのやり取りには ModemManager を使用します。
 
 ## ビルドと起動
 
@@ -47,14 +47,8 @@ XDG_RUNTIME_DIR=/run/bananui BANANUI_SMS_DIR=/var/lib/bananui /usr/local/bin/ban
 ## 制限事項
 
 - デーモン停止中の通知は遡って取り込みません。電源断等で最終結果を得られなかった `pending` は次回起動時に `unknown` となります。
-- 連結受信の結合は 24 時間以内の未完成メッセージに対しスロット・送信元・8 ビット参照番号・通数で行います。
 - 件数上限・自動削除・配達確認機能はありません。
 
 ## テスト
 
-`meson test` の保存テスト・プライベート D-Bus テストは実モデムに接続せず、`fake-wroomd` が送信要求を固定の QMI エラー通知へ置き換えます。画面確認用の架空データ生成には専用ディレクトリを指定してください。
-
-```sh
-BANANUI_SMS_DIR="$PWD/build/demo-state" BANANUI_CONTACTS_DIR="$PWD/build/demo-contacts" \
-  dbus-run-session -- build/apps/messages/fake-wroomd --demo
-```
+`meson test` は保存処理と、疑似 ModemManager を使ったプライベート D-Bus 上の受信・保存・削除を検証します（実モデムには接続しません）。画面は [PC エミュレータ](../../../../emulator/README.md) で確認できます。

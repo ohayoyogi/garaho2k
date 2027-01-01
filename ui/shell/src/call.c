@@ -42,7 +42,7 @@ static GParamSpec *props[BSH_CALL_PROP_LAST_PROP];
 struct _BshCall {
   GObject parent;
 
-  WroomdDBusWroomdCall *call;
+  BshCellularCall *call;
   bWindow              *wnd;
   bCard                *card;
   bContent             *type, *number, *state;
@@ -84,16 +84,16 @@ bsh_call_get_property (GObject *object,
 static gboolean
 incoming_ringing (BshCall *self)
 {
-  return g_strcmp0 (wroomd_dbus_wroomd_call_get_state (self->call), "ringing") == 0 &&
-         g_strcmp0 (wroomd_dbus_wroomd_call_get_direction (self->call), "incoming") == 0;
+  return g_strcmp0 (bsh_cellular_call_get_state (self->call), "ringing") == 0 &&
+         g_strcmp0 (bsh_cellular_call_get_direction (self->call), "incoming") == 0;
 }
 
 static gboolean
 audio_controls (BshCall *self)
 {
-  const char *state = wroomd_dbus_wroomd_call_get_state (self->call);
+  const char *state = bsh_cellular_call_get_state (self->call);
   return g_strcmp0 (state, "active") == 0 ||
-    (g_strcmp0 (wroomd_dbus_wroomd_call_get_direction (self->call), "outgoing") == 0 &&
+    (g_strcmp0 (bsh_cellular_call_get_direction (self->call), "outgoing") == 0 &&
      (g_strcmp0 (state, "initializing") == 0 || g_strcmp0 (state, "ringing") == 0));
 }
 
@@ -107,8 +107,8 @@ update_display (BshCall *self)
   gint64 seconds;
 
   if (!self->call) return;
-  state = wroomd_dbus_wroomd_call_get_state (self->call);
-  direction = wroomd_dbus_wroomd_call_get_direction (self->call);
+  state = bsh_cellular_call_get_state (self->call);
+  direction = bsh_cellular_call_get_direction (self->call);
   if (g_strcmp0 (state, "initializing") == 0)
     label = g_strcmp0 (direction, "outgoing") == 0 ? "発信中" : "着信中";
   else if (g_strcmp0 (state, "ringing") == 0)
@@ -236,21 +236,18 @@ post_missed_call(BshCall *self)
     self->missed_posted = TRUE;
     if (shell && shell->notification_manager)
       bsh_notification_manager_add_missed_call(shell->notification_manager,
-        wroomd_dbus_wroomd_call_get_number(self->call));
+        bsh_cellular_call_get_number(self->call));
   }
 }
 
 static void
-properties_changed_cb (WroomdDBusWroomdCall *call,
-                       GVariant             *changed,
-                       GStrv                 invalidated,
-                       BshCall              *self)
+call_changed_cb (BshCellularCall *call, GParamSpec *pspec, BshCall *self)
 {
-  const char *state = wroomd_dbus_wroomd_call_get_state (self->call);
-  const char *direction = wroomd_dbus_wroomd_call_get_direction (self->call);
+  const char *state = bsh_cellular_call_get_state (self->call);
+  const char *direction = bsh_cellular_call_get_direction (self->call);
 
   if (self->number)
-    bSetText (self->number, wroomd_dbus_wroomd_call_get_number (self->call));
+    bSetText (self->number, bsh_cellular_call_get_number (self->call));
   gboolean active = g_strcmp0 (state, "active") == 0;
   if (g_strcmp0(direction, "incoming") == 0 &&
       (g_strcmp0(state, "ringing") == 0 || g_strcmp0(state, "waiting") == 0))
@@ -280,13 +277,6 @@ properties_changed_cb (WroomdDBusWroomdCall *call,
 
 
 static void
-mm_call_notify (WroomdDBusWroomdCall *call, GParamSpec *pspec, BshCall *self)
-{
-  properties_changed_cb (call, NULL, NULL, self);
-}
-
-
-static void
 bsh_call_set_property (GObject *object,
                        guint property_id,
                        const GValue *value,
@@ -297,16 +287,8 @@ bsh_call_set_property (GObject *object,
   switch (property_id) {
   case BSH_CALL_PROP_CALL:
     g_set_object (&self->call, g_value_get_object (value));
-    if (G_IS_DBUS_PROXY (self->call))
-      g_signal_connect_object (self->call,
-                               "g-properties-changed",
-                               G_CALLBACK(properties_changed_cb),
-                               self,
-                               G_CONNECT_DEFAULT);
-    else
-      g_signal_connect_object (self->call, "notify",
-                               G_CALLBACK (mm_call_notify), self, 0);
-    properties_changed_cb (self->call, NULL, NULL, self);
+    g_signal_connect_object (self->call, "notify", G_CALLBACK (call_changed_cb), self, 0);
+    call_changed_cb (self->call, NULL, self);
     break;
   default:
     G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
@@ -350,7 +332,7 @@ bsh_call_class_init (BshCallClass *klass)
     g_param_spec_object ("call",
                          "Call",
                          "The D-Bus call object",
-			 WROOMD_DBUS_TYPE_WROOMD_CALL,
+			 BSH_CELLULAR_TYPE_CALL,
                          G_PARAM_CONSTRUCT_ONLY | G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 
   g_object_class_install_properties (object_class, BSH_CALL_PROP_LAST_PROP, props);
@@ -358,7 +340,7 @@ bsh_call_class_init (BshCallClass *klass)
 
 
 static void
-call_accept_cb (WroomdDBusWroomdCall *call,
+call_accept_cb (BshCellularCall *call,
                 GAsyncResult         *res,
                 BshCall              *self)
 {
@@ -372,7 +354,7 @@ call_accept_cb (WroomdDBusWroomdCall *call,
 
 
 static void
-call_hangup_cb (WroomdDBusWroomdCall *call,
+call_hangup_cb (BshCellularCall *call,
                 GAsyncResult         *res,
                 BshCall              *self)
 {
@@ -502,7 +484,7 @@ bsh_call_hangup (BshCall *self)
 
 
 BshCall *
-bsh_call_new (WroomdDBusWroomdCall *call)
+bsh_call_new (BshCellularCall *call)
 {
   return g_object_new (BSH_TYPE_CALL,
                        "call", call,

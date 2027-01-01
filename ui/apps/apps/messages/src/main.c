@@ -8,15 +8,12 @@
 #include <locale.h>
 #include <unistd.h>
 #include <stdarg.h>
-#define WROOMD "de.abscue.obp.Wroomd"
-#define ROOT "/de/abscue/obp/Wroomd"
-#define SLOT WROOMD ".Slot"
 enum Page { LIST, THREAD, DETAIL, NUMBER, TEXT, REVIEW, SIM, SEND_CONFIRM, DELETE_MESSAGE, DELETE_THREAD };
 static struct {
     GMainLoop *loop; bWindow *wnd; GDBusConnection *bus; GFileMonitor *monitor;
     GPtrArray *all, *visible, *rows, *slots; bCard *editor; bInputWidget *input; bStyleSpec input_style;
     enum Page page, origin; int selected, scroll; char *peer, *message_id, *number, *text, *slot, *notice;
-    gboolean daemon, modem, busy, retry, mm;
+    gboolean daemon, modem, busy, retry;
     char *modem_owner;
 } app;
 static void refresh(void);
@@ -87,16 +84,6 @@ static void compose(gboolean retry)
     replace(&app.number,app.peer?app.peer:"");replace(&app.text,retry&&m?m->text:"");
     if(app.peer && *app.peer)edit(TEXT);else edit(NUMBER);
 }
-static void sent_reply(GObject *object,GAsyncResult *result,gpointer data)
-{
-    GError *error=NULL;g_autoptr(GVariant) reply=g_dbus_connection_call_finish(G_DBUS_CONNECTION(object),result,&error);app.busy=FALSE;
-    if(!reply){
-        // No automatic retry, even if the reply was lost after modem acceptance.
-        notice("送信要求の結果を確認できません。保存履歴と通信ログを確認してください。自動再送はしません");
-        g_printerr("送信要求：%s\n",error->message);g_clear_error(&error);
-    }else{const char *ref;g_variant_get(reply,"(&s)",&ref);g_print("送信受付番号：%s\n",ref);notice("送信処理を受け付けました。結果は履歴で確認できます");}
-    refresh();
-}
 typedef struct {
     char *owner, *slot, *id, *number, *text;
 } MmSend;
@@ -150,13 +137,11 @@ static void send_mm(void)
 static void send_now(void)
 {
     if(app.busy || !app.daemon || !app.modem || !app.slot){notice("保存・通信サービスと回線を確認してください");return;}
-    if(app.mm && !g_ptr_array_find_with_equal_func(app.slots,app.slot,g_str_equal,NULL)){
+    if(!g_ptr_array_find_with_equal_func(app.slots,app.slot,g_str_equal,NULL)){
         page(REVIEW);notice("送信できる回線を選び直してください");return;
     }
     app.busy=TRUE;replace(&app.peer,app.number);page(THREAD);
-    if(app.mm){notice("送信を要求しています。繰り返し送信しないでください");send_mm();return;}
-    g_dbus_connection_call(app.bus,WROOMD,app.slot,SLOT,"SendMessage",g_variant_new("(ss)",app.number,app.text),G_VARIANT_TYPE("(s)"),G_DBUS_CALL_FLAGS_NO_AUTO_START,15000,NULL,sent_reply,NULL);
-    notice("送信を要求しています。繰り返し送信しないでください");
+    notice("送信を要求しています。繰り返し送信しないでください");send_mm();
 }
 static void prepare_send(void)
 {
@@ -223,7 +208,7 @@ static int keydown(void *param,void *data)
         else if(app.page==THREAD && app.visible->len){Sms *m=g_ptr_array_index(app.visible,app.selected);replace(&app.message_id,m->id);page(DETAIL);}
         else if(app.page==REVIEW){if(app.selected<2)edit(NUMBER);else if(app.selected==2)edit(TEXT);else prepare_send();}
         else if(app.page==SIM){
-            if(app.mm && (guint)app.selected>=app.slots->len){page(REVIEW);notice("送信できる回線を選び直してください");}
+            if((guint)app.selected>=app.slots->len){page(REVIEW);notice("送信できる回線を選び直してください");}
             else{replace(&app.slot,g_ptr_array_index(app.slots,app.selected));page(SEND_CONFIRM);}
         }
         else if(app.page==SEND_CONFIRM){if(app.selected==1)send_now();else page(REVIEW);}
@@ -299,30 +284,25 @@ static void slots_reply(GObject *object,GAsyncResult *result,gpointer data)
 {
     GError *error=NULL;g_autoptr(GVariant) reply=g_dbus_connection_call_finish(G_DBUS_CONNECTION(object),result,&error);
     g_autofree char *owner=data;
-    if(app.mm && g_strcmp0(owner,app.modem_owner)!=0)return;
+    if(g_strcmp0(owner,app.modem_owner)!=0)return;
     g_ptr_array_set_size(app.slots,0);
     if(reply){GVariantIter *objects;g_variant_get(reply,"(a{oa{sa{sv}}})",&objects);const char *path;GVariant *interfaces;
         while(g_variant_iter_next(objects,"{&o@a{sa{sv}}}",&path,&interfaces)){
-            GVariant *props=g_variant_lookup_value(interfaces,app.mm?MM_MODEM:SLOT,G_VARIANT_TYPE("a{sv}"));
-            if(app.mm){
-                g_autoptr(GVariant) messaging=g_variant_lookup_value(interfaces,MM_MESSAGING,G_VARIANT_TYPE_VARDICT);
-                gint state=0;guint lock=0;const char *sim;
-                if(props && messaging && g_variant_lookup(props,"State","i",&state) && state>=MM_MODEM_ENABLED &&
-                   g_variant_lookup(props,"Sim","&o",&sim) && !g_str_equal(sim,"/") &&
-                   g_variant_lookup(props,"UnlockRequired","u",&lock) && lock==MM_MODEM_UNLOCKED)g_ptr_array_add(app.slots,g_strdup(path));
-                if(props)g_variant_unref(props);
-            }else if(props){gboolean present=FALSE;const char *lock="none";g_variant_lookup(props,"CardPresent","b",&present);g_variant_lookup(props,"Lock","&s",&lock);
-                if(present && g_str_equal(lock,"none"))g_ptr_array_add(app.slots,g_strdup(path));
-                g_variant_unref(props);}
+            g_autoptr(GVariant) props=g_variant_lookup_value(interfaces,MM_MODEM,G_VARIANT_TYPE("a{sv}"));
+            g_autoptr(GVariant) messaging=g_variant_lookup_value(interfaces,MM_MESSAGING,G_VARIANT_TYPE_VARDICT);
+            gint state=0;guint lock=0;const char *sim;
+            if(props && messaging && g_variant_lookup(props,"State","i",&state) && state>=MM_MODEM_ENABLED &&
+               g_variant_lookup(props,"Sim","&o",&sim) && !g_str_equal(sim,"/") &&
+               g_variant_lookup(props,"UnlockRequired","u",&lock) && lock==MM_MODEM_UNLOCKED)g_ptr_array_add(app.slots,g_strdup(path));
             g_variant_unref(interfaces);
         }g_variant_iter_free(objects);
     }else{notice("回線情報を読み取れません");g_clear_error(&error);}bRequestFrame(app.wnd);
 }
-static void query_slots(void){if(app.modem)g_dbus_connection_call(app.bus,app.mm?app.modem_owner:WROOMD,app.mm?MM_ROOT:ROOT,"org.freedesktop.DBus.ObjectManager","GetManagedObjects",NULL,G_VARIANT_TYPE("(a{oa{sa{sv}}})"),G_DBUS_CALL_FLAGS_NO_AUTO_START,10000,NULL,slots_reply,g_strdup(app.modem_owner));}
+static void query_slots(void){if(app.modem)g_dbus_connection_call(app.bus,app.modem_owner,MM_ROOT,"org.freedesktop.DBus.ObjectManager","GetManagedObjects",NULL,G_VARIANT_TYPE("(a{oa{sa{sv}}})"),G_DBUS_CALL_FLAGS_NO_AUTO_START,10000,NULL,slots_reply,g_strdup(app.modem_owner));}
 static void available(GDBusConnection *conn,const char *name,const char *owner,gpointer data)
-{if(g_str_equal(name,app.mm?MM:WROOMD)){if(app.mm)replace(&app.modem_owner,owner);app.modem=TRUE;query_slots();}else app.daemon=TRUE;bRequestFrame(app.wnd);}
+{if(g_str_equal(name,MM)){replace(&app.modem_owner,owner);app.modem=TRUE;query_slots();}else app.daemon=TRUE;bRequestFrame(app.wnd);}
 static void unavailable(GDBusConnection *conn,const char *name,gpointer data)
-{if(g_str_equal(name,app.mm?MM:WROOMD)){if(app.mm)g_clear_pointer(&app.slot,g_free);g_clear_pointer(&app.modem_owner,g_free);app.modem=FALSE;g_ptr_array_set_size(app.slots,0);}else app.daemon=FALSE;bRequestFrame(app.wnd);}
+{if(g_str_equal(name,MM)){g_clear_pointer(&app.slot,g_free);g_clear_pointer(&app.modem_owner,g_free);app.modem=FALSE;g_ptr_array_set_size(app.slots,0);}else app.daemon=FALSE;bRequestFrame(app.wnd);}
 static void topology(GDBusConnection *c,const char *s,const char *p,const char *i,const char *signal,GVariant *params,gpointer data){query_slots();}
 static void file_changed(GFileMonitor *m,GFile *file,GFile *other,GFileMonitorEvent event,gpointer data)
 {
@@ -338,17 +318,17 @@ int main(int argc,char **argv)
     if(argc>1 && !session){g_printerr("使い方：bananui-messages [--session-bus]\n");return 1;}
     signal(SIGPIPE,SIG_IGN);GError *error=NULL;int lock=sms_lock("messages-app.lock",TRUE,&error);
     if(lock<0){g_printerr("起動できません：%s\n",error->message);g_clear_error(&error);return 1;}
-    app.mm=mm_enabled();
-    if(app.mm) sms_pending_unknown(NULL);
+    gboolean mm=mm_enabled();
+    if(mm) sms_pending_unknown(NULL);
     app.loop=g_main_loop_new(NULL,FALSE);app.all=g_ptr_array_new_with_free_func((GDestroyNotify)sms_free);app.visible=g_ptr_array_new();app.rows=g_ptr_array_new_with_free_func(g_free);app.slots=g_ptr_array_new_with_free_func(g_free);
     app.number=g_strdup("");app.text=g_strdup("");app.wnd=bCreateWindow("メッセージ","org.bananui.Messages");if(!app.wnd){close(lock);return 1;}
     bRegisterEventHandler(&app.wnd->keydown,keydown,NULL);bRegisterEventHandler(&app.wnd->redraw,render,NULL);bRegisterEventHandler(&app.wnd->closereq,close_requested,NULL);
     app.bus=g_bus_get_sync(session?G_BUS_TYPE_SESSION:G_BUS_TYPE_SYSTEM,NULL,&error);
     guint watch=0,daemon_watch=0,objects=0,properties=0;
-    if(app.bus){watch=g_bus_watch_name_on_connection(app.bus,app.mm?MM:WROOMD,G_BUS_NAME_WATCHER_FLAGS_NONE,available,unavailable,NULL,NULL);
+    if(app.bus){if(mm)watch=g_bus_watch_name_on_connection(app.bus,MM,G_BUS_NAME_WATCHER_FLAGS_NONE,available,unavailable,NULL,NULL);
         daemon_watch=g_bus_watch_name_on_connection(app.bus,"de.abscue.obp.Messages",G_BUS_NAME_WATCHER_FLAGS_NONE,available,unavailable,NULL,NULL);
-        objects=g_dbus_connection_signal_subscribe(app.bus,app.mm?MM:WROOMD,"org.freedesktop.DBus.ObjectManager",NULL,app.mm?MM_ROOT:ROOT,NULL,G_DBUS_SIGNAL_FLAGS_NONE,topology,NULL,NULL);
-        properties=g_dbus_connection_signal_subscribe(app.bus,app.mm?MM:WROOMD,"org.freedesktop.DBus.Properties","PropertiesChanged",NULL,app.mm?MM_MODEM:SLOT,G_DBUS_SIGNAL_FLAGS_NONE,topology,NULL,NULL);
+        objects=g_dbus_connection_signal_subscribe(app.bus,MM,"org.freedesktop.DBus.ObjectManager",NULL,MM_ROOT,NULL,G_DBUS_SIGNAL_FLAGS_NONE,topology,NULL,NULL);
+        properties=g_dbus_connection_signal_subscribe(app.bus,MM,"org.freedesktop.DBus.Properties","PropertiesChanged",NULL,MM_MODEM,G_DBUS_SIGNAL_FLAGS_NONE,topology,NULL,NULL);
     }else{notice("D-Busに接続できません。履歴の表示のみ利用できます");g_clear_error(&error);}
     g_autoptr(GFile) dir=g_file_new_for_path(sms_dir());app.monitor=g_file_monitor_directory(dir,G_FILE_MONITOR_NONE,NULL,&error);
     if(app.monitor)g_signal_connect(app.monitor,"changed",G_CALLBACK(file_changed),NULL);else{notice("履歴の変更を監視できません");g_clear_error(&error);}

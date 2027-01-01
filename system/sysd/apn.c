@@ -11,7 +11,7 @@
 
 #include "operations.h"
 
-#define APN_KEY "WROOMD_DEFAULT_APN"
+#define APN_KEY "BANANUI_DEFAULT_APN"
 
 static const char *skip_space(const char *p)
 {
@@ -77,7 +77,7 @@ static bool rewrite(FILE *in, FILE *out, const char *value)
 static bool save_apn(int dir, const char *value)
 {
 	struct stat st = { .st_uid = geteuid(), .st_gid = getegid(), .st_mode = 0644 };
-	int fd = openat(dir, "wroomd", O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+	int fd = openat(dir, "bananui-modem", O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
 	if (fd < 0 && errno != ENOENT) return false;
 	FILE *in = NULL;
 	if (fd >= 0) {
@@ -93,8 +93,8 @@ static bool save_apn(int dir, const char *value)
 	struct stat directory;
 	if (fstat(dir, &directory) == 0 && directory.st_uid == 0 &&
 	    !(directory.st_mode & (S_IWGRP | S_IWOTH)))
-		unlinkat(dir, "wroomd.tmp", 0);
-	fd = openat(dir, "wroomd.tmp", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+		unlinkat(dir, "bananui-modem.tmp", 0);
+	fd = openat(dir, "bananui-modem.tmp", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
 	bool ok = false;
 	if (fd >= 0) {
 		FILE *out = fdopen(fd, "w");
@@ -104,8 +104,8 @@ static bool save_apn(int dir, const char *value)
 				fchmod(fd, st.st_mode & 07777) == 0 && fsync(fd) == 0;
 			if (fclose(out) != 0) ok = false;
 		} else close(fd);
-		if (!ok || renameat(dir, "wroomd.tmp", dir, "wroomd") < 0) {
-			unlinkat(dir, "wroomd.tmp", 0);
+		if (!ok || renameat(dir, "bananui-modem.tmp", dir, "bananui-modem") < 0) {
+			unlinkat(dir, "bananui-modem.tmp", 0);
 			ok = false;
 		} else ok = fsync(dir) == 0;
 	}
@@ -120,7 +120,7 @@ bool apn_set(const char *value)
 	int dir = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
 	if (dir < 0) return false;
 	/* Coordinate with the direct settings writer without waiting on it in poll. */
-	int lock = openat(dir, "wroomd.lock", O_CREAT | O_RDWR | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW, 0600);
+	int lock = openat(dir, "bananui-modem.lock", O_CREAT | O_RDWR | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW, 0600);
 	struct stat st;
 	bool ok = lock >= 0 && fstat(lock, &st) == 0 && S_ISREG(st.st_mode) &&
 		flock(lock, LOCK_EX | LOCK_NB) == 0 && save_apn(dir, value);

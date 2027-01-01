@@ -228,7 +228,7 @@ def main():
                 "mv": [mv0, int(rd(f"{BMS}/voltage_now", "0")) // 1000],
                 "cap": rd(f"{BMS}/capacity"), "usb": usb_online(),
                 "modem": modem_state(), "crashes": crash_count() - crashes0,
-                "wroomd": subprocess.run(["pidof", "wroomd"], capture_output=True).returncode == 0,
+                "ModemManager": subprocess.run(["pidof", "ModemManager"], capture_output=True).returncode == 0,
             }
             if err:
                 rec["err"] = err

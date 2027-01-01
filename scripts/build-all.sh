@@ -6,10 +6,10 @@
 # the run. Run again with FROM=step to continue from a step, or ONLY="step ..." to run some.
 # DEVICE=kyf39 builds for the KYF39 (default kyf31): its config package, kernel, /cache
 # payload and lk2nd. The rootfs tree is the workspace's only one: use one device per workspace.
-#   build-all.sh            steps: env rootfs ui wroomd flashlite micromidp libcamera
+#   build-all.sh            steps: env rootfs ui flashlite micromidp libcamera
 #                                  kernel install pack initramfs payload lk2nd compare
-# Takes hours under qemu (rootfs with feedbackd, labwc and ModemManager, the UI and wroomd
-# build natively).
+# Takes hours under qemu (rootfs with feedbackd, labwc and ModemManager, and the UI build
+# natively).
 # GPU=1 adds the step mesa (after flashlite, one to two hours), for trying the Adreno 304 with
 # FLASHLITE_GPU=1. The screen and Flash are drawn by the CPU and do not need it.
 set -eu
@@ -26,7 +26,7 @@ esac
 export DEVICE
 mesa=
 [ "${GPU:-0}" != 1 ] || mesa=mesa
-STEPS="env rootfs ui wroomd flashlite $mesa micromidp libcamera kernel install pack initramfs payload lk2nd compare"
+STEPS="env rootfs ui flashlite $mesa micromidp libcamera kernel install pack initramfs payload lk2nd compare"
 for s in ${FROM:-} ${ONLY:-}; do
 	case " $STEPS " in
 		*" $s "*) ;;
@@ -38,7 +38,6 @@ run() {
 		env) tools/scripts/mk-build-env.sh ;;
 		rootfs) make rootfs BUILD_TREE=1 && tools/scripts/unpack-rootfs.sh ;;
 		ui) make ui && system/subdisplay/build.sh ;;
-		wroomd) make wroomd ;;
 		flashlite) make flashlite ;;
 		mesa) make mesa ;;
 		micromidp) make micromidp ;;

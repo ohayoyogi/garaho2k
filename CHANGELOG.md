@@ -3,6 +3,9 @@
 ## 次の版（未公開）
 
 - 画面表示に使うコンポジタを `labwc` に一本化し、代替として残していた `phoc` を削除しました。`/etc/bananui/shell.ini` に `compositor=phoc` を設定している場合も、`labwc` で起動します。
+- モデムの制御を ModemManager に一本化し、代替として残していた `wroomd` を削除しました。`/etc/bananui/shell.ini` に `backend=wroomd` を設定している場合も、ModemManager を使用します。ModemManager やその補助プログラムがない場合は、モバイル通信機能なしで起動し、不足しているファイル名をログに記録します。
+- モバイルデータの既定 APN の設定を `/etc/default/wroomd`（`WROOMD_DEFAULT_APN`）から `/etc/default/bananui-modem`（`BANANUI_DEFAULT_APN`）に変更しました。`/etc/default/bananui-modem` がない間は、以前の設定を引き続き使用します。
+- PC エミュレータの `--modem-backend` オプションを削除しました。疑似モデムは ModemManager 互換のもののみです。
 - UI の起動に必要なファイルがない場合に、不足しているファイル名をログに記録するようにしました。
 
 ## 0.1.1（2027-01-01）

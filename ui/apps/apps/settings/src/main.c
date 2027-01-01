@@ -41,7 +41,7 @@ static struct {
     PluginPage *plugin; PluginItem *plugin_item; GPtrArray *values, *labels;
     enum Page page;
     int selected, parent_selected, key;
-    char *shell, *system_shell, *wroomd, *audio, *status, *home;
+    char *shell, *system_shell, *modem, *old_modem, *shipped_modem, *audio, *status, *home;
     GDBusProxy *feedback;
     GDBusObjectManager *modems;
     gboolean mm;
@@ -291,7 +291,7 @@ static void mm_ready(GObject *source, GAsyncResult *result, gpointer data)
 static void cellular_rows(void)
 {
     gboolean airplane = boolean(app.shell, "radio", "airplane");
-    g_autofree char *apn = defaults_get_apn(app.wroomd, NULL);
+    g_autofree char *apn = defaults_get_apn(app.modem, app.old_modem, app.shipped_modem, NULL);
     g_autofree char *addr = ipv4_address("wwan0");
     row("モバイルデータ　%s%s", boolean(app.shell, "cellular", "data") ? "オン" : "オフ", airplane ? "（機内モード中）" : "");
     row("APN\n%s", !apn ? "設定を読み取れません" : *apn ? apn : "未設定");
@@ -334,7 +334,7 @@ static void apn_edit(void)
         bAddBox(app.editor->box, app.input->box);
         bTranslateCard(app.editor, 0, 60, 0); /* below the title bar */
     }
-    g_autofree char *apn = defaults_get_apn(app.wroomd, NULL);
+    g_autofree char *apn = defaults_get_apn(app.modem, app.old_modem, app.shipped_modem, NULL);
     if (!apn) { message("APN の設定形式を読み取れません"); return; }
     bSetInputText(app.input, apn);
     app.page = APN; message("");
@@ -347,7 +347,7 @@ static void apn_leave(gboolean keep)
         g_autofree char *text = bGetInputText(app.input);
         g_strstrip(text);
         GError *error = NULL;
-        if (!defaults_save_apn(app.wroomd, text, &error)) {
+        if (!defaults_save_apn(app.modem, text, &error)) {
             message(g_error_matches(error, G_FILE_ERROR, G_FILE_ERROR_INVAL) ?
                 "APN は半角英数字・点・ハイフンの100文字以内です" :
                 "保存できません。設定ファイルを確認してください");
@@ -1229,7 +1229,9 @@ int main(int argc, char **argv)
     app.system_shell = g_strdup(env_path("BANANUI_SYSTEM_SHELL_CONFIG", "/etc/bananui/shell.ini"));
     app.shell = g_file_test(user, G_FILE_TEST_EXISTS) ? user : g_strdup(app.system_shell);
     if (app.shell != user) g_free(user);
-    app.wroomd = g_strdup(env_path("BANANUI_WROOMD_CONFIG", "/etc/default/wroomd"));
+    app.modem = g_strdup(env_path("BANANUI_MODEM_CONFIG", "/etc/default/bananui-modem"));
+    app.old_modem = g_strdup(env_path("BANANUI_WROOMD_CONFIG", "/etc/default/wroomd"));
+    app.shipped_modem = g_strdup(env_path("BANANUI_MODEM_DEFAULT", "/usr/local/share/bananui/modem.default"));
     app.audio = g_strdup(env_path("BANANUI_AUDIO_CONFIG", "/etc/bananui/audio.ini"));
     /* The standby uses the user's home.ini when there is one, as the shell does. */
     char *home = g_build_filename(g_get_user_config_dir(), "bananui", "home.ini", NULL);
@@ -1269,6 +1271,6 @@ int main(int argc, char **argv)
     g_main_loop_unref(app.loop); g_ptr_array_unref(app.rows); g_ptr_array_unref(app.apps);
     g_clear_pointer(&key_choices, g_ptr_array_unref);
     g_ptr_array_unref(app.home_pages); g_ptr_array_unref(app.plugin_stack); g_ptr_array_unref(app.values); g_ptr_array_unref(app.labels); g_ptr_array_unref(app.plugins);
-    g_free(app.shell); g_free(app.system_shell); g_free(app.wroomd); g_free(app.audio); g_free(app.status); g_free(app.home);
+    g_free(app.shell); g_free(app.system_shell); g_free(app.modem); g_free(app.old_modem); g_free(app.shipped_modem); g_free(app.audio); g_free(app.status); g_free(app.home);
     return 0;
 }

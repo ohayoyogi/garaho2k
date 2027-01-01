@@ -19,7 +19,6 @@ bash
 bsdutils
 build-essential
 ca-certificates
-cargo
 coreutils
 curl
 dash
@@ -235,7 +234,6 @@ perl-base
 pkg-config
 psmisc
 rmtfs
-rustc
 seatd
 sed
 sound-theme-freedesktop

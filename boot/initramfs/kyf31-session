@@ -33,31 +33,29 @@ ui_read_session() {
 	' "$UI_ROOT/etc/bananui/shell.ini" 2>/dev/null
 }
 
-ui_read_modem_backend() {
+# A setting of releases that had wroomd as a second modem service
+ui_old_backend() {
 	local config=$UI_ROOT/etc/bananui/shell.ini
-	# Only the system administrator may choose which root daemon starts.
-	[ ! -L "$config" ] && [ -f "$config" ] &&
-		[ "$(stat -c %u "$config" 2>/dev/null)" = 0 ] || return 1
 	awk '
 		{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
 		/^\[/ { modem = ($0 == "[modem]"); next }
 		modem && /^backend[[:space:]]*=/ {
 			backend=$0; sub(/^[^=]*=[[:space:]]*/, "", backend)
 		}
-		END { print (backend == "wroomd" ? "wroomd" : "mm") }
-	' "$config"
+		END { exit backend != "wroomd" }
+	' "$config" 2>/dev/null
 }
 
 ui_modem_backend_file=/run/kyf31-modem-backend
 if [ ! -e "$ui_modem_backend_file" ]; then
-	# ModemManager unless the administrator chose wroomd. kyf31-wms-routes still falls
-	# back to wroomd when MM or its helpers are missing.
 	# kyf31.nocell (a phone without a SIM): none. No daemon drives the modem, which
 	# runs for sound and Wi-Fi only and stays in low power.
 	if grep -qw kyf31.nocell /proc/cmdline 2>/dev/null; then
 		ui_backend=none
 	else
-		ui_backend=$(ui_read_modem_backend) || ui_backend=mm
+		ui_backend=mm
+		! ui_old_backend ||
+			echo "kyf31-session: backend=wroomd is no longer available; using ModemManager" > /dev/kmsg
 	fi
 	ui_backend_tmp=$(mktemp /run/kyf31-modem-backend.XXXXXX)
 	printf '%s\n' "$ui_backend" > "$ui_backend_tmp"

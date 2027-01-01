@@ -7,12 +7,8 @@ R=$UI_ROOT
 SYS=$R$UI_SYS_DIR
 LOG=$R$UI_LOG_DIR
 ui_runtime
-. /bin/kyf31-wms-routes
+. /bin/kyf31-mm-start
 check_backend
-if [ -n "$route_error" ]; then
-	route_status "$route_error" >> "$LOG/mm-start.log" 2>&1 ||
-		echo "kyf31-bananui: cannot publish $route_error" > /dev/kmsg
-fi
 export BANANUI_MODEM_BACKEND="$UI_MODEM_BACKEND"
 # Bound the shader cache on userdata for UI clients, including software GL.
 export MESA_SHADER_CACHE_MAX_SIZE=32M
@@ -346,35 +342,18 @@ watch_session_daemon() {
 	done
 }
 
-# Start storage before wroomd can signal an incoming message.
+# Start storage before ModemManager can signal an incoming message.
 d=$(daemon_path smsd)
 if [ -n "$d" ]; then
 	watch_session_daemon LANG=C.UTF-8 BANANUI_SMS_DIR=/var/lib/bananui "$d" >> "$LOG/bananui-smsd.log" 2>&1 &
 	session_workers="$session_workers $!"
 fi
-# SIM, network state and SMS for the shell (de.abscue.obp.Wroomd). It owns the modem's
-# QMUX port, waiting for kyf31-modem to map it; nothing else may use /dev/wwan0qmi0.
-start_wroomd() {
-	[ ! -f "$LOG/wroomd.log" ] || mv -f "$LOG/wroomd.log" "$LOG/wroomd.log.1"
-	# Its settings (WROOMD_*=..., e.g. the data port and APN) are in /etc/default/wroomd.
-	setsid chroot "$R" /usr/bin/env $(grep -s '^WROOMD_[A-Z_]*=[^ ]*$' "$R/etc/default/wroomd") \
-		/usr/local/bin/wroomd > "$LOG/wroomd.log" 2>&1 &
-}
 modem_ready() {
 	[ -e /dev/wwan0qmi0 ] && [ -f /run/kyf31-modem-ready ]
 }
-wait_modem() {
-	for i in $(seq 1 60); do
-		modem_ready && return 0
-		sleep 1
-	done
-	echo 'kyf31-bananui: timed out waiting for modem setup' > /dev/kmsg
-	return 1
-}
-wms_qmi() {
-	# The modem setup uses the proxy in MM mode, including at first boot.
-	[ "$UI_MODEM_BACKEND" != mm ] || set -- -p "$@"
-	LC_ALL=C timeout 20 chroot "$R" /usr/bin/qmicli -d /dev/wwan0qmi0 "$@"
+# Through the proxy, which ModemManager uses too.
+modem_qmi() {
+	LC_ALL=C timeout 20 chroot "$R" /usr/bin/qmicli -p -d /dev/wwan0qmi0 "$@"
 }
 launch_mm() {
 	setsid chroot "$R" /usr/sbin/ModemManager --log-level=INFO --test-quick-suspend-resume \
@@ -407,8 +386,6 @@ prepare_mm() {
 		chroot "$R" /usr/bin/udevadm trigger "$@" || return 1
 	done
 	chroot "$R" /usr/bin/udevadm settle --timeout=10 || return 1
-	wms_routes save || { uim_log 'could not save original SMS routes'; return 1; }
-	route_status '' || uim_log 'cannot clear SMS route status'
 	# The phone reports absent for about 30 s even with a SIM inserted.
 	if wait_uim 90 60; then :; elif [ $? = 3 ]; then
 		uim_log 'starting ModemManager without a SIM card'
@@ -519,34 +496,14 @@ supervise_mm() {
 	done
 }
 
-restore_routes() {
-	if wait_modem && wms_routes restore; then
-		route_status '' || uim_log 'cannot clear SMS route status'
-	else
-		route_status restore-failed || uim_log 'cannot publish restore failure'
-	fi
-	# Calls and data still work even when the routes need another boot.
-	start_wroomd
-}
-
 if [ "$UI_MODEM_BACKEND" = mm ]; then
 	(
 		mkdir /run/kyf31-modem-start.lock 2>/dev/null || exit 0
 		trap 'rmdir /run/kyf31-modem-start.lock' EXIT
 		supervise_mm
 	) >> "$LOG/mm-start.log" 2>&1 &
-elif [ "$UI_MODEM_BACKEND" = wroomd ] && [ -x "$R/usr/local/bin/wroomd" ] && ! pidof wroomd > /dev/null; then
-	if [ -z "$route_error" ] && [ -f "$R/var/lib/bananui-modem/routes-changed" ]; then
-		(
-			mkdir /run/kyf31-modem-start.lock 2>/dev/null || exit 0
-			trap 'rmdir /run/kyf31-modem-start.lock' EXIT
-			restore_routes
-		) >> "$LOG/mm-start.log" 2>&1 &
-	else
-		start_wroomd
-	fi
 fi
-# Call history (contacts-app): records calls from wroomd's call objects on the system bus.
+# Call history (contacts-app): records ModemManager's calls.
 d=$(daemon_path calllogd)
 if [ -n "$d" ]; then
 	watch_session_daemon BANANUI_CONTACTS_DIR=/var/lib/bananui "$d" >> "$LOG/bananui-calllogd.log" 2>&1 &

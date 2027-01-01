@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Install the parts that scripts/build-ui.sh does not install into the trixie rootfs
 # ($G2K_WORKSPACE/rootfs-trixie-armhf), after they have been built:
-#   ui/flashlite (make flashlite), system/wroomd (make wroomd) and its configuration,
+#   ui/flashlite (make flashlite), ModemManager's helpers and their configuration,
 #   boot/device-tools/kyf31-isdbt (built here, in the rootfs), kyf31-sleep-cycle,
 #   kyf31-touchwd, the browser launcher and config (devices/common/browser), libcamera
 #   (make libcamera), the Java shortcut's launcher, and from the kernel build
@@ -26,22 +26,16 @@ $I -m 755 "$FL/flashlite-run" "$R/usr/local/bin/flashlite-run"
 $I -m 644 "$FL/org.bananui.FlashLitePlayer.desktop" "$R/usr/local/share/applications/org.bananui.FlashLitePlayer.desktop"
 $I -m 755 "$FL/mimeinfo-cache" "$R/usr/local/bin/mimeinfo-cache"
 
-W=$G2K/system/wroomd
-$I -m 755 "$W/target/release/wroomd" "$R/usr/local/bin/wroomd"
-$I -m 644 "$W/dbus/de.abscue.obp.Wroomd.conf" "$R/etc/dbus-1/system.d/de.abscue.obp.Wroomd.conf"
-$I -m 644 "$W/udev/77-wroomd-net-qcom.rules" "$R/etc/udev/rules.d/77-wroomd-net-qcom.rules"
-$I -m 644 "$G2K/boot/device-tools/wroomd.default" "$R/etc/default/wroomd"
-$I -m 755 "$G2K/boot/device-tools/kyf31-wroomd-net" "$R/usr/local/libexec/kyf31-wroomd-net"
+# Without these ModemManager does not start, and there is no other modem service.
 MM=$G2K/system/login1-shim
-if [ -x "$MM/_build-armhf/bananui-login1-shim" ] &&
-   [ -x "$MM/_build-armhf/bananui-mm-net" ] &&
-   [ -f "$MM/org.freedesktop.ModemManager1.service" ]; then
-	$I -m 755 "$MM/_build-armhf/bananui-login1-shim" "$R/usr/local/sbin/bananui-login1-shim"
-	$I -m 755 "$MM/_build-armhf/bananui-mm-net" "$R/usr/local/sbin/bananui-mm-net"
-	$I -m 644 "$MM/org.freedesktop.ModemManager1.service" "$R/usr/local/share/dbus-1/system-services/org.freedesktop.ModemManager1.service"
-else
-	echo "Skipping ModemManager helpers and activation file: incomplete shim build" >&2
-fi
+for f in "$MM/_build-armhf/bananui-login1-shim" "$MM/_build-armhf/bananui-mm-net"; do
+	[ -x "$f" ] || { echo "missing $f: run make ui first" >&2; exit 1; }
+done
+$I -m 755 "$MM/_build-armhf/bananui-login1-shim" "$R/usr/local/sbin/bananui-login1-shim"
+$I -m 755 "$MM/_build-armhf/bananui-mm-net" "$R/usr/local/sbin/bananui-mm-net"
+$I -m 644 "$MM/org.freedesktop.ModemManager1.service" "$R/usr/local/share/dbus-1/system-services/org.freedesktop.ModemManager1.service"
+$I -m 755 "$G2K/boot/device-tools/bananui-mm-net-hook" "$R/usr/local/libexec/bananui-mm-net-hook"
+$I -m 644 "$G2K/boot/device-tools/bananui-modem.default" "$R/usr/local/share/bananui/modem.default"
 
 $I -m 755 "$G2K/boot/device-tools/kyf31-sleep-cycle" "$R/usr/local/bin/kyf31-sleep-cycle"
 [ $DEVICE != kyf31 ] || $I -m 755 "$G2K/boot/initramfs/kyf31-touchwd" "$R/usr/local/sbin/kyf31-touchwd"

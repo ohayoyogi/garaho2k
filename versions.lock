@@ -65,7 +65,7 @@ BUSYBOX_DEB_SHA256="2f68dbeaebeda49f3cde34ac421d5add85fb1c837ff7c4a4971945340d9d
 # Debian 12 cross-build chroot at $G2K_WORKSPACE/mm-build/chroot (packages: tools/build-env/packages-bookworm.txt)
 BUILD_CHROOT_SUITE="bookworm"
 BUILD_CHROOT_MIRROR="http://deb.debian.org/debian"
-# Rust for ui/flashlite and system/wroomd cross builds ($G2K_WORKSPACE/mm-build/work/rust)
+# Rust for the ui/flashlite cross build ($G2K_WORKSPACE/mm-build/work/rust)
 RUST_VERSION="1.100.0"
 RUSTUP_INIT_URL="https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init"
 # JDK 8 for micromidp ($G2K_WORKSPACE/tools/jdk8)

@@ -4,9 +4,6 @@
 #include <glib-unix.h>
 #include <time.h>
 #include <unistd.h>
-#define SERVICE "de.abscue.obp.Wroomd"
-#define ROOT "/de/abscue/obp/Wroomd"
-#define CALL SERVICE ".Call"
 typedef struct { CallRecord record; gint64 active; gboolean answered, committed; GDBusProxy *proxy, *voice; } Tracked;
 static GHashTable *calls;
 static GQueue pending = G_QUEUE_INIT;
@@ -50,26 +47,6 @@ static Tracked *track(const char *path)
     }
     return t;
 }
-static void observe(GDBusProxy *proxy)
-{
-    Tracked *t = track(g_dbus_proxy_get_object_path(proxy));
-    g_free(t->record.number); t->record.number = property(proxy, "Number");
-    g_free(t->record.direction); t->record.direction = property(proxy, "Direction");
-    g_autofree char *state = property(proxy, "State");
-    if (!t->answered && (g_str_equal(state, "active") || g_str_equal(state, "hold"))) {
-        t->answered = TRUE; t->active = boot_seconds();
-    }
-}
-static void added(GDBusObjectManager *manager, GDBusObject *object, gpointer data)
-{
-    g_autoptr(GDBusInterface) iface = g_dbus_object_get_interface(object, CALL);
-    if (iface) observe(G_DBUS_PROXY(iface));
-}
-static void changed(GDBusObjectManagerClient *manager, GDBusObjectProxy *object, GDBusProxy *proxy,
-                    GVariant *properties, const char *const *invalidated, gpointer data)
-{
-    if (g_str_equal(g_dbus_proxy_get_interface_name(proxy), CALL)) { flush(); observe(proxy); }
-}
 static gboolean commit(Tracked *t)
 {
     if (t->committed) return TRUE;
@@ -83,15 +60,6 @@ static gboolean commit(Tracked *t)
     t->committed = TRUE;
     g_queue_push_tail(&pending, r); flush();
     return TRUE;
-}
-static void removed(GDBusObjectManager *manager, GDBusObject *object, gpointer data)
-{
-    const char *path = g_dbus_object_get_object_path(object);
-    Tracked *t = g_hash_table_lookup(calls, path);
-    if (!t) return;
-    g_autofree char *owner = g_dbus_object_manager_client_get_name_owner(G_DBUS_OBJECT_MANAGER_CLIENT(manager));
-    if (!owner || !commit(t)) g_printerr("通話サービスが切断されたため、終了を確認できない通話があります\n");
-    g_hash_table_remove(calls, path);
 }
 static void observe_mm(Tracked *t, gint state)
 {
@@ -214,13 +182,14 @@ int main(int argc, char **argv)
     if (lock < 0) { g_printerr("履歴記録を開始できません。二重起動と保存領域を確認してください\n"); g_clear_error(&error); return 1; }
     calls = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)tracked_free);
     loop = g_main_loop_new(NULL, FALSE);
-    gboolean mm = mm_enabled();
-    GDBusObjectManager *manager = g_dbus_object_manager_client_new_for_bus_sync(
-        argc == 2 ? G_BUS_TYPE_SESSION : G_BUS_TYPE_SYSTEM,
-        G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START, mm ? MM : SERVICE, mm ? MM_ROOT : ROOT, NULL, NULL, NULL, NULL, &error);
-    if (!manager) { g_printerr("通話サービスの監視を開始できません\n"); g_clear_error(&error); close(lock); return 1; }
+    /* Without a modem service (kyf31.nocell) there are no calls: only keep the store's lock. */
+    GDBusObjectManager *manager = NULL;
     g_autofree char *bus_id = NULL;
-    if (mm) {
+    if (mm_enabled()) {
+        manager = g_dbus_object_manager_client_new_for_bus_sync(
+            argc == 2 ? G_BUS_TYPE_SESSION : G_BUS_TYPE_SYSTEM,
+            G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START, MM, MM_ROOT, NULL, NULL, NULL, NULL, &error);
+        if (!manager) { g_printerr("通話サービスの監視を開始できません\n"); g_clear_error(&error); close(lock); return 1; }
         GDBusConnection *conn = g_dbus_object_manager_client_get_connection(G_DBUS_OBJECT_MANAGER_CLIENT(manager));
         g_autoptr(GVariant) reply = g_dbus_connection_call_sync(conn, "org.freedesktop.DBus",
             "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetId", NULL, G_VARIANT_TYPE("(s)"),
@@ -237,18 +206,14 @@ int main(int argc, char **argv)
         g_signal_connect(manager, "interface-removed", G_CALLBACK(mm_interface_removed), NULL);
         g_signal_connect(manager, "interface-proxy-signal", G_CALLBACK(mm_voice_signal), NULL);
         g_signal_connect(manager, "notify::name-owner", G_CALLBACK(mm_owner_changed), NULL);
-    } else {
-        g_signal_connect(manager, "object-added", G_CALLBACK(added), NULL);
-        g_signal_connect(manager, "object-removed", G_CALLBACK(removed), NULL);
-        g_signal_connect(manager, "interface-proxy-properties-changed", G_CALLBACK(changed), NULL);
+        GList *objects = g_dbus_object_manager_get_objects(manager);
+        for (GList *l = objects; l; l = l->next) mm_object_added(manager, l->data, NULL);
+        g_list_free_full(objects, g_object_unref);
     }
-    GList *objects = g_dbus_object_manager_get_objects(manager);
-    for (GList *l = objects; l; l = l->next) (mm ? mm_object_added : added)(manager, l->data, NULL);
-    g_list_free_full(objects, g_object_unref);
     g_unix_signal_add(SIGTERM, stop, NULL); g_unix_signal_add(SIGINT, stop, NULL);
     g_main_loop_run(loop); flush();
     gboolean failed = !g_queue_is_empty(&pending);
     g_queue_clear_full(&pending, (GDestroyNotify)record_free);
-    g_object_unref(manager); g_hash_table_unref(calls); g_main_loop_unref(loop); close(lock);
+    g_clear_object(&manager); g_hash_table_unref(calls); g_main_loop_unref(loop); close(lock);
     return failed ? 1 : 0;
 }

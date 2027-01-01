@@ -54,27 +54,20 @@ rootfs/compare-rootfs.sh t            # ベースライン記録（rootfs/refere
 
 ## ベース rootfs に含めないもの
 
-- **garaho2k 本体のプログラム群**（`/usr/local`、`/opt`）: [ビルド・デプロイ・検証ガイド](../docs/development/build-and-deploy.md) の手順でビルドして追加インストールします（D-Bus ポリシー、アイコン、`/etc/default/wroomd` を含む）。
+- **garaho2k 本体のプログラム群**（`/usr/local`、`/opt`）: [ビルド・デプロイ・検証ガイド](../docs/development/build-and-deploy.md) の手順でビルドして追加インストールします（D-Bus ポリシー、アイコンを含む）。
 - **起動時に initramfs が生成するファイル**: `/etc/xkb/`、`/usr/share/X11/xkb/symbols/kyf31`、`keycodes/evdev` 追記。
 - **ファームウェア**: 起動時に端末の `modem` パーティション（p1）を `/usr/lib/firmware` へ読み取り専用マウントします。
-- **端末固有データ**: dropbear ホスト鍵、`/root/.ssh/authorized_keys`、Wi-Fi 設定（`/data/local/kyf31/wifi/`）、モデム EFS コピー、ユーザーデータ（`/var/lib/bananui`、`/var/lib/wroomd`）、`machine-id`（初回インストール時に `scripts/first-install.py` が生成）。SMS 経路の復元マーカーがある場合は `/var/lib/bananui-modem`（`root`、ディレクトリ `0700`・ファイル `0600`）も引き継ぎます。
+- **端末固有データ**: dropbear ホスト鍵、`/root/.ssh/authorized_keys`、Wi-Fi 設定（`/data/local/kyf31/wifi/`）、モデム EFS コピー、ユーザーデータ（`/var/lib/bananui`）、モバイルデータの既定 APN（`/etc/default/bananui-modem`。0.1.1 以前は `/etc/default/wroomd`）、`machine-id`（初回インストール時に `scripts/first-install.py` が生成）。
 
-## モデムバックエンドの切り替え
+## モデムサービス（ModemManager）
 
-既定のモデムバックエンドは ModemManager です。`mk-rootfs.sh` がパッチ済み ModemManager を組み込みます。既存の rootfs へ手動導入する場合は、rootfs 内で 2 パッケージを同時にインストールしてください。
+`mk-rootfs.sh` がパッチ済み ModemManager を組み込みます。既存の rootfs へ手動導入する場合は、rootfs 内で 2 パッケージを同時にインストールしてください。
 
 ```sh
 apt install ./modemmanager_1.24.2-2+kyf31.3_armhf.deb ./libmm-glib0_1.24.2-2+kyf31.3_armhf.deb
 ```
 
-ModemManager 本体・`login1-shim`・ネットワークヘルパーのいずれかが欠けている場合は自動的に `wroomd` で起動します。明示的に `wroomd` を使用する場合は、root 所有の `/etc/bananui/shell.ini` に以下を追記して再起動してください（`backend=mm` へ変更または行を削除すると ModemManager へ戻ります）。
-
-```ini
-[modem]
-backend=wroomd
-```
-
-SMS 経路のバックアップおよび復元マーカーは `/var/lib/bananui-modem`（`0700`）に保存されます。`wroomd` 起動前に現在経路を照合し、不一致時は復元を実行します（モデム側への反映を待つため、復元後は再起動・電源断まで約 3 分間待ってください）。
+ModemManager 本体・`bananui-login1-shim`・`bananui-mm-net` のいずれかが欠けている場合、モバイル通信機能なしで起動し、不足しているファイル名をカーネルログ（`dmesg`）に記録します。`/etc/bananui/shell.ini` に 0.1.1 以前の設定 `[modem] backend=wroomd` がある場合は無視され、その旨がカーネルログに記録されます。
 
 ## 既知の制限
 

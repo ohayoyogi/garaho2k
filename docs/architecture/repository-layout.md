@@ -31,7 +31,6 @@ garaho2k リポジトリのディレクトリ構成、upstream 向けパッチ�
 | `system/subdisplay/` | 背面 128×36 OLED サブ画面および開閉スリープ管理デーモン (C) | MIT（DRM ヘッダは各ファイルの表示による） |
 | `system/callaudio/` | VoLTE 通話音声ルーティングデーモン (C) | `GPL-3.0-or-later` |
 | `system/login1-shim/` | ModemManager 向けスリープ通知シムおよびモバイルデータインターフェース設定 (C) | MIT |
-| `system/wroomd/` | QMI / QMUX モデム管理デーモン (Rust)。既定の ModemManager に対する予備バックエンド | `GPL-3.0-or-later` |
 | `ui/libbananui/` | テンキー・ソフトキー向け UI ツールキット、デバイスプロファイル、かなマルチタップ入力（`subprojects/igel-interpreter` 同梱） | `LGPL-3.0-or-later` |
 | `ui/shell/` | Wayland シェル、待ち受け画面、通知、クイック設定、かな漢字変換、画面録画 | `GPL-3.0-or-later` |
 | `ui/apps/` | 統合アプリ群（設定、カメラ、動画、J2ME/KJX 管理、メモ帳、電卓、データフォルダ、電話帳、メッセージ、ワンセグ、GPS） | MIT（設定アプリの Wi-Fi 部は `GPL-3.0-or-later`、`patches/libbananui-input.patch` は `LGPL-3.0-or-later`） |

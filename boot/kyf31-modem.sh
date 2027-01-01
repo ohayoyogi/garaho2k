@@ -127,14 +127,12 @@ for m in qcom_bam_dmux rpmsg_wwan_ctrl; do
 	grep -q "^$m " /proc/modules || insmod /lib/modules/$m.ko 2>/dev/null || say "insmod $m failed"
 done
 . /bin/kyf31-session
-requested_backend=$UI_MODEM_BACKEND
-# A rollback must leave the QMUX port to wroomd, even when the configured
-# backend was MM. The tools and the UI can live in different roots.
-if [ "$requested_backend" = mm ]; then
-	. /bin/kyf31-wms-routes
-	R=$UI_ROOT check_backend
-fi
+. /bin/kyf31-mm-start
+uim_kmsg() { say "$*"; }
+# The tools and the UI can live in different roots.
+R=$UI_ROOT check_backend
 qmi() {
+	# ModemManager reaches the port through the same proxy.
 	if [ "$UI_MODEM_BACKEND" = mm ] && [ -x "$R/usr/sbin/ModemManager" ] &&
 	   [ "$1:$2" = '-d:/dev/wwan0qmi0' ]; then
 		timeout 20 chroot $R /usr/bin/qmicli -p "$@" 2>&1
@@ -172,11 +170,10 @@ wwan_up() {
 	done
 	[ -e /dev/wwan0qmi0 ] || { say "no /dev/wwan0qmi0"; return 1; }
 	mode=online
-	# Keep the default wroomd path unchanged, including its direct QMI setup.
-	[ "$requested_backend" = mm ] && airplane_enabled && mode=low-power
+	[ "$UI_MODEM_BACKEND" = mm ] && airplane_enabled && mode=low-power
 	# kyf31.nocell: no daemon will take the modem out of low power. The ports are still
 	# mapped: until then the modem never sleeps and the SoC never reaches RPM vmin.
-	[ "$requested_backend" = none ] && mode=low-power
+	[ "$UI_MODEM_BACKEND" = none ] && mode=low-power
 	qmi -d /dev/wwan0qmi0 --dms-set-operating-mode="$mode" > /dev/null || say "could not set the modem $mode"
 	qmi -d /dev/wwan0qmi0 --wda-set-data-format="link-layer-protocol=raw-ip" > /dev/null
 	say "QMI on /dev/wwan0qmi0, requested $mode"

@@ -24,35 +24,20 @@ stat() {
 
 . "$tmp/session"
 test "$UI_MODEM_BACKEND" = mm
-printf ' [modem]\r\n backend = wroomd \r\n[other]\nbackend=mm\n' > "$config"
-. "$tmp/session"
-test "$UI_MODEM_BACKEND" = mm
-rm "$tmp/backend-cache"
-. "$tmp/session"
-test "$UI_MODEM_BACKEND" = wroomd
-
-# The last key wins; anything but wroomd means the default, MM.
-for case in wroomd:wroomd mm:mm unknown:mm mm=extra:mm wroomd=extra:mm; do
-	printf '[modem]\nbackend=wroomd\n[modem]\nbackend=%s\n' "${case%:*}" > "$config"
+if grep -q backend= "$tmp/kmsg"; then exit 1; fi
+# backend= is a setting of earlier releases: ModemManager is used whatever it says, and
+# wroomd is reported.
+for case in wroomd:1 mm:0 unknown:0 wroomd=extra:0; do
+	printf '[modem]\nbackend=mm\n [modem]\r\n backend = %s \r\n[other]\nbackend=wroomd\n' "${case%:*}" > "$config"
 	rm "$tmp/backend-cache"
+	: > "$tmp/kmsg"
 	. "$tmp/session"
-	test "$UI_MODEM_BACKEND" = "${case##*:}"
+	test "$UI_MODEM_BACKEND" = mm
+	test "$(grep -Fxc 'kyf31-session: backend=wroomd is no longer available; using ModemManager' "$tmp/kmsg")" = "${case##*:}"
 done
-
-# Only a root-owned regular file may choose; otherwise the default applies.
 printf '[modem]\nbackend=wroomd\n' > "$config"
-owner=1100
-rm "$tmp/backend-cache"
-. "$tmp/session"
-test "$UI_MODEM_BACKEND" = mm
-owner=0
-mv "$config" "$tmp/elsewhere"
-ln -s "$tmp/elsewhere" "$config"
-rm "$tmp/backend-cache"
-. "$tmp/session"
-test "$UI_MODEM_BACKEND" = mm
 test "$(cat "$tmp/session-cache")" = root
-# kyf31.nocell wins over the configuration: no daemon drives the modem.
+# kyf31.nocell: no daemon drives the modem.
 echo 'panic=5 kyf31.nocell' > "$tmp/cmdline"
 rm "$tmp/backend-cache"
 . "$tmp/session"
@@ -65,31 +50,34 @@ test "$UI_MODEM_BACKEND" = mm
 # Check the value inherited by daemons when MM is present or absent.
 sed -n '/^ui_runtime$/,/^export BANANUI_MODEM_BACKEND/{p;/^export/q;}' \
 	"$here/../initramfs/kyf31-bananui" |
-	sed -e "s|/dev/kmsg|$tmp/kmsg|g" -e '/^\. \/bin\/kyf31-wms-routes/d' > "$tmp/export-backend"
+	sed -e "s|/dev/kmsg|$tmp/kmsg|g" -e '/^\. \/bin\/kyf31-mm-start/d' > "$tmp/export-backend"
 R=$KYF31_UI_ROOT
 LOG=$tmp
 SYS=$tmp
 ui_runtime() { :; }
-. "$here/../device-tools/kyf31-wms-routes"
-uim_kmsg() { echo "$*" > "$tmp/kmsg"; }
+. "$here/../device-tools/kyf31-mm-start"
+uim_kmsg() { echo "$*" >> "$tmp/kmsg"; }
 UI_MODEM_BACKEND=mm
 . "$tmp/export-backend"
-sh -ec 'test "$BANANUI_MODEM_BACKEND" = wroomd'
-test -s "$tmp/kmsg"
-# none needs no MM and does not fall back to wroomd, even with broken SMS routes.
-mkdir "$R/var" "$R/var/lib" "$R/var/lib/bananui-modem"
+sh -ec 'test "$BANANUI_MODEM_BACKEND" = none'
+# One that is missing is enough, but the log names every one.
+for binary in /usr/sbin/ModemManager /usr/local/sbin/bananui-login1-shim /usr/local/sbin/bananui-mm-net; do
+	grep -Fxq "$binary missing or not executable; no mobile service" "$tmp/kmsg"
+done
+# none needs no MM.
+: > "$tmp/kmsg"
 UI_MODEM_BACKEND=none
 . "$tmp/export-backend"
 sh -ec 'test "$BANANUI_MODEM_BACKEND" = none'
-test -z "$route_error"
-rm -r "$R/var"
+test ! -s "$tmp/kmsg"
 mkdir -p "$R/usr/sbin" "$R/usr/local/sbin"
 touch "$R/usr/sbin/ModemManager"
 chmod +x "$R/usr/sbin/ModemManager"
 # MM alone is not enough: the shim and the bearer helper must be there too.
 UI_MODEM_BACKEND=mm
 . "$tmp/export-backend"
-sh -ec 'test "$BANANUI_MODEM_BACKEND" = wroomd'
+sh -ec 'test "$BANANUI_MODEM_BACKEND" = none'
+grep -Fxq '/usr/local/sbin/bananui-login1-shim missing or not executable; no mobile service' "$tmp/kmsg"
 for helper in bananui-login1-shim bananui-mm-net; do
 	touch "$R/usr/local/sbin/$helper"
 	chmod +x "$R/usr/local/sbin/$helper"
@@ -101,9 +89,9 @@ echo "Modem backend selection, independent cache and daemon environment passed"
 
 # Exercise the boot and recovery call sites on fake ports. Keep the real
 # ui_cat and qmi wrappers so the test sees credentials and proxy options.
-sed -n '/^requested_backend=/,/^\[ -n "\$rp" .*wwan_up$/p' "$here/../kyf31-modem.sh" |
+sed -n '/^uim_kmsg() {/,/^\[ -n "\$rp" .*wwan_up$/p' "$here/../kyf31-modem.sh" |
 	sed -e "s|/dev/wwan0qmi0|$tmp/port|g" -e "s|/run/kyf31-modem-ready|$tmp/ready|g" \
-	    -e '/^	\. \/bin\/kyf31-wms-routes/d' > "$tmp/up"
+	    -e '/^	\. \/bin\/kyf31-mm-start/d' > "$tmp/up"
 sed -n '/# after a modem restart/,/^[[:space:]]*fi$/p' "$here/../kyf31-modem.sh" |
 	sed "s|/dev/wwan0qmi0|$tmp/port|g" > "$tmp/recover"
 unset XDG_CONFIG_HOME
@@ -154,7 +142,7 @@ for seat in root seatd; do
 	check_mode recovery low-power
 	chmod -x "$R/usr/local/sbin/bananui-login1-shim"
 	. "$tmp/up"
-	test "$UI_MODEM_BACKEND" = wroomd
+	test "$UI_MODEM_BACKEND" = none
 	if grep -q 'qmicli -p ' "$tmp/qmi"; then exit 1; fi
 	check_mode missing-shim low-power
 	chmod +x "$R/usr/local/sbin/bananui-login1-shim"
@@ -162,18 +150,16 @@ for seat in root seatd; do
 	chmod -x "$R/usr/sbin/ModemManager"
 	. "$tmp/up"
 	. "$tmp/export-backend"
-	test "$BANANUI_MODEM_BACKEND" = wroomd
+	test "$BANANUI_MODEM_BACKEND" = none
 	check_mode missing-MM low-power
 	chmod +x "$R/usr/sbin/ModemManager"
 	grep -q " -- $UI_HOME/.config/bananui/shell.ini$" "$tmp/reads"
 	test "$(grep -c ' -- /etc/bananui/shell.ini$' "$tmp/reads")" = 1
 	if [ "$seat" = seatd ]; then
-		test "$(grep -c 'setpriv --reuid 1100 --regid 1100 --groups audio ' "$tmp/reads")" = 6
+		test "$(grep -c 'setpriv --reuid 1100 --regid 1100 --groups audio ' "$tmp/reads")" = 4
 	else
 		if grep -q setpriv "$tmp/reads"; then exit 1; fi
 	fi
-	. "$tmp/up"
-	check_mode default-wroomd online
 	# kyf31.nocell: low power even with airplane mode off, without the MM proxy.
 	printf '[radio]\nairplane=false\n' > "$user"
 	UI_MODEM_BACKEND=none

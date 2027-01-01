@@ -624,7 +624,7 @@ void bsh_standby_set_wifi(BshStandby *self, int signal)
   refresh_status(self);
 }
 
-/* The radio technology of the registered network, as wroomd names it ("lte",
+/* The radio technology of the registered network, as the cellular manager names it ("lte",
  * "umts", ...), or NULL when unknown. */
 void bsh_standby_set_cellular_technology(BshStandby *self, const char *technology)
 {

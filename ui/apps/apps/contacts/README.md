@@ -15,7 +15,7 @@ meson test -C build --print-errorlogs
 meson install -C build
 ```
 
-アプリ、デーモン、および `.desktop` ファイル（`org.bananui.Contacts.desktop`、`org.bananui.CallHistory.desktop`）がインストールされます。システム D-Bus 起動後、端末の起動スクリプトで一度だけ常駐デーモンを起動します（ModemManager 既定 / wroomd 予備の双方に対応）。
+アプリ、デーモン、および `.desktop` ファイル（`org.bananui.Contacts.desktop`、`org.bananui.CallHistory.desktop`）がインストールされます。システム D-Bus 起動後、端末の起動スクリプトで一度だけ常駐デーモンを起動します。
 
 ```sh
 umask 077
@@ -37,7 +37,7 @@ BANANUI_CONTACTS_DIR=/var/lib/bananui /usr/local/bin/bananui-calllogd &
 
 - 既定の保存先は `/var/lib/bananui/contacts.ini` および `/var/lib/bananui/call-history.ini`（環境変数 `BANANUI_CONTACTS_DIR` で両プログラム共通に変更可）です。UTF-8 の GKeyFile 形式（形式版 1、UUID 識別子）で、一時ファイル（`0600`）→ `fsync` → `rename` → 親ディレクトリ `fsync` により原子的に書き込みます。
 - 二重起動・排他制御のため `contacts-app.lock`、`calllogd.lock`、`call-history.lock`（`0600`）を使用します。破損ファイルは空データで上書きしません。
-- 発信は ModemManager（`org.freedesktop.ModemManager1.Modem.Voice`）または wroomd（`de.abscue.obp.Wroomd.Slot.Dial`）経由で行い、シェル側の通話画面と連携します。
+- 発信は ModemManager（`org.freedesktop.ModemManager1.Modem.Voice`）経由で行い、シェル側の通話画面と連携します。
 - `bananui-calllogd` は ObjectManager で通話の追加・状態変化・削除を監視し、削除時に 1 件記録します（ポーリング・wake lock なし。通話時間は `CLOCK_BOOTTIME` で計測）。氏名照合時はハイフン・空白を除去し、`+81` と国内先頭 `0` を同一視します。
 
 ### 制限事項

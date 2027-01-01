@@ -91,44 +91,38 @@ battery-percent=false
 
 ### Mobile data and airplane mode
 
-This section describes the wroomd backend. With ModemManager, the default, the same settings
-apply, `bananui-mm-net` configures the interface and ModemManager holds the connection.
-
 The shell keeps the radios in line with `shell.ini` and watches the file, so the
 settings app only writes it:
 
 ```ini
 [cellular]
-data=true          ; start a data call on wroomd's default network (profile 1)
-apn=povo.jp        ; empty or absent: the profile's (or wroomd's default) APN
+data=true          ; keep mobile data connected
+apn=povo.jp        ; empty or absent: the default APN (see ui/apps/apps/settings/README.md)
 [radio]
 airplane=false
 ```
 
-While `data` is on and airplane mode is off, it starts the call with
-`Network.StartWithApn`, retries every 30 seconds until it is up (also after it
-drops) and starts it again when the APN changes. Configuring the interface is left
-to wroomd's `WROOMD_NET_HOOK`. Airplane mode soft-blocks the Wi-Fi and Bluetooth
-rfkill switches and puts the modem in low power mode (`Slot.SetRadioPower`), which
-also ends the data call; it is applied again whenever wroomd's slot appears, since
-wroomd puts the modem online when it starts. Leaving it asks the DHCP client
+While `data` is on and airplane mode is off, it connects through ModemManager's
+`Modem.Simple`, retries every 30 seconds until the connection is up (also after
+it drops) and connects again when the APN changes. `bananui-mm-net` configures the interface.
+Airplane mode soft-blocks the Wi-Fi and Bluetooth rfkill switches, disables the
+modem and puts it in low power mode, which also ends the connection.
+Leaving it asks the DHCP client
 (busybox udhcpc) to renew after 10 and 30 seconds, since blocking Wi-Fi drops its
 routes. The quick settings panel (opened from the standby) has an airplane mode
 row, with an on/off switch, above the brightness slider. The selected row is
 highlighted; Up selects airplane mode, where Enter toggles the switch and Left or
 Right turn it off or on. The selected slider shows arrows for Left and Right.
 
-The top panel shows transmit/receive arrows next to the signal bars while a wroomd
-network has an address. The bars themselves are the registration that calls and SMS
+The top panel shows transmit/receive arrows next to the signal bars while
+mobile data is connected. The bars themselves are the registration that calls and SMS
 use, so they stay with mobile data off.
 
-With wroomd (`[modem] backend=wroomd`), the shell still posts each incoming SMS fragment
-directly from MessageReceived. In MM mode only bananui-smsd reads SMS objects.
+Only bananui-smsd reads ModemManager's SMS objects.
 The shell lists unacknowledged messages on startup, when the service appears
 and on Stored, then acknowledges successful notifications with MarkNotified.
 A store failure (StoreFailed, or StoreState when the service appears) stays as
 a warning until StoreRecovered or a store that works again.
-Both modes show SMS route warnings until the status file disappears.
 
 The engraved F1/F2/F3 keys send Linux KEY_F5/F6/F7. Each accepts `none` (default),
 `home` (show the standby; the apps keep running), `switcher` (list the running

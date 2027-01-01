@@ -21,12 +21,12 @@ ninja -C _build-suite install
 - **画面とスリープ**: 明るさ、表示倍率（`shell.ini` `[display] scale`: `1.75` / `2` / `2.25` / `2.5`、反映にはシェル再起動が必要）、暗転・消灯・消灯後スリープ（`shell.ini` `[power]`、`0` で無効）、閉じたときのスリープ（`suspend-on-close`）を設定します。
 - **音量**: 全体（`master`、既定 5）、メディア（`media`、既定 10）、着信音・通知（`ring`、既定 10）、ミュートを `/etc/bananui/audio.ini` へ保存し、`audio-request` FIFO へ通知します。
 - **無線 LAN**: 既定インターフェース `wlan0`（`BANANUI_WIFI_IFACE` で変更可）を `bananui-sysd` 経由でスキャン・接続・削除します。
-- **モバイルデータ**: データ通信・機内モード（`shell.ini`）の切替、`wwan0` の状態表示、および既定 APN（`/etc/default/wroomd` の `WROOMD_DEFAULT_APN`、半角英数字・ドット・ハイフン 100 文字以内）の編集を行います。
+- **モバイルデータ**: データ通信・機内モード（`shell.ini`）の切替、`wwan0` の状態表示、および既定 APN（`/etc/default/bananui-modem` の `BANANUI_DEFAULT_APN`、半角英数字・ドット・ハイフン 100 文字以内）の編集を行います。`/etc/default/bananui-modem` がない場合は、0.1.1 以前の設定（`/etc/default/wroomd` の `WROOMD_DEFAULT_APN`）、出荷時の既定値（`/usr/local/share/bananui/modem.default`）の順に参照します。
 - **端末情報**: カーネル、稼働時間、電池残量・電圧、`/` 空き容量を表示します（端末識別情報は表示しません）。
 
 ### 検証用環境変数
 
-`BANANUI_SYSTEM_SHELL_CONFIG`（既定 `/etc/bananui/shell.ini`）、`BANANUI_WROOMD_CONFIG`（`/etc/default/wroomd`）、`BANANUI_POWER_SUPPLY_DIR`（`/sys/class/power_supply`）、`BANANUI_AUDIO_CONFIG`（`/etc/bananui/audio.ini`）、`BANANUI_AUDIO_REQUEST`、`BANANUI_SYS_DIR` でパスを差し替えられます。
+`BANANUI_SYSTEM_SHELL_CONFIG`（既定 `/etc/bananui/shell.ini`）、`BANANUI_MODEM_CONFIG`（`/etc/default/bananui-modem`）、`BANANUI_POWER_SUPPLY_DIR`（`/sys/class/power_supply`）、`BANANUI_AUDIO_CONFIG`（`/etc/bananui/audio.ini`）、`BANANUI_AUDIO_REQUEST`、`BANANUI_SYS_DIR` でパスを差し替えられます。
 
 ## 追加設定ページ（`settings.d`）
 

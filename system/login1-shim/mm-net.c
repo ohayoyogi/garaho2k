@@ -12,7 +12,7 @@ enum { IP_METHOD_STATIC = 2, IP_METHOD_DHCP = 3 };
 static GHashTable *bearers;
 static GHashTable *attempts;
 static GHashTable *dhcp;
-static const char *hook = "/usr/local/libexec/kyf31-wroomd-net";
+static const char *hook = "/usr/local/libexec/bananui-mm-net-hook";
 
 static gboolean run_hook(const char *path, char **settings)
 {

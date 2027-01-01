@@ -7,9 +7,7 @@ test('storage', executable('test-storage', 'tests/storage.c', link_with: store, 
 install_data('org.bananui.Contacts.desktop', 'org.bananui.CallHistory.desktop',
   install_dir: 'share/applications')
 gnome = import('gnome')
-fake = gnome.gdbus_codegen('fake-wroomd', 'tests/fake-wroomd.xml', interface_prefix: 'de.abscue.obp.Wroomd.', namespace: 'Fake', object_manager: true)
 fake_mm = gnome.gdbus_codegen('fake-mm', 'tests/fake-mm.xml', interface_prefix: 'org.freedesktop.ModemManager1.', namespace: 'FakeMm', object_manager: true)
-daemon_test = executable('test-daemon', ['tests/daemon.c', fake, fake_mm], link_with: store, dependencies: gio)
+daemon_test = executable('test-daemon', ['tests/daemon.c', fake_mm], link_with: store, dependencies: gio)
 test('daemon-private-bus', find_program('dbus-run-session'), args: ['--', daemon_test, daemon], timeout: 120)
-test('daemon-mm-private-bus', find_program('dbus-run-session'), args: ['--', daemon_test, daemon, '--mm'], timeout: 120)
 executable('contacts-demo-data', 'tests/demo-data.c', link_with: store, dependencies: gio)

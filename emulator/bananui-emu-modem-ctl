@@ -1,24 +1,13 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 set -eu
-# The fake ModemManager unless told otherwise, like bananui-emu.
-BANANUI_MODEM_BACKEND=${BANANUI_MODEM_BACKEND:-mm}
 case "${1-}:$#" in
   sms:3|sms-multipart:3) command=$1; a=$2; b=$3 ;;
   call:2|signal:2|roam:2|registration:2|sim:2|data:2) command=$1; a=$2; b= ;;
-  modem-remove:1|modem-export:2)
-    [ "$BANANUI_MODEM_BACKEND" = mm ] || exit 2
-    command=$1; a=${2-}; b= ;;
+  modem-remove:1|modem-export:2) command=$1; a=${2-}; b= ;;
   hangup:1) command=$1; a=; b= ;;
-  *) echo '使い方: bananui-emu-modem-ctl sms 送信元 本文 | call 発信元 | hangup | signal 0-5 | roam on/off | sim absent/present | data on/off' >&2
-     echo 'MM: sms-multipart 送信元 本文 | registration on/off | sim locked/puk' >&2
-     if [ "$BANANUI_MODEM_BACKEND" = mm ]; then
-       echo 'MM: modem-remove | modem-export present/absent' >&2
-     fi
+  *) echo '使い方: bananui-emu-modem-ctl sms 送信元 本文 | sms-multipart 送信元 本文 | call 発信元 | hangup | signal 0-5 | roam on/off | registration on/off | sim absent/present/locked/puk | data on/off | modem-remove | modem-export present/absent' >&2
      exit 2 ;;
 esac
-if [ "$BANANUI_MODEM_BACKEND" = mm ]; then
-  : "${DBUS_SYSTEM_BUS_ADDRESS:?Set the emulator private bus address}"
-  exec gdbus call --system --dest org.freedesktop.ModemManager1 --object-path /org/freedesktop/ModemManager1/Control --method org.freedesktop.ModemManager1.Emulator.Execute "$command" "$a" "$b"
-fi
-exec gdbus call --system --dest de.abscue.obp.Wroomd --object-path /de/abscue/obp/Wroomd/Control --method de.abscue.obp.Wroomd.Emulator.Execute "$command" "$a" "$b"
+: "${DBUS_SYSTEM_BUS_ADDRESS:?Set the emulator private bus address}"
+exec gdbus call --system --dest org.freedesktop.ModemManager1 --object-path /org/freedesktop/ModemManager1/Control --method org.freedesktop.ModemManager1.Emulator.Execute "$command" "$a" "$b"

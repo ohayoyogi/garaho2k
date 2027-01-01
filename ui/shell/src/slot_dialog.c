@@ -153,7 +153,7 @@ bsh_slot_dialog_updated_slots_cb (BshCellularManager *cm,
   bDestroyBoxChildren (self->box);
 
   for (i = 0; i < slots->len; i++) {
-    WroomdDBusWroomdSlot *slot = g_ptr_array_index (slots, i);
+    BshCellularSlot *slot = g_ptr_array_index (slots, i);
     BshSlotWidget        *widget =
       bsh_slot_widget_new (slot, BSH_SLOT_WIDGET_FLAG_IS_BUTTON);
 
@@ -247,7 +247,7 @@ bsh_slot_dialog_class_init (BshSlotDialogClass *klass)
                   NULL,
                   G_TYPE_NONE,
                   1,
-                  WROOMD_DBUS_TYPE_WROOMD_SLOT);
+                  BSH_CELLULAR_TYPE_SLOT);
 
   g_object_class_install_properties (object_class, BSH_SLOT_DIALOG_PROP_LAST_PROP, props);
 }

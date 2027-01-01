@@ -1,5 +1,0 @@
-ACTION!="add|change|move|bind", GOTO="wroomd_net_qcom_end"
-
-SUBSYSTEM=="net", DRIVERS=="bam-dmux", ENV{WROOMD_USE_QRTR}="1", ENV{WROOMD_MUX_PORT}="$attr{dev_port}"
-
-LABEL="wroomd_net_qcom_end"

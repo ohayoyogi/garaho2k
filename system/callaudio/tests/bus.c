@@ -11,7 +11,6 @@
 #define MM_CALL MM ".Call"
 static const char *mm_modem = MM_ROOT "/Modem/0";
 
-static gboolean mm;
 typedef struct {
     const char *path, *direction, *state;
     gboolean present;
@@ -19,18 +18,15 @@ typedef struct {
 } Call;
 static GDBusConnection *bus, *client;
 static Call calls[] = {
-    { WROOMD_PATH "/test/1", "outgoing", "initializing", FALSE, 0 },
-    { WROOMD_PATH "/test/2", "incoming", "ringing", FALSE, 0 }
+    { MM_ROOT "/Call/1", "outgoing", "initializing", FALSE, 0 },
+    { MM_ROOT "/Call/2", "incoming", "ringing", FALSE, 0 }
 };
 static const char xml[] =
 "<node><interface name='org.freedesktop.DBus.ObjectManager'>"
 "<method name='GetManagedObjects'><arg type='a{oa{sa{sv}}}' direction='out'/></method>"
 "<signal name='InterfacesAdded'><arg type='o'/><arg type='a{sa{sv}}'/></signal>"
 "<signal name='InterfacesRemoved'><arg type='o'/><arg type='as'/></signal>"
-"</interface><interface name='de.abscue.obp.Wroomd.Call'>"
-"<property name='State' type='s' access='read'/><property name='Direction' type='s' access='read'/>"
-"<property name='Number' type='s' access='read'/></interface>"
-"<interface name='" MM_CALL "'>"
+"</interface><interface name='" MM_CALL "'>"
 "<property name='State' type='i' access='read'/><property name='Direction' type='i' access='read'/>"
 "</interface><interface name='" MM_VOICE "'>"
 "<property name='Calls' type='ao' access='read'/>"
@@ -45,27 +41,12 @@ static GVariant *mm_paths(void)
 }
 static GVariant *call_state(Call *call)
 {
-    if (!mm) return g_variant_new_string(call->state);
+    /* MM has a state of its own for the other side ringing. */
+    if (g_str_equal(call->state, "ringing") && g_str_equal(call->direction, "outgoing")) return g_variant_new_int32(2);
     const char *states[] = { "", "initializing", "alerting", "ringing", "active", "hold", "waiting", "ending" };
     for (guint i = 0; i < G_N_ELEMENTS(states); i++)
         if (g_str_equal(call->state, states[i])) return g_variant_new_int32(i);
     g_assert_not_reached();
-}
-static GVariant *props(Call *call)
-{
-    GVariantBuilder b;
-    g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
-    g_variant_builder_add(&b, "{sv}", "State", g_variant_new_string(call->state));
-    g_variant_builder_add(&b, "{sv}", "Direction", g_variant_new_string(call->direction));
-    g_variant_builder_add(&b, "{sv}", "Number", g_variant_new_string("090-0000-0001"));
-    return g_variant_builder_end(&b);
-}
-static GVariant *ifaces(Call *call)
-{
-    GVariantBuilder b;
-    g_variant_builder_init(&b, G_VARIANT_TYPE("a{sa{sv}}"));
-    g_variant_builder_add(&b, "{s@a{sv}}", CALL_IFACE, props(call));
-    return g_variant_builder_end(&b);
 }
 static GVariant *mm_voice_interfaces(void)
 {
@@ -81,12 +62,7 @@ static void managed(GDBusConnection *conn, const char *sender, const char *path,
 {
     GVariantBuilder objects;
     g_variant_builder_init(&objects, G_VARIANT_TYPE("a{oa{sa{sv}}}"));
-    if (mm) {
-        g_variant_builder_add(&objects, "{o@a{sa{sv}}}", mm_modem, mm_voice_interfaces());
-    } else {
-        for (guint i = 0; i < G_N_ELEMENTS(calls); i++)
-            if (calls[i].present) g_variant_builder_add(&objects, "{o@a{sa{sv}}}", calls[i].path, ifaces(&calls[i]));
-    }
+    g_variant_builder_add(&objects, "{o@a{sa{sv}}}", mm_modem, mm_voice_interfaces());
     g_dbus_method_invocation_return_value(inv, g_variant_new("(a{oa{sa{sv}}})", &objects));
 }
 static GVariant *get_call(GDBusConnection *conn, const char *sender, const char *path, const char *iface,
@@ -95,9 +71,7 @@ static GVariant *get_call(GDBusConnection *conn, const char *sender, const char 
     Call *call = data;
     if (g_str_equal(name, "Calls")) return mm_paths();
     if (g_str_equal(name, "State")) return call_state(call);
-    if (g_str_equal(name, "Direction"))
-        return mm ? g_variant_new_int32(g_str_equal(call->direction, "incoming") ? 1 : 2) : g_variant_new_string(call->direction);
-    return g_variant_new_string("090-0000-0001");
+    return g_variant_new_int32(g_str_equal(call->direction, "incoming") ? 1 : 2);
 }
 static void emit(const char *path, const char *iface, const char *name, GVariant *parameters)
 {
@@ -120,9 +94,7 @@ static void add(guint i, const char *direction, const char *state)
     call->present = TRUE;
     call->direction = direction;
     call->state = state;
-    if (mm) { mm_calls_changed(); return; }
-    emit(WROOMD_PATH, "org.freedesktop.DBus.ObjectManager", "InterfacesAdded",
-         g_variant_new("(o@a{sa{sv}})", call->path, ifaces(call)));
+    mm_calls_changed();
 }
 static void state(guint i, const char *value)
 {
@@ -131,23 +103,20 @@ static void state(guint i, const char *value)
     g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
     g_variant_builder_add(&b, "{sv}", "State", call_state(&calls[i]));
     emit(calls[i].path, "org.freedesktop.DBus.Properties", "PropertiesChanged",
-         g_variant_new("(sa{sv}@as)", mm ? MM_CALL : CALL_IFACE, &b, g_variant_new_strv(NULL, 0)));
+         g_variant_new("(sa{sv}@as)", MM_CALL, &b, g_variant_new_strv(NULL, 0)));
 }
 static void remove_call(guint i)
 {
     g_assert_true(calls[i].present);
     calls[i].present = FALSE;
-    if (mm) { mm_calls_changed(); return; }
-    const char *interfaces[] = { CALL_IFACE, NULL };
-    emit(WROOMD_PATH, "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved",
-         g_variant_new("(o^as)", calls[i].path, interfaces));
+    mm_calls_changed();
 }
 static void own(gboolean acquire)
 {
     g_autoptr(GError) error = NULL;
     g_autoptr(GVariant) result = g_dbus_connection_call_sync(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
         "org.freedesktop.DBus", acquire ? "RequestName" : "ReleaseName",
-        acquire ? g_variant_new("(su)", mm ? MM : WROOMD_NAME, 4) : g_variant_new("(s)", mm ? MM : WROOMD_NAME),
+        acquire ? g_variant_new("(su)", MM, 4) : g_variant_new("(s)", MM),
         G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 10000, NULL, &error);
     g_assert_no_error(error);
     g_assert_nonnull(result);
@@ -377,7 +346,7 @@ static void test_calls(void)
     remove_call(0); settle();
     g_print("私有D-Bus：発着信・拒否・複数通話と保留・消失復帰・音声障害・出力/消音/全音量を確認しました\n");
 }
-static void test_mm_calls(GDBusNodeInfo *info, const GDBusInterfaceVTable *vtable, guint *voice)
+static void test_replacement(GDBusNodeInfo *info, const GDBusInterfaceVTable *vtable, guint *voice)
 {
     Fake f;
     fake_init(&f);
@@ -420,10 +389,10 @@ static void test_mm_calls(GDBusNodeInfo *info, const GDBusInterfaceVTable *vtabl
     mm_modem = MM_ROOT "/Modem/1";
     calls[0].present = TRUE;
     calls[0].state = "ringing";
-    calls[0].registration = g_dbus_connection_register_object(bus, calls[0].path, info->interfaces[2],
+    calls[0].registration = g_dbus_connection_register_object(bus, calls[0].path, info->interfaces[1],
                                                                vtable, &calls[0], NULL, NULL);
     g_assert_cmpuint(calls[0].registration, >, 0);
-    *voice = g_dbus_connection_register_object(bus, mm_modem, info->interfaces[3], vtable, NULL, NULL, NULL);
+    *voice = g_dbus_connection_register_object(bus, mm_modem, info->interfaces[2], vtable, NULL, NULL, NULL);
     g_assert_cmpuint(*voice, >, 0);
     opens = f.opens;
     emit(MM_ROOT, "org.freedesktop.DBus.ObjectManager", "InterfacesAdded",
@@ -470,16 +439,8 @@ int main(int argc, char **argv)
 {
     setlocale(LC_ALL, "");
     if (argc == 2 && g_str_equal(argv[1], "--rollback-only")) { test_rollback(); return 0; }
-    mm = argc == 3 && g_str_equal(argv[2], "--mm");
-    g_assert_true(mm || argc == 2);
-    if (mm) {
-        g_setenv("BANANUI_MODEM_BACKEND", "mm", TRUE);
-        calls[0].path = MM_ROOT "/Call/1";
-        calls[1].path = MM_ROOT "/Call/2";
-    } else {
-        g_unsetenv("BANANUI_MODEM_BACKEND");
-        test_rollback();
-    }
+    g_assert_cmpint(argc, ==, 2);
+    test_rollback();
     g_autoptr(GError) error = NULL;
     bus = g_dbus_connection_new_for_address_sync(g_getenv("DBUS_SESSION_BUS_ADDRESS"),
         G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT | G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION, NULL, NULL, &error);
@@ -490,27 +451,25 @@ int main(int argc, char **argv)
     g_assert_no_error(error);
     const GDBusInterfaceVTable root_vtable = { .method_call = managed };
     const GDBusInterfaceVTable call_vtable = { .get_property = get_call };
-    guint root = g_dbus_connection_register_object(bus, mm ? MM_ROOT : WROOMD_PATH, info->interfaces[0], &root_vtable, NULL, NULL, &error);
+    guint root = g_dbus_connection_register_object(bus, MM_ROOT, info->interfaces[0], &root_vtable, NULL, NULL, &error);
     g_assert_no_error(error);
     g_assert_cmpuint(root, >, 0);
-    guint voice = 0;
-    if (mm) {
-        voice = g_dbus_connection_register_object(bus, mm_modem, info->interfaces[3], &call_vtable, NULL, NULL, &error);
-        g_assert_no_error(error);
-        g_assert_cmpuint(voice, >, 0);
-    }
+    guint voice = g_dbus_connection_register_object(bus, mm_modem, info->interfaces[2], &call_vtable, NULL, NULL, &error);
+    g_assert_no_error(error);
+    g_assert_cmpuint(voice, >, 0);
     for (guint i = 0; i < G_N_ELEMENTS(calls); i++) {
-        calls[i].registration = g_dbus_connection_register_object(bus, calls[i].path, info->interfaces[mm ? 2 : 1],
+        calls[i].registration = g_dbus_connection_register_object(bus, calls[i].path, info->interfaces[1],
                                                                 &call_vtable, &calls[i], NULL, &error);
         g_assert_no_error(error);
         g_assert_cmpuint(calls[i].registration, >, 0);
     }
     own(TRUE);
-    if (mm) test_mm_calls(info, &call_vtable, &voice);
-    else { test_calls(); test_executable(argv[1]); }
+    test_calls();
+    test_executable(argv[1]);
+    test_replacement(info, &call_vtable, &voice);
     own(FALSE);
     for (guint i = 0; i < G_N_ELEMENTS(calls); i++) g_dbus_connection_unregister_object(bus, calls[i].registration);
-    if (voice) g_dbus_connection_unregister_object(bus, voice);
+    g_dbus_connection_unregister_object(bus, voice);
     g_dbus_connection_unregister_object(bus, root);
     g_object_unref(client);
     g_dbus_connection_close_sync(bus, NULL, NULL);
