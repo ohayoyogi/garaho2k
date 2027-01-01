@@ -6,7 +6,7 @@ Unlike ModemManager, it supports multi-SIM devices by design, as its D-Bus API i
 
 Currently, wroomd only supports Qualcomm SoCs with QRTR and has the following features:
 - SIM management and unlocking
-- Voice call management (the call audio path is opened and closed by a separate daemon, [`system/callaudio`](../callaudio/README.md), which follows the state of wroomd's calls)
+- Voice call management (opening and closing the call audio path based on wroomd's call state is implemented in a separate daemon, [`system/callaudio`](../callaudio/README.md))
 - Mobile network management
 - SMS receiving and sending
 
