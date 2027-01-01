@@ -152,7 +152,7 @@ int main(void)
 	g_rmdir("bananui-utils/files/Videos");
 	g_rmdir("bananui-utils/files");
 	g_rmdir("bananui-utils");
-	chdir("/");
+	g_assert_cmpint(chdir("/"), ==, 0);
 	g_rmdir(dir);
 	return 0;
 }
