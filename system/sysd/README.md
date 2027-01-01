@@ -13,7 +13,7 @@ The UI delegates `wpa_supplicant` control socket operations to `bananui-sysd`, w
 
 | Request | Success reply | Behavior |
 |---|---|---|
-| `wifi-status` | `ok wpa_state=<state> rssi=<dBm>` | Status protocol used by the shell, preserving existing error replies. |
+| `wifi-status` | `ok wpa_state=<state> rssi=<dBm>` | Status protocol used by the shell. |
 | `wifi-current` | `ok <state> <dBm> <ssidhex or ->` | Queries `STATUS` and, when connected, `SIGNAL_POLL` (missing RSSI falls back to `-90` dBm). |
 | `wifi-scan` | `ok` | Starts a scan (`err busy` if already scanning). |
 | `wifi-results` | `ok <count>` | Captures up to 24 scan results per connection, sorted by descending signal strength (omitting hidden SSIDs and deduplicating by strongest signal). |

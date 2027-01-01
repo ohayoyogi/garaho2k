@@ -33,7 +33,7 @@ meson install -C build
 | メソッド | 引数 | 説明 |
 |---|---|---|
 | `SetOutput` | `s` | `earpiece`（受話口）または `speaker`（スピーカー） |
-| `SetMuted` | `b` | マイク消音。コーデックの `TX1 Digital Volume` を最小化（上り音声ミキサーを切断すると約 15 秒でネットワーク側から切断されるためミキサーは維持） |
+| `SetMuted` | `b` | マイク消音。コーデックの `TX1 Digital Volume` を最小化（上り音声ミキサーは切断しない） |
 | `SetVolume` | `u` | `0`〜`10`。`0` はデジタル音量 `0`、`1`〜`10` は `84 - (10 - level) * 4` |
 
 読み取り専用プロパティは `Output(s)`、`Muted(b)`、`Volume(u)`、`Active(b)`（PCM 開始中のみ `true`）で、`PropertiesChanged` を通知します。

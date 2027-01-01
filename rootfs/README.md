@@ -23,7 +23,7 @@ rootfs/compare-rootfs.sh t            # ベースライン記録（rootfs/refere
 | `customize.sh` | `mmdebstrap` の customize hook（ホスト名、タイムゾーン `Asia/Tokyo`、空の `machine-id`、`sources.list`） |
 | `compare-rootfs.sh TREE` | パッケージ一覧と未所有ファイル一覧を生成し、`reference/` の記録と照合（バージョン番号は比較しない） |
 | `packages.txt` | 導入パッケージ一覧（`feedbackd` 系を除き `udev`・`seatd`・`wlr-randr` を追加） |
-| `packages-build.txt` | `packages.txt` のうちビルド専用パッケージの一覧（将来の軽量化用メモ） |
+| `packages-build.txt` | `packages.txt` のうちビルド専用パッケージの一覧 |
 
 ### パッケージバージョンの扱い
 

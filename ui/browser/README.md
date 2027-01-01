@@ -223,8 +223,8 @@ pages out at 320 CSS pixels.
   need a trusted user gesture (some pop-ups, file pickers, full-screen
   video) may not react.
 - Links inside `<iframe>`s are not reached in link mode; use pointer mode.
-- In a text field inside an `<iframe>`, Up/Down may stay in the field;
-  press the right soft key (Done) first.
+- In a text field inside an `<iframe>`, press the right soft key (Done)
+  before moving out with Up/Down.
 - Multiple-choice `<select multiple>` toggles one option per Select press.
 - A second start of the program brings the running window forward but does
   not open the URL given on the command line.
