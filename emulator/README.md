@@ -34,12 +34,7 @@ The Ubuntu package bundles `micromidp` (32-bit x86 build with its required 32-bi
 
 The Ubuntu package bundles `flashlite-player` (based on Ruffle). Copy a `.swf` file into `data/bananui-utils/files/` inside the state directory and open it from the data folder app. Clear or End closes it. `F3` (Mail) changes the drawing quality. Sound goes to the host sound server.
 
-To use a `.swf` file as the standby screen, select it in the data folder app and choose 待受に設定 from the menu. Four standby movies made for garaho2k are included in the package:
-
-```sh
-mkdir -p ~/.local/share/bananui-emu/data/bananui-utils/files
-cp /usr/lib/garaho2k-emulator/share/bananui/standby/*.swf ~/.local/share/bananui-emu/data/bananui-utils/files/
-```
+To use a `.swf` file as the standby screen, select it in the data folder app and choose 待受に設定 from the menu. Four standby movies made for garaho2k are included in the package and listed under 待受の見本 in the data folder app. That place is read-only.
 
 ### Key bindings
 
