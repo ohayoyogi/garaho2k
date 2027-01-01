@@ -23,12 +23,6 @@ generated_dbus_sources += gnome.gdbus_codegen('gnome-session-client-private-dbus
                                               interface_prefix: 'org.gnome.SessionManager',
                                               namespace: 'BshSessionClientPrivateDBus')
 
-generated_dbus_sources += gnome.gdbus_codegen('modem-dbus',
-                                              'de.abscue.obp.Bananui.Modem.xml',
-                                              object_manager: true,
-                                              interface_prefix: 'de.abscue.obp.Bananui',
-                                              namespace: 'BModemDBus')
-
 generated_dbus_sources += gnome.gdbus_codegen('notify-dbus',
                                               'org.freedesktop.Notifications.xml',
                                               interface_prefix: 'org.freedesktop',

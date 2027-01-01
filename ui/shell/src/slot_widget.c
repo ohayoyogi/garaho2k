@@ -62,7 +62,6 @@ G_DEFINE_TYPE (BshSlotWidget, bsh_slot_widget, G_TYPE_OBJECT)
 static char *
 get_slot_label (BshCellularSlot *slot)
 {
-  BshCellularManager *cm         = bsh_cellular_manager_get_default ();
   const char         *status_str = NULL;
 
   if (bsh_cellular_slot_get_card_present (slot)) {
@@ -85,9 +84,7 @@ get_slot_label (BshCellularSlot *slot)
     status_str = "not inserted";
   }
 
-  return g_strdup_printf ("%s: %s",
-                          bsh_cellular_manager_get_slot_name (cm, slot),
-                          status_str);
+  return g_strdup_printf ("SIM: %s", status_str);
 }
 
 

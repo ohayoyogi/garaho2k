@@ -28,7 +28,6 @@
 
 #include "call.h"
 #include "cellular_manager.h"
-#include "dbus/modem-dbus.h"
 #include "homescreen.h"
 #include "shell.h"
 #include "shell_ini.h"
@@ -44,9 +43,8 @@
 #define MM_PATH "/org/freedesktop/ModemManager1"
 static const char mm_call_iface[] = MM_NAME ".Call";
 static const char mm_bearer_iface[] = MM_NAME ".Bearer";
-/* The key under which the session service (bananui-settings-modem) keeps the single SIM's
- * name. The name is older than ModemManager here; changing it would lose the saved name. */
-#define MM_SLOT_PATH "/de/abscue/obp/Wroomd/qrtr/0"
+/* The key of the single SIM in "slots". */
+#define MM_SLOT_PATH "/de/abscue/obp/Bananui/SIMSlot/0"
 
 enum { MM_POWER_LOW = 2, MM_POWER_ON = 3 };
 enum { MM_SIM_PIN = 2, MM_SIM_PUK = 4 };
@@ -66,8 +64,8 @@ struct _BshCellularManager {
   GObject parent;
 
   unsigned int        watch_id;
-  GDBusObjectManager *object_manager, *config_object_manager;
-  GHashTable         *slots, *calls, *slot_config;
+  GDBusObjectManager *object_manager;
+  GHashTable         *slots, *calls;
   gboolean            power_save, power_started;
   GDBusConnection    *power_bus;
   guint               power_sub[2];
@@ -967,104 +965,6 @@ ini_changed_cb (BshCellularManager *self)
 }
 
 static void
-name_changed_cb (BshCellularManager *self)
-{
-  g_object_notify_by_pspec (G_OBJECT(self),
-                            props[BSH_CELLULAR_MANAGER_PROP_SLOTS]);
-}
-
-
-static void
-config_object_added_cb (BshCellularManager *self,
-                        GDBusObject        *object)
-{
-  GDBusInterface *interface;
-  const char     *path = g_dbus_object_get_object_path (object);
-
-  interface = g_dbus_object_get_interface (object, "de.abscue.obp.Bananui.SIMSlot");
-  if (BMODEM_DBUS_IS_SIMSLOT(interface)) {
-    BModemDBusSIMSlot *slot        = BMODEM_DBUS_SIMSLOT(interface);
-    const char        *wroomd_path = bmodem_dbus_simslot_get_wroomd_path (slot);
-
-    g_debug ("Found configuration for %s at %s", wroomd_path, path);
-    g_hash_table_insert (self->slot_config,
-		    	 g_strdup (wroomd_path),
-			 g_object_ref (interface));
-    g_object_notify_by_pspec (G_OBJECT(self),
-                              props[BSH_CELLULAR_MANAGER_PROP_SLOTS]);
-    g_signal_connect_object (slot,
-                             "notify::name",
-                             G_CALLBACK(name_changed_cb),
-                             G_OBJECT(self),
-                             G_CONNECT_SWAPPED);
-  }
-}
-
-
-static void
-config_object_removed_cb (BshCellularManager *self,
-                          GDBusObject        *object)
-{
-  GDBusInterface *interface;
-  const char     *path = g_dbus_object_get_object_path (object);
-
-  interface = g_dbus_object_get_interface (object, "de.abscue.obp.Bananui.SIMSlot");
-  if (BMODEM_DBUS_IS_SIMSLOT(interface)) {
-    BModemDBusSIMSlot *slot        = BMODEM_DBUS_SIMSLOT(interface);
-    const char        *wroomd_path = bmodem_dbus_simslot_get_wroomd_path (slot);
-
-    g_debug ("Configuration for %s at %s removed", wroomd_path, path);
-    /* wroomd_path is not expected to change */
-    g_hash_table_remove (self->slot_config, wroomd_path);
-    g_object_notify_by_pspec (G_OBJECT(self),
-                              props[BSH_CELLULAR_MANAGER_PROP_SLOTS]);
-  }
-}
-
-
-static void
-add_config_objects (BshCellularManager *self)
-{
-  GList *objects, *object;
-
-  objects = g_dbus_object_manager_get_objects (self->config_object_manager);
-  for (object = objects; object; object = object->next) {
-    config_object_added_cb (self, G_DBUS_OBJECT (object->data));
-  }
-
-  g_list_free_full (objects, g_object_unref);
-}
-
-
-static void
-config_object_manager_cb (GDBusConnection    *connection,
-                          GAsyncResult       *res,
-                          BshCellularManager *manager)
-{
-  g_autoptr(BshCellularManager) self = manager;
-  g_autoptr(GError) error = NULL;
-
-  self->config_object_manager =
-    bmodem_dbus_object_manager_client_new_for_bus_finish (res, &error);
-  if (!self->config_object_manager) {
-    g_warning ("Error creating object manager client: %s", error->message);
-    return;
-  }
-
-  g_debug ("Got configuration object manager");
-
-  g_signal_connect_swapped (self->config_object_manager,
-                            "object-added",
-                            G_CALLBACK (config_object_added_cb), self);
-  g_signal_connect_swapped (self->config_object_manager,
-                            "object-removed",
-                            G_CALLBACK (config_object_removed_cb), self);
-
-  add_config_objects (self);
-}
-
-
-static void
 bsh_cellular_manager_constructed (GObject *object)
 {
   BshCellularManager *self = BSH_CELLULAR_MANAGER (object);
@@ -1093,15 +993,6 @@ bsh_cellular_manager_constructed (GObject *object)
       G_BUS_TYPE_SYSTEM, G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START,
       MM_NAME, MM_PATH, NULL, NULL, NULL, NULL, mm_manager_ready, g_object_ref (self));
   }
-
-  bmodem_dbus_object_manager_client_new_for_bus (
-    G_BUS_TYPE_SESSION,
-    G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_NONE,
-    "de.abscue.obp.Bananui.Modem",
-    "/de/abscue/obp/Bananui/SIMSlot",
-    NULL,
-    (GAsyncReadyCallback) config_object_manager_cb,
-    g_object_ref (self));
 }
 
 
@@ -1115,7 +1006,6 @@ bsh_cellular_manager_dispose (GObject *object)
   for (guint i = 0; i < G_N_ELEMENTS (self->ini_monitors); i++)
     g_clear_object (&self->ini_monitors[i]);
   g_clear_object (&self->object_manager);
-  g_clear_object (&self->config_object_manager);
   g_clear_handle_id (&self->power_save_retry, g_source_remove);
   if (self->power_bus) {
     for (guint i = 0; i < G_N_ELEMENTS (self->power_sub); i++)
@@ -1137,7 +1027,6 @@ bsh_cellular_manager_dispose (GObject *object)
     g_clear_object (&self->mm_data_pending);
   }
   g_clear_pointer (&self->slots, g_hash_table_unref);
-  g_clear_pointer (&self->slot_config, g_hash_table_unref);
   g_clear_pointer (&self->calls, g_hash_table_unref);
   g_clear_pointer (&self->data_apn, g_free);
 
@@ -1185,10 +1074,6 @@ bsh_cellular_manager_init (BshCellularManager *self)
                                        g_object_unref);
   self->rfkill_applied = -1;
   self->radio_applied = -1;
-  self->slot_config = g_hash_table_new_full (g_str_hash,
-                                             g_str_equal,
-                                             g_free,
-                                             g_object_unref);
 }
 
 
@@ -1205,37 +1090,6 @@ bsh_cellular_manager_get_default (void)
 }
 
 
-const char *
-bsh_cellular_manager_get_slot_name (BshCellularManager   *self,
-                                    BshCellularSlot *slot)
-{
-  BModemDBusSIMSlot *conf = g_hash_table_lookup (self->slot_config, MM_SLOT_PATH);
-
-  /* A single SIM can retain its session name across a change of modem transport. */
-  if (!conf && g_hash_table_size (self->slot_config) == 1) {
-    GHashTableIter iter;
-    gpointer value;
-
-    g_hash_table_iter_init (&iter, self->slot_config);
-    if (g_hash_table_iter_next (&iter, NULL, &value))
-      conf = value;
-  }
-  return conf ? bmodem_dbus_simslot_get_name (conf) : "SIM";
-}
-
-static int
-compare_slot_paths (gconstpointer a, gconstpointer b, gpointer user_data)
-{
-  BshCellularManager   *self          = user_data;
-  BshCellularSlot *const *slot_a = a;
-  BshCellularSlot *const *slot_b = b;
-
-  return strcmp (
-    bsh_cellular_manager_get_slot_name (self, *slot_a),
-    bsh_cellular_manager_get_slot_name (self, *slot_b));
-}
-
-
 GPtrArray *
 bsh_cellular_manager_get_sim_slots (BshCellularManager *self)
 {
@@ -1248,8 +1102,6 @@ bsh_cellular_manager_get_sim_slots (BshCellularManager *self)
   while (g_hash_table_iter_next (&slot_iter, &path, &slot)) {
     g_ptr_array_add (slots, slot);
   }
-
-  g_ptr_array_sort_with_data (slots, compare_slot_paths, self);
 
   return slots;
 }

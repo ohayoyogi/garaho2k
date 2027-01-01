@@ -30,8 +30,6 @@ GPtrArray          *bsh_cellular_manager_get_sim_slots   (BshCellularManager   *
 gboolean bsh_cellular_slot_is_selectable (BshCellularSlot *slot);
 BshCellularSlot *bsh_cellular_manager_get_emergency_slot (BshCellularManager *self,
                                                              const char *number);
-const char         *bsh_cellular_manager_get_slot_name   (BshCellularManager   *self,
-                                                          BshCellularSlot *slot);
 gboolean            bsh_cellular_manager_is_modem_locked (BshCellularManager   *self);
 gboolean            bsh_cellular_manager_has_calls       (BshCellularManager   *self);
 void bsh_cellular_manager_start_power_save (BshCellularManager *self, gboolean asleep);
