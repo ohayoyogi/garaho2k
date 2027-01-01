@@ -491,8 +491,8 @@ static void handle_deactivate(void *data, struct zwp_input_method_v2 *input_meth
 	im_deactivated(data);
 }
 
-/* The focused app went away. phoc sends no deactivate when the text input's
- * surface is destroyed, which left the mode indicator on over the standby. */
+/* The focused app went away. A compositor may send no deactivate when the text
+ * input's surface is destroyed; the mode indicator must not stay on over the standby. */
 void bsh_input_method_focus_gone(struct bsh_input_method *im)
 {
 	/* next_state too: activate sets it before the first done, and it is what

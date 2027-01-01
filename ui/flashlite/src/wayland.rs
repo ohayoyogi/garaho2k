@@ -206,7 +206,7 @@ impl State {
             t.set_app_id(flashlite_player::APP_ID.into());
             t.set_title("flashlite-player".into());
             // Commit the role first: a fullscreen request before the initial commit is
-            // scheduled on an uninitialized xdg_surface (phoc logs it and drops it).
+            // scheduled on an uninitialized xdg_surface, and a compositor may drop it.
             s.commit();
             t.set_fullscreen(None);
             self.xdg = Some(x);

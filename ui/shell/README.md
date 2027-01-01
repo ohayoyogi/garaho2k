@@ -1,5 +1,5 @@
 Bananui's user-facing shell, to be used with [labwc](https://github.com/labwc/labwc) (`data/labwc`)
-or [phoc](https://gitlab.gnome.org/World/Phosh/phoc), and intended as a simple keypad-oriented replacement for phosh.
+and intended as a simple keypad-oriented replacement for phosh.
 
 This repository contains a lot of code taken from phosh, slightly modified
 to work with Bananui.

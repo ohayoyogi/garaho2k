@@ -1,28 +1,10 @@
 #!/bin/sh
+# Start the shell in labwc, with the scale of shell.ini on every output.
 set -eu
 scale=$(sed -n 's/^scale *= *//p' /etc/bananui/shell.ini 2>/dev/null | tail -n 1)
 case "$scale" in ''|*[!0-9.]*) scale=2;; esac
-conf="$XDG_RUNTIME_DIR/phoc.ini"
-if [ -f /etc/bananui/phoc.ini ]; then
-    # shell.ini owns the scale: drop any scale the base config sets.
-    sed '/^scale *=/d' /etc/bananui/phoc.ini > "$conf"
-else
-    : > "$conf"
-fi
-# phoc only matches [output:NAME] sections (no wildcard), so write the scale for every DRM
-# connector. wlroots names outputs like the sysfs connectors without the "cardN-" prefix.
-for c in ${BANANUI_DRM_SYSFS:-/sys/class/drm}/card*-*; do
-    [ -e "$c" ] || continue
-    name=${c##*/}
-    name=${name#card*-}
-    case "$name" in Writeback-*) continue;; esac
-    if grep -qxF "[output:$name]" "$conf"; then
-        sed -i "/^\[output:$name\]\$/a scale=$scale" "$conf"
-    else
-        printf '\n[output:%s]\nscale=%s\n' "$name" "$scale" >> "$conf"
-    fi
-done
+export BANANUI_LABWC_SCALE="$scale" BANANUI_LABWC_SHELL=/usr/libexec/bananui-shell
 for hook in /etc/bananui/session.d/*.sh; do
     [ -f "$hook" ] && . "$hook"
 done
-exec /usr/bin/phoc -C "$conf" -E /usr/libexec/bananui-shell
+exec /usr/share/bananui/labwc/run.sh

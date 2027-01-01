@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <labwc_config>
-  <!-- Match phoc's key repeat. An unused binding suppresses labwc's defaults. -->
+  <!-- Key repeat of the phone's keypad. An unused binding suppresses labwc's defaults. -->
   <keyboard>
     <repeatRate>33</repeatRate>
     <repeatDelay>500</repeatDelay>

@@ -51,7 +51,7 @@ ln -s "$tmp/elsewhere" "$config"
 rm "$tmp/backend-cache"
 . "$tmp/session"
 test "$UI_MODEM_BACKEND" = mm
-test "$(cat "$tmp/session-cache")" = 'root labwc'
+test "$(cat "$tmp/session-cache")" = root
 # kyf31.nocell wins over the configuration: no daemon drives the modem.
 echo 'panic=5 kyf31.nocell' > "$tmp/cmdline"
 rm "$tmp/backend-cache"
@@ -135,7 +135,7 @@ rm "$config"
 printf '[modem]\nbackend=mm\n[radio]\nairplane=true\n' > "$config"
 echo mm > "$tmp/backend-cache"
 for seat in root seatd; do
-	echo "$seat phoc" > "$tmp/session-cache"
+	echo "$seat" > "$tmp/session-cache"
 	. "$tmp/session"
 	ui_runtime() { :; }
 	mkdir -p "$R$UI_HOME/.config/bananui"

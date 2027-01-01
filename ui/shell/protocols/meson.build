@@ -14,8 +14,6 @@ wl_protos = [
   [wl_protocol_dir, 'unstable/text-input/text-input-unstable-v3.xml'],
   [wl_protocol_dir, 'unstable/xdg-output/xdg-output-unstable-v1.xml'],
   ['input-method-unstable-v2.xml'],
-  ['phoc-layer-shell-effects-unstable-v1.xml'],
-  ['phosh-private.xml'],
   ['virtual-keyboard-unstable-v1.xml'],
   ['wlr-foreign-toplevel-management-unstable-v1.xml'],
   ['wlr-gamma-control-unstable-v1.xml'],

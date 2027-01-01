@@ -17,14 +17,12 @@
  */
 #define G_LOG_DOMAIN "bsh-launch-context"
 
-#include "bsh_wayland.h"
 #include "shell.h"
 #include "homescreen.h"
 #include "launch_context.h"
 
 typedef struct _BshLaunchContext {
 	GAppLaunchContext parent;
-	struct phosh_private_startup_tracker *startup_tracker;
 } BshLaunchContext;
 
 G_DEFINE_TYPE(BshLaunchContext, bsh_launch_context, G_TYPE_APP_LAUNCH_CONTEXT)
@@ -32,45 +30,6 @@ G_DEFINE_TYPE(BshLaunchContext, bsh_launch_context, G_TYPE_APP_LAUNCH_CONTEXT)
 GAppLaunchContext *bsh_launch_context_new(void)
 {
 	return g_object_new(BSH_TYPE_LAUNCH_CONTEXT, NULL);
-}
-
-static void handle_startup_id(void *data,
-		struct phosh_private_startup_tracker *startup_tracker,
-		const char *startup_id,
-		uint32_t protocol,
-		uint32_t flags)
-{
-	g_debug("Compositor reported startup ID: %s", startup_id);
-}
-
-static void handle_launched(void *data,
-		struct phosh_private_startup_tracker *startup_tracker,
-		const char *startup_id,
-		uint32_t protocol,
-		uint32_t flags)
-{
-	g_debug("Compositor reported launch: %s", startup_id);
-}
-
-static const struct phosh_private_startup_tracker_listener
-startup_tracker_listener = {
-	.startup_id = handle_startup_id,
-	.launched = handle_launched,
-};
-
-static void init_startup_tracker(BshLaunchContext *self)
-{
-	struct phosh_private *pp = bsh_wayland_get_phosh_private(bsh_wayland_get_default());
-	if(!pp) return;
-	self->startup_tracker = phosh_private_get_startup_tracker(pp);
-	phosh_private_startup_tracker_add_listener(self->startup_tracker,
-			&startup_tracker_listener, self);
-}
-
-static void bsh_launch_context_constructed(GObject *object)
-{
-	BshLaunchContext *self = BSH_LAUNCH_CONTEXT(object);
-	init_startup_tracker(self);
 }
 
 static char *bsh_launch_context_get_display(GAppLaunchContext *context,
@@ -111,10 +70,7 @@ static void bsh_launch_context_launch_started(GAppLaunchContext *context,
 
 static void bsh_launch_context_class_init(BshLaunchContextClass *cls)
 {
-	GObjectClass *object_class = G_OBJECT_CLASS(cls);
 	GAppLaunchContextClass *lc_class = G_APP_LAUNCH_CONTEXT_CLASS(cls);
-
-	object_class->constructed = bsh_launch_context_constructed;
 
 	lc_class->get_display = bsh_launch_context_get_display;
 	lc_class->get_startup_notify_id = bsh_launch_context_get_startup_notify_id;

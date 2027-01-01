@@ -56,7 +56,7 @@ garaho2k 本体は、`/cache` パーティションの `extlinux.conf` から起
 
 ## 5. UI スタックとアプリケーション
 
-- **コンポジタ**: パッチ済み `labwc`（[`patches/labwc/`](../../patches/labwc/)）を CPU 描画（`WLR_RENDERER=pixman`）で実行します。GPU（Adreno 304）を使わないことで消費電力を抑え、GPU ハングによるリセットを防いでいます。`labwc` の構成要素が揃っていない場合はフォールバックとして `phoc` を使用します。
+- **コンポジタ**: パッチ済み `labwc`（[`patches/labwc/`](../../patches/labwc/)）を CPU 描画（`WLR_RENDERER=pixman`）で実行します。GPU（Adreno 304）を使わないことで消費電力を抑え、GPU ハングによるリセットを防いでいます。`labwc` は UI の起動に必須で、ほかのコンポジタには対応していません。
 - **UI ツールキット（`ui/libbananui`）**: テンキー・ソフトキー操作と日本語かなマルチタップ入力を備えたライブラリです。`/proc/device-tree/compatible` に応じて `data/devices/<compatible>.ini` を自動で読み込みます。
 - **セッション権限**: UI セッションは一般ユーザー（`phone`）で動作し、ウェイクロック・機内モード・Wi-Fi 設定・画面録画保存などの特権操作は root 権限の [`system/sysd`](../../system/sysd/) が代行します。
 - **シェル（`ui/shell`）**: 待ち受け画面（時計・カレンダー・Flash 待ち受け連携）、アプリランチャ、通知管理、クイック設定、かな漢字変換（Anthy）、画面録画、電源管理を提供します。

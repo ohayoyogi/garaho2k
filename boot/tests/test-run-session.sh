@@ -51,14 +51,17 @@ setsid() {
 	"$tmp/bin/unshare" "$@"
 }
 
-# Extract the launcher and its selection block so the test runs production code
+# Extract the launcher and its check of the files so the test runs production code
 # without the boot-time device setup or shutdown handlers.
 sed -n '/ui_exec/q; /^export MESA_SHADER_CACHE_MAX_SIZE=/p' "$script" > "$tmp/cache"
-sed -n '/^compositor=phoc$/,/^# Private FIFO/{ /^# Private FIFO/!p; }' "$script" > "$tmp/select"
+sed -n '/^labwc_config=/,/^}$/p' "$script" > "$tmp/files"
 sed -n '/^run_session() {$/,/^}$/p' "$script" > "$tmp/run"
 . "$tmp/run"
+. "$tmp/files"
 unset BANANUI_LABWC_OUTPUT BANANUI_LABWC_SCALE LABWC_HIDE_CURSOR_AT_START
-for file in usr/bin/labwc usr/bin/wlr-randr "${config_dir#/}/start.sh"; do
+LOG=$tmp/log
+mkdir -p "$LOG" "$R/usr/local/libexec"
+for file in usr/local/libexec/bananui-shell usr/bin/labwc usr/bin/wlr-randr "${config_dir#/}/start.sh"; do
 	touch "$R/$file"
 	chmod +x "$R/$file"
 done
@@ -82,17 +85,9 @@ check_run() {
 				--inh-caps=-all --ambient-caps=-all
 		fi
 		printf '%s\n' "$@" 'runtime=/run/bananui' "seat=$LIBSEAT_BACKEND"
-		case $3 in
-		/usr/bin/labwc) printf '%s\n' 'output=DSI-1' 'scale=1.5' 'cursor=1' ;;
-		/usr/bin/phoc) printf '%s\n' 'output=' 'scale=' 'cursor=' ;;
-		esac
+		printf '%s\n' 'output=DSI-1' 'scale=1.5' 'cursor=1'
 	} > "$tmp/expected"
 	diff -u "$tmp/expected" "$trace"
-}
-
-check_phoc() {
-	check_run /usr/bin/dbus-run-session -- /usr/bin/phoc \
-		-C /etc/bananui/phoc-kyf31.ini -E /usr/local/libexec/bananui-shell
 }
 
 for UI_UID in 0 1100; do
@@ -101,23 +96,31 @@ for UI_UID in 0 1100; do
 	. "$tmp/cache"
 	export LIBSEAT_BACKEND=noop
 	[ "$UI_UID" = 0 ] || LIBSEAT_BACKEND=seatd
-	UI_COMPOSITOR=phoc
-	. "$tmp/select"
-	check_phoc
+	check_files 2> "$tmp/stderr"
 	test ! -s "$tmp/stderr"
-	UI_COMPOSITOR=labwc
-	. "$tmp/select"
 	check_run /usr/bin/dbus-run-session -- /usr/bin/labwc \
 		-C "$config_dir" -S "$config_dir/start.sh"
 	test ! -s "$tmp/stderr"
 done
 
-for file in /usr/bin/labwc /usr/bin/wlr-randr "$config_dir/rc.xml" "$config_dir/start.sh"; do
+# Without one of these the UI does not start, and both logs name the file.
+for file in /usr/local/libexec/bananui-shell /usr/bin/labwc "$config_dir/start.sh"; do
 	mv "$R$file" "$tmp/missing"
-	. "$tmp/select"
-	check_phoc
-	grep -Fxq 'kyf31-bananui: labwc, wlr-randr or session files missing; falling back to phoc' "$tmp/stderr"
+	: > "$LOG/bananui.log"
+	if check_files 2> "$tmp/stderr"; then
+		echo "started without $file" >&2
+		exit 1
+	fi
+	test "$(cat "$tmp/stderr")" = "kyf31-bananui: $file is missing; the UI cannot start"
+	cmp "$tmp/stderr" "$LOG/bananui.log"
+	mv "$tmp/missing" "$R$file"
+done
+# Without one of these it starts, with a warning.
+for file in /usr/bin/wlr-randr "$config_dir/rc.xml"; do
+	mv "$R$file" "$tmp/missing"
+	check_files 2> "$tmp/stderr"
+	test "$(cat "$tmp/stderr")" = "kyf31-bananui: $file is missing; the screen may look wrong"
 	mv "$tmp/missing" "$R$file"
 done
 
-echo "Session launch arguments, environment and compositor fallback passed"
+echo "Session launch arguments, environment and missing files passed"

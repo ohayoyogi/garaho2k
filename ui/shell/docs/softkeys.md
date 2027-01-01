@@ -64,7 +64,7 @@ protocol.
 The current library ignores later xdg-toplevel size changes after the first
 configure. Changing this safely requires managing buffers still in compositor
 use and testing resize while a frame is pending; it is left unchanged here.
-The fixed bar is present before apps map. In phoc, fullscreen clients cover TOP
+The fixed bar is present before apps map. In labwc, fullscreen clients cover TOP
 and ignore the exclusive zone; clients using this bar must reserve the bottom
 40 logical pixels in their own drawing.
 
@@ -79,5 +79,5 @@ state only; it cannot place, answer, or reject a real call.
 
 `tests/mock-call-shot.sh` wraps this fixture in a private session bus and a
 headless compositor. It refuses to run as root so the test shell cannot acquire
-real kernel wake locks. It requires phoc and grim and takes the fixture binary,
-headless phoc configuration, shell binary and output image as arguments.
+real kernel wake locks. It requires labwc, wlr-randr and grim and takes the
+fixture binary, shell binary and output image as arguments.

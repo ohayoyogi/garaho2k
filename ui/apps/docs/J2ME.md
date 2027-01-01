@@ -73,8 +73,8 @@ lib-dir=/absolute/path/to/runtime/lib
 `ui/apps` ディレクトリから実行します。
 
 - `meson test -C build`: 保存・応答解析・引数生成の単体テスト
-- `scripts/smoke-j2me.sh`: 合成ランタイムと `phoc` による UI テスト
-- `scripts/smoke-j2me-native.sh`: 実ランタイム（一時フォルダ上で `SizeMIDlet` の登録・起動・削除）の統合テスト（`bananui-shell`、`phoc`、`wtype`、`grim`、D-Bus、`rg` が必要）
+- `scripts/smoke-j2me.sh`: 合成ランタイムと `labwc` による UI テスト
+- `scripts/smoke-j2me-native.sh`: 実ランタイム（一時フォルダ上で `SizeMIDlet` の登録・起動・削除）の統合テスト（`bananui-shell`、`labwc`、`wlr-randr`、`wtype`、`grim`、D-Bus、`rg` が必要）
 
 ```sh
 BU_TEST_PREFIX=PREFIX \

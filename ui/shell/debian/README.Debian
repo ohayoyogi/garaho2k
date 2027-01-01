@@ -3,16 +3,16 @@ bananui-shell の Debian パッケージ
 このパッケージは、Debian の端末で Bananui を VT 7 のセッションとして動かす
 bananui-session.service を入れます。garaho2k の携帯では、このサービスは使いません。
 携帯では initramfs のスクリプト（boot/initramfs/kyf31-bananui）が、一般ユーザー phone で
-コンポジタの labwc（部品がそろわないときは phoc）を起動します。
+コンポジタの labwc を起動します。
 
 bananui-session.service
 -----------------------
 - root の VT 7 のセッションとして動きます。権限の分け方とログインの方法は、
   端末ごとに設定してください。
-- /usr/libexec/bananui-system-session が phoc を起動します。/etc/bananui/phoc.ini に
-  shell.ini の scale を足した設定を、$XDG_RUNTIME_DIR/phoc.ini に作ります。
-- phoc は [output:*] を解釈しません。そのため、/sys/class/drm の各コネクタ（DSI-1 など）に
-  ついて [output:名前] に scale を書きます。/etc/bananui/phoc.ini の scale の行は使いません。
+- /usr/libexec/bananui-system-session が labwc を起動します。画面の倍率には、
+  /etc/bananui/shell.ini の scale を使います（起動時に接続されているすべての画面が対象）。
+- root で動かすため、root での起動を許可するパッチを当てた labwc が必要です
+  （リポジトリの patches/labwc）。Debian 標準の labwc は root では起動しません。
 - 蓋、外部の画面、キーボードの配列、power-request FIFO は扱いません。必要なら、端末の側で
   systemd の drop-in か /etc/bananui/session.d/*.sh を用意してください。
-  session.d のフックは、phoc を起動する前に読み込まれます。
+  session.d のフックは、labwc を起動する前に読み込まれます。

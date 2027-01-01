@@ -16,7 +16,22 @@ fi
 export BANANUI_MODEM_BACKEND="$UI_MODEM_BACKEND"
 # Bound the shader cache on userdata for UI clients, including software GL.
 export MESA_SHADER_CACHE_MAX_SIZE=32M
-[ -x "$R/usr/local/libexec/bananui-shell" ] || exit 1
+# Without these there is nothing to show. kyf31-ui sends this output to the kernel log.
+labwc_config=/usr/local/share/bananui/labwc
+check_files() {
+	rc=0
+	for f in /usr/local/libexec/bananui-shell /usr/bin/labwc "$labwc_config/start.sh"; do
+		[ -x "$R$f" ] && continue
+		echo "kyf31-bananui: $f is missing; the UI cannot start" | tee -a "$LOG/bananui.log" >&2
+		rc=1
+	done
+	# labwc runs without these, but not as the UI expects it.
+	for f in /usr/bin/wlr-randr "$labwc_config/rc.xml"; do
+		[ -r "$R$f" ] || echo "kyf31-bananui: $f is missing; the screen may look wrong" >&2
+	done
+	return "$rc"
+}
+check_files || exit 1
 for d in proc sys dev dev/pts; do
 	mkdir -p "$R/$d"
 	grep -q " $R/$d " /proc/mounts || mount -o bind "/$d" "$R/$d"
@@ -83,18 +98,6 @@ m=$R/usr/local/lib/modules/$(uname -r)/snd-aloop.ko
 if [ -f "$m" ] && [ -f "$R/usr/local/share/kyf31/kyf31-audio-tee.conf" ] &&
    { grep -q '^snd_aloop ' /proc/modules || insmod "$m" index=1 pcm_substreams=2; }; then
 	cp "$R/usr/local/share/kyf31/kyf31-audio-tee.conf" "$R/run/kyf31-audio-tee.conf"
-fi
-# phoc is the default, including when an opt-in labwc install is incomplete.
-compositor=phoc
-labwc_config=/usr/local/share/bananui/labwc
-labwc_fallback=
-if [ "$UI_COMPOSITOR" = labwc ]; then
-	if [ -x "$R/usr/bin/labwc" ] && [ -x "$R/usr/bin/wlr-randr" ] &&
-	   [ -r "$R$labwc_config/rc.xml" ] && [ -x "$R$labwc_config/start.sh" ]; then
-		compositor=labwc
-	else
-		labwc_fallback='kyf31-bananui: labwc, wlr-randr or session files missing; falling back to phoc'
-	fi
 fi
 # Private FIFO accepts only explicit menu actions. A UI retry gets a fresh reader.
 power_fifo=$SYS/power-request
@@ -578,19 +581,6 @@ fi
 scale=$(printf '%s\n' "$shell_ini" | awk -F= '/^\[/ { s = ($0 == "[display]") }
 	s && $1 ~ /^ *scale *$/ { v = $2; gsub(/ /, "", v) }
 	END { if (v ~ /^[0-9]+(\.[0-9]+)?$/ && v + 0 >= 1 && v + 0 <= 4) print v; else print 2 }') || scale=2
-# The panel is Unknown-1 under simpledrm and DSI-1 under msm-mdp3-lite.
-cat > "$R/etc/bananui/phoc-kyf31.ini" <<CONF
-[core]
-xwayland=false
-
-[output:Unknown-1]
-mode=480x854
-scale=$scale
-
-[output:DSI-1]
-mode=480x854
-scale=$scale
-CONF
 # Translate the stock KYF31 evdev ABI to feature-phone keysyms.
 # The vendor pound code (253) has no upstream XKB key name.
 if ! grep -q '<I261>' "$R/usr/share/X11/xkb/keycodes/evdev"; then
@@ -720,24 +710,18 @@ if [ ! -e "$SYS/log-started" ]; then
 	: > "$log"
 	: > "$SYS/log-started"
 fi
-if [ "$UI_UID" != 0 ] && [ "$compositor" = labwc ]; then
+if [ "$UI_UID" != 0 ]; then
 	ui_x11_dir "$R" || echo "kyf31-bananui: cannot prepare /tmp/.X11-unix" >&2
 fi
 # Stream in bounded chunks so a noisy compositor cannot fill userdata.
 # Oversized lines are truncated; each log file is at most 1 MiB.
 run_session() {
-	if [ "$compositor" = labwc ]; then
-		# Inherit these through the namespace and credential changes so
-		# start.sh can configure the output before launching the shell.
-		export BANANUI_LABWC_OUTPUT=DSI-1 BANANUI_LABWC_SCALE=$scale \
-			LABWC_HIDE_CURSOR_AT_START=1
-		set -- /usr/bin/dbus-run-session -- /usr/bin/labwc \
-			-C "$labwc_config" -S "$labwc_config/start.sh"
-	else
-		[ -z "$labwc_fallback" ] || echo "$labwc_fallback" >&2
-		set -- /usr/bin/dbus-run-session -- /usr/bin/phoc \
-			-C /etc/bananui/phoc-kyf31.ini -E /usr/local/libexec/bananui-shell
-	fi
+	# Inherit these through the namespace and credential changes so
+	# start.sh can configure the output before launching the shell.
+	export BANANUI_LABWC_OUTPUT=DSI-1 BANANUI_LABWC_SCALE=$scale \
+		LABWC_HIDE_CURSOR_AT_START=1
+	set -- /usr/bin/dbus-run-session -- /usr/bin/labwc \
+		-C "$labwc_config" -S "$labwc_config/start.sh"
 	if [ "$UI_UID" = 0 ]; then
 		chroot "$R" "$@"
 	else

@@ -30,7 +30,7 @@ EDITS = ("/.config/bananui/home.ini", "/.config/bananui/shell.ini", RUNTIME,
          "/.cache/flashlite-player/levels", "/.cache/flashlite-player/quality")
 RUNNING = re.compile(
     r"^(?:(?:bananui|kyf31)-(?:shell|smsd|calllogd|alarmd)|"
-    r"kyf31-(?:bananui|ui|mtp)|phoc|labwc|umtprd|"
+    r"kyf31-(?:bananui|ui|mtp)|labwc|umtprd|"
     r"(?:keypad-)?browser|WebKitWebProcess|micromidp)(?:$|[-.])"
 )
 DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW

@@ -55,7 +55,7 @@ rootfs/compare-rootfs.sh t            # ベースライン記録（rootfs/refere
 ## ベース rootfs に含めないもの
 
 - **garaho2k 本体のプログラム群**（`/usr/local`、`/opt`）: [ビルド・デプロイ・検証ガイド](../docs/development/build-and-deploy.md) の手順でビルドして追加インストールします（D-Bus ポリシー、アイコン、`/etc/default/wroomd` を含む）。
-- **起動時に initramfs が生成するファイル**: `/etc/bananui/phoc-kyf31.ini`、`/etc/xkb/`、`/usr/share/X11/xkb/symbols/kyf31`、`keycodes/evdev` 追記。
+- **起動時に initramfs が生成するファイル**: `/etc/xkb/`、`/usr/share/X11/xkb/symbols/kyf31`、`keycodes/evdev` 追記。
 - **ファームウェア**: 起動時に端末の `modem` パーティション（p1）を `/usr/lib/firmware` へ読み取り専用マウントします。
 - **端末固有データ**: dropbear ホスト鍵、`/root/.ssh/authorized_keys`、Wi-Fi 設定（`/data/local/kyf31/wifi/`）、モデム EFS コピー、ユーザーデータ（`/var/lib/bananui`、`/var/lib/wroomd`）、`machine-id`（初回インストール時に `scripts/first-install.py` が生成）。SMS 経路の復元マーカーがある場合は `/var/lib/bananui-modem`（`root`、ディレクトリ `0700`・ファイル `0600`）も引き継ぎます。
 

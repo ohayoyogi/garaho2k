@@ -24,10 +24,8 @@
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
 #include "xdg-output-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
-#include "phoc-layer-shell-effects-unstable-v1-client-protocol.h"
 
 /* This goes past the other wl protocols since it might need their structs */
-#include "phosh-private-client-protocol.h"
 
 #include <glib-object.h>
 
@@ -49,12 +47,6 @@ typedef enum {
   BSH_WAYLAND_SEAT_CAPABILITY_TOUCH    = (1 << 2),
 } BshWaylandSeatCapabilities;
 
-/* Versions of phosh-private protocol that add certain features */
-#define BSH_PRIVATE_GET_THUMBNAIL_SINCE  4
-#define BSH_PRIVATE_KBD_EVENTS_SINCE     5
-#define BSH_PRIVATE_STARTUP_NOTIFY_SINCE 6
-#define BSH_PRIVATE_SHELL_READY_SINCE    6
-
 #define BSH_TYPE_WAYLAND bsh_wayland_get_type()
 
 G_DECLARE_FINAL_TYPE (BshWayland, bsh_wayland, BSH, WAYLAND, GObject)
@@ -64,8 +56,6 @@ GHashTable                           *bsh_wayland_get_wl_outputs (BshWayland *se
 gboolean                              bsh_wayland_has_wl_output  (BshWayland *self,
                                                                     struct wl_output *wl_output);
 struct ext_idle_notifier_v1          *bsh_wayland_get_ext_idle_notifier_v1 (BshWayland *self);
-struct phosh_private                 *bsh_wayland_get_phosh_private (BshWayland *self);
-uint32_t                              bsh_wayland_get_phosh_private_version (BshWayland *self);
 struct wl_seat                       *bsh_wayland_get_wl_seat (BshWayland *self);
 struct wl_shm                        *bsh_wayland_get_wl_shm (BshWayland *self);
 struct xdg_wm_base                   *bsh_wayland_get_xdg_wm_base (BshWayland *self);
@@ -81,6 +71,5 @@ struct zwp_virtual_keyboard_manager_v1 *bsh_wayland_get_zwp_virtual_keyboard_man
 struct zwlr_virtual_pointer_manager_v1 *bsh_wayland_get_zwlr_virtual_pointer_manager_v1 (BshWayland *self);
 void                                  bsh_wayland_roundtrip (BshWayland *self);
 BshWaylandSeatCapabilities            bsh_wayland_get_seat_capabilities (BshWayland *self);
-struct zphoc_layer_shell_effects_v1  *bsh_wayland_get_zphoc_layer_shell_effects_v1 (BshWayland *self);
 
 G_END_DECLS

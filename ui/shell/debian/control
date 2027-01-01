@@ -8,8 +8,8 @@ Rules-Requires-Root: no
 
 Package: bananui-shell
 Architecture: any
-Depends: ${misc:Depends}, ${shlibs:Depends}, phoc, dbus-daemon
+Depends: ${misc:Depends}, ${shlibs:Depends}, labwc (>= 0.8.3-1+kyf31), wlr-randr, dbus-daemon
 Description: keypad phone shell for the Bananui interface
  Home screen, standby, app list, status bar, soft keys and the keypad
  input method of Bananui, a user interface for Linux feature phones.
- It runs as the shell of the phoc Wayland compositor.
+ It runs as the shell of the labwc Wayland compositor.

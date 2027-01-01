@@ -59,17 +59,6 @@ static gint app_command_line(GApplication *self, GVariantDict *options,
 }
 
 static void
-notify_ready (BshShell *shell)
-{
-  BshWayland *wl = bsh_wayland_get_default ();
-  struct phosh_private *pp = bsh_wayland_get_phosh_private (wl);
-
-  /* notify compositor that we're ready */
- if (pp)
-   phosh_private_set_shell_state (pp, PHOSH_PRIVATE_SHELL_STATE_UP);
-}
-
-static void
 softkey_labels_changed (const char *const labels[4], void *data)
 {
   BshShell *shell = data;
@@ -640,7 +629,6 @@ static void app_activate(GApplication *app, BshShell *shell)
 
 	input_dialog_start(shell);
 	homescreen_show(shell->homescreen);
-	notify_ready(shell);
 	watch_lid(shell);
 	if (bsh_cellular_manager_uses_mm ()) {
 		BshMonitor *monitor = shell->primary_monitor;

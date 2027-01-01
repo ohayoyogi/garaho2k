@@ -62,7 +62,9 @@ sed -n '/^## own/,/^## /p' "$DOC"/unowned-20261207.txt | grep '^/' | grep -vE '\
 	while read -r p; do
 		[ -e "$T$p" ] || [ -L "$T$p" ] && continue
 		case $p in
-		/etc/bananui/phoc-kyf31.ini|/etc/xkb/*|/usr/share/X11/xkb/symbols/kyf31)
+		/etc/bananui/phoc-kyf31.ini)
+			echo "$p  (for phoc, which is no longer used)";;
+		/etc/xkb/*|/usr/share/X11/xkb/symbols/kyf31)
 			echo "$p  (written by the initramfs at every UI start)";;
 		/etc/bananui/touchpad-off|/etc/bananui/audio.ini)
 			echo "$p  (state the shell or the audio bridge writes)";;

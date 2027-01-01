@@ -22,7 +22,7 @@ garaho2k（KYF31 / KYF39 共通）の待ち受け画面、通知一覧、アプ�
 | `src/jp_holiday.c` | 日本の祝日計算（1980〜2099 年、振替休日・国民の休日対応） |
 | `src/im_shortcuts.c` | `shell.ini` の `[keys]` 読み込み |
 
-描画は Wayland の layer-shell ウィンドウへ Cairo / Pango で行います（既定コンポジタは `labwc`、フォールバックは `phoc`）。ソフトキーからアプリを起動すると、アプリウィンドウが表示されるまで待ち受け画面を維持します。
+描画は Wayland の layer-shell ウィンドウへ Cairo / Pango で行います（コンポジタは `labwc`）。ソフトキーからアプリを起動すると、アプリウィンドウが表示されるまで待ち受け画面を維持します。
 
 ---
 
@@ -152,7 +152,7 @@ meson compile -C build
 meson test -C build --print-errorlogs
 ```
 
-別 prefix に `libbananui` を配置した場合は `PKG_CONFIG_PATH` を設定してください。レイヤー描画のちらつき回帰テストは以下で実行できます（`phoc`、`wtype`、`grim`、Python 3 が必要）。
+別 prefix に `libbananui` を配置した場合は `PKG_CONFIG_PATH` を設定してください。レイヤー描画のちらつき回帰テストは以下で実行できます（`labwc`、`wlr-randr`、`wtype`、`grim`、Python 3 が必要）。
 
 ```sh
 sh tests/smoke-layer-presentation.sh

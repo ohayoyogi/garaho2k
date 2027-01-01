@@ -279,7 +279,7 @@ bananui-session-user phone     # データを移動し shell.ini に user=phone 
 
 - root へ戻す場合は、同様に UI と関連デーモンを停止して `bananui-session-user root` を実行し再起動します（緊急時は `/etc/bananui/shell.ini` を `user=root` に書き換えて再起動すれば、移行済みデータの所有権を保ったまま root 起動できます）。
 - `seatd` が利用できない環境では、`[session]` に `seat=noop` を設定すると `video` / `input` 補助グループ経由で動作します。要件不足で root へフォールバックした場合の理由は `dmesg | grep kyf31-session` で確認できます。
-- コンポジタは既定で `labwc` です。`[session]` に `compositor=phoc` を指定すると `phoc` を使用します（`labwc` 等の必要ファイルが揃っていない場合も自動で `phoc` になります）。
+- コンポジタは `labwc` です。0.1.1 以前の設定 `compositor=phoc` は無視され、その旨がカーネルログ（`dmesg`）に記録されます。UI の起動に必要なファイルがない場合は、不足しているファイル名をカーネルログと `/data/local/trixie/var/log/bananui/bananui.log` に記録します。
 
 ### 4-6. ランタイムディレクトリとログ
 
