@@ -92,7 +92,7 @@ make libcamera                    # boot/src/libcamera-armhf.tgz
 
 #### GPU（Adreno 304）検証用 Mesa（任意）
 
-通常は画面も Flash も CPU 描画のため Mesa のビルドは不要であり、`build-all.sh` にも含めません。GPU 描画を試す場合のみビルドします。
+通常は画面も Flash も CPU 描画のため Mesa のビルドは不要であり、既定の `build-all.sh` にも含めません。GPU 描画を試す場合のみビルドします（一括ビルドでは `GPU=1` を指定）。
 
 ```sh
 make mesa                         # patches/mesa 適用済み Mesa を /usr/local/mesa-a304 へビルド（trixie 内、1〜2 時間）
@@ -261,8 +261,8 @@ python3 tools/scripts/kyf31_mlsh.py 'kyf31-logs clear'   # 保存済みログを
 - 設定は `/data/local/kyf31/logs`（`on` / `off`）に保存され、`/cache` や rootfs の更新では初期化されません。
 - ログ設定に関わらず、UI・デーモンのログは `/var/log/bananui/`、サブ画面のエラーは `/data/local/kyf31/subdisplay.log` に出力されます（`/data` のマウント失敗時は `/cache/kyf31-mainline.log`）。
 - **注意事項:**
-  - カーネルログには端末やアクセスポイントの MAC アドレスが含まれます。外部へ共有する前に確認・マスクしてください。
-  - ログ保存が `on` の場合、起動から約 20 秒後に `/cache/pstore/` への書き込みを行います。書き込み中に電源が切れると `/cache` が起動不能になるおそれがあるため、起動後 1 分ほどは電池を外したり強制電源断したりしないでください。
+  - カーネルログには MAC アドレスが含まれます。外部へ共有する前に確認・マスクしてください。
+  - ログ保存が `on` の場合、起動から約 20 秒後に `/cache/pstore/` への書き込みを行います。書き込み中に電源が切れると `/cache` に回復処理が必要な状態が残り、端末が起動しなくなるおそれがあるため、起動後 1 分ほどは電池を外したり強制電源断したりしないでください。
 
 ### 4-5. UI セッションのユーザー切り替え
 
