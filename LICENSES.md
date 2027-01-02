@@ -57,6 +57,7 @@ MIT の部分は、GPL の部品と組み合わせて配れます。**できた�
 | 起動用の一式（カーネル、initramfs） | Linux、busybox（GPL-2.0）、`kyf31-pixcam` など | GPL-2.0 |
 | 端末の rootfs | Debian のパッケージ、上のすべて、libcamera、ModemManager、feedbackd ほか | パッケージごと。`/usr/share/doc/*/copyright` を消さない |
 
+- エミュレータの deb には、Flash Lite プレーヤー（MIT OR Apache-2.0）と自作の待ち受け用 Flash（CC BY 4.0）も入ります。プレーヤーは、Ruffle（MIT OR Apache-2.0）、Rust のライブラリ（音の復号に使う Symphonia は MPL-2.0）、Noto Sans の一部（[SIL OFL 1.1](LICENSES/OFL-1.1.txt)）を含みます。表示は deb の `copyright` に入ります。
 - 設定アプリ（`bananui-settings`）は、MIT の部分と GPL-3.0-or-later の `wifi.c` を 1 つにしたものなので、できたプログラムは GPL-3.0-or-later です。
 - `tools/scripts/` の KEDL を使うスクリプトは MIT ですが、動かすときに GPL-3.0 の `kedl` を読み込みます。`kedl` と一緒に配るときは、GPL-3.0 の条件に従います。
 - 日本語のグリフに使う GNU Unifont は、GPL-2.0-or-later（フォントを埋め込む例外つき）と SIL OFL 1.1 です。表示は `micromidp/licenses/unifont-copyright` に入れます。

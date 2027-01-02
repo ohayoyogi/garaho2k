@@ -21,4 +21,7 @@ if [ "$gpu" = 1 ]; then
 else
     export LIBGL_ALWAYS_SOFTWARE=1
 fi
-exec /usr/local/bin/flashlite-player "$@"
+# The PC emulator has both of them in its own directory.
+player=${0%/*}/flashlite-player
+[ -x "$player" ] || player=/usr/local/bin/flashlite-player
+exec "$player" "$@"

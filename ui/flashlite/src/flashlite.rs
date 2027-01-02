@@ -316,7 +316,7 @@ fn arg_bool(args: &[Value], i: usize) -> Option<bool> {
 
 /// Any non-battery power supply (USB, Mains) online.
 fn external_power_online() -> bool {
-    let Ok(dir) = std::fs::read_dir("/sys/class/power_supply") else {
+    let Ok(dir) = std::fs::read_dir(crate::device::power_supply_dir()) else {
         return false;
     };
     dir.flatten().any(|e| {

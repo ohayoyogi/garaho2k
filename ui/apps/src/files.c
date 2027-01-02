@@ -11,19 +11,24 @@
 
 typedef enum { ROOT_LIST, FILE_LIST, ACTION_MENU, EDIT_NAME, DELETE_CONFIRM, TEXT_VIEW, IMAGE_VIEW, DETAILS } Screen;
 typedef enum { NONE, OPEN, BACK, MENU, RENAME, COPY, CUT, PASTE, MKDIR, ASK_TRASH, ROOTS, CONFIRM, QUIT, INFO, WALLPAPER } Action;
-typedef struct { char *label, *path; } Root;
+/* read_only: the movies that come with the system. They can be opened, used and copied. */
+typedef struct { char *label, *path; gboolean read_only; } Root;
 typedef struct {
   GApplication *application; bWindow *window; bCard *editor; bInputWidget *input;
   GPtrArray *roots, *entries; BuFiles *files, *clipboard; char *clipboard_name;
   GSubprocess *handoff; GCancellable *handoff_cancel;
   char *root_option, *sd_option, *message, *text, *edit_name;
   Screen screen; Action action; guint root_index, selected, menu_index, deferred, message_timer, term, interrupt, handoff_timeout, handoff_close;
-  gboolean move, rename, pick_j2me, closing; gint64 message_until; int text_offset, text_height;
+  gboolean move, rename, pick_j2me, closing, read_only; gint64 message_until; int text_offset, text_height;
   cairo_surface_t *image; guint32 *image_pixels;
 } App;
 
-static const char *menu_labels[] = { "開く", "名前変更", "コピー", "切り取り", "貼り付け", "新しいフォルダ", "ごみ箱へ移動", "詳細", "保存先を切替" };
-static const Action menu_actions[] = { OPEN, RENAME, COPY, CUT, PASTE, MKDIR, ASK_TRASH, INFO, ROOTS };
+static const struct { const char *label, *detail; Action action; gboolean changes; } menu_items[] = {
+  { "待受に設定", "", WALLPAPER, FALSE }, { "開く", "", OPEN, FALSE }, { "名前変更", "", RENAME, TRUE },
+  { "コピー", "通常ファイルのみ", COPY, FALSE }, { "切り取り", "通常ファイルのみ", CUT, TRUE }, { "貼り付け", "", PASTE, TRUE },
+  { "新しいフォルダ", "", MKDIR, TRUE }, { "ごみ箱へ移動", "", ASK_TRASH, TRUE }, { "詳細", "", INFO, FALSE },
+  { "保存先を切替", "", ROOTS, FALSE },
+};
 static void root_free(gpointer data) { Root *root = data; g_free(root->label); g_free(root->path); g_free(root); }
 static BuFileEntry *selected(App *app)
 { return app->entries && app->selected < app->entries->len ? g_ptr_array_index(app->entries, app->selected) : NULL; }
@@ -63,14 +68,34 @@ static void refresh(App *app)
   g_clear_pointer(&app->entries, g_ptr_array_unref); app->entries = entries;
   app->selected = entries->len ? MIN(app->selected, entries->len - 1) : 0;
 }
-static void add_root(App *app, const char *label, const char *path)
+static Root *add_root(App *app, const char *label, const char *path)
 {
-  if (!path || !*path) return;
+  if (!path || !*path) return NULL;
   g_autofree char *canonical = g_canonicalize_filename(path, NULL);
   for (guint i = 0; i < app->roots->len; i++)
-    if (g_str_equal(((Root *)g_ptr_array_index(app->roots, i))->path, canonical)) return;
+    if (g_str_equal(((Root *)g_ptr_array_index(app->roots, i))->path, canonical)) return NULL;
   Root *root = g_new0(Root, 1); root->label = g_strdup(label); root->path = g_steal_pointer(&canonical);
   g_ptr_array_add(app->roots, root);
+  return root;
+}
+static gboolean swf_file(const char *name)
+{
+  g_autofree char *lower = g_ascii_strdown(name, -1);
+  return g_str_has_suffix(lower, ".swf");
+}
+/* The standby movies of the system, where there are any (the PC emulator brings some). */
+static void add_samples(App *app)
+{
+  for (const char *const *dir = g_get_system_data_dirs(); *dir; dir++) {
+    g_autofree char *path = g_build_filename(*dir, "bananui", "standby", NULL);
+    g_autoptr(GDir) samples = g_dir_open(path, 0, NULL);
+    const char *name = samples ? g_dir_read_name(samples) : NULL;
+    while (name && !swf_file(name)) name = g_dir_read_name(samples);
+    if (!name) continue;
+    Root *root = add_root(app, "待受の見本", path);
+    if (root) root->read_only = TRUE;
+    return;
+  }
 }
 static void load_roots(App *app)
 {
@@ -94,6 +119,7 @@ static void load_roots(App *app)
     add_root(app, label, path);
   }
   g_list_free_full(mounts, g_object_unref);
+  if (!app->root_option && !app->pick_j2me) add_samples(app);
 }
 static gboolean jar_file(const char *name)
 {
@@ -101,15 +127,27 @@ static gboolean jar_file(const char *name)
   return g_str_has_suffix(lower, ".jar") || g_str_has_suffix(lower, ".jad") ||
          g_str_has_suffix(lower, ".kjx");
 }
-static gboolean swf_file(const char *name)
-{
-  g_autofree char *lower = g_ascii_strdown(name, -1);
-  return g_str_has_suffix(lower, ".swf");
-}
 static gboolean wallpaper_entry(App *app)
 {
   BuFileEntry *entry = selected(app);
   return entry && entry->type == G_FILE_TYPE_REGULAR && swf_file(entry->name);
+}
+/* The place in menu_items of line n of the menu, or the number of items after its last line. */
+static guint menu_item(App *app, guint n)
+{
+  guint i;
+  for (i = 0; i < G_N_ELEMENTS(menu_items); i++) {
+    if (menu_items[i].changes && app->read_only) continue;
+    if (menu_items[i].action == WALLPAPER && !wallpaper_entry(app)) continue;
+    if (!n--) break;
+  }
+  return i;
+}
+static guint menu_length(App *app)
+{
+  guint n = 0;
+  while (menu_item(app, n) < G_N_ELEMENTS(menu_items)) n++;
+  return n;
 }
 static void set_wallpaper(App *app, GError **error)
 {
@@ -210,7 +248,7 @@ static void open_entry(App *app)
     g_autoptr(GError) error = NULL;
     BuFiles *files = bu_files_new(root->path, &error);
     if (!files) { message(app, error->message); return; }
-    bu_files_free(app->files); app->files = files; app->selected = 0;
+    bu_files_free(app->files); app->files = files; app->selected = 0; app->read_only = root->read_only;
     refresh(app); show(app, FILE_LIST); return;
   }
   BuFileEntry *entry = selected(app);
@@ -359,10 +397,10 @@ static int keydown(void *event, void *data)
     else if (bu_ui_right(key) || key == XKB_KEY_BackSpace || key == XKB_KEY_Escape) queue(app, BACK);
   } else {
     guint *index = app->screen == ROOT_LIST ? &app->root_index : app->screen == ACTION_MENU ? &app->menu_index : &app->selected;
-    guint count = app->screen == ROOT_LIST ? app->roots->len : app->screen == ACTION_MENU ? (G_N_ELEMENTS(menu_labels) + wallpaper_entry(app)) : app->entries ? app->entries->len : 0;
+    guint count = app->screen == ROOT_LIST ? app->roots->len : app->screen == ACTION_MENU ? menu_length(app) : app->entries ? app->entries->len : 0;
     if (key == XKB_KEY_Up && *index) (*index)--;
     else if (key == XKB_KEY_Down && *index + 1 < count) (*index)++;
-    else if (key == XKB_KEY_Return || (app->screen != FILE_LIST && bu_ui_left(key))) queue(app, app->screen == ACTION_MENU ? (wallpaper_entry(app) && app->menu_index == 0 ? WALLPAPER : menu_actions[app->menu_index - wallpaper_entry(app)]) : OPEN);
+    else if (key == XKB_KEY_Return || (app->screen != FILE_LIST && bu_ui_left(key))) queue(app, app->screen == ACTION_MENU ? menu_items[MIN(menu_item(app, app->menu_index), G_N_ELEMENTS(menu_items) - 1)].action : OPEN);
     else if (bu_ui_left(key) && app->screen == FILE_LIST) queue(app, MENU);
     else if (bu_ui_right(key) || key == XKB_KEY_Escape || key == XKB_KEY_BackSpace) queue(app, BACK);
   }
@@ -393,12 +431,12 @@ static int render(void *event, void *data)
   guint visible = MAX(1, (window->height - (system_bar ? 98 : 130)) / 57);
   if (app->screen == ROOT_LIST || app->screen == FILE_LIST || app->screen == ACTION_MENU) {
     guint current = app->screen == ROOT_LIST ? app->root_index : app->screen == ACTION_MENU ? app->menu_index : app->selected;
-    guint count = app->screen == ROOT_LIST ? app->roots->len : app->screen == ACTION_MENU ? (G_N_ELEMENTS(menu_labels) + wallpaper_entry(app)) : app->entries ? app->entries->len : 0;
+    guint count = app->screen == ROOT_LIST ? app->roots->len : app->screen == ACTION_MENU ? menu_length(app) : app->entries ? app->entries->len : 0;
     guint start = current / visible * visible;
     for (guint i = start; i < MIN(count, start + visible); i++) {
       const char *label, *detail; g_autofree char *owned = NULL;
       if (app->screen == ROOT_LIST) { Root *item = g_ptr_array_index(app->roots, i); label = item->label; detail = "決定キーで開く"; }
-      else if (app->screen == ACTION_MENU) { guint offset = wallpaper_entry(app); label = offset && i == 0 ? "待受に設定" : menu_labels[i - offset]; detail = i >= offset && (i - offset == 2 || i - offset == 3) ? "通常ファイルのみ" : ""; }
+      else if (app->screen == ACTION_MENU) { guint item = menu_item(app, i); label = menu_items[item].label; detail = menu_items[item].detail; }
       else {
         BuFileEntry *item = g_ptr_array_index(app->entries, i); label = item->display_name;
         if (item->type == G_FILE_TYPE_DIRECTORY) owned = g_strdup("フォルダ");

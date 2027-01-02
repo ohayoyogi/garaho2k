@@ -81,8 +81,25 @@ if [ "${1:-}" != --in-chroot ]; then
 		[ -x "$K/tools/jdk8/bin/javac" ] || "$G2K/tools/scripts/mk-build-env.sh" jdk8
 	fi
 	deb=garaho2k-emulator_$version~ubuntu24.04_amd64.deb
+	# So is the Flash player, which takes longer.
+	flash=$sources/flashlite-pc-$({ grep -E "^(RUFFLE|RUST)" "$G2K/versions.lock"; cat "$G2K"/scripts/build-flashlite-pc.sh \
+		"$G2K/scripts/rust-licenses.py" "$G2K"/patches/ruffle/*.patch "$G2K"/patches/alsa/*.patch \
+		"$G2K/ui/flashlite/Makefile" "$G2K"/ui/flashlite/Cargo.* "$G2K/ui/flashlite/build.rs" \
+		"$G2K"/ui/flashlite/src/*; } | sha256sum | cut -c1-16).tar
+	if [ ! -f "$flash" ]; then
+		"$G2K/patches/ruffle/prepare.sh"
+		"$G2K/patches/alsa/fetch.sh"
+		[ -x "$K/tools/jdk8/bin/javac" ] || "$G2K/tools/scripts/mk-build-env.sh" jdk8
+		mkdir -p "$K/tools/rust-pc"
+		# Cargo fetches from git repositories too, and the build tree knows no certificates.
+		cp /etc/ssl/certs/ca-certificates.crt "$K/tools/rust-pc/"
+		if [ ! -x "$K/tools/rust-pc/cargo/bin/cargo" ]; then
+			curl -fsSL --retry 3 -o "$K/tools/rust-pc/rustup-init" "$RUSTUP_INIT_URL"
+			chmod 755 "$K/tools/rust-pc/rustup-init"
+		fi
+	fi
 	AMD64_ROOTFS=$tree "$G2K/tools/scripts/amd64_chroot.sh" --user \
-		"/work/garaho2k/scripts/build-emulator-deb.sh --in-chroot '$version~ubuntu24.04' '${java##*/}'"
+		"/work/garaho2k/scripts/build-emulator-deb.sh --in-chroot '$version~ubuntu24.04' '${java##*/}' '${flash##*/}'"
 	echo "=== Checking what it adds to a PC ==="
 	python3 "$G2K/scripts/check-deb-footprint.py" "$unchecked/$deb" || {
 		echo "not put into out/debs: $unchecked/$deb" >&2
@@ -140,6 +157,26 @@ if [ ! -f "$java" ]; then
 	mv "$java.part" "$java"
 fi
 tar -C "$stage$prefix" -xf "$java"
+
+flash=$G2K/out/sources/$4
+if [ ! -f "$flash" ]; then
+	echo "=== Building the Flash player ==="
+	"$G2K/scripts/build-flashlite-pc.sh" /work/tools/rust-pc/rustup-init /work/tools/rust-pc \
+		/work/tools/jdk8 "$work/flash" > "$work/log" 2>&1 || { tail -n 40 "$work/log" >&2; exit 1; }
+	tar -C "$work/flash" -cf "$flash.part" flashlite-player LICENSES RUFFLE-LICENSE.md
+	mv "$flash.part" "$flash"
+fi
+tar -C "$work" -xf "$flash"
+fl=$G2K/ui/flashlite
+install -D -m 755 "$work/flashlite-player" "$stage$prefix/bin/flashlite-player"
+install -D -m 755 "$fl/flashlite-run" "$stage$prefix/bin/flashlite-run"
+install -D -m 644 "$fl/org.bananui.FlashLitePlayer.desktop" \
+	"$stage$prefix/share/applications/org.bananui.FlashLitePlayer.desktop"
+install -D -m 644 "$fl/data/settings.d/flash.ini" "$stage$prefix/share/bananui/settings.d/flash.ini"
+# For wallpaper= in home.ini
+for f in "$G2K"/ui/flashlite-standby/standby/*.swf; do
+	install -D -m 644 "$f" "$stage$prefix/share/bananui/standby/${f##*/}"
+done
 install -D -m 644 "$G2K/ui/shell/data/micromidp/micromidp.desktop" \
 	"$stage$prefix/share/applications/micromidp.desktop"
 
@@ -189,6 +226,17 @@ ln -s "../lib/$name/bin/bananui-emu-modem-ctl" "$root/usr/bin/bananui-emu-modem-
 	printf '%s %s\n%s %s\n' "$MICROMIDP_REPO" "$MICROMIDP_COMMIT" \
 		"$MICRO_SMAF_SYNTH_REPO" "$MICRO_SMAF_SYNTH_COMMIT"
 	echo "The licenses are in $prefix/micromidp/licenses."
+	printf '\n===== bin/flashlite-player: ui/flashlite (MIT OR Apache-2.0) =====\n\n'
+	cat "$G2K/ui/flashlite/LICENSE-MIT"
+	printf '\n===== bin/flashlite-player: Ruffle %s, with patches/ruffle =====\n\n' "$RUFFLE_BASE_COMMIT"
+	cat "$work/RUFFLE-LICENSE.md"
+	printf '\n===== bin/flashlite-player: Noto Sans, a part of it, in Ruffle =====\n\n'
+	echo 'Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)'
+	cat "$G2K/LICENSES/OFL-1.1.txt"
+	printf '\n===== bin/flashlite-player: Rust crates =====\n\n'
+	cat "$work/LICENSES"
+	printf '\n===== share/bananui/standby =====\n\n'
+	cat "$G2K/ui/flashlite-standby/LICENSE-MOVIES" "$G2K/LICENSES/CC-BY-4.0.txt"
 	for p in libfeedback-0.0-0 libanthy1t64 anthy-common; do
 		printf '\n===== %s %s, from Ubuntu 24.04 =====\n\n' "$p" \
 			"$(dpkg-query -W -f '${Version}' "$p")"
