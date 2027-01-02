@@ -1,0 +1,126 @@
+# Sourced by the UI supervisor and kyf31-modem: what ModemManager needs before it starts.
+
+# Without one of its parts ModemManager cannot run the modem. Say what is missing, and go
+# on as with kyf31.nocell: no mobile service, and a modem in low power.
+check_backend() {
+	local binary
+	[ "$UI_MODEM_BACKEND" = mm ] || return 0
+	for binary in /usr/sbin/ModemManager /usr/local/sbin/bananui-login1-shim /usr/local/sbin/bananui-mm-net; do
+		[ -f "$R$binary" ] && [ -x "$R$binary" ] && continue
+		uim_kmsg "$binary missing or not executable; no mobile service"
+		UI_MODEM_BACKEND=none
+	done
+}
+
+# qmicli --uim-get-card-status on stdin. MM's SIM checks need the primary GW session
+# and a card application that is ready or waiting for PIN/PUK; right after the modem
+# comes up the UIM can still lack both, and MM then gives up with sim-missing.
+# Exit 0 when ready, 3 when no slot holds a usable card (absent or card error),
+# 1 otherwise (still starting, or output not understood).
+uim_card_ready() {
+	awk '
+		/^[[:space:]]*Primary GW:/ { gw = ($0 !~ /session doesn.t exist/) }
+		/^[[:space:]]*Card state:/ {
+			if ($0 ~ /\047present\047/) card = 1
+			else if ($0 ~ /\047(absent|error)\047/) missing = 1
+		}
+		/^[[:space:]]*Application state:/ {
+			if ($0 ~ /\047(ready|pin1-or-upin-pin-required|puk1-or-upin-puk-required)\047/)
+				app = 1
+		}
+		END {
+			if (gw && card && app) exit 0
+			if (missing && !card) exit 3
+			exit 1
+		}
+	'
+}
+
+# The lines of qmicli --uim-get-card-status that the decision uses, on one line.
+# They hold no identifiers (no ICCID, IMSI or AID).
+uim_card_summary() {
+	awk '
+		/^[[:space:]]*(Primary GW|Card state|Application state):/ {
+			sub(/^[[:space:]]*/, ""); gsub(/[[:space:]]+/, " "); out = out (out ? "; " : "") $0
+		}
+		END { print out ? out : "no card status lines" }
+	'
+}
+
+# Overridden by the tests.
+uim_now() {
+	local up idle
+	read -r up idle < /proc/uptime
+	echo "${up%%.*}"
+}
+uim_pause() { sleep 1; }
+uim_kmsg() { echo "kyf31-bananui: $*" > /dev/kmsg; }
+uim_log() {
+	up=$(cut -d ' ' -f 1 /proc/uptime 2> /dev/null) || up=?
+	printf '%s (uptime %s) %s\n' "$(date +%H:%M:%S)" "$up" "$*"
+}
+
+# One card status poll through modem_qmi; same exit codes as uim_card_ready. Logs the
+# summary when it changes, so the log shows how the card came up.
+uim_status() {
+	if status=$(modem_qmi --uim-get-card-status 2> /dev/null); then
+		rc=0
+		printf '%s\n' "$status" | uim_card_ready || rc=$?
+		summary="rc=$rc: $(printf '%s\n' "$status" | uim_card_summary)"
+	else
+		rc=1
+		summary='qmicli --uim-get-card-status failed'
+	fi
+	[ "$summary" = "${uim_last:-}" ] || uim_log "card status $summary"
+	uim_last=$summary
+	return "$rc"
+}
+
+# wait_uim LIMIT ABSENT: poll the card once a second. Exit 0 when it is ready; 3 when
+# it has looked absent (or in error) for ABSENT seconds in a row; 1 after LIMIT
+# seconds otherwise. Right after start-up the modem reports absent or error for a
+# while even with a SIM inserted, so one such answer decides nothing.
+wait_uim() {
+	limit=$1 absent_for=$2
+	start=$(uim_now) absent_since=
+	uim_last=
+	while :; do
+		now=$(uim_now)
+		rc=0
+		uim_status || rc=$?
+		case $rc in
+		0)
+			uim_log "SIM ready after $((now - start)) s"
+			return 0 ;;
+		3)
+			[ -n "$absent_since" ] || absent_since=$now
+			if [ $((now - absent_since)) -ge "$absent_for" ]; then
+				uim_log "no SIM card: absent or card error for $absent_for s"
+				uim_kmsg "no SIM card (absent or card error for $absent_for s)"
+				return 3
+			fi ;;
+		*)
+			absent_since= ;;
+		esac
+		if [ $((now - start)) -ge "$limit" ]; then
+			uim_log "SIM not ready after $limit s"
+			uim_kmsg "SIM not ready after $limit s"
+			return 1
+		fi
+		uim_pause
+	done
+}
+
+# mmcli -m any -K on stdin. Exit 0 for "failed, sim-missing", 1 when the modem got past
+# the SIM checks, 2 while it is still starting (or not there yet).
+mm_sim_state() {
+	awk -F '[[:space:]]*:[[:space:]]*' '
+		$1 == "modem.generic.state" { state = $2 }
+		$1 == "modem.generic.state-failed-reason" { reason = $2 }
+		END {
+			if (state == "failed" && reason == "sim-missing") exit 0
+			if (state == "" || state == "--" || state == "unknown" || state == "initializing") exit 2
+			exit 1
+		}
+	'
+}

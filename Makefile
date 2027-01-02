@@ -3,7 +3,7 @@
 SHELL := /bin/sh
 OUT_DIR ?= $(CURDIR)/out
 
-.PHONY: help ui ui-test debs device-config prepare-ruffle flashlite standby wroomd emulator emulator-deb kernel rootfs-init initramfs cache-payload boot-image install-image kedl lk2nd mesa micromidp libcamera rootfs check
+.PHONY: help ui ui-test debs device-config prepare-ruffle flashlite standby emulator emulator-deb kernel rootfs-init initramfs cache-payload boot-image install-image kedl lk2nd mesa micromidp libcamera rootfs check
 
 help:
 	@echo "garaho2k build targets:"
@@ -14,7 +14,6 @@ help:
 	@echo "  make prepare-ruffle  - Clone/reset Ruffle base in ui/ruffle-player and apply patches/ruffle/*.patch"
 	@echo "  make flashlite       - Cross-build ui/flashlite (Flash Lite player) via tools/scripts/rust_cross.sh"
 	@echo "  make standby         - Generate original Flash Lite standby SWFs in ui/flashlite-standby"
-	@echo "  make wroomd          - Build system/wroomd (Rust QMI/QMUX daemon) inside trixie armhf chroot"
 	@echo "  make emulator        - Build UI stack + desktop emulator inside amd64 trixie chroot"
 	@echo "  make emulator-deb    - Package the desktop emulator for Ubuntu 24.04 (out/debs/garaho2k-emulator_*.deb)"
 	@echo "  make kernel          - Fetch the pinned kernel and build zImage, DTBs, modules (DEVICE=kyf31|kyf39)"
@@ -54,9 +53,6 @@ flashlite:
 
 standby:
 	$(MAKE) -C ui/flashlite-standby
-
-wroomd:
-	./tools/scripts/trixie_chroot.sh 'cd /work/garaho2k/system/wroomd && cargo build --release'
 
 emulator:
 	./scripts/build-ui.sh --amd64

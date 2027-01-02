@@ -212,7 +212,7 @@ bsh_dialer_visible (BshDialer *self)
 }
 
 static void
-call_dialed_cb (WroomdDBusWroomdSlot *slot,
+call_dialed_cb (BshCellularSlot *slot,
                 GAsyncResult         *res,
                 char                 *number)
 {
@@ -224,7 +224,7 @@ call_dialed_cb (WroomdDBusWroomdSlot *slot,
 
 
 static void
-place_call_with_slot (BshSlotDialog *dlg, WroomdDBusWroomdSlot *slot, void *data)
+place_call_with_slot (BshSlotDialog *dlg, BshCellularSlot *slot, void *data)
 {
   char *number = data;
   bsh_cellular_manager_dial (slot, number,
@@ -237,7 +237,7 @@ static void
 place_call (struct wl_output *output, const char *number)
 {
   BshCellularManager *cm = bsh_cellular_manager_get_default ();
-  WroomdDBusWroomdSlot *slot = bsh_cellular_manager_get_emergency_slot (cm, number);
+  BshCellularSlot *slot = bsh_cellular_manager_get_emergency_slot (cm, number);
 
   if (slot)
     bsh_cellular_manager_dial (slot, number, (GAsyncReadyCallback) call_dialed_cb, NULL);

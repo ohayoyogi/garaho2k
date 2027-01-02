@@ -1,6 +1,3 @@
-option('compositor',
-       type: 'string', value: '/usr/bin/phoc',
-       description: 'Path to the Phoc compositor for use in the launcher script')
 option('superd',
        type: 'boolean', value: false,
        description: 'Use superd as the session supervisor')

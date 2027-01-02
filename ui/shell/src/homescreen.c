@@ -224,18 +224,18 @@ static void sync_cellular(struct bsh_homescreen *hs)
 {
 	BshCellularManager *cm = bsh_cellular_manager_get_default();
 	g_autoptr(GPtrArray) slots = bsh_cellular_manager_get_sim_slots(cm);
-	/* No wroomd: the radio status poll fills the cellular state. */
+	/* No ModemManager: the radio status poll fills the cellular state. */
 	if (!slots->len && !bsh_cellular_manager_uses_mm()) return;
 	for (guint i = 0; i < slots->len; i++) {
-		WroomdDBusWroomdSlot *slot = g_ptr_array_index(slots, i);
-		if (!wroomd_dbus_wroomd_slot_get_card_present(slot) ||
-		    !wroomd_dbus_wroomd_slot_get_priority(slot)) continue;
-		gboolean registered = !g_strcmp0(wroomd_dbus_wroomd_slot_get_network_state(slot), "registered");
+		BshCellularSlot *slot = g_ptr_array_index(slots, i);
+		if (!bsh_cellular_slot_get_card_present(slot) ||
+		    !bsh_cellular_slot_get_priority(slot)) continue;
+		gboolean registered = !g_strcmp0(bsh_cellular_slot_get_network_state(slot), "registered");
 		bsh_standby_set_cellular(hs->standby,
-			registered ? wroomd_dbus_wroomd_slot_get_network_operator(slot) : "圏外",
-			registered ? (int)wroomd_dbus_wroomd_slot_get_signal(slot) : -1);
+			registered ? bsh_cellular_slot_get_network_operator(slot) : "圏外",
+			registered ? (int)bsh_cellular_slot_get_signal(slot) : -1);
 		bsh_standby_set_cellular_technology(hs->standby,
-			registered ? wroomd_dbus_wroomd_slot_get_network_technology(slot) : NULL);
+			registered ? bsh_cellular_slot_get_network_technology(slot) : NULL);
 		return;
 	}
 	bsh_standby_set_cellular(hs->standby, "", -1);
@@ -1165,7 +1165,7 @@ handle_slots (BshCellularManager    *cm,
     hs->showed_slot_dialog = true;
   }
 
-  /* The slot widgets only report changes: take the state wroomd already has. */
+  /* The slot widgets only report changes: take the state there is already. */
   sync_cellular (hs);
 
   if (!hs->cellular_info)
@@ -1174,7 +1174,7 @@ handle_slots (BshCellularManager    *cm,
   bDestroyBoxChildren (hs->cellular_info);
 
   for (i = 0; i < slots->len; i++) {
-    WroomdDBusWroomdSlot *slot = g_ptr_array_index (slots, i);
+    BshCellularSlot *slot = g_ptr_array_index (slots, i);
     BshSlotWidget        *widget =
       bsh_slot_widget_new (slot, BSH_SLOT_WIDGET_FLAG_NONE);
 

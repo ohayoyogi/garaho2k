@@ -50,8 +50,10 @@ cat > "$t/bin/bananui-smsd" << 'EOF'
 (trap '' TERM; exec sleep 60) &
 exec sleep 60
 EOF
-chmod +x "$t/bin/stand-in" "$t/bin/labwc" "$t/bin/bananui-emu-keypad" "$t/bin/bananui-smsd"
-for f in bananui-shell bananui-emu-modem wlr-randr; do
+# The fake modem is not there to be waited for.
+printf '#!/bin/sh\n' > "$t/bin/gdbus"
+chmod +x "$t/bin/gdbus" "$t/bin/stand-in" "$t/bin/labwc" "$t/bin/bananui-emu-keypad" "$t/bin/bananui-smsd"
+for f in bananui-shell bananui-emu-modem-mm wlr-randr; do
 	ln -s stand-in "$t/bin/$f"
 done
 ln -s "$(readlink -f "$confine")" "$t/bin/bananui-emu-confine"
@@ -59,7 +61,7 @@ ln -s "$(readlink -f "$confine")" "$t/bin/bananui-emu-confine"
 start() {
 	env --default-signal=INT PATH="$t/bin:$PATH" HOME="$t/home" XDG_RUNTIME_DIR="$t/run" \
 		XDG_DATA_HOME= BANANUI_EMU_HOME= BANANUI_SYS_DIR="$t/run" WAYLAND_DISPLAY=none \
-		setsid "$here/../bananui-emu" --modem-backend wroomd "$@" > "$t/log" 2>&1 &
+		setsid "$here/../bananui-emu" "$@" > "$t/log" 2>&1 &
 	pid=$!
 }
 nothing_left() {

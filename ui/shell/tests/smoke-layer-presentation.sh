@@ -21,14 +21,10 @@ chmod 700 "$task_runtime"
 export XDG_RUNTIME_DIR="$task_runtime" WAYLAND_DISPLAY=wayland-0
 export LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
-cat > "$task_runtime/phoc.ini" <<'EOF'
-[core]
-xwayland=false
-[output:HEADLESS-1]
-mode=320x480
-scale=1
-EOF
-phoc -C "$task_runtime/phoc.ini" > "$evidence/phoc.log" 2>&1 &
+printf '#!/bin/sh\nexec sleep 600\n' > "$task_runtime/no-shell"
+chmod +x "$task_runtime/no-shell"
+BANANUI_LABWC_OUTPUT=HEADLESS-1 BANANUI_LABWC_SCALE=1 BANANUI_LABWC_CUSTOM_MODE=320x480 \
+BANANUI_LABWC_SHELL="$task_runtime/no-shell" "$task_dir/data/labwc/run.sh" > "$evidence/labwc.log" 2>&1 &
 compositor_pid=$!
 for attempt in $(seq 1 50); do [ ! -S "$task_runtime/wayland-0" ] || break; sleep .1; done
 wtype -s 30000 > "$evidence/keyboard.log" 2>&1 &

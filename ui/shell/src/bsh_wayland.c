@@ -36,8 +36,6 @@ struct _BshWayland {
   GObject parent;
 
   struct ext_idle_notifier_v1 *ext_idle_notifier_v1;
-  struct phosh_private *phosh_private;
-  uint32_t phosh_private_version;
   struct zwp_input_method_manager_v2 *zwp_input_method_manager_v2;
   struct zwp_virtual_keyboard_manager_v1 *zwp_virtual_keyboard_manager_v1;
   struct zwlr_virtual_pointer_manager_v1 *zwlr_virtual_pointer_manager_v1;
@@ -52,7 +50,6 @@ struct _BshWayland {
   struct zwlr_output_power_manager_v1 *zwlr_output_power_manager_v1;
   struct zxdg_output_manager_v1 *zxdg_output_manager_v1;
   struct zwlr_screencopy_manager_v1 *zwlr_screencopy_manager_v1;
-  struct zphoc_layer_shell_effects_v1 *zphoc_layer_shell_effects_v1;
   struct wl_shm *wl_shm;
   GHashTable *wl_outputs;
   BshWaylandSeatCapabilities seat_capabilities;
@@ -71,20 +68,7 @@ registry_handle_global (void *data,
   BshWayland *self = data;
   struct wl_output *output;
 
-  if (!strcmp (interface, "phosh_private")) {
-    self->phosh_private = wl_registry_bind (
-      registry,
-      name,
-      &phosh_private_interface,
-      MIN(6, version));
-    self->phosh_private_version = version;
-  } else if (!strcmp (interface, zphoc_layer_shell_effects_v1_interface.name)) {
-    self->zphoc_layer_shell_effects_v1 = wl_registry_bind (
-      registry,
-      name,
-      &zphoc_layer_shell_effects_v1_interface,
-      1);
-  } else if (!strcmp (interface, zwlr_layer_shell_v1_interface.name)) {
+  if (!strcmp (interface, zwlr_layer_shell_v1_interface.name)) {
     self->layer_shell = wl_registry_bind (
       registry,
       name,
@@ -291,12 +275,6 @@ bsh_wayland_constructed (GObject *object)
              self->zwlr_output_manager_v1,
              self->zwlr_foreign_toplevel_manager_v1);
   }
-  if (!self->zphoc_layer_shell_effects_v1) {
-    g_info ("Could not find phoc's layer shell effects; nothing uses them yet");
-  }
-  if (!self->phosh_private) {
-    g_info ("Could not find phosh private interface, disabling some features");
-  }
 
   wl_seat_add_listener (self->wl_seat, &seat_listener, self);
 }
@@ -309,7 +287,6 @@ bsh_wayland_dispose (GObject *object)
 
   g_clear_pointer (&self->ext_idle_notifier_v1, ext_idle_notifier_v1_destroy);
   g_clear_pointer (&self->layer_shell, &zwlr_layer_shell_v1_destroy);
-  g_clear_pointer (&self->phosh_private, phosh_private_destroy);
   g_clear_pointer (&self->registry, wl_registry_destroy);
   g_clear_pointer (&self->wl_seat, wl_seat_destroy);
   g_clear_pointer (&self->wl_shm, wl_shm_destroy);
@@ -323,7 +300,6 @@ bsh_wayland_dispose (GObject *object)
   g_clear_pointer (&self->zwp_input_method_manager_v2, zwp_input_method_manager_v2_destroy);
   g_clear_pointer (&self->zwp_virtual_keyboard_manager_v1, zwp_virtual_keyboard_manager_v1_destroy);
   g_clear_pointer (&self->zxdg_output_manager_v1, zxdg_output_manager_v1_destroy);
-  g_clear_pointer (&self->zphoc_layer_shell_effects_v1, zphoc_layer_shell_effects_v1_destroy);
 
   g_clear_pointer (&self->wl_outputs, g_hash_table_destroy);
 
@@ -434,22 +410,6 @@ bsh_wayland_get_ext_idle_notifier_v1 (BshWayland *self)
 }
 
 
-struct phosh_private*
-bsh_wayland_get_phosh_private (BshWayland *self)
-{
-  g_return_val_if_fail (BSH_IS_WAYLAND (self), NULL);
-
-  return self->phosh_private;
-}
-
-
-uint32_t
-bsh_wayland_get_phosh_private_version (BshWayland *self)
-{
-  g_return_val_if_fail (BSH_IS_WAYLAND (self), 0);
-
-  return self->phosh_private_version;
-}
 
 
 struct wl_shm*
@@ -577,11 +537,3 @@ bsh_wayland_get_seat_capabilities (BshWayland *self)
   return self->seat_capabilities;
 }
 
-
-struct zphoc_layer_shell_effects_v1 *
-bsh_wayland_get_zphoc_layer_shell_effects_v1 (BshWayland *self)
-{
-  g_return_val_if_fail (BSH_IS_WAYLAND (self), NULL);
-
-  return self->zphoc_layer_shell_effects_v1;
-}

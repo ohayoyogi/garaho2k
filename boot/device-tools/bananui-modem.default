@@ -1,0 +1,4 @@
+# The APN for mobile data when shell.ini ([cellular] apn) has none. The settings app saves
+# its own in /etc/default/bananui-modem, which then counts instead.
+# Profile 1, the modem's default, has no APN; a call on it fails without one.
+BANANUI_DEFAULT_APN=povo.jp

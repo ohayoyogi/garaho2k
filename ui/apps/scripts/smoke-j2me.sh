@@ -52,14 +52,8 @@ Exec="$build_dir/$binary" %U
 StartupWMClass=org.bananui.$name
 EOF
 done
-cat > "$task_runtime/phoc.ini" <<'EOF'
-[core]
-xwayland=false
-[output:HEADLESS-1]
-mode=480x854
-scale=2
-EOF
-phoc -C "$task_runtime/phoc.ini" -E "$shell" > "$evidence/phoc.log" 2>&1 &
+export BANANUI_LABWC_OUTPUT=HEADLESS-1 BANANUI_LABWC_SCALE=2 BANANUI_LABWC_CUSTOM_MODE=480x854
+BANANUI_LABWC_SHELL="$shell" "$source_dir/../shell/data/labwc/run.sh" > "$evidence/labwc.log" 2>&1 &
 compositor_pid=$!
 export WAYLAND_DISPLAY=wayland-0
 timeout 20 gdbus wait --session org.freedesktop.Notifications

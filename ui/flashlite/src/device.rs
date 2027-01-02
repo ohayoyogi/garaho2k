@@ -175,26 +175,6 @@ impl Vibrator {
     }
 }
 
-/// One SIM slot as wroomd publishes it (de.abscue.obp.Wroomd.Slot).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SlotState {
-    pub card_present: bool,
-    pub priority: u32,
-    pub registered: bool,
-    pub signal: u32,
-}
-
-/// The shell's rule (homescreen.c sync_cellular): the first slot with a card and a
-/// priority decides; not registered (圏外) is 0 bars, not "unknown".
-pub fn signal_from_slots(slots: &[SlotState]) -> Option<u8> {
-    let slot = slots.iter().find(|s| s.card_present && s.priority > 0)?;
-    Some(if slot.registered {
-        slot.signal.min(100) as u8
-    } else {
-        0
-    })
-}
-
 /// Unknown (no modem service or SIM) is stored as -1.
 #[cfg(feature = "dbus")]
 const SIGNAL_UNKNOWN: i32 = -1;
@@ -210,11 +190,14 @@ impl SignalMonitor {
     #[cfg(feature = "dbus")]
     pub fn start() -> Option<Self> {
         use std::sync::atomic::Ordering;
+        // Without a modem service (kyf31.nocell) there is nothing to ask.
+        if std::env::var("BANANUI_MODEM_BACKEND").as_deref() != Ok("mm") {
+            return None;
+        }
         let value = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(SIGNAL_UNKNOWN));
         let shared = value.clone();
         let operator = std::sync::Arc::new(std::sync::Mutex::new(None));
         let shared_operator = operator.clone();
-        let mm = std::env::var("BANANUI_MODEM_BACKEND").as_deref() == Ok("mm");
         std::thread::Builder::new()
             .name("signal".into())
             .spawn(move || {
@@ -222,15 +205,9 @@ impl SignalMonitor {
                     return;
                 };
                 loop {
-                    let signal = if mm {
-                        let snapshot = futures::executor::block_on(read_mm(&conn));
-                        let (signal, operator) = snapshot.unwrap_or_default();
-                        *shared_operator.lock().unwrap() = operator;
-                        signal
-                    } else {
-                        let slots = futures::executor::block_on(read_slots(&conn));
-                        signal_from_slots(&slots)
-                    };
+                    let snapshot = futures::executor::block_on(read_mm(&conn));
+                    let (signal, operator) = snapshot.unwrap_or_default();
+                    *shared_operator.lock().unwrap() = operator;
                     let v = signal.map_or(SIGNAL_UNKNOWN, i32::from);
                     shared.store(v, Ordering::Relaxed);
                     std::thread::sleep(std::time::Duration::from_secs(15));
@@ -249,40 +226,6 @@ impl SignalMonitor {
         let v = self.value.load(std::sync::atomic::Ordering::Relaxed);
         (v >= 0).then_some(v as u8)
     }
-}
-
-#[cfg(feature = "dbus")]
-async fn read_slots(conn: &zbus::Connection) -> Vec<SlotState> {
-    let mut slots = Vec::new();
-    // KYF31 has one modem (qrtr node 0); wroomd numbers further modems upwards.
-    for n in 0..2 {
-        let path = format!("/de/abscue/obp/Wroomd/qrtr/{n}");
-        let Ok(proxy) = zbus::proxy::Builder::<zbus::Proxy>::new(conn)
-            .destination("de.abscue.obp.Wroomd")
-            .path(path.as_str())
-            .interface("de.abscue.obp.Wroomd.Slot")
-            .cache_properties(zbus::proxy::CacheProperties::No)
-            .build()
-            .await
-        else {
-            continue;
-        };
-        let (Ok(card_present), Ok(priority), Ok(state), Ok(signal)) = (
-            proxy.get_property::<bool>("CardPresent").await,
-            proxy.get_property::<u32>("Priority").await,
-            proxy.get_property::<String>("NetworkState").await,
-            proxy.get_property::<u32>("Signal").await,
-        ) else {
-            continue;
-        };
-        slots.push(SlotState {
-            card_present,
-            priority,
-            registered: state == "registered",
-            signal,
-        });
-    }
-    slots
 }
 
 #[cfg(feature = "dbus")]
@@ -370,24 +313,6 @@ mod tests {
         let p = vibrate_pattern(60_000, 60_000, 10);
         assert_eq!(p.len(), 5);
         assert!(p.iter().all(|&(_, ms)| ms <= 5000));
-    }
-
-    #[test]
-    fn signal_follows_the_shell_slot_rule() {
-        let slot = |card_present, priority, registered, signal| SlotState {
-            card_present,
-            priority,
-            registered,
-            signal,
-        };
-        assert_eq!(signal_from_slots(&[]), None);
-        assert_eq!(signal_from_slots(&[slot(false, 1, true, 80)]), None);
-        assert_eq!(
-            signal_from_slots(&[slot(true, 0, true, 80), slot(true, 1, true, 44)]),
-            Some(44)
-        );
-        assert_eq!(signal_from_slots(&[slot(true, 1, false, 44)]), Some(0));
-        assert_eq!(signal_from_slots(&[slot(true, 1, true, 250)]), Some(100));
     }
 
     #[cfg(feature = "dbus")]

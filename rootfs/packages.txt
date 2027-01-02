@@ -19,7 +19,6 @@ bash
 bsdutils
 build-essential
 ca-certificates
-cargo
 coreutils
 curl
 dash
@@ -232,11 +231,9 @@ openssl-provider-legacy
 passwd
 python3
 perl-base
-phoc
 pkg-config
 psmisc
 rmtfs
-rustc
 seatd
 sed
 sound-theme-freedesktop

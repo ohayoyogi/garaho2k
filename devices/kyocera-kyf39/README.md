@@ -53,7 +53,7 @@ make device-config DEVICE=kyf39    # KYF39 用 shell.ini を収録した kyf31-c
 
 ## SIM なし運用（`kyf31.nocell`）
 
-KYF39 向けの `/cache` 起動設定には既定で `kyf31.nocell` が付与されます。QDSP6 音声と Wi-Fi のためにモデムファームウェアは起動しますが、無線は低電力状態のまま維持し、ModemManager・`bananui-mm-net`・wroomd は起動しません（モデムバックエンドは `none`）。モデムポートは割り当てられるため、スリープ時に SoC は RPM `vmin` まで省電力化されます。
+KYF39 向けの `/cache` 起動設定には既定で `kyf31.nocell` が付与されます。QDSP6 音声と Wi-Fi のためにモデムファームウェアは起動しますが、無線は低電力状態のまま維持し、ModemManager と `bananui-mm-net` は起動しません。モデムポートは割り当てられるため、スリープ時に SoC は RPM `vmin` まで省電力化されます。
 
 ## 充電とスリープの動作
 

@@ -185,11 +185,11 @@ class Sysd(unittest.TestCase):
             self.assertEqual(conn.recv(1024), b"error invalid")
 
     def test_apn_and_symlinks(self):
-        original = (b"\n# comment\r\nWROOMD_NET_HOOK=/usr/libexec/net-hook\n"
-                    b"WROOMD_DEFAULT_APN_EXTRA=keep\n"
-                    b"  export WROOMD_DEFAULT_APN='old.example' # comment\r\n"
-                    b"\nWROOMD_DEFAULT_APN=last.example\nLAST=value")
-        defaults = self.put("etc/default/wroomd", original)
+        original = (b"\n# comment\r\nBANANUI_OTHER=/usr/libexec/other\n"
+                    b"BANANUI_DEFAULT_APN_EXTRA=keep\n"
+                    b"  export BANANUI_DEFAULT_APN='old.example' # comment\r\n"
+                    b"\nBANANUI_DEFAULT_APN=last.example\nLAST=value")
+        defaults = self.put("etc/default/bananui-modem", original)
         defaults.chmod(0o640)
         # A writable directory must keep refusing a pre-existing temporary name.
         defaults.parent.chmod(0o775)

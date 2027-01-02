@@ -11,9 +11,8 @@ static void storage(void)
     g_autoptr(GKeyFile) f=sms_load(&e);g_assert_no_error(e);g_autofree char *s=g_key_file_get_string(f,"one","status",NULL);g_assert_cmpstr(s,==,"failed");
     g_autofree char *text=g_key_file_get_string(f,"one","text",NULL);g_assert_cmpstr(text,==,"日本語\n[]\\文字");
     g_autofree char *path=g_build_filename(sms_dir(),"sms.ini",NULL);struct stat st;g_assert_cmpint(stat(path,&st),==,0);g_assert_cmpint(st.st_mode&0777,==,0600);
-    g_assert_true(sms_receive("/test/slot","090-0000-0002","後","2026-11-15 10:00:01+09:00",42,2,2,NULL,&e));
-    g_assert_true(sms_receive("/test/slot","090-0000-0002","前","2026-11-15 10:00:00+09:00",42,2,1,NULL,&e));
-    g_assert_true(sms_receive("/test/slot","090-0000-0002","前","2026-11-15 10:00:00+09:00",42,2,1,NULL,&e));g_assert_no_error(e);
+    g_assert_true(sms_receive("/test/slot","090-0000-0002","前後","2026-11-15 10:00:00+09:00",NULL,&e));
+    g_assert_true(sms_receive("/test/slot","090-0000-0002","前後","2026-11-15 10:00:00+09:00",NULL,&e));g_assert_no_error(e);
     g_autoptr(GKeyFile) joined=sms_load(&e);g_autoptr(GPtrArray) list=sms_list(joined);g_assert_cmpuint(list->len,==,2);
     Sms *m=g_ptr_array_index(list,0);g_assert_cmpstr(m->text,==,"前後");g_assert_cmpstr(m->status,==,"received");g_assert_cmpint(m->created,>,0);g_assert_true(m->unread);
     g_assert_true(sms_change(NULL,"09000000002",FALSE,&e));
@@ -23,14 +22,14 @@ static void storage(void)
     // A stored SMS may be listed again under a different modem path after restart.
     const char *when = "2026-11-15T10:00:00+09:00";
     g_autofree char *id = NULL;
-    g_assert_true(sms_receive_mm("/test/modem/1","090-0000-0001","受信",when,&id,&e));
+    g_assert_true(sms_receive("/test/modem/1","090-0000-0001","受信",when,&id,&e));
     g_assert_nonnull(id);
     g_autoptr(GVariant) pending = g_variant_ref_sink(sms_unnotified(&e));
     g_autoptr(GVariant) rows = g_variant_get_child_value(pending, 0);
     g_assert_cmpuint(g_variant_n_children(rows), ==, 1);
     const char *ids[] = { id, NULL };
     g_assert_true(sms_mark_notified(ids, &e));
-    g_assert_true(sms_receive_mm("/test/modem/2","090-0000-0001","受信",when,NULL,&e));
+    g_assert_true(sms_receive("/test/modem/2","090-0000-0001","受信",when,NULL,&e));
     g_autoptr(GVariant) acknowledged = g_variant_ref_sink(sms_unnotified(&e));
     g_autoptr(GVariant) empty = g_variant_get_child_value(acknowledged, 0);
     g_assert_cmpuint(g_variant_n_children(empty), ==, 0);

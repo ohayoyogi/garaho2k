@@ -185,33 +185,13 @@ static gboolean carries_audio(Service *s)
     s->have_calls = FALSE;
     if (!s->manager) return FALSE;
     g_autofree char *owner = g_dbus_object_manager_client_get_name_owner(G_DBUS_OBJECT_MANAGER_CLIENT(s->manager));
-    if (s->mm_calls && g_strcmp0(owner, s->mm_owner) != 0) {
+    if (g_strcmp0(owner, s->mm_owner) != 0) {
         g_hash_table_remove_all(s->mm_calls);
         g_free(s->mm_owner); s->mm_owner = g_strdup(owner);
     }
     if (!owner) return FALSE;
-    gboolean result = FALSE;
     GList *objects = g_dbus_object_manager_get_objects(s->manager);
-    if (s->mm_calls) {
-        result = mm_carries_audio(s, objects);
-        g_list_free_full(objects, g_object_unref);
-        return result;
-    }
-    for (GList *l = objects; l; l = l->next) {
-        g_autoptr(GDBusInterface) iface = g_dbus_object_get_interface(l->data, CALL_IFACE);
-        if (!iface) continue;
-        s->have_calls = TRUE;
-        g_autoptr(GVariant) state = g_dbus_proxy_get_cached_property(G_DBUS_PROXY(iface), "State");
-        g_autoptr(GVariant) direction = g_dbus_proxy_get_cached_property(G_DBUS_PROXY(iface), "Direction");
-        if (!state || !g_variant_is_of_type(state, G_VARIANT_TYPE_STRING)) continue;
-        const char *v = g_variant_get_string(state, NULL);
-        gboolean outgoing = direction && g_variant_is_of_type(direction, G_VARIANT_TYPE_STRING) &&
-                            g_str_equal(g_variant_get_string(direction, NULL), "outgoing");
-        /* wroomd maps Origination/CCInProgress to initializing and Alerting to
-         * outgoing ringing. A held call alone needs no local speech path. */
-        if (g_str_equal(v, "active") || (outgoing &&
-            (g_str_equal(v, "initializing") || g_str_equal(v, "ringing")))) result = TRUE;
-    }
+    gboolean result = mm_carries_audio(s, objects);
     g_list_free_full(objects, g_object_unref);
     return result;
 }
@@ -265,13 +245,13 @@ static void object_removed(GDBusObjectManager *manager, GDBusObject *object, gpo
 {
     Service *s = data;
     /* Drop old call proxies before a replacement modem can reuse their paths. */
-    if (s->mm_calls && !s->stopping) reconcile(s);
+    if (!s->stopping) reconcile(s);
     else queue_reconcile(s);
 }
 static void interface_removed(GDBusObjectManager *manager, GDBusObject *object, GDBusInterface *iface, gpointer data)
 {
     Service *s = data;
-    if (s->mm_calls && g_str_equal(g_dbus_proxy_get_interface_name(G_DBUS_PROXY(iface)), MM_VOICE))
+    if (g_str_equal(g_dbus_proxy_get_interface_name(G_DBUS_PROXY(iface)), MM_VOICE))
         object_removed(manager, object, data);
     else queue_reconcile(s);
 }
@@ -279,7 +259,7 @@ static void properties_changed(GDBusObjectManagerClient *manager, GDBusObjectPro
                                 GDBusProxy *iface, GVariant *values, const char *const *invalidated, gpointer data)
 {
     Service *s = data;
-    if (g_str_equal(g_dbus_proxy_get_interface_name(iface), s->mm_calls ? MM_VOICE : CALL_IFACE))
+    if (g_str_equal(g_dbus_proxy_get_interface_name(iface), MM_VOICE))
         queue_reconcile(s);
 }
 static void owner_changed(GObject *object, GParamSpec *pspec, gpointer data)
@@ -326,7 +306,7 @@ static void create_manager(Service *s)
 {
     s->refs++;
     g_dbus_object_manager_client_new(s->bus, G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START,
-        s->mm_calls ? MM : WROOMD_NAME, s->mm_calls ? MM_ROOT : WROOMD_PATH, NULL, NULL, NULL, s->cancel, manager_ready, s);
+        MM, MM_ROOT, NULL, NULL, NULL, s->cancel, manager_ready, s);
 }
 static void name_acquired(GDBusConnection *bus, const char *name, gpointer data)
 { create_manager(data); }
@@ -397,8 +377,7 @@ Service *service_new(GDBusConnection *bus, AudioBackend *backend, GSourceFunc fa
     s->bus = g_object_ref(bus);
     s->cancel = g_cancellable_new();
     s->audio = audio_new(backend);
-    if (g_strcmp0(g_getenv("BANANUI_MODEM_BACKEND"), "mm") == 0)
-        s->mm_calls = g_hash_table_new_full(g_str_hash, g_str_equal, (GDestroyNotify)g_ref_string_release, mm_call_free);
+    s->mm_calls = g_hash_table_new_full(g_str_hash, g_str_equal, (GDestroyNotify)g_ref_string_release, mm_call_free);
     s->output = g_strdup("earpiece");
     s->volume = 10;
     s->delay = s->manager_delay = 1;

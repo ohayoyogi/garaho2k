@@ -2,7 +2,6 @@
 # rootfs (it started as the build rootfs). Not left out yet: a runtime-only rootfs needs the
 # shared libraries these pull in to be listed by name first.
 build-essential
-cargo
 gettext
 git
 libanthy-dev
@@ -18,5 +17,4 @@ libxkbcommon-dev
 meson
 ninja-build
 pkg-config
-rustc
 wayland-protocols

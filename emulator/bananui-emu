@@ -4,18 +4,13 @@
 # modem, a fake battery and backlight, and a PC keyboard as the keypad. Nothing here
 # touches the host's radios, modem, backlight or power state.
 #
-#   bananui-emu [--headless] [--no-keypad] [--two-windows] [--scale N] [--size WxH] [--modem-backend wroomd|mm]
+#   bananui-emu [--headless] [--no-keypad] [--two-windows] [--scale N] [--size WxH]
 #
 # State (settings, messages, contacts) lives in ${BANANUI_EMU_HOME:-~/.local/share/bananui-emu}.
 set -eu
 headless=; no_keypad=; two_windows=; scale=2; size=480x854
-# ModemManager, as on the phone (boot/initramfs/kyf31-session)
-backend=${BANANUI_MODEM_BACKEND:-mm}
 while [ $# -gt 0 ]; do
 	case $1 in
-	--modem-backend)
-		case ${2:-} in wroomd|mm) backend=$2 ;; *) echo 'bananui-emu: expected wroomd or mm' >&2; exit 2 ;; esac
-		shift ;;
 	--headless) headless=1 ;;
 	--no-keypad) no_keypad=1 ;;
 	--two-windows) two_windows=1 ;;
@@ -43,17 +38,8 @@ find_bin() {
 	return 1
 }
 shell=$(find_bin bananui-shell) || { echo 'bananui-emu: bananui-shell not found' >&2; exit 1; }
-event_env=
-case $backend in
-mm) modem_bin=bananui-emu-modem-mm ;;
-wroomd)
-	modem_bin=bananui-emu-modem
-	event_env='BANANUI_MODEM_BACKEND=wroomd '
-	;;
-*) echo 'bananui-emu: expected wroomd or mm' >&2; exit 2 ;;
-esac
-export BANANUI_MODEM_BACKEND=$backend
-modem=$(find_bin "$modem_bin") || { echo "bananui-emu: $modem_bin not found" >&2; exit 1; }
+export BANANUI_MODEM_BACKEND=mm
+modem=$(find_bin bananui-emu-modem-mm) || { echo "bananui-emu: bananui-emu-modem-mm not found" >&2; exit 1; }
 
 labwc_run=
 for d in "$here/../ui/shell/data/labwc" "$here/../share/bananui/labwc" \
@@ -225,7 +211,7 @@ else
 fi
 
 echo "bananui-emu: state in $home"
-echo "bananui-emu: events: ${event_env}DBUS_SYSTEM_BUS_ADDRESS=\$(cat $runtime/bus) bananui-emu-modem-ctl sms 090-0000-0001 テスト"
+echo "bananui-emu: events: DBUS_SYSTEM_BUS_ADDRESS=\$(cat $runtime/bus) bananui-emu-modem-ctl sms 090-0000-0001 テスト"
 export sysd shell modem runtime watcher keypad host_runtime host_wayland one_window size scale output
 # Everything below, with all it starts, can change files only in the state and runtime
 # directories and /tmp (dbus-daemon and wf-recorder use it), and can read only programs and
@@ -262,9 +248,7 @@ if [ -n "$sysd" ]; then
 	while [ ! -S "$BANANUI_SYS_DIR/control" ] && [ "$n" -lt 30 ]; do sleep 0.1; n=$((n + 1)); done
 fi
 trap '"'"'kill $pids 2>/dev/null || :'"'"' EXIT INT TERM
-if [ "${BANANUI_MODEM_BACKEND:-}" = mm ]; then
-	gdbus wait --system --timeout 5 org.freedesktop.ModemManager1
-fi
+gdbus wait --system --timeout 5 org.freedesktop.ModemManager1
 # The phone daemons, when installed: SMS store, call log, location.
 for d in bananui-smsd bananui-calllogd; do
 	if command -v "$d" > /dev/null 2>&1; then "$d" > "$runtime/$d.log" 2>&1 & pids="$pids $!"; fi

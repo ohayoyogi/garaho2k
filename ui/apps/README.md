@@ -74,7 +74,7 @@
 
 ## ビルドとテスト
 
-開発依存: Meson、Ninja、C コンパイラ、GLib/GIO、Pango/Cairo、GdkPixbuf、librsvg、Wayland/protocols、xkbcommon、日本語フォント（Noto CJK 等）、インストール済みの `libbananui`（画面スモークテストには `phoc`、`wtype`、`grim`、`dbus` が必要）。
+開発依存: Meson、Ninja、C コンパイラ、GLib/GIO、Pango/Cairo、GdkPixbuf、librsvg、Wayland/protocols、xkbcommon、日本語フォント（Noto CJK 等）、インストール済みの `libbananui`（画面スモークテストには `labwc`、`wlr-randr`、`wtype`、`grim`、`dbus` が必要）。
 
 ```sh
 meson setup build --prefix="$HOME/.local"

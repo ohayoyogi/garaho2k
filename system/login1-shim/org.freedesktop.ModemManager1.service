@@ -1,6 +1,6 @@
 # Overrides the packaged activation file (the system bus reads /usr/local/share first):
 # kyf31-bananui starts ModemManager itself, with --test-quick-suspend-resume and only
-# when [modem] backend=mm, so a client call must never start it through the bus.
+# without kyf31.nocell, so a client call must never start it through the bus.
 [D-BUS Service]
 Name=org.freedesktop.ModemManager1
 Exec=/bin/false

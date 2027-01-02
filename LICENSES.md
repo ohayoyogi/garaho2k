@@ -14,7 +14,7 @@
 | `ui/flashlite-standby/` の SWF（自作の素材） | CC BY 4.0 | [`LICENSES/CC-BY-4.0.txt`](LICENSES/CC-BY-4.0.txt) |
 | `ui/libbananui/`（`subprojects/igel-interpreter/` を含む） | LGPL-3.0-or-later | [`ui/libbananui/COPYING.md`](ui/libbananui/COPYING.md) |
 | `ui/shell/`、`ui/clock/`、`ui/browser/` | GPL-3.0-or-later（`ui/shell/protocols/` は各ファイルの表示） | 各ディレクトリの `COPYING.md`、`LICENSE` |
-| `system/wroomd/`、`system/callaudio/`、`system/sysd/`（`client.h` は MIT） | GPL-3.0-or-later | [`system/wroomd/COPYING.md`](system/wroomd/COPYING.md) |
+| `system/callaudio/`、`system/sysd/`（`client.h` は MIT） | GPL-3.0-or-later | [`system/COPYING.md`](system/COPYING.md) |
 
 ## 例外: 元のライセンスのままのもの
 

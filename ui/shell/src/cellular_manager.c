@@ -28,7 +28,6 @@
 
 #include "call.h"
 #include "cellular_manager.h"
-#include "dbus/modem-dbus.h"
 #include "homescreen.h"
 #include "shell.h"
 #include "shell_ini.h"
@@ -44,8 +43,8 @@
 #define MM_PATH "/org/freedesktop/ModemManager1"
 static const char mm_call_iface[] = MM_NAME ".Call";
 static const char mm_bearer_iface[] = MM_NAME ".Bearer";
-/* The single SIM uses the existing session service's configuration key. */
-#define MM_SLOT_PATH "/de/abscue/obp/Wroomd/qrtr/0"
+/* The key of the single SIM in "slots". */
+#define MM_SLOT_PATH "/de/abscue/obp/Bananui/SIMSlot/0"
 
 enum { MM_POWER_LOW = 2, MM_POWER_ON = 3 };
 enum { MM_SIM_PIN = 2, MM_SIM_PUK = 4 };
@@ -65,8 +64,8 @@ struct _BshCellularManager {
   GObject parent;
 
   unsigned int        watch_id;
-  GDBusObjectManager *object_manager, *config_object_manager;
-  GHashTable         *slots, *calls, *slot_config;
+  GDBusObjectManager *object_manager;
+  GHashTable         *slots, *calls;
   gboolean            power_save, power_started;
   GDBusConnection    *power_bus;
   guint               power_sub[2];
@@ -79,7 +78,6 @@ struct _BshCellularManager {
   gboolean            mm_data_connecting;
 
   /* Airplane mode ([radio] airplane) and mobile data ([cellular] data, apn) */
-  GHashTable         *networks;            /* path -> WroomdDBusWroomdNetwork */
   GFileMonitor       *ini_monitors[2];
   guint               reconcile_id, retry_id;
   int                 rfkill_applied;      /* -1: not yet */
@@ -87,18 +85,13 @@ struct _BshCellularManager {
   int                 radio_applied;       /* -1: not yet, or a slot came since */
   gboolean            data_requested;      /* Start sent, the call not seen to end */
   gint64              data_requested_at;
-  char               *data_path, *data_apn;
-  gboolean            data_active;         /* a network has an address (top panel) */
+  char               *data_apn;
+  gboolean            data_active;         /* a bearer is connected (top panel) */
 };
 
 G_DEFINE_TYPE (BshCellularManager, bsh_cellular_manager, G_TYPE_OBJECT)
 
 static void schedule_reconcile (BshCellularManager *self, guint delay_ms);
-static void message_received_cb (WroomdDBusWroomdSlot *slot, const char *sender,
-                                 const char *text, const char *time, GVariant *part,
-                                 BshCellularManager *self);
-
-
 /* Hold a kernel wake lock while there is a call, so that nothing puts the
  * system to sleep under a ringing or ongoing call (system sleep goes through
  * the wakeup_count handshake, which a held wake lock refuses). Best effort:
@@ -180,7 +173,7 @@ mm_modem_interface (BshCellularManager *self, const char *interface)
 }
 
 static void
-mm_update_slot (BshCellularManager *self, GDBusProxy *modem, WroomdDBusWroomdSlot *slot)
+mm_update_slot (BshCellularManager *self, GDBusProxy *modem, BshCellularSlot *slot)
 {
   g_autoptr(GDBusProxy) gpp = mm_modem_interface (self, MM_NAME ".Modem.Modem3gpp");
   g_autoptr(GVariant) sim = mm_property (modem, "Sim", "o");
@@ -211,19 +204,19 @@ mm_update_slot (BshCellularManager *self, GDBusProxy *modem, WroomdDBusWroomdSlo
   g_variant_builder_init (&codes, G_VARIANT_TYPE ("a(s(buu))"));
   g_variant_builder_add (&codes, "(s(buu))", "pin", lock == 1, pin, puk);
   g_object_freeze_notify (G_OBJECT (slot));
-  wroomd_dbus_wroomd_slot_set_card_present (slot,
+  bsh_cellular_slot_set_card_present (slot,
     sim && strcmp (g_variant_get_string (sim, NULL), "/") != 0);
-  wroomd_dbus_wroomd_slot_set_lock (slot, lock == MM_SIM_PIN ? "pin" :
+  bsh_cellular_slot_set_lock (slot, lock == MM_SIM_PIN ? "pin" :
                                   lock == MM_SIM_PUK ? "puk" : "none");
-  wroomd_dbus_wroomd_slot_set_codes (slot, g_variant_builder_end (&codes));
+  bsh_cellular_slot_set_codes (slot, g_variant_builder_end (&codes));
   int state = mm_int (modem, "State");
-  wroomd_dbus_wroomd_slot_set_priority (slot, state == MM_LOCKED || state >= MM_ENABLED);
-  wroomd_dbus_wroomd_slot_set_network_state (slot, registered ? "registered" : "unknown");
-  wroomd_dbus_wroomd_slot_set_network_operator (slot,
+  bsh_cellular_slot_set_priority (slot, state == MM_LOCKED || state >= MM_ENABLED);
+  bsh_cellular_slot_set_network_state (slot, registered ? "registered" : "unknown");
+  bsh_cellular_slot_set_network_operator (slot,
     operator ? g_variant_get_string (operator, NULL) : "");
-  wroomd_dbus_wroomd_slot_set_roaming (slot, roaming);
-  wroomd_dbus_wroomd_slot_set_signal (slot, MIN (strength, 100));
-  wroomd_dbus_wroomd_slot_set_network_technology (slot,
+  bsh_cellular_slot_set_roaming (slot, roaming);
+  bsh_cellular_slot_set_signal (slot, MIN (strength, 100));
+  bsh_cellular_slot_set_network_technology (slot,
     access & ((1u << 14) | (1u << 16) | (1u << 17)) ? "lte" :
     access & (0x1fu << 5) ? "umts" : access & (0xfu << 1) ? "gsm" : "");
   g_object_thaw_notify (G_OBJECT (slot));
@@ -264,26 +257,26 @@ mm_update_call (BshCellularManager *self, MmChild *child, int state)
   const char *path = g_dbus_proxy_get_object_path (child->proxy);
   const char *label = state >= 0 && state < G_N_ELEMENTS (states) ? states[state] : states[0];
   g_autoptr(GVariant) number = mm_property (child->proxy, "Number", "s");
-  WroomdDBusWroomdCall *call;
+  BshCellularCall *call;
   int direction = mm_int (child->proxy, "Direction");
 
   if (child->terminated)
     return;
 
   /* Keep the skeleton with the child so State changes can reach the call card. */
-  WroomdDBusWroomdCall *model = g_object_get_data (G_OBJECT (child->proxy), "shell-call");
+  BshCellularCall *model = g_object_get_data (G_OBJECT (child->proxy), "shell-call");
   if (model)
     call = g_object_ref (model);
   else if (direction == 1 || direction == 2 || state == MM_TERMINATED)
-    call = wroomd_dbus_wroomd_call_skeleton_new ();
+    call = bsh_cellular_call_skeleton_new ();
   else
     return;
 
   g_object_freeze_notify (G_OBJECT (call));
-  wroomd_dbus_wroomd_call_set_number (call, number ? g_variant_get_string (number, NULL) : "");
-  wroomd_dbus_wroomd_call_set_direction (call, direction == 1 ? "incoming" :
+  bsh_cellular_call_set_number (call, number ? g_variant_get_string (number, NULL) : "");
+  bsh_cellular_call_set_direction (call, direction == 1 ? "incoming" :
                                         direction == 2 ? "outgoing" : "unknown");
-  wroomd_dbus_wroomd_call_set_state (call, label);
+  bsh_cellular_call_set_state (call, label);
   g_object_thaw_notify (G_OBJECT (call));
 
   if (state == MM_TERMINATED) {
@@ -410,8 +403,8 @@ mm_sync (BshCellularManager *self)
   g_autoptr(GDBusProxy) voice = mm_modem_interface (self, MM_NAME ".Modem.Voice");
 
   if (modem) {
-    WroomdDBusWroomdSlot *slot = g_hash_table_lookup (self->slots, MM_SLOT_PATH);
-    const char *lock = wroomd_dbus_wroomd_slot_get_lock (slot);
+    BshCellularSlot *slot = g_hash_table_lookup (self->slots, MM_SLOT_PATH);
+    const char *lock = bsh_cellular_slot_get_lock (slot);
     gboolean unlocked = g_strcmp0 (lock, "none") == 0;
 
     mm_update_slot (self, modem, slot);
@@ -447,7 +440,6 @@ mm_refresh (BshCellularManager *self)
     }
     g_hash_table_remove_all (self->mm_children);
     g_hash_table_remove_all (self->slots);
-    g_hash_table_remove_all (self->networks);
     self->radio_applied = -1;
     self->data_requested = FALSE;
     g_clear_pointer (&self->data_apn, g_free);
@@ -459,9 +451,7 @@ mm_refresh (BshCellularManager *self)
     g_clear_object (&self->mm_data_pending);
     if (modem) {
       g_hash_table_insert (self->slots, g_strdup (MM_SLOT_PATH),
-                            wroomd_dbus_wroomd_slot_skeleton_new ());
-      g_hash_table_insert (self->networks, g_strdup (MM_SLOT_PATH),
-                            wroomd_dbus_wroomd_network_skeleton_new ());
+                            bsh_cellular_slot_skeleton_new ());
     }
     mm_sync (self);
     g_object_notify_by_pspec (G_OBJECT (self), props[BSH_CELLULAR_MANAGER_PROP_SLOTS]);
@@ -548,74 +538,6 @@ bsh_cellular_manager_get_property (GObject    *object,
 }
 
 
-static void
-notify_done_cb (GObject *source, GAsyncResult *result, gpointer data)
-{
-  g_autoptr(GError) error = NULL;
-  g_autoptr(GVariant) ret = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source),
-                                                           result, &error);
-  if (!ret)
-    g_warning ("Could not show a received SMS: %s", error->message);
-}
-
-#define MESSAGES_DESKTOP_ID "org.bananui.Messages"
-
-/* wroomd keeps its direct, per-fragment notification path. Only MM uses smsd for notifications. */
-static void
-message_received_cb (WroomdDBusWroomdSlot *slot,
-                     const char           *sender,
-                     const char           *text,
-                     const char           *time,
-                     GVariant             *part,
-                     BshCellularManager   *self)
-{
-  g_autoptr(GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
-  g_autofree char *summary = NULL;
-  guint16 reference;
-  guchar total, number;
-  GVariantBuilder hints;
-
-  g_variant_get (part, "(qyy)", &reference, &total, &number);
-  summary = total > 1 ?
-    g_strdup_printf ("SMS %s (%u/%u)", sender && *sender ? sender : "不明", number, total) :
-    g_strdup_printf ("SMS %s", sender && *sender ? sender : "不明");
-  if (!bsh_cellular_manager_uses_mm ())
-    g_debug ("SMS from %s at %s", sender, time);
-  if (!bus)
-    return;
-  g_variant_builder_init (&hints, G_VARIANT_TYPE ("a{sv}"));
-  g_variant_builder_add (&hints, "{sv}", "category", g_variant_new_string ("x-bananui.sms"));
-  g_variant_builder_add (&hints, "{sv}", "resident", g_variant_new_boolean (TRUE));
-  /* Opening the notification opens the messages app. */
-  g_variant_builder_add (&hints, "{sv}", "desktop-entry", g_variant_new_string (MESSAGES_DESKTOP_ID));
-  g_dbus_connection_call (bus, "org.freedesktop.Notifications",
-                          "/org/freedesktop/Notifications",
-                          "org.freedesktop.Notifications", "Notify",
-                          g_variant_new ("(susssasa{sv}i)", "SMS", 0, "", summary,
-                                         text ? text : "", NULL, &hints, 0),
-                          G_VARIANT_TYPE ("(u)"), G_DBUS_CALL_FLAGS_NONE, -1,
-                          NULL, notify_done_cb, NULL);
-}
-
-static void
-power_save_done_cb (GObject *source, GAsyncResult *result, gpointer data)
-{
-  g_autoptr(GError) error = NULL;
-
-  /* A slot without a card has no subscription to set: not worth a warning. */
-  if (!wroomd_dbus_wroomd_slot_call_set_power_save_finish (WROOMD_DBUS_WROOMD_SLOT (source),
-                                                          result, &error))
-    g_debug ("SetPowerSave: %s", error->message);
-}
-
-static void
-slot_set_power_save (WroomdDBusWroomdSlot *slot, gboolean on)
-{
-  if (!wroomd_dbus_wroomd_slot_get_card_present (slot))
-    return;
-  wroomd_dbus_wroomd_slot_call_set_power_save (slot, on, NULL, power_save_done_cb, NULL);
-}
-
 /* BANANUI_RFKILL_DIR, by default /sys/class/rfkill. Set but empty, airplane mode
  * touches neither rfkill nor the DHCP client: for running the shell on a development
  * host (screenshots), where both would be the host's own. */
@@ -628,8 +550,8 @@ rfkill_root (void)
   return *root ? root : NULL;
 }
 
-/* Airplane mode turns off Wi-Fi and Bluetooth (rfkill soft block) and the modem's radio
- * (wroomd SetRadioPower, which also ends data calls). Best effort. */
+/* Airplane mode turns off Wi-Fi and Bluetooth (rfkill soft block). mm_reconcile turns off the
+ * modem's radio. Best effort. */
 static void
 set_rfkill (gboolean block)
 {
@@ -723,81 +645,6 @@ airplane_warning (const char *text)
   }
 }
 
-static void
-radio_power_done_cb (GObject *source, GAsyncResult *result, gpointer data)
-{
-  g_autoptr(GError) error = NULL;
-
-  if (!wroomd_dbus_wroomd_slot_call_set_radio_power_finish (WROOMD_DBUS_WROOMD_SLOT (source),
-                                                            result, &error)) {
-    g_warning ("SetRadioPower: %s", error->message);
-    if (geteuid () != 0)
-      airplane_warning ("モバイル通信の電波を切り替えられませんでした");
-  }
-}
-
-static void
-network_call_done_cb (GObject *source, GAsyncResult *result, gpointer data)
-{
-  g_autoptr(GError) error = NULL;
-  g_autoptr(GVariant) ret = g_dbus_proxy_call_finish (G_DBUS_PROXY (source), result, &error);
-
-  if (!ret)
-    g_warning ("%s: %s", (const char *) data, error->message);
-}
-
-static gboolean
-network_is_active (WroomdDBusWroomdNetwork *net)
-{
-  return !g_strcmp0 (wroomd_dbus_wroomd_network_get_ipv4_state (net), "active") ||
-         !g_strcmp0 (wroomd_dbus_wroomd_network_get_ipv6_state (net), "active");
-}
-
-/* The network to use for mobile data: the modem's default profile (1), else the first. */
-static const char *
-default_network (BshCellularManager *self)
-{
-  g_autoptr(GList) paths = g_list_sort (g_hash_table_get_keys (self->networks),
-                                        (GCompareFunc) strcmp);
-
-  for (GList *it = paths; it; it = it->next)
-    if (g_str_has_suffix (it->data, "/net/1"))
-      return it->data;
-  return paths ? paths->data : NULL;
-}
-
-static void
-update_data_active (BshCellularManager *self)
-{
-  GHashTableIter iter;
-  void *net;
-  gboolean active = FALSE;
-
-  g_hash_table_iter_init (&iter, self->networks);
-  while (!active && g_hash_table_iter_next (&iter, NULL, &net))
-    active = network_is_active (net);
-  if (active == self->data_active)
-    return;
-  self->data_active = active;
-  g_object_notify_by_pspec (G_OBJECT (self), props[BSH_CELLULAR_MANAGER_PROP_DATA_ACTIVE]);
-}
-
-static void
-stop_data (BshCellularManager *self)
-{
-  WroomdDBusWroomdNetwork *net = self->data_path ?
-    g_hash_table_lookup (self->networks, self->data_path) : NULL;
-
-  if (net) {
-    g_debug ("Stopping mobile data on %s", self->data_path);
-    g_dbus_proxy_call (G_DBUS_PROXY (net), "Stop", NULL, G_DBUS_CALL_FLAGS_NONE, -1,
-                       NULL, network_call_done_cb, (gpointer) "Stop");
-  }
-  self->data_requested = FALSE;
-  g_clear_pointer (&self->data_path, g_free);
-  g_clear_pointer (&self->data_apn, g_free);
-}
-
 static gboolean
 retry_cb (gpointer data)
 {
@@ -862,22 +709,21 @@ apply_airplane (BshCellularManager *self, gboolean airplane)
 }
 
 /* Read a literal assignment, without executing the shell defaults file. */
-static char *
-mm_default_apn (void)
+static gboolean
+read_apn (const char *path, const char *key, char **apn)
 {
   char buffer[8192];
-  g_autofree char *apn = NULL;
   struct stat st;
-  int fd = open ("/etc/default/wroomd", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+  int fd = open (path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
   ssize_t len = -1;
 
-  if (fd >= 0) {
-    if (fstat (fd, &st) == 0 && S_ISREG (st.st_mode) && st.st_size < sizeof buffer)
-      len = read (fd, buffer, sizeof buffer);
-    close (fd);
-  }
+  if (fd < 0)
+    return FALSE;
+  if (fstat (fd, &st) == 0 && S_ISREG (st.st_mode) && st.st_size < sizeof buffer)
+    len = read (fd, buffer, sizeof buffer);
+  close (fd);
   if (len < 0 || len == sizeof buffer || memchr (buffer, 0, len))
-    return NULL;
+    return TRUE;
   buffer[len] = 0;
   g_auto(GStrv) lines = g_strsplit (buffer, "\n", -1);
 
@@ -889,17 +735,30 @@ mm_default_apn (void)
     if (!equal)
       continue;
     *equal = 0;
-    if (strcmp (g_strchomp (line), "WROOMD_DEFAULT_APN") != 0)
+    if (strcmp (g_strchomp (line), key) != 0)
       continue;
     char *value = g_strchug (equal + 1);
     char *end = (*value == '\'' || *value == '"') ? strchr (value + 1, *value) :
       value + strcspn (value, " \t\r");
-    g_clear_pointer (&apn, g_free);
+    g_clear_pointer (apn, g_free);
     if (*value != '#' && end)
-      apn = g_strndup (value + (*value == '\'' || *value == '"'),
-                       end - value - (*value == '\'' || *value == '"'));
+      *apn = g_strndup (value + (*value == '\'' || *value == '"'),
+                        end - value - (*value == '\'' || *value == '"'));
   }
-  return g_steal_pointer (&apn);
+  return TRUE;
+}
+
+static char *
+mm_default_apn (void)
+{
+  char *apn = NULL;
+
+  /* The setting, which the settings app saves; that of a release up to 0.1.1; and the one
+   * that came with this release. */
+  if (!read_apn ("/etc/default/bananui-modem", "BANANUI_DEFAULT_APN", &apn) &&
+      !read_apn ("/etc/default/wroomd", "WROOMD_DEFAULT_APN", &apn))
+    read_apn ("/usr/local/share/bananui/modem.default", "BANANUI_DEFAULT_APN", &apn);
+  return apn;
 }
 
 typedef enum { MM_RADIO_DISABLE, MM_RADIO_LOW, MM_RADIO_ENABLE } MmRadioStep;
@@ -1001,7 +860,6 @@ mm_reconcile (BshCellularManager *self, gboolean airplane, gboolean want, const 
   g_autoptr(GDBusProxy) modem = mm_modem_interface (self, MM_NAME ".Modem");
   g_autoptr(GDBusProxy) simple = mm_modem_interface (self, MM_NAME ".Modem.Simple");
   g_autofree char *fallback = NULL;
-  WroomdDBusWroomdNetwork *network = g_hash_table_lookup (self->networks, MM_SLOT_PATH);
   GHashTableIter iter;
   void *value;
   gboolean connected = FALSE, loading_bearer = FALSE;
@@ -1017,9 +875,10 @@ mm_reconcile (BshCellularManager *self, gboolean airplane, gboolean want, const 
     loading_bearer |= !child->proxy;
     connected |= active && g_variant_get_boolean (active);
   }
-  if (network)
-    wroomd_dbus_wroomd_network_set_ipv4_state (network, connected ? "active" : "idle");
-  update_data_active (self);
+  if (connected != self->data_active) {
+    self->data_active = connected;
+    g_object_notify_by_pspec (G_OBJECT (self), props[BSH_CELLULAR_MANAGER_PROP_DATA_ACTIVE]);
+  }
   g_clear_handle_id (&self->retry_id, g_source_remove);
   if (!modem)
     return;
@@ -1075,64 +934,11 @@ reconcile (BshCellularManager *self)
   gboolean airplane = bsh_shell_ini_get_boolean ("radio", "airplane", FALSE);
   gboolean want = bsh_shell_ini_get_boolean ("cellular", "data", FALSE) && !airplane;
   g_autofree char *apn = bsh_shell_ini_get_string ("cellular", "apn");
-  const char *path = default_network (self);
-  WroomdDBusWroomdNetwork *net = path ? g_hash_table_lookup (self->networks, path) : NULL;
-  GHashTableIter iter;
-  void *key, *slot;
 
-  if (bsh_cellular_manager_uses_mm ()) {
-    if (self->rfkill_applied != airplane)
-      apply_airplane (self, airplane);
-    mm_reconcile (self, airplane, want, apn);
-    return;
-  }
-  update_data_active (self);
   if (self->rfkill_applied != airplane)
     apply_airplane (self, airplane);
-  if (self->radio_applied != !airplane && g_hash_table_size (self->slots)) {
-    g_debug ("Modem radio %s", airplane ? "off" : "on");
-    g_hash_table_iter_init (&iter, self->slots);
-    while (g_hash_table_iter_next (&iter, &key, &slot)) {
-      wroomd_dbus_wroomd_slot_call_set_radio_power (slot, !airplane, NULL,
-                                                    radio_power_done_cb, NULL);
-      break; /* the whole modem */
-    }
-    self->radio_applied = !airplane;
-  }
-
-  g_clear_handle_id (&self->retry_id, g_source_remove);
-  if (!want) {
-    /* Also a call this shell did not start (it was restarted while one was up). */
-    if (!self->data_requested && net && network_is_active (net) && !self->data_path)
-      self->data_path = g_strdup (path);
-    if (self->data_requested || self->data_path)
-      stop_data (self);
-    return;
-  }
-  /* A changed APN takes a new call. */
-  if (self->data_requested && g_strcmp0 (self->data_apn, apn ? apn : "")) {
-    stop_data (self);
-    self->retry_id = g_timeout_add_seconds (2, retry_cb, self);
-    return;
-  }
-  if (net && network_is_active (net))
-    return;
-  if (net && (!self->data_requested ||
-              g_get_monotonic_time () - self->data_requested_at >=
-              (DATA_RETRY_SECONDS - 1) * G_USEC_PER_SEC)) {
-    g_debug ("Starting mobile data on %s (APN %s)", path, apn && *apn ? apn : "of the profile");
-    wroomd_dbus_wroomd_network_call_start_with_apn (net, apn ? apn : "", NULL,
-                                                    (GAsyncReadyCallback) network_call_done_cb,
-                                                    (gpointer) "StartWithApn");
-    self->data_requested = TRUE;
-    self->data_requested_at = g_get_monotonic_time ();
-    g_free (self->data_path);
-    self->data_path = g_strdup (path);
-    g_free (self->data_apn);
-    self->data_apn = g_strdup (apn ? apn : "");
-  }
-  /* Until the call is up (no network yet, a failed start, a dropped call). */
-  self->retry_id = g_timeout_add_seconds (DATA_RETRY_SECONDS, retry_cb, self);
+  if (bsh_cellular_manager_uses_mm ())
+    mm_reconcile (self, airplane, want, apn);
 }
 
 static gboolean
@@ -1153,252 +959,10 @@ schedule_reconcile (BshCellularManager *self, guint delay_ms)
 }
 
 static void
-network_state_changed_cb (BshCellularManager *self)
-{
-  schedule_reconcile (self, 200);
-}
-
-static void
 ini_changed_cb (BshCellularManager *self)
 {
   schedule_reconcile (self, 200);
 }
-
-static void
-wroomd_interface_added_cb (BshCellularManager *self,
-                           GDBusObject        *object,
-                           GDBusInterface     *iface)
-{
-  const char *path = g_dbus_object_get_object_path (object);
-  if (WROOMD_DBUS_IS_WROOMD_SLOT(iface)) {
-    g_debug ("Found slot at %s", path);
-    g_hash_table_insert (self->slots, g_strdup (path), g_object_ref (iface));
-    g_signal_connect_object (iface, "message-received",
-                             G_CALLBACK (message_received_cb), self, 0);
-    /* Also when off: an earlier shell may have left wroomd in power save. */
-    slot_set_power_save (WROOMD_DBUS_WROOMD_SLOT (iface), self->power_save);
-    /* wroomd puts the modem online when it starts: apply airplane mode again. */
-    self->radio_applied = -1;
-    schedule_reconcile (self, 0);
-    g_object_notify_by_pspec (G_OBJECT(self),
-                              props[BSH_CELLULAR_MANAGER_PROP_SLOTS]);
-  } else if (WROOMD_DBUS_IS_WROOMD_NETWORK(iface)) {
-    g_debug ("Found network at %s", path);
-    g_hash_table_insert (self->networks, g_strdup (path), g_object_ref (iface));
-    g_signal_connect_object (iface, "notify::ipv4-state",
-                             G_CALLBACK (network_state_changed_cb), self, G_CONNECT_SWAPPED);
-    g_signal_connect_object (iface, "notify::ipv6-state",
-                             G_CALLBACK (network_state_changed_cb), self, G_CONNECT_SWAPPED);
-    schedule_reconcile (self, 500);
-  } else if (WROOMD_DBUS_IS_WROOMD_CALL(iface)) {
-    g_debug ("Found call at %s", path);
-    g_hash_table_insert (self->calls,
-                         g_strdup (path),
-                         bsh_call_new (WROOMD_DBUS_WROOMD_CALL(iface)));
-    calls_changed (self);
-  }
-}
-
-
-static void
-wroomd_interface_removed_cb (BshCellularManager *self,
-                             GDBusObject        *object,
-                             GDBusInterface     *iface)
-{
-  const char *path = g_dbus_object_get_object_path (object);
-  if (WROOMD_DBUS_IS_WROOMD_SLOT(iface)) {
-    g_debug ("Removed slot at %s", path);
-    if (g_hash_table_remove (self->slots, path)) {
-      g_object_notify_by_pspec (G_OBJECT(self),
-                                props[BSH_CELLULAR_MANAGER_PROP_SLOTS]);
-    }
-  } else if (WROOMD_DBUS_IS_WROOMD_NETWORK(iface)) {
-    g_debug ("Removed network at %s", path);
-    g_hash_table_remove (self->networks, path);
-    schedule_reconcile (self, 0);
-  } else if (WROOMD_DBUS_IS_WROOMD_CALL(iface)) {
-    g_debug ("Removed call at %s", path);
-    if (g_hash_table_remove (self->calls, path))
-      calls_changed (self);
-  }
-}
-
-
-static void
-wroomd_object_added_cb (BshCellularManager *self,
-                        GDBusObject        *object)
-{
-  GList *ifaces, *iface;
-
-  ifaces = g_dbus_object_get_interfaces (object);
-  for (iface = ifaces; iface; iface = iface->next) {
-    wroomd_interface_added_cb (self, object, G_DBUS_INTERFACE(iface->data));
-  }
-}
-
-
-static void
-wroomd_object_removed_cb (BshCellularManager *self,
-                          GDBusObject        *object)
-{
-  const char *path = g_dbus_object_get_object_path (object);
-  g_debug ("Object %s removed", path);
-  if (g_hash_table_remove (self->slots, path)) {
-    g_object_notify_by_pspec (G_OBJECT(self),
-                              props[BSH_CELLULAR_MANAGER_PROP_SLOTS]);
-  }
-  /* A call that ends removes its whole object, which the object manager
-   * reports only here (not as interface-removed); so does wroomd exiting. */
-  if (g_hash_table_remove (self->calls, path))
-    calls_changed (self);
-  if (g_hash_table_remove (self->networks, path))
-    schedule_reconcile (self, 0);
-}
-
-
-static void
-add_wroomd_objects (BshCellularManager *self)
-{
-  GList *objects, *object;
-
-  objects = g_dbus_object_manager_get_objects (self->object_manager);
-  for (object = objects; object; object = object->next) {
-    wroomd_object_added_cb (self, G_DBUS_OBJECT (object->data));
-  }
-
-  g_list_free_full (objects, g_object_unref);
-}
-
-
-static void
-wroomd_object_manager_cb (GDBusConnection    *connection,
-                          GAsyncResult       *res,
-                          BshCellularManager *self)
-{
-  g_autoptr(GError) error = NULL;
-
-  self->object_manager = wroomd_dbus_object_manager_client_new_for_bus_finish (res, &error);
-  if (!self->object_manager) {
-    g_warning ("Error creating object manager client: %s", error->message);
-    return;
-  }
-
-  g_debug ("Got wroomd object manager");
-
-  g_signal_connect_swapped (self->object_manager,
-                            "interface-added",
-                            G_CALLBACK (wroomd_interface_added_cb), self);
-  g_signal_connect_swapped (self->object_manager,
-                            "interface-removed",
-                            G_CALLBACK (wroomd_interface_removed_cb), self);
-  g_signal_connect_swapped (self->object_manager,
-                            "object-added",
-                            G_CALLBACK (wroomd_object_added_cb), self);
-  g_signal_connect_swapped (self->object_manager,
-                            "object-removed",
-                            G_CALLBACK (wroomd_object_removed_cb), self);
-
-  add_wroomd_objects (self);
-}
-
-
-static void
-name_changed_cb (BshCellularManager *self)
-{
-  g_object_notify_by_pspec (G_OBJECT(self),
-                            props[BSH_CELLULAR_MANAGER_PROP_SLOTS]);
-}
-
-
-static void
-config_object_added_cb (BshCellularManager *self,
-                        GDBusObject        *object)
-{
-  GDBusInterface *interface;
-  const char     *path = g_dbus_object_get_object_path (object);
-
-  interface = g_dbus_object_get_interface (object, "de.abscue.obp.Bananui.SIMSlot");
-  if (BMODEM_DBUS_IS_SIMSLOT(interface)) {
-    BModemDBusSIMSlot *slot        = BMODEM_DBUS_SIMSLOT(interface);
-    const char        *wroomd_path = bmodem_dbus_simslot_get_wroomd_path (slot);
-
-    g_debug ("Found configuration for %s at %s", wroomd_path, path);
-    g_hash_table_insert (self->slot_config,
-		    	 g_strdup (wroomd_path),
-			 g_object_ref (interface));
-    g_object_notify_by_pspec (G_OBJECT(self),
-                              props[BSH_CELLULAR_MANAGER_PROP_SLOTS]);
-    g_signal_connect_object (slot,
-                             "notify::name",
-                             G_CALLBACK(name_changed_cb),
-                             G_OBJECT(self),
-                             G_CONNECT_SWAPPED);
-  }
-}
-
-
-static void
-config_object_removed_cb (BshCellularManager *self,
-                          GDBusObject        *object)
-{
-  GDBusInterface *interface;
-  const char     *path = g_dbus_object_get_object_path (object);
-
-  interface = g_dbus_object_get_interface (object, "de.abscue.obp.Bananui.SIMSlot");
-  if (BMODEM_DBUS_IS_SIMSLOT(interface)) {
-    BModemDBusSIMSlot *slot        = BMODEM_DBUS_SIMSLOT(interface);
-    const char        *wroomd_path = bmodem_dbus_simslot_get_wroomd_path (slot);
-
-    g_debug ("Configuration for %s at %s removed", wroomd_path, path);
-    /* wroomd_path is not expected to change */
-    g_hash_table_remove (self->slot_config, wroomd_path);
-    g_object_notify_by_pspec (G_OBJECT(self),
-                              props[BSH_CELLULAR_MANAGER_PROP_SLOTS]);
-  }
-}
-
-
-static void
-add_config_objects (BshCellularManager *self)
-{
-  GList *objects, *object;
-
-  objects = g_dbus_object_manager_get_objects (self->config_object_manager);
-  for (object = objects; object; object = object->next) {
-    config_object_added_cb (self, G_DBUS_OBJECT (object->data));
-  }
-
-  g_list_free_full (objects, g_object_unref);
-}
-
-
-static void
-config_object_manager_cb (GDBusConnection    *connection,
-                          GAsyncResult       *res,
-                          BshCellularManager *manager)
-{
-  g_autoptr(BshCellularManager) self = manager;
-  g_autoptr(GError) error = NULL;
-
-  self->config_object_manager =
-    bmodem_dbus_object_manager_client_new_for_bus_finish (res, &error);
-  if (!self->config_object_manager) {
-    g_warning ("Error creating object manager client: %s", error->message);
-    return;
-  }
-
-  g_debug ("Got configuration object manager");
-
-  g_signal_connect_swapped (self->config_object_manager,
-                            "object-added",
-                            G_CALLBACK (config_object_added_cb), self);
-  g_signal_connect_swapped (self->config_object_manager,
-                            "object-removed",
-                            G_CALLBACK (config_object_removed_cb), self);
-
-  add_config_objects (self);
-}
-
 
 static void
 bsh_cellular_manager_constructed (GObject *object)
@@ -1420,7 +984,7 @@ bsh_cellular_manager_constructed (GObject *object)
                                   G_CALLBACK (ini_changed_cb), self);
     }
   }
-  /* Wi-Fi and Bluetooth follow airplane mode even before wroomd is there. */
+  /* Wi-Fi and Bluetooth follow airplane mode even before ModemManager is there. */
   schedule_reconcile (self, 0);
 
   if (bsh_cellular_manager_uses_mm ()) {
@@ -1428,25 +992,7 @@ bsh_cellular_manager_constructed (GObject *object)
     g_dbus_object_manager_client_new_for_bus (
       G_BUS_TYPE_SYSTEM, G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START,
       MM_NAME, MM_PATH, NULL, NULL, NULL, NULL, mm_manager_ready, g_object_ref (self));
-  } else {
-    wroomd_dbus_object_manager_client_new_for_bus (
-      G_BUS_TYPE_SYSTEM,
-      G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_NONE,
-      "de.abscue.obp.Wroomd",
-      "/de/abscue/obp/Wroomd",
-      NULL,
-      (GAsyncReadyCallback) wroomd_object_manager_cb,
-      self);
   }
-
-  bmodem_dbus_object_manager_client_new_for_bus (
-    G_BUS_TYPE_SESSION,
-    G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_NONE,
-    "de.abscue.obp.Bananui.Modem",
-    "/de/abscue/obp/Bananui/SIMSlot",
-    NULL,
-    (GAsyncReadyCallback) config_object_manager_cb,
-    g_object_ref (self));
 }
 
 
@@ -1460,7 +1006,6 @@ bsh_cellular_manager_dispose (GObject *object)
   for (guint i = 0; i < G_N_ELEMENTS (self->ini_monitors); i++)
     g_clear_object (&self->ini_monitors[i]);
   g_clear_object (&self->object_manager);
-  g_clear_object (&self->config_object_manager);
   g_clear_handle_id (&self->power_save_retry, g_source_remove);
   if (self->power_bus) {
     for (guint i = 0; i < G_N_ELEMENTS (self->power_sub); i++)
@@ -1482,10 +1027,7 @@ bsh_cellular_manager_dispose (GObject *object)
     g_clear_object (&self->mm_data_pending);
   }
   g_clear_pointer (&self->slots, g_hash_table_unref);
-  g_clear_pointer (&self->slot_config, g_hash_table_unref);
   g_clear_pointer (&self->calls, g_hash_table_unref);
-  g_clear_pointer (&self->networks, g_hash_table_unref);
-  g_clear_pointer (&self->data_path, g_free);
   g_clear_pointer (&self->data_apn, g_free);
 
   G_OBJECT_CLASS (bsh_cellular_manager_parent_class)->dispose (object);
@@ -1530,13 +1072,8 @@ bsh_cellular_manager_init (BshCellularManager *self)
                                        g_str_equal,
                                        g_free,
                                        g_object_unref);
-  self->networks = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_object_unref);
   self->rfkill_applied = -1;
   self->radio_applied = -1;
-  self->slot_config = g_hash_table_new_full (g_str_hash,
-                                             g_str_equal,
-                                             g_free,
-                                             g_object_unref);
 }
 
 
@@ -1553,41 +1090,6 @@ bsh_cellular_manager_get_default (void)
 }
 
 
-const char *
-bsh_cellular_manager_get_slot_name (BshCellularManager   *self,
-                                    WroomdDBusWroomdSlot *slot)
-{
-  GDBusObject       *obj  = g_dbus_interface_get_object (G_DBUS_INTERFACE(slot));
-  const char        *path = obj ? g_dbus_object_get_object_path (obj) : MM_SLOT_PATH;
-  BModemDBusSIMSlot *conf = g_hash_table_lookup (self->slot_config, path);
-
-  /* A single SIM can retain its session name across a change of modem transport. */
-  if (!obj && !conf && g_hash_table_size (self->slot_config) == 1) {
-    GHashTableIter iter;
-    gpointer value;
-
-    g_hash_table_iter_init (&iter, self->slot_config);
-    if (g_hash_table_iter_next (&iter, NULL, &value))
-      conf = value;
-  }
-  if (conf)
-    return bmodem_dbus_simslot_get_name (conf);
-  return obj ? path : "SIM";
-}
-
-static int
-compare_slot_paths (gconstpointer a, gconstpointer b, gpointer user_data)
-{
-  BshCellularManager   *self          = user_data;
-  WroomdDBusWroomdSlot *const *slot_a = a;
-  WroomdDBusWroomdSlot *const *slot_b = b;
-
-  return strcmp (
-    bsh_cellular_manager_get_slot_name (self, *slot_a),
-    bsh_cellular_manager_get_slot_name (self, *slot_b));
-}
-
-
 GPtrArray *
 bsh_cellular_manager_get_sim_slots (BshCellularManager *self)
 {
@@ -1601,22 +1103,20 @@ bsh_cellular_manager_get_sim_slots (BshCellularManager *self)
     g_ptr_array_add (slots, slot);
   }
 
-  g_ptr_array_sort_with_data (slots, compare_slot_paths, self);
-
   return slots;
 }
 
 
 gboolean
-bsh_cellular_slot_is_selectable (WroomdDBusWroomdSlot *slot)
+bsh_cellular_slot_is_selectable (BshCellularSlot *slot)
 {
-  return wroomd_dbus_wroomd_slot_get_card_present (slot) &&
-         wroomd_dbus_wroomd_slot_get_priority (slot) != 0 &&
-         g_strcmp0 (wroomd_dbus_wroomd_slot_get_lock (slot), "none") == 0;
+  return bsh_cellular_slot_get_card_present (slot) &&
+         bsh_cellular_slot_get_priority (slot) != 0 &&
+         g_strcmp0 (bsh_cellular_slot_get_lock (slot), "none") == 0;
 }
 
 
-WroomdDBusWroomdSlot *
+BshCellularSlot *
 bsh_cellular_manager_get_emergency_slot (BshCellularManager *self, const char *number)
 {
   static const char * const emergency[] = { "110", "118", "119", "112", "911", NULL };
@@ -1643,7 +1143,7 @@ bsh_cellular_manager_is_modem_locked (BshCellularManager *self)
 
   g_hash_table_iter_init (&slot_iter, self->slots);
   while (g_hash_table_iter_next (&slot_iter, &path, &slot)) {
-    if (0 != strcmp ("none", wroomd_dbus_wroomd_slot_get_lock (slot)))
+    if (0 != strcmp ("none", bsh_cellular_slot_get_lock (slot)))
       return TRUE;
   }
 
@@ -1735,21 +1235,11 @@ bsh_cellular_manager_start_power_save (BshCellularManager *self, gboolean asleep
 void
 bsh_cellular_manager_set_power_save (BshCellularManager *self, gboolean on)
 {
-  GHashTableIter iter;
-  void *path;
-  void *slot;
-
   if (self->power_save == on)
     return;
   self->power_save = on;
-  if (bsh_cellular_manager_uses_mm ()) {
-    if (self->power_started)
-      mm_sync_power (self);
-    return;
-  }
-  g_hash_table_iter_init (&iter, self->slots);
-  while (g_hash_table_iter_next (&iter, &path, &slot))
-    slot_set_power_save (slot, on);
+  if (self->power_started)
+    mm_sync_power (self);
 }
 
 
@@ -1787,7 +1277,7 @@ bsh_cellular_manager_accept_calls (BshCellularManager *self)
 
 
 
-/* Whether mobile data is up: a wroomd network has an IPv4 or IPv6 address. */
+/* Whether mobile data is up. */
 gboolean
 bsh_cellular_manager_get_data_active (BshCellularManager *self)
 {
@@ -1822,15 +1312,10 @@ bsh_cellular_manager_set_airplane_mode (BshCellularManager *self, gboolean on)
   return TRUE;
 }
 
-/* The UI uses the same result callback with either kind of model. */
 gboolean
 bsh_cellular_manager_action_finish (GObject *source, GAsyncResult *result, GError **error)
 {
-  if (!G_IS_DBUS_PROXY (source))
-    return g_task_propagate_boolean (G_TASK (result), error);
-
-  g_autoptr(GVariant) reply = g_dbus_proxy_call_finish (G_DBUS_PROXY (source), result, error);
-  return reply != NULL;
+  return g_task_propagate_boolean (G_TASK (result), error);
 }
 
 static void
@@ -1894,16 +1379,11 @@ mm_action (GObject *model, GDBusProxy *modem, const char *path, const char *inte
 }
 
 void
-bsh_cellular_manager_call_action (WroomdDBusWroomdCall *call, gboolean accept,
+bsh_cellular_manager_call_action (BshCellularCall *call, gboolean accept,
                                   GAsyncReadyCallback callback, gpointer data)
 {
   const char *method = accept ? "Accept" : "Hangup";
 
-  if (G_IS_DBUS_PROXY (call)) {
-    g_dbus_proxy_call (G_DBUS_PROXY (call), method, NULL, G_DBUS_CALL_FLAGS_NONE, -1,
-                       NULL, callback, data);
-    return;
-  }
   BshCellularManager *self = bsh_cellular_manager_get_default ();
   const char *path = g_object_get_data (G_OBJECT (call), "mm-path");
   MmChild *child = path ? g_hash_table_lookup (self->mm_children, path) : NULL;
@@ -1915,13 +1395,9 @@ bsh_cellular_manager_call_action (WroomdDBusWroomdCall *call, gboolean accept,
 }
 
 void
-bsh_cellular_manager_dial (WroomdDBusWroomdSlot *slot, const char *number,
+bsh_cellular_manager_dial (BshCellularSlot *slot, const char *number,
                            GAsyncReadyCallback callback, gpointer data)
 {
-  if (G_IS_DBUS_PROXY (slot)) {
-    wroomd_dbus_wroomd_slot_call_dial (slot, number, NULL, callback, data);
-    return;
-  }
   BshCellularManager *self = bsh_cellular_manager_get_default ();
   g_autoptr(GDBusProxy) voice = NULL;
   GVariantBuilder properties;
@@ -1936,13 +1412,9 @@ bsh_cellular_manager_dial (WroomdDBusWroomdSlot *slot, const char *number,
 }
 
 void
-bsh_cellular_manager_unlock (WroomdDBusWroomdSlot *slot, const char *kind, const char *pin,
+bsh_cellular_manager_unlock (BshCellularSlot *slot, const char *kind, const char *pin,
                              GAsyncReadyCallback callback, gpointer data)
 {
-  if (G_IS_DBUS_PROXY (slot)) {
-    wroomd_dbus_wroomd_slot_call_unlock (slot, kind, pin, NULL, callback, data);
-    return;
-  }
   BshCellularManager *self = bsh_cellular_manager_get_default ();
   g_autoptr(GDBusProxy) modem = NULL;
 
@@ -1957,14 +1429,9 @@ bsh_cellular_manager_unlock (WroomdDBusWroomdSlot *slot, const char *kind, const
 }
 
 void
-bsh_cellular_manager_set_slot_active (WroomdDBusWroomdSlot *slot, gboolean active,
+bsh_cellular_manager_set_slot_active (BshCellularSlot *slot, gboolean active,
                                       GAsyncReadyCallback callback, gpointer data)
 {
-  if (G_IS_DBUS_PROXY (slot)) {
-    g_dbus_proxy_call (G_DBUS_PROXY (slot), active ? "Activate" : "Deactivate",
-                       NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, callback, data);
-    return;
-  }
   BshCellularManager *self = bsh_cellular_manager_get_default ();
   g_autoptr(GDBusProxy) modem = NULL;
 

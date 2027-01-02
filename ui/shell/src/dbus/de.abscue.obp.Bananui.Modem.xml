@@ -1,6 +1,0 @@
-<node>
-  <interface name="de.abscue.obp.Bananui.SIMSlot">
-    <property name="WroomdPath" type="s" access="read" />
-    <property name="Name" type="s" access="readwrite" />
-  </interface>
-</node>

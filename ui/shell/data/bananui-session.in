@@ -1,10 +1,6 @@
 #!/bin/sh
 # Based on phosh-session.in from phosh
 
-COMPOSITOR="@compositor@"
-PHOC_INI="@pkgdatadir@/phoc.ini"
-SESSION="@session@"
-
 help()
 {
   cat <<EOF
@@ -34,21 +30,7 @@ case "$1" in
     ;;
 esac
 
-if [ -x @bindir@/phoc ]; then
-  COMPOSITOR=@bindir@/phoc
-fi
-
-if [ -f /etc/bananui/phoc.ini ]; then
-  PHOC_INI=/etc/bananui/phoc.ini
-elif [ -f /etc/phosh/phoc.ini ]; then
-  PHOC_INI=/etc/phosh/phoc.ini
-elif  [ -f /etc/phosh/rootston.ini ]; then
-  # honor old configs
-  PHOC_INI=/etc/phosh/rootston.ini
-fi
-
-# Run gnome-session through a login shell so it picks
-# variables from /etc/profile.d (XDG_*)
 [ -n "$WLR_BACKENDS" ] || WLR_BACKENDS=drm,libinput
 export WLR_BACKENDS
-exec "${COMPOSITOR}" -S -C "${PHOC_INI}" -E "$SESSION"
+export BANANUI_LABWC_SCALE="${BANANUI_LABWC_SCALE:-2}" BANANUI_LABWC_SHELL="@session@"
+exec "@pkgdatadir@/labwc/run.sh"

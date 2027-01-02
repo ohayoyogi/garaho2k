@@ -7,8 +7,6 @@
 #include <signal.h>
 #include <locale.h>
 #include <unistd.h>
-#define WROOMD "de.abscue.obp.Wroomd"
-#define SLOT WROOMD ".Slot"
 static GMainLoop *loop;
 static gboolean failed;
 #define MESSAGES "de.abscue.obp.Messages"
@@ -67,66 +65,16 @@ static void method_call(GDBusConnection *conn, const char *sender, const char *p
 }
 static const GDBusInterfaceVTable methods = { .method_call = method_call };
 
-/* wroomd cannot replay signals. Keep failed writes in order, including the
- * transition from pending to unknown when the owner disappears. */
-typedef struct { char *path, *signal; GVariant *parameters; } Write;
-static GQueue writes = G_QUEUE_INIT;
-static guint write_retry, write_delay = 30;
-static void write_free(Write *item)
+/* A message that was still being sent when the app or the phone stopped has no known result. */
+static guint pending_retry, pending_delay = 30;
+static gboolean settle_pending(gpointer data)
 {
-    g_free(item->path);
-    g_free(item->signal);
-    g_clear_pointer(&item->parameters, g_variant_unref);
-    g_free(item);
-}
-static gboolean store_write(Write *item)
-{
-    const char *path = item->path, *signal = item->signal;
-    GVariant *parameters = item->parameters;
-    g_autofree char *stored = NULL;
     g_autoptr(GError) error = NULL;
-    gboolean ok = TRUE;
-    if (!signal) ok = sms_pending_unknown(&error);
-    else if(g_str_equal(signal,"MessageReceived") && g_variant_is_of_type(parameters,G_VARIANT_TYPE("(sss(qyy))"))) {
-        const char *number,*text,*time; guint16 ref; guint8 total,part;
-        g_variant_get(parameters,"(&s&s&s(qyy))",&number,&text,&time,&ref,&total,&part);
-        ok=sms_receive(path,number,text,time,ref,total,part,&stored,&error);
-    } else if(g_str_equal(signal,"MessageSending") && g_variant_is_of_type(parameters,G_VARIANT_TYPE("(sss)"))) {
-        const char *id,*number,*text; g_variant_get(parameters,"(&s&s&s)",&id,&number,&text);
-        ok=sms_outgoing(path,id,number,text,"pending","送信処理中です。自動再送はしません",&error);
-    } else if(g_str_equal(signal,"MessageSent") && g_variant_is_of_type(parameters,G_VARIANT_TYPE("(sssbs)"))) {
-        const char *id,*number,*text,*detail; gboolean success;
-        g_variant_get(parameters,"(&s&s&sb&s)",&id,&number,&text,&success,&detail);
-        ok=sms_outgoing(path,id,number,text,success?"sent":"failed",detail,&error);
-        g_print("送信結果 %s：%s\n",id,detail);
-    }
-    save_result(ok, error, stored);
-    return ok;
-}
-static gboolean flush_writes(gpointer data)
-{
-    write_retry = 0;
-    while (!g_queue_is_empty(&writes)) {
-        if (!store_write(g_queue_peek_head(&writes))) {
-            write_retry = g_timeout_add_seconds(write_delay, flush_writes, NULL);
-            write_delay = MIN(write_delay * 2, 600);
-            break;
-        }
-        write_free(g_queue_pop_head(&writes));
-        write_delay = 30;
-    }
+    gboolean ok = sms_pending_unknown(&error);
+    save_result(ok, error, NULL);
+    pending_retry = ok ? 0 : g_timeout_add_seconds(pending_delay, settle_pending, NULL);
+    pending_delay = MIN(pending_delay * 2, 600);
     return G_SOURCE_REMOVE;
-}
-static void message(GDBusConnection *conn, const char *sender, const char *path, const char *iface,
-                    const char *signal, GVariant *parameters, gpointer data)
-{
-    if (signal && !g_str_has_prefix(signal, "Message")) return;
-    Write *item = g_new0(Write, 1);
-    item->path = g_strdup(path);
-    item->signal = g_strdup(signal);
-    item->parameters = parameters ? g_variant_ref(parameters) : NULL;
-    g_queue_push_tail(&writes, item);
-    if (!write_retry) flush_writes(NULL);
 }
 typedef struct {
     GDBusProxy *sms, *messaging;
@@ -242,7 +190,7 @@ static void receive_mm(GDBusProxy *sms, GVariant *changes, const char *const *in
     sms_wake(TRUE);
     g_autoptr(GError) error = NULL;
     g_autofree char *stored = NULL;
-    item->ready_to_delete = sms_receive_mm(g_dbus_proxy_get_object_path(item->messaging),
+    item->ready_to_delete = sms_receive(g_dbus_proxy_get_object_path(item->messaging),
         g_variant_get_string(number, NULL), g_variant_get_string(body, NULL),
         display_time ? display_time : stamp, &stored, &error);
     save_result(item->ready_to_delete, error, stored);
@@ -355,15 +303,10 @@ static void mm_signal(GDBusObjectManagerClient *manager, GDBusObjectProxy *objec
         if (item && item->messaging == proxy) forget_sms(path);
     }
 }
-static void owner_changed(GDBusConnection *conn,const char *sender,const char *path,const char *iface,const char *signal,GVariant *params,gpointer data)
-{
-    const char *name,*old,*next; g_variant_get(params,"(&s&s&s)",&name,&old,&next);
-    if (*old) message(conn, NULL, NULL, NULL, NULL, NULL, NULL);
-}
 static void name_acquired(GDBusConnection *conn, const char *name, gpointer data)
 {
     GDBusObjectManager *manager = data;
-    message(conn, NULL, NULL, NULL, NULL, NULL, NULL);
+    settle_pending(NULL);
     if (manager) {
         GList *objects = g_dbus_object_manager_get_objects(manager);
         for (GList *it = objects; it; it = it->next) mm_object_added(manager, it->data, NULL);
@@ -390,7 +333,6 @@ int main(int argc,char **argv)
     if (!registration) { g_printerr("%s\n", error->message); return 1; }
     loop=g_main_loop_new(NULL,FALSE); g_dbus_connection_set_exit_on_close(conn,FALSE); g_signal_connect(conn,"closed",G_CALLBACK(closed),NULL);
     g_autoptr(GDBusObjectManager) manager = NULL;
-    guint sub = 0, owner_sub = 0;
     if (mm_enabled()) {
         test_bus = session;
         manager = g_dbus_object_manager_client_new_sync(conn, G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START,
@@ -407,19 +349,13 @@ int main(int argc,char **argv)
         g_signal_connect(manager, "object-added", G_CALLBACK(mm_object_added), NULL);
         g_signal_connect(manager, "object-removed", G_CALLBACK(mm_object_removed), NULL);
         g_signal_connect(manager, "notify::name-owner", G_CALLBACK(mm_owner_changed), NULL);
-    } else {
-        sub=g_dbus_connection_signal_subscribe(conn,WROOMD,SLOT,NULL,NULL,NULL,G_DBUS_SIGNAL_FLAGS_NONE,message,NULL,NULL);
-        owner_sub=g_dbus_connection_signal_subscribe(conn,"org.freedesktop.DBus","org.freedesktop.DBus","NameOwnerChanged","/org/freedesktop/DBus",WROOMD,G_DBUS_SIGNAL_FLAGS_NONE,owner_changed,NULL,NULL);
     }
     guint owner=g_bus_own_name_on_connection(conn,MESSAGES,G_BUS_NAME_OWNER_FLAGS_DO_NOT_QUEUE,name_acquired,name_lost,manager,NULL);
     g_unix_signal_add(SIGTERM,stop,NULL);g_unix_signal_add(SIGINT,stop,NULL);
     if (!failed) g_main_loop_run(loop);
     g_bus_unown_name(owner);
     g_dbus_connection_unregister_object(conn, registration);
-    if (write_retry) g_source_remove(write_retry);
-    g_queue_clear_full(&writes, (GDestroyNotify)write_free);
-    if (sub) g_dbus_connection_signal_unsubscribe(conn,sub);
-    if (owner_sub) g_dbus_connection_signal_unsubscribe(conn,owner_sub);
+    if (pending_retry) g_source_remove(pending_retry);
     if (incoming) {
         if (delete_retry) g_source_remove(delete_retry);
         g_hash_table_unref(incoming);

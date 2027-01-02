@@ -2,7 +2,7 @@
 # The camera app when the display goes off (the phone is closed) and on again: the preview is
 # stopped and started, a photo on its way is finished first, and the app goes on.
 #   test-screen-off.sh BANANUI_CAMERA BANANUI_LOGIN1_SHIM
-# Needs phoc, wtype, python3 and dbus-daemon. The compositor is headless and the bridge is
+# Needs labwc, wtype, python3 and dbus-daemon. The compositor is headless and the bridge is
 # played here; the shim is the real one (built with -DTEST_FIFO_OWNER) and gets the shell's words.
 set -eu
 [ "$#" = 2 ] || { sed -n '2,6p' "$0" >&2; exit 2; }
@@ -43,7 +43,7 @@ while True:
 P
 python3 "$tmp/bridge.py" "$tmp" & pids="$pids $!"
 "$2" "$tmp/login1" > "$tmp/shim.log" & pids="$pids $!"
-phoc -E "sleep 60" > "$tmp/phoc.log" 2>&1 & pids="$pids $!"
+labwc -C "$(dirname "$0")/../../../../shell/data/labwc" -S "sleep 60" > "$tmp/labwc.log" 2>&1 & pids="$pids $!"
 wait_for() {	# WHAT COMMAND...
 	what=$1; shift; n=0
 	until "$@"; do

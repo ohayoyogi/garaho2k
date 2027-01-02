@@ -17,7 +17,7 @@
  */
 #pragma once
 
-#include "dbus/wroomd-dbus.h"
+#include "dbus/cellular-dbus.h"
 
 G_BEGIN_DECLS
 
@@ -27,7 +27,7 @@ G_DECLARE_FINAL_TYPE (BshSlotDialog, bsh_slot_dialog, BSH, SLOT_DIALOG, GObject)
 
 struct wl_output;
 
-typedef void (*BshSlotCallback)(BshSlotDialog *dlg, WroomdDBusWroomdSlot *slot, void *userdata);
+typedef void (*BshSlotCallback)(BshSlotDialog *dlg, BshCellularSlot *slot, void *userdata);
 
 BshSlotDialog *bsh_slot_dialog_new  (struct wl_output *output, gboolean select);
 void           bsh_slot_dialog_show (BshSlotDialog *self);

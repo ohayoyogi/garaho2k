@@ -39,14 +39,8 @@ left-label=J2MEアプリ
 left-app=org.bananui.J2ME.desktop
 EOF
 cp "$source_dir/data/org.bananui.J2ME.desktop" "$XDG_DATA_HOME/applications/"
-cat > "$task_runtime/phoc.ini" <<'EOF'
-[core]
-xwayland=false
-[output:HEADLESS-1]
-mode=480x854
-scale=2
-EOF
-phoc -C "$task_runtime/phoc.ini" -E "$prefix/libexec/bananui-shell" > "$evidence/phoc.log" 2>&1 &
+export BANANUI_LABWC_OUTPUT=HEADLESS-1 BANANUI_LABWC_SCALE=2 BANANUI_LABWC_CUSTOM_MODE=480x854
+BANANUI_LABWC_SHELL="$prefix/libexec/bananui-shell" "$source_dir/../shell/data/labwc/run.sh" > "$evidence/labwc.log" 2>&1 &
 compositor_pid=$!
 export WAYLAND_DISPLAY=wayland-0
 timeout 20 gdbus wait --session org.freedesktop.Notifications
@@ -72,7 +66,7 @@ rg -q 'midlet [0-9]+\s+1\s+Size\s+SizeMIDlet' "$evidence/installed-list.txt"
 shot installed
 wtype -k Return -k F1
 sleep 2
-rg -q '\[SIZE\] mode=0 Canvas=' "$evidence/phoc.log"
+rg -q '\[SIZE\] mode=0 Canvas=' "$evidence/labwc.log"
 shot running
 # Real physical-key path through Wayland, with the PC keymap mapping Escape to END.
 wtype -k 1 -k Up -k Return

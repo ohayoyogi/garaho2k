@@ -15,7 +15,7 @@ for proc in /proc/[0-9]*; do
     kill "${proc##*/}" 2>/dev/null || true
   fi
 done
-chroot /data/local/trixie /usr/bin/pkill -x phoc || true
+chroot /data/local/trixie /usr/bin/pkill -x labwc || true
 sleep 2
 mkdir -p /data/local/kyf31/bananui2
 tar xzf /data/local/bananui2.tar.gz -C /data/local/kyf31/bananui2

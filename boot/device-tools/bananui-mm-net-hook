@@ -1,20 +1,20 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# WROOMD_NET_HOOK for the KYF31, run by wroomd in the trixie root: puts a wroomd data
-# network's IPv4 address on its interface (wwan0) and takes it off again.
+# Run by bananui-mm-net in the trixie root: puts a ModemManager bearer's IPv4 address on its
+# interface (wwan0) and takes it off again.
 #
-# wroomd runs this with the network's object path as $1 and its state in IPV4_STATE,
-# IPV4_INTERFACE, IPV4_ADDRESS (with the prefix length), IPV4_GATEWAY and IPV4_DNS.
-# Several networks (modem profiles) share the one data channel, so the network that put
-# its address on an interface owns it until it leaves the active state. As with
-# kyf31-wwan, the default route gets metric 1000, so Wi-Fi stays preferred while it is up.
+# $1 is the bearer's object path, and its state is in IPV4_STATE, IPV4_INTERFACE, IPV4_ADDRESS
+# (with the prefix length), IPV4_GATEWAY and IPV4_DNS.
+# All bearers share the one data channel, so the bearer that put its address on an interface
+# owns it until it leaves the active state. As with kyf31-wwan, the default route gets metric
+# 1000, so Wi-Fi stays preferred while it is up.
 # DNS is left to Wi-Fi unless wlan0 has no address (airplane mode off with Wi-Fi out of
 # reach, for instance); the DNS server is kept in the owner file.
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 net=$1
-own() { echo "/run/kyf31-wroomd-net.$1"; }
-log() { echo "kyf31-wroomd-net: $*" >&2; }
+own() { echo "/run/bananui-mm-net-hook.$1"; }
+log() { echo "bananui-mm-net-hook: $*" >&2; }
 
 if [ "${IPV4_STATE:-}" = active ] && [ -n "${IPV4_INTERFACE:-}" ] && [ -n "${IPV4_ADDRESS:-}" ]; then
 	ifc=$IPV4_INTERFACE
@@ -36,9 +36,9 @@ if [ "${IPV4_STATE:-}" = active ] && [ -n "${IPV4_INTERFACE:-}" ] && [ -n "${IPV
 fi
 
 # Not (or no longer) active: release any interface this network owns.
-for f in /run/kyf31-wroomd-net.*; do
+for f in /run/bananui-mm-net-hook.*; do
 	[ -f "$f" ] && [ "$(head -n 1 "$f")" = "$net" ] || continue
-	ifc=${f#/run/kyf31-wroomd-net.}
+	ifc=${f#/run/bananui-mm-net-hook.}
 	ip addr flush dev "$ifc" 2>/dev/null
 	ip link set "$ifc" down 2>/dev/null
 	rm -f "$f"

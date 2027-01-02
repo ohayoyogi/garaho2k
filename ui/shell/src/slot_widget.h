@@ -17,7 +17,7 @@
  */
 #pragma once
 
-#include "dbus/wroomd-dbus.h"
+#include "dbus/cellular-dbus.h"
 
 #include <bananui/bananui.h>
 
@@ -32,12 +32,12 @@ typedef enum {
   BSH_SLOT_WIDGET_FLAG_IS_BUTTON = 1 << 0,
 } BshSlotWidgetFlags;
 
-BshSlotWidget        *bsh_slot_widget_new           (WroomdDBusWroomdSlot *slot,
+BshSlotWidget        *bsh_slot_widget_new           (BshCellularSlot *slot,
                                                      BshSlotWidgetFlags flags);
 const char           *bsh_slot_widget_get_action    (BshSlotWidget *widget);
 gboolean              bsh_slot_widget_is_selectable (BshSlotWidget *widget);
 gboolean              bsh_slot_widget_is_unlocked   (BshSlotWidget *widget);
-WroomdDBusWroomdSlot *bsh_slot_widget_get_slot      (BshSlotWidget *widget);
+BshCellularSlot *bsh_slot_widget_get_slot      (BshSlotWidget *widget);
 bBox                 *bsh_slot_widget_into_box      (BshSlotWidget *widget);
 
 G_END_DECLS

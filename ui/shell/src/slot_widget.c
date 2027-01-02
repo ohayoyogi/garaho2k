@@ -42,7 +42,7 @@ static unsigned int signals[N_SIGNALS];
 struct _BshSlotWidget {
   GObject parent;
 
-  WroomdDBusWroomdSlot *slot;
+  BshCellularSlot *slot;
   BshSlotWidgetFlags    flags;
   bWindow              *wnd;
   bBox                 *widget;
@@ -60,18 +60,17 @@ G_DEFINE_TYPE (BshSlotWidget, bsh_slot_widget, G_TYPE_OBJECT)
 
 
 static char *
-get_slot_label (WroomdDBusWroomdSlot *slot)
+get_slot_label (BshCellularSlot *slot)
 {
-  BshCellularManager *cm         = bsh_cellular_manager_get_default ();
   const char         *status_str = NULL;
 
-  if (wroomd_dbus_wroomd_slot_get_card_present (slot)) {
-    if (wroomd_dbus_wroomd_slot_get_priority (slot) != 0) {
-      const char *lock = wroomd_dbus_wroomd_slot_get_lock (slot);
+  if (bsh_cellular_slot_get_card_present (slot)) {
+    if (bsh_cellular_slot_get_priority (slot) != 0) {
+      const char *lock = bsh_cellular_slot_get_lock (slot);
       if (0 == strcmp (lock, "none")) {
-        const char *state = wroomd_dbus_wroomd_slot_get_network_state (slot);
+        const char *state = bsh_cellular_slot_get_network_state (slot);
         if (0 == strcmp(state, "registered")) {
-          status_str = wroomd_dbus_wroomd_slot_get_network_operator (slot);
+          status_str = bsh_cellular_slot_get_network_operator (slot);
         } else {
           status_str = state;
         }
@@ -85,14 +84,12 @@ get_slot_label (WroomdDBusWroomdSlot *slot)
     status_str = "not inserted";
   }
 
-  return g_strdup_printf ("%s: %s",
-                          bsh_cellular_manager_get_slot_name (cm, slot),
-                          status_str);
+  return g_strdup_printf ("SIM: %s", status_str);
 }
 
 
 static char *
-get_pin_text (WroomdDBusWroomdSlot *slot)
+get_pin_text (BshCellularSlot *slot)
 {
   const char   *lock, *message;
   char         *code_name = NULL;
@@ -101,12 +98,12 @@ get_pin_text (WroomdDBusWroomdSlot *slot)
   GVariant     *codes;
   GVariantIter  iter;
 
-  if (!wroomd_dbus_wroomd_slot_get_card_present (slot))
+  if (!bsh_cellular_slot_get_card_present (slot))
     return NULL;
-  if (wroomd_dbus_wroomd_slot_get_priority (slot) == 0)
+  if (bsh_cellular_slot_get_priority (slot) == 0)
     return NULL;
   
-  lock = wroomd_dbus_wroomd_slot_get_lock (slot);
+  lock = bsh_cellular_slot_get_lock (slot);
   if (0 == strcmp (lock, "none"))
     return NULL;
   if (0 == strcmp (lock, "pin")) {
@@ -119,7 +116,7 @@ get_pin_text (WroomdDBusWroomdSlot *slot)
     return g_strdup ("Blocked");
   }
 
-  codes = wroomd_dbus_wroomd_slot_get_codes (slot);
+  codes = bsh_cellular_slot_get_codes (slot);
   g_variant_iter_init (&iter, codes);
   g_variant_iter_next (&iter,
                        "(s(buu))",
@@ -224,7 +221,7 @@ bsh_slot_widget_get_property (GObject *object,
 static void
 setup_pin_input (BshSlotWidget *self)
 {
-  if (0 == strcmp (wroomd_dbus_wroomd_slot_get_lock (self->slot), "pin")) {
+  if (0 == strcmp (bsh_cellular_slot_get_lock (self->slot), "pin")) {
     if (self->pin_input)
       return;
     bAddBox (self->boxes[3], self->pin_input = bCreateBox ("shell slot pin input"));
@@ -236,10 +233,7 @@ setup_pin_input (BshSlotWidget *self)
 
 
 static void
-properties_changed_cb (WroomdDBusWroomdSlot *slot,
-                       GVariant             *changed,
-                       GStrv                 invalidated,
-                       BshSlotWidget        *self)
+slot_changed_cb (BshCellularSlot *slot, GParamSpec *pspec, BshSlotWidget *self)
 {
   g_debug ("Slot properties changed");
 
@@ -267,13 +261,6 @@ properties_changed_cb (WroomdDBusWroomdSlot *slot,
 
 
 static void
-mm_slot_notify (WroomdDBusWroomdSlot *slot, GParamSpec *pspec, BshSlotWidget *self)
-{
-  properties_changed_cb (slot, NULL, NULL, self);
-}
-
-
-static void
 bsh_slot_widget_set_property (GObject *object,
                               guint property_id,
                               const GValue *value,
@@ -284,15 +271,7 @@ bsh_slot_widget_set_property (GObject *object,
   switch (property_id) {
   case BSH_SLOT_WIDGET_PROP_SLOT:
     g_set_object (&self->slot, g_value_get_object (value));
-    if (G_IS_DBUS_PROXY (self->slot))
-      g_signal_connect_object (self->slot,
-                               "g-properties-changed",
-                               G_CALLBACK(properties_changed_cb),
-                               self,
-                               G_CONNECT_DEFAULT);
-    else
-      g_signal_connect_object (self->slot, "notify",
-                               G_CALLBACK (mm_slot_notify), self, 0);
+    g_signal_connect_object (self->slot, "notify", G_CALLBACK (slot_changed_cb), self, 0);
     break;
   case BSH_SLOT_WIDGET_PROP_FLAGS:
     self->flags = g_value_get_flags (value);
@@ -317,7 +296,7 @@ bsh_slot_widget_class_init (BshSlotWidgetClass *klass)
     g_param_spec_object ("slot",
                          "Slot",
                          "The SIM slot which this widget represents",
-                         WROOMD_DBUS_TYPE_WROOMD_SLOT,
+                         BSH_CELLULAR_TYPE_SLOT,
                          G_PARAM_CONSTRUCT_ONLY | G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 
   props[BSH_SLOT_WIDGET_PROP_FLAGS] =
@@ -361,7 +340,7 @@ bsh_slot_widget_init (BshSlotWidget *self)
 
 
 BshSlotWidget *
-bsh_slot_widget_new (WroomdDBusWroomdSlot *slot,
+bsh_slot_widget_new (BshCellularSlot *slot,
                      BshSlotWidgetFlags flags)
 {
   return g_object_new (BSH_TYPE_SLOT_WIDGET,
@@ -399,7 +378,7 @@ box_click_cb (void *param, void *data)
 
 
 static void
-slot_unlocked_cb (WroomdDBusWroomdSlot *slot,
+slot_unlocked_cb (BshCellularSlot *slot,
                   GAsyncResult         *res,
                   BshSlotWidget        *self)
 {
@@ -418,7 +397,7 @@ slot_unlocked_cb (WroomdDBusWroomdSlot *slot,
 
 
 static void
-slot_activated_cb (WroomdDBusWroomdSlot *slot,
+slot_activated_cb (BshCellularSlot *slot,
                    GAsyncResult         *res,
                    BshSlotWidget        *self)
 {
@@ -437,7 +416,7 @@ slot_activated_cb (WroomdDBusWroomdSlot *slot,
 
 
 static void
-slot_deactivated_cb (WroomdDBusWroomdSlot *slot,
+slot_deactivated_cb (BshCellularSlot *slot,
                      GAsyncResult         *res,
                      BshSlotWidget        *self)
 {
@@ -460,7 +439,7 @@ box_skright_cb (void *param, void *data)
 {
   BshSlotWidget *self = data;
 
-  if (!wroomd_dbus_wroomd_slot_get_card_present (self->slot))
+  if (!bsh_cellular_slot_get_card_present (self->slot))
     return 1;
 
   if (self->error) {
@@ -475,7 +454,7 @@ box_skright_cb (void *param, void *data)
     GVariant     *codes;
     GVariantIter  iter;
 
-    codes = wroomd_dbus_wroomd_slot_get_codes (self->slot);
+    codes = bsh_cellular_slot_get_codes (self->slot);
     g_variant_iter_init (&iter, codes);
     g_variant_iter_next (&iter,
                          "(s(buu))",
@@ -492,7 +471,7 @@ box_skright_cb (void *param, void *data)
       (GAsyncReadyCallback) slot_unlocked_cb,
       g_object_ref (self));
     g_free (code_name);
-  } else if (wroomd_dbus_wroomd_slot_get_priority (self->slot) == 0) {
+  } else if (bsh_cellular_slot_get_priority (self->slot) == 0) {
     bsh_cellular_manager_set_slot_active (
       self->slot,
       TRUE,
@@ -588,10 +567,10 @@ bsh_slot_widget_get_action (BshSlotWidget *self)
   if (!self->wnd)
     return NULL;
 
-  if (!wroomd_dbus_wroomd_slot_get_card_present (self->slot))
+  if (!bsh_cellular_slot_get_card_present (self->slot))
     return "";
 
-  if (wroomd_dbus_wroomd_slot_get_priority (self->slot) != 0) {
+  if (bsh_cellular_slot_get_priority (self->slot) != 0) {
     if (self->pin_input && self->pin_length >= 4) {
       return "Unlock";
     } else {
@@ -605,7 +584,7 @@ bsh_slot_widget_get_action (BshSlotWidget *self)
 gboolean
 bsh_slot_widget_is_unlocked (BshSlotWidget *self)
 {
-  return 0 == strcmp (wroomd_dbus_wroomd_slot_get_lock (self->slot), "none");
+  return 0 == strcmp (bsh_cellular_slot_get_lock (self->slot), "none");
 }
 
 
@@ -616,7 +595,7 @@ bsh_slot_widget_is_selectable (BshSlotWidget *self)
 }
 
 
-WroomdDBusWroomdSlot *
+BshCellularSlot *
 bsh_slot_widget_get_slot (BshSlotWidget *self)
 {
   return self->slot;

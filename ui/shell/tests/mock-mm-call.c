@@ -104,7 +104,7 @@ typedef struct {
   gint64 terminated_at;
 } Mock;
 
-static WroomdDBusWroomdCall *displayed_call;
+static BshCellularCall *displayed_call;
 static gboolean wake_lock;
 
 static gint64 retry_clock;
@@ -150,7 +150,7 @@ char *bsh_sysd_finish (GAsyncResult *result, GError **error)
 BshShell *bsh_shell_get_default (void) { return NULL; }
 void homescreen_toast (struct bsh_homescreen *hs, const char *text) {}
 
-BshCall *bsh_call_new (WroomdDBusWroomdCall *call)
+BshCall *bsh_call_new (BshCellularCall *call)
 {
   g_set_object (&displayed_call, call);
   return (BshCall *) g_object_new (G_TYPE_OBJECT, NULL);
@@ -414,7 +414,7 @@ action_failed (GObject *source, GAsyncResult *result, gpointer data)
 }
 
 static void
-test_emergency_dial (BshCellularManager *cm, Mock *mock, WroomdDBusWroomdSlot *slot,
+test_emergency_dial (BshCellularManager *cm, Mock *mock, BshCellularSlot *slot,
                      const char *number)
 {
   guint starts = mock->start_count;
@@ -428,9 +428,9 @@ test_emergency_dial (BshCellularManager *cm, Mock *mock, WroomdDBusWroomdSlot *s
   g_assert_cmpstr (mock->create_path, ==, mock->path);
   g_assert_cmpstr (mock->dialed_number, ==, number);
   g_assert_cmpuint (mock->start_count, ==, starts + 1);
-  WAIT_FOR (displayed_call && !g_strcmp0 (wroomd_dbus_wroomd_call_get_state (displayed_call),
+  WAIT_FOR (displayed_call && !g_strcmp0 (bsh_cellular_call_get_state (displayed_call),
                                          "initializing"));
-  g_assert_cmpstr (wroomd_dbus_wroomd_call_get_direction (displayed_call), ==, "outgoing");
+  g_assert_cmpstr (bsh_cellular_call_get_direction (displayed_call), ==, "outgoing");
   g_assert_true (bsh_cellular_manager_has_calls (cm));
   g_assert_true (wake_lock);
 }
@@ -571,18 +571,18 @@ test_modem (void)
   WAIT_FOR (bsh_cellular_manager_is_modem_locked (cm));
   g_autoptr(GPtrArray) slots = bsh_cellular_manager_get_sim_slots (cm);
   g_assert_cmpuint (slots->len, ==, 1);
-  WroomdDBusWroomdSlot *slot = g_ptr_array_index (slots, 0);
-  g_assert_true (wroomd_dbus_wroomd_slot_get_card_present (slot));
-  g_assert_cmpstr (wroomd_dbus_wroomd_slot_get_lock (slot), ==, "pin");
+  BshCellularSlot *slot = g_ptr_array_index (slots, 0);
+  g_assert_true (bsh_cellular_slot_get_card_present (slot));
+  g_assert_cmpstr (bsh_cellular_slot_get_lock (slot), ==, "pin");
   g_autofree char *audio = g_build_filename (g_get_user_config_dir (), "audio-request", NULL);
   g_assert_cmpint (mkfifo (audio, 0600), ==, 0);
   int reader = test_profiles (cm, &mock, audio);
   test_emergency_dial (cm, &mock, slot, "112");
   expect_audio (reader, "manner 1\n");
   call_state (&mock, 4, 3);
-  WAIT_FOR (!g_strcmp0 (wroomd_dbus_wroomd_call_get_state (displayed_call), "active"));
+  WAIT_FOR (!g_strcmp0 (bsh_cellular_call_get_state (displayed_call), "active"));
   call_state (&mock, 5, 3);
-  WAIT_FOR (!g_strcmp0 (wroomd_dbus_wroomd_call_get_state (displayed_call), "hold"));
+  WAIT_FOR (!g_strcmp0 (bsh_cellular_call_get_state (displayed_call), "hold"));
   expect_audio (reader, NULL);
   mock.terminated_at = g_get_monotonic_time ();
   call_state (&mock, 7, 4);
@@ -600,11 +600,11 @@ test_modem (void)
   bsh_cellular_manager_unlock (slot, "pin", "0000", action_done, &unlocked);
   WAIT_FOR (unlocked);
   WAIT_FOR (!bsh_cellular_manager_is_modem_locked (cm));
-  WAIT_FOR (!g_strcmp0 (wroomd_dbus_wroomd_slot_get_network_state (slot), "registered"));
+  WAIT_FOR (!g_strcmp0 (bsh_cellular_slot_get_network_state (slot), "registered"));
   g_assert_null (bsh_cellular_manager_get_emergency_slot (cm, "112"));
-  g_assert_true (wroomd_dbus_wroomd_slot_get_roaming (slot));
-  g_assert_cmpuint (wroomd_dbus_wroomd_slot_get_signal (slot), ==, 67);
-  g_assert_cmpstr (wroomd_dbus_wroomd_slot_get_network_technology (slot), ==, "lte");
+  g_assert_true (bsh_cellular_slot_get_roaming (slot));
+  g_assert_cmpuint (bsh_cellular_slot_get_signal (slot), ==, 67);
+  g_assert_cmpstr (bsh_cellular_slot_get_network_technology (slot), ==, "lte");
 
   g_assert_cmpuint (mock.enable_count, ==, 2);
   g_assert_cmpuint (mock.power, ==, 3);
@@ -614,7 +614,7 @@ test_modem (void)
     mock.lock = locks[i];
     changed (&mock, mock.path, MODEM, "UnlockRequired");
     const char *expected = mock.lock == 4 ? "puk" : "none";
-    WAIT_FOR (!g_strcmp0 (wroomd_dbus_wroomd_slot_get_lock (slot), expected));
+    WAIT_FOR (!g_strcmp0 (bsh_cellular_slot_get_lock (slot), expected));
     g_assert_cmpint (bsh_cellular_manager_is_modem_locked (cm), ==, mock.lock == 4);
   }
 
@@ -626,16 +626,16 @@ test_modem (void)
   emit (&mock, mock.path, VOICE, "CallAdded", g_variant_new ("(o)", CALL_PATH));
   WAIT_FOR (bsh_cellular_manager_has_calls (cm));
   g_assert_true (wake_lock);
-  g_assert_cmpstr (wroomd_dbus_wroomd_call_get_state (displayed_call), ==, "ringing");
-  g_assert_cmpstr (wroomd_dbus_wroomd_call_get_direction (displayed_call), ==, "incoming");
+  g_assert_cmpstr (bsh_cellular_call_get_state (displayed_call), ==, "ringing");
+  g_assert_cmpstr (bsh_cellular_call_get_direction (displayed_call), ==, "incoming");
   bsh_cellular_manager_accept_calls (cm);
-  WAIT_FOR (!g_strcmp0 (wroomd_dbus_wroomd_call_get_state (displayed_call), "active"));
+  WAIT_FOR (!g_strcmp0 (bsh_cellular_call_get_state (displayed_call), "active"));
   g_assert_true (mock.accepted);
   g_assert_true (wake_lock);
   mock.terminated_at = g_get_monotonic_time ();
   call_state (&mock, 7, 4);
   WAIT_FOR (!bsh_cellular_manager_has_calls (cm));
-  g_assert_cmpstr (wroomd_dbus_wroomd_call_get_state (displayed_call), ==, "ending");
+  g_assert_cmpstr (bsh_cellular_call_get_state (displayed_call), ==, "ending");
   g_assert_false (wake_lock);
   g_assert_false (mock.deleted);
   WAIT_FOR (mock.deleted);
@@ -680,14 +680,14 @@ test_modem (void)
   mock.call_state = 3;
   changed (&mock, mock.path, VOICE, "Calls");
   WAIT_FOR (bsh_cellular_manager_has_calls (cm));
-  WroomdDBusWroomdCall *old_call = g_object_ref (displayed_call);
+  BshCellularCall *old_call = g_object_ref (displayed_call);
   g_assert_true (bsh_shell_ini_set ("cellular", "data", "true", &error));
   g_assert_no_error (error);
   WAIT_FOR (bsh_cellular_manager_get_data_active (cm));
 
   gboolean dial_failed = FALSE;
   mock.delay_create = TRUE;
-  WroomdDBusWroomdSlot *old_slot = g_object_ref (slot);
+  BshCellularSlot *old_slot = g_object_ref (slot);
   bsh_cellular_manager_dial (old_slot, "090-0000-0001", action_failed, &dial_failed);
   WAIT_FOR (mock.pending_create != NULL);
 
@@ -723,11 +723,11 @@ test_modem (void)
   slots = bsh_cellular_manager_get_sim_slots (cm);
   slot = g_ptr_array_index (slots, 0);
   g_assert_true (slot != old_slot);
-  g_assert_false (wroomd_dbus_wroomd_slot_get_card_present (slot));
+  g_assert_false (bsh_cellular_slot_get_card_present (slot));
   g_assert_false (bsh_cellular_manager_is_modem_locked (cm));
-  g_assert_cmpstr (wroomd_dbus_wroomd_slot_get_network_state (slot), ==, "unknown");
-  g_assert_cmpstr (wroomd_dbus_wroomd_slot_get_network_operator (slot), ==, "");
-  g_assert_cmpuint (wroomd_dbus_wroomd_slot_get_signal (slot), ==, 0);
+  g_assert_cmpstr (bsh_cellular_slot_get_network_state (slot), ==, "unknown");
+  g_assert_cmpstr (bsh_cellular_slot_get_network_operator (slot), ==, "");
+  g_assert_cmpuint (bsh_cellular_slot_get_signal (slot), ==, 0);
   WAIT_FOR (!bsh_cellular_manager_get_data_active (cm));
 
   gboolean stale_slot = FALSE;
@@ -757,10 +757,10 @@ test_modem (void)
   changed (&mock, mock.path, MODEM, "SignalQuality");
   WAIT_FOR (bsh_cellular_manager_get_data_active (cm));
   g_assert_cmpstr (mock.connect_path, ==, ROOT "/Modem/1");
-  g_assert_cmpstr (wroomd_dbus_wroomd_slot_get_network_state (slot), ==, "registered");
-  g_assert_cmpstr (wroomd_dbus_wroomd_slot_get_network_operator (slot), ==, "Test operator");
-  g_assert_cmpuint (wroomd_dbus_wroomd_slot_get_signal (slot), ==, 67);
-  g_assert_true (wroomd_dbus_wroomd_slot_get_card_present (slot));
+  g_assert_cmpstr (bsh_cellular_slot_get_network_state (slot), ==, "registered");
+  g_assert_cmpstr (bsh_cellular_slot_get_network_operator (slot), ==, "Test operator");
+  g_assert_cmpuint (bsh_cellular_slot_get_signal (slot), ==, 67);
+  g_assert_true (bsh_cellular_slot_get_card_present (slot));
   g_assert_cmpuint (mock.start_count, ==, 2);
   g_free (mock.dialed_number);
   g_object_unref (old_slot);

@@ -1,5 +1,5 @@
-# Sourced by the initramfs services. Cache the validated user and seat together
-# with the requested compositor, so all services and UI retries agree for this boot.
+# Sourced by the initramfs services. Cache the validated user and seat, so all services and
+# UI retries agree for this boot.
 UI_ROOT=${KYF31_UI_ROOT:-/data/local/trixie}
 UI_SYS_DIR=/run/bananui-sys
 UI_LOG_DIR=/var/log/bananui
@@ -28,36 +28,34 @@ ui_read_session() {
 			if ("user" in values) user = values["user"] == "phone" ? "phone" : "root"
 			print user,
 			      (values["seat"] == "noop" ? "noop" : "seatd"),
-			      (values["compositor"] == "phoc" ? "phoc" : "labwc")
+			      (values["compositor"] == "phoc" ? "phoc" : "")
 		}
 	' "$UI_ROOT/etc/bananui/shell.ini" 2>/dev/null
 }
 
-ui_read_modem_backend() {
+# A setting of releases that had wroomd as a second modem service
+ui_old_backend() {
 	local config=$UI_ROOT/etc/bananui/shell.ini
-	# Only the system administrator may choose which root daemon starts.
-	[ ! -L "$config" ] && [ -f "$config" ] &&
-		[ "$(stat -c %u "$config" 2>/dev/null)" = 0 ] || return 1
 	awk '
 		{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
 		/^\[/ { modem = ($0 == "[modem]"); next }
 		modem && /^backend[[:space:]]*=/ {
 			backend=$0; sub(/^[^=]*=[[:space:]]*/, "", backend)
 		}
-		END { print (backend == "wroomd" ? "wroomd" : "mm") }
-	' "$config"
+		END { exit backend != "wroomd" }
+	' "$config" 2>/dev/null
 }
 
 ui_modem_backend_file=/run/kyf31-modem-backend
 if [ ! -e "$ui_modem_backend_file" ]; then
-	# ModemManager unless the administrator chose wroomd. kyf31-wms-routes still falls
-	# back to wroomd when MM or its helpers are missing.
 	# kyf31.nocell (a phone without a SIM): none. No daemon drives the modem, which
 	# runs for sound and Wi-Fi only and stays in low power.
 	if grep -qw kyf31.nocell /proc/cmdline 2>/dev/null; then
 		ui_backend=none
 	else
-		ui_backend=$(ui_read_modem_backend) || ui_backend=mm
+		ui_backend=mm
+		! ui_old_backend ||
+			echo "kyf31-session: backend=wroomd is no longer available; using ModemManager" > /dev/kmsg
 	fi
 	ui_backend_tmp=$(mktemp /run/kyf31-modem-backend.XXXXXX)
 	printf '%s\n' "$ui_backend" > "$ui_backend_tmp"
@@ -109,10 +107,12 @@ ui_session_file=/run/kyf31-session
 if [ ! -e "$ui_session_file" ]; then
 	# init calls us before starting the workers. Publish atomically even if
 	# two manually started services happen to call us at the same time.
-	ui_settings=$(ui_read_session) || ui_settings='default seatd labwc'
-	read -r ui_user ui_seat ui_compositor <<EOF
+	ui_settings=$(ui_read_session) || ui_settings='default seatd'
+	read -r ui_user ui_seat ui_old <<EOF
 $ui_settings
 EOF
+	# Settings from a release that had phoc as a second compositor
+	[ -z "$ui_old" ] || echo "kyf31-session: compositor=phoc is no longer available; using labwc" > /dev/kmsg
 	ui_selection=root
 	if [ "$ui_user" = default ] && ui_root_data; then
 		echo "kyf31-session: UI data is still in /root (run bananui-session-user phone); using root" > /dev/kmsg
@@ -120,12 +120,11 @@ EOF
 		ui_selection=$(ui_select "$ui_seat")
 	fi
 	ui_session_tmp=$(mktemp /run/kyf31-session.XXXXXX)
-	printf '%s %s\n' "${ui_selection:-root}" "$ui_compositor" > "$ui_session_tmp"
+	printf '%s\n' "${ui_selection:-root}" > "$ui_session_tmp"
 	ln "$ui_session_tmp" "$ui_session_file" 2>/dev/null || true
 	rm -f "$ui_session_tmp"
 fi
-read -r UI_SEAT UI_COMPOSITOR < "$ui_session_file"
-UI_COMPOSITOR=${UI_COMPOSITOR:-phoc}
+read -r UI_SEAT < "$ui_session_file"
 case "$UI_SEAT" in
 seatd|noop)
 	UI_USER=phone UI_UID=1100 UI_GID=1100 UI_HOME=/home/phone UI_GROUPS=audio
@@ -187,7 +186,7 @@ ui_fifo() {
 		{ [ "$UI_UID" = 0 ] || chmod 0620 "$1"; }
 }
 
-# Xwayland (labwc) binds its sockets in /tmp/.X11-unix, which a root session
+# Xwayland binds its sockets in /tmp/.X11-unix, which a root session
 # may have left root-owned 0755 in the UI rootfs's persistent /tmp: a user
 # compositor then cannot start. Make it the usual root-owned 1777 directory.
 # /tmp is sticky, so the user cannot replace a root-owned entry; anything else

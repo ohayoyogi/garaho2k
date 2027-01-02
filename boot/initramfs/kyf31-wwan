@@ -23,8 +23,6 @@ case "$1" in
 up)
 	running && { echo "already up"; exit 0; }
 	[ -e $QMI ] || { echo "no $QMI (is the modem up?)" >&2; exit 1; }
-	# Only one process can hold the QMUX port.
-	! pidof wroomd > /dev/null || { echo "wroomd holds $QMI; stop it first" >&2; exit 1; }
 	setsid chroot $R /usr/bin/python3 -u - $QMI "${2:-$APN_DEFAULT}" < /bin/kyf31-wds.py > $LOG 2>&1 &
 	echo $! > $PID
 	for i in $(seq 1 90); do

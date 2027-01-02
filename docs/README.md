@@ -25,7 +25,7 @@ garaho2k のドキュメント一覧です。目的に合わせて参照して�
 
 - 機種設定: [共通設定](../devices/common/README.md) / [MSM8909](../devices/msm8909/README.md) / [KYF31](../devices/kyocera-kyf31/README.md) / [KYF39](../devices/kyocera-kyf39/README.md)
 - ルートファイルシステム・起動: [rootfs 構築](../rootfs/README.md) / [USB MTP](../boot/initramfs/MTP.md) / [ワンセグチューナー](../boot/device-tools/kyf31-isdbt/README.md)
-- システムデーモン: [callaudio](../system/callaudio/README.md) / [subdisplay](../system/subdisplay/README.md) / [sysd](../system/sysd/README.md) / [wroomd](../system/wroomd/README.md)
+- システムデーモン: [callaudio](../system/callaudio/README.md) / [subdisplay](../system/subdisplay/README.md) / [sysd](../system/sysd/README.md)
 - UI・アプリ: [libbananui](../ui/libbananui/README.md)（[デバイスプロファイル](../ui/libbananui/docs/device-profile.md)） / [shell](../ui/shell/README.md)（[待ち受け・通知](../ui/shell/docs/standby.md)） / [apps](../ui/apps/README.md)（[J2ME](../ui/apps/docs/J2ME.md)） / [browser](../ui/browser/README.ja.md) / [flashlite](../ui/flashlite/README.md) / [flashlite-standby](../ui/flashlite-standby/README.md)
 - パッチ: [feedbackd 設計](../patches/feedbackd/DESIGN.md) / [labwc](../patches/labwc/README.md) / [ruffle](../patches/ruffle/SERIES.md) / [mesa](../patches/mesa/SERIES.md) / [libcamera](../patches/libcamera/SERIES.md) / [alsa](../patches/alsa/SERIES.md)
 

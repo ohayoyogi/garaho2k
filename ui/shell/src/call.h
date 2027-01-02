@@ -19,7 +19,7 @@
 
 #include <bananui/keys.h>
 
-#include "dbus/wroomd-dbus.h"
+#include "dbus/cellular-dbus.h"
 
 G_BEGIN_DECLS
 
@@ -27,7 +27,7 @@ G_BEGIN_DECLS
 
 G_DECLARE_FINAL_TYPE (BshCall, bsh_call, BSH, CALL, GObject)
 
-BshCall *bsh_call_new    (WroomdDBusWroomdCall *call);
+BshCall *bsh_call_new    (BshCellularCall *call);
 void     bsh_call_accept (BshCall *call);
 void     bsh_call_hangup (BshCall *call);
 

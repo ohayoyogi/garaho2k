@@ -62,11 +62,15 @@ sed -n '/^## own/,/^## /p' "$DOC"/unowned-20261207.txt | grep '^/' | grep -vE '\
 	while read -r p; do
 		[ -e "$T$p" ] || [ -L "$T$p" ] && continue
 		case $p in
-		/etc/bananui/phoc-kyf31.ini|/etc/xkb/*|/usr/share/X11/xkb/symbols/kyf31)
+		/etc/bananui/phoc-kyf31.ini)
+			echo "$p  (for phoc, which is no longer used)";;
+		/etc/default/wroomd|/etc/udev/rules.d/77-wroomd-net-qcom.rules|/etc/dbus-1/system.d/de.abscue.obp.Wroomd.conf)
+			echo "$p  (for wroomd, which is no longer used)";;
+		/etc/xkb/*|/usr/share/X11/xkb/symbols/kyf31)
 			echo "$p  (written by the initramfs at every UI start)";;
 		/etc/bananui/touchpad-off|/etc/bananui/audio.ini)
 			echo "$p  (state the shell or the audio bridge writes)";;
-		/etc/dbus-1/system.d/*|/etc/default/wroomd|/etc/udev/rules.d/77-wroomd-net-qcom.rules|/etc/bananui/audio.ini.example|/usr/share/icons/*|/usr/share/feedbackd/themes/kyf31.json)
+		/etc/dbus-1/system.d/*|/etc/bananui/audio.ini.example|/usr/share/icons/*|/usr/share/feedbackd/themes/kyf31.json)
 			echo "$p  (installed with our programs, not the rootfs)";;
 		*) echo "$p  ** not provided by mk-rootfs.sh **";;
 		esac

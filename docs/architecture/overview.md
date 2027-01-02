@@ -56,7 +56,7 @@ garaho2k 本体は、`/cache` パーティションの `extlinux.conf` から起
 
 ## 5. UI スタックとアプリケーション
 
-- **コンポジタ**: パッチ済み `labwc`（[`patches/labwc/`](../../patches/labwc/)）を CPU 描画（`WLR_RENDERER=pixman`）で実行します。GPU（Adreno 304）を使わないことで消費電力を抑え、GPU ハングによるリセットを防いでいます。`labwc` の構成要素が揃っていない場合はフォールバックとして `phoc` を使用します。
+- **コンポジタ**: パッチ済み `labwc`（[`patches/labwc/`](../../patches/labwc/)）を CPU 描画（`WLR_RENDERER=pixman`）で実行します。GPU（Adreno 304）を使わないことで消費電力を抑え、GPU ハングによるリセットを防いでいます。`labwc` は UI の起動に必須で、ほかのコンポジタには対応していません。
 - **UI ツールキット（`ui/libbananui`）**: テンキー・ソフトキー操作と日本語かなマルチタップ入力を備えたライブラリです。`/proc/device-tree/compatible` に応じて `data/devices/<compatible>.ini` を自動で読み込みます。
 - **セッション権限**: UI セッションは一般ユーザー（`phone`）で動作し、ウェイクロック・機内モード・Wi-Fi 設定・画面録画保存などの特権操作は root 権限の [`system/sysd`](../../system/sysd/) が代行します。
 - **シェル（`ui/shell`）**: 待ち受け画面（時計・カレンダー・Flash 待ち受け連携）、アプリランチャ、通知管理、クイック設定、かな漢字変換（Anthy）、画面録画、電源管理を提供します。
@@ -69,7 +69,7 @@ garaho2k 本体は、`/cache` パーティションの `extlinux.conf` から起
 
 - **音声・通知**: ALSA 直接駆動（`dmix` + `softvol`、PipeWire/PulseAudio 不使用）です。振動・RGB LED・通知音は、[`patches/feedbackd/`](../../patches/feedbackd/) のパッチを適用した `feedbackd 0.8.2-1` と機種別テーマ（`kyocera,kyf31.json` / `kyocera,kyf39.json`）で制御します。
 - **モデム・Wi-Fi**: `boot/kyf31-modem.sh` が端末の `modem` パーティションを読み取り専用でマウントしてファームウェアを参照し（Wi-Fi 較正データ等の一部は `system` パーティションから取得）、QDSP6 音声および WCNSS（`wlan0`）を起動します。EFS 実パーティションは直接書き換えず、`rmtfs` でファイルコピー上を扱います。
-- **モデムバックエンド**: 既定ではパッチ済み ModemManager（[`patches/modemmanager/`](../../patches/modemmanager/)、補助として `system/login1-shim`）、VoLTE 通話音声経路に `system/callaudio` を使用します。予備バックエンドとして `system/wroomd` を選択できます。KYF39 は `kyf31.nocell` オプションによりモバイル通信・通話機能を無効にして起動します。
+- **モデムサービス**: モデムの制御にパッチ済み ModemManager（[`patches/modemmanager/`](../../patches/modemmanager/)、補助として `system/login1-shim`）、VoLTE 通話音声経路に `system/callaudio` を使用します。KYF39 は `kyf31.nocell` オプションによりモバイル通信・通話機能を無効にして起動します。
 
 ---
 

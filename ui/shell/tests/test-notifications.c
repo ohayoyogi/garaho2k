@@ -257,36 +257,6 @@ static void wait_count(guint expected)
   g_assert_cmpuint(bsh_notification_manager_count(manager), ==, expected);
 }
 
-static void test_routes(void)
-{
-  clear_all();
-  const char *path = g_getenv("BANANUI_SMS_ROUTES");
-  g_assert_true(g_file_set_contents(path, "restore-failed\n", -1, NULL));
-  bsh_notification_manager_watch_sms(manager, FALSE);
-  wait_count(1);
-  const BshStoredNotification *warning = bsh_notification_manager_get(manager, 0);
-  g_assert_true(warning->resident);
-  guint id = warning->id;
-  bsh_notification_manager_dismiss(manager, id);
-  g_assert_cmpuint(bsh_notification_manager_count(manager), ==, 1);
-  g_assert_true(g_file_set_contents(path, "restore-failed\n", -1, NULL));
-  spin(100);
-  g_assert_cmpuint(bsh_notification_manager_get(manager, 0)->id, ==, id);
-  g_assert_cmpint(g_remove(path), ==, 0);
-  wait_count(0);
-  g_assert_true(g_file_set_contents(path, "backup-invalid\n", -1, NULL));
-  wait_count(1);
-  g_assert_nonnull(strstr(bsh_notification_manager_get(manager, 0)->summary, "壊れ"));
-  g_assert_true(g_file_set_contents(path, "backup-missing\n", -1, NULL));
-  gint64 until = g_get_monotonic_time() + 2 * G_TIME_SPAN_SECOND;
-  while (!strstr(bsh_notification_manager_get(manager, 0)->summary, "見つかりません") &&
-         g_get_monotonic_time() < until) spin(5);
-  g_assert_cmpuint(bsh_notification_manager_count(manager), ==, 1);
-  g_assert_nonnull(strstr(bsh_notification_manager_get(manager, 0)->summary, "見つかりません"));
-  g_assert_cmpint(g_remove(path), ==, 0);
-  wait_count(0);
-}
-
 #define MESSAGES "de.abscue.obp.Messages"
 #define PATH "/de/abscue/obp/Messages"
 static guint pending, acknowledged, lists;
@@ -400,8 +370,6 @@ int main(int argc, char **argv)
   g_test_dbus_up(bus);
   const char *address = g_test_dbus_get_bus_address(bus);
   g_setenv("DBUS_SYSTEM_BUS_ADDRESS", address, TRUE);
-  g_autofree char *routes = g_build_filename(data_dir, "sms-routes", NULL);
-  g_setenv("BANANUI_SMS_ROUTES", routes, TRUE);
   GDBusConnectionFlags flags = G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
                                 G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION;
   client_a = g_dbus_connection_new_for_address_sync(address, flags, NULL, NULL, NULL);
@@ -418,7 +386,6 @@ int main(int argc, char **argv)
   g_test_add_func("/notifications/bound-capabilities", test_bound_and_capabilities);
   g_test_add_func("/notifications/close-during-popup", test_close_during_popup);
   g_test_add_func("/notifications/category-events", test_category_events);
-  g_test_add_func("/notifications/routes", test_routes);
   g_test_add_func("/notifications/sms-restart", test_sms_restart);
   int result = g_test_run();
   clear_all(); g_clear_pointer(&last_event, g_free); g_object_unref(manager);

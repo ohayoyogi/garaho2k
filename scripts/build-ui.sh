@@ -14,6 +14,8 @@ case "${1:-}" in
 		shift
 		# Fetched on the host: the upstream settings daemons are not vendored.
 		"$G2K/scripts/fetch-pinned.sh" settings-daemons "$G2K/work/settings-daemons"
+		# Without bananui-settings-modem, which works with wroomd only.
+		sed -i "/^subdir('modem')$/d" "$G2K/work/settings-daemons/src/meson.build"
 		exec "$G2K/tools/scripts/trixie_chroot.sh" "cd /work/garaho2k && ./scripts/build-ui.sh $*"
 		;;
 	--amd64)

@@ -41,13 +41,6 @@ Exec="$build_dir/bananui-files" --root "$task_runtime/files" --sd-root "$task_ru
 Icon=system-file-manager
 StartupWMClass=org.bananui.Files
 EOF
-cat > "$task_runtime/phoc.ini" <<'EOF'
-[core]
-xwayland=false
-[output:HEADLESS-1]
-mode=480x854
-scale=2
-EOF
 # This is only an argv handoff assertion, not a replacement runtime test.
 cat > "$task_runtime/bin/bananui-j2me" <<'EOF'
 #!/bin/sh
@@ -67,7 +60,8 @@ png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, heigh
 (root / '02-picture.png').write_bytes(png)
 (root / '03-demo ; $(not-a-command).jar').write_bytes(b'synthetic handoff fixture')
 PY
-phoc -C "$task_runtime/phoc.ini" -E "$shell" > "$evidence/phoc.log" 2>&1 &
+export BANANUI_LABWC_OUTPUT=HEADLESS-1 BANANUI_LABWC_SCALE=2 BANANUI_LABWC_CUSTOM_MODE=480x854
+BANANUI_LABWC_SHELL="$shell" "$source_dir/../shell/data/labwc/run.sh" > "$evidence/labwc.log" 2>&1 &
 compositor_pid=$!
 export WAYLAND_DISPLAY=wayland-0
 timeout 20 gdbus wait --session org.freedesktop.Notifications

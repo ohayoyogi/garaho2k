@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# Exercise the selection cache and fallback with an isolated synthetic root.
+# Exercise the selection cache and the use of root with an isolated synthetic root.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 tmp=$(mktemp -d)
@@ -29,24 +29,22 @@ done
 printf '[session]\nuser=root\n' > "$config"
 . "$tmp/session"
 test "$UI_USER:$UI_UID:$UI_GID:$UI_HOME:$UI_SEAT" = root:0:0:/root:noop
-test "$UI_COMPOSITOR" = labwc
-printf '[session]\nuser=phone\ncompositor=phoc\n' > "$config"
+printf '[session]\nuser=phone\n' > "$config"
 . "$tmp/session"
-test "$UI_USER:$UI_COMPOSITOR" = root:labwc
+test "$UI_USER" = root
 rm "$tmp/cache"
 . "$tmp/session"
 test "$UI_USER:$UI_UID:$UI_GID:$UI_HOME:$UI_GROUPS:$UI_SEAT" = phone:1100:1100:/home/phone:audio:seatd
-test "$UI_COMPOSITOR" = phoc
-printf 'seat=noop\ncompositor=labwc\n' >> "$config"
+printf 'seat=noop\n' >> "$config"
 . "$tmp/session"
-test "$UI_SEAT:$UI_COMPOSITOR" = seatd:phoc
+test "$UI_SEAT" = seatd
 rm "$tmp/cache" "$KYF31_UI_ROOT/usr/sbin/seatd"
 . "$tmp/session"
-test "$UI_GROUPS:$UI_SEAT:$UI_COMPOSITOR" = audio,video,input:noop:labwc
+test "$UI_GROUPS:$UI_SEAT" = audio,video,input:noop
 rm "$tmp/cache"
-printf '[session]\nuser=phone\ncompositor=labwc\n' > "$config"
+printf '[session]\nuser=phone\n' > "$config"
 . "$tmp/session"
-test "$UI_USER:$UI_COMPOSITOR" = root:labwc
+test "$UI_USER" = root
 test -s "$tmp/kmsg"
 touch "$KYF31_UI_ROOT/usr/sbin/seatd"
 chmod +x "$KYF31_UI_ROOT/usr/sbin/seatd"
@@ -54,7 +52,7 @@ chmod +x "$KYF31_UI_ROOT/usr/sbin/seatd"
 check_selection() {
 	rm -f "$tmp/cache"
 	. "$tmp/session"
-	actual=$UI_USER:$UI_SEAT:$UI_COMPOSITOR
+	actual=$UI_USER:$UI_SEAT
 	if [ "$actual" != "$1" ]; then
 		cat "$config" >&2
 		echo "Expected $1, got $actual" >&2
@@ -62,7 +60,8 @@ check_selection() {
 	fi
 }
 
-# Cover every permutation and subset, with conflicting keys in another section.
+# Cover every permutation and subset, with conflicting keys in another section. compositor=
+# is a setting of earlier releases: it changes nothing, and phoc is reported.
 for order in 'user seat compositor' 'user compositor seat' 'seat user compositor' \
 	     'seat compositor user' 'compositor user seat' 'compositor seat user'; do
 	for user in '' phone root; do
@@ -83,7 +82,13 @@ for order in 'user seat compositor' 'user compositor seat' 'seat user compositor
 				} > "$config"
 				expected_seat=${seat:-seatd}
 				[ "$user" != root ] || expected_seat=noop
-				check_selection "${user:-phone}:$expected_seat:${compositor:-labwc}"
+				: > "$tmp/kmsg"
+				check_selection "${user:-phone}:$expected_seat"
+				if [ "$compositor" = phoc ]; then
+					grep -Fxq 'kyf31-session: compositor=phoc is no longer available; using labwc' "$tmp/kmsg"
+				else
+					test ! -s "$tmp/kmsg"
+				fi
 			done
 		done
 	done
@@ -95,41 +100,36 @@ user=root
 user=phone
 seat=seatd
 seat=noop
-compositor=phoc
-compositor=labwc
 EOF
-check_selection phone:noop:labwc
+check_selection phone:noop
 
 cat >> "$config" <<'EOF'
 [other]
 user=root
-compositor=phoc
 [session]
-compositor=phoc
+seat=seatd
 EOF
-check_selection phone:noop:phoc
+check_selection phone:seatd
 
-printf '[session]\nuser=unknown\nseat=noop\ncompositor=labwc\n' > "$config"
-check_selection root:noop:labwc
-printf '[session]\nuser=phone\nseat=unknown\ncompositor=labwc\n' > "$config"
-check_selection phone:seatd:labwc
-printf '[session]\nuser=phone\nseat=noop\ncompositor=phoc=extra\n' > "$config"
-check_selection phone:noop:labwc
+printf '[session]\nuser=unknown\nseat=noop\n' > "$config"
+check_selection root:noop
+printf '[session]\nuser=phone\nseat=unknown\n' > "$config"
+check_selection phone:seatd
 
 # Without user= the UI user is the default, unless a root UI's data is still under /root.
-printf '[session]\ncompositor=labwc\n' > "$config"
-check_selection phone:seatd:labwc
+printf '[session]\n' > "$config"
+check_selection phone:seatd
 : > "$config"
-check_selection phone:seatd:labwc
+check_selection phone:seatd
 for data in .config/bananui .local/share/bananui-utils; do
 	mkdir -p "$KYF31_UI_ROOT/root/$data"
 	: > "$tmp/kmsg"
-	check_selection root:noop:labwc
+	check_selection root:noop
 	grep -q 'still in /root' "$tmp/kmsg"
 	rm -r "$KYF31_UI_ROOT/root"
 done
 mkdir -p "$KYF31_UI_ROOT/root/.config/bananui"
 printf '[session]\nuser=phone\n' > "$config"
-check_selection phone:seatd:labwc
+check_selection phone:seatd
 rm -r "$KYF31_UI_ROOT/root"
-echo "Session selection, cache and fallback passed"
+echo "Session selection and cache passed"

@@ -34,7 +34,7 @@ static gboolean cellular_backend_present(void)
 }
 
 /* One process per poll. $1 set: the home operator is known, do not ask again.
- * $2 set: leave the modem alone (wroomd has the port).
+ * $2 set: leave the modem alone (ModemManager has the port).
  * Only one client can have the QMI port open; if another one has it, the
  * modem part fails and the last values stay. */
 static const char script[] =

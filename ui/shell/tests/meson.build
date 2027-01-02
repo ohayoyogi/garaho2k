@@ -44,8 +44,6 @@ softkey_layer_policy_test = executable('test-softkey-layer-policy', 'test-softke
   include_directories: include_directories('../src'), dependencies: gio)
 test('softkey-layer-policy', softkey_layer_policy_test)
 
-executable('mock-wroomd-call', 'mock-wroomd-call.c', wroomd_dbus_sources,
-  include_directories: include_directories('../src/dbus'), dependencies: gio)
 cellular_icon_test = executable('test-cellular-icon', 'test-cellular-icon.c',
   '../src/cellular_icon.c', include_directories: include_directories('../src'), dependencies: gio)
 test('cellular-icon', cellular_icon_test)

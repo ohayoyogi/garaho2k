@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# Inside the trixie rootfs (tools/scripts/trixie_chroot.sh): start a headless compositor
+# Inside the trixie rootfs (tools/scripts/trixie_chroot.sh): start a headless labwc
 # with the bananui shell, optionally type keys, and save screenshots.
-#   [BANANUI_MODEM_BACKEND=mm] [SHOT_COMPOSITOR=phoc] [SHOT_SCALE=2] [APP=command] shot.sh OUT_PREFIX [KEYS...]
+#   [BANANUI_MODEM_BACKEND=mm] [SHOT_SCALE=2] [APP=command] shot.sh OUT_PREFIX [KEYS...]
 # Each KEYS argument is a wtype argument list (e.g. "-k Down"); a screenshot is taken
 # after the shell has settled and after each one, as OUT_PREFIX-N.png. APP, if set, is
 # started once the shell is up (e.g. APP=foot for a text field to type into).
@@ -15,16 +15,10 @@ mkdir -p -m 700 $XDG_RUNTIME_DIR
 export BANANUI_RFKILL_DIR=
 export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
 export XDG_DATA_DIRS=/usr/local/share:/usr/share
-# labwc, as on the phone; SHOT_COMPOSITOR=phoc for the other one
-export SHOT_COMPOSITOR=${SHOT_COMPOSITOR:-labwc}
-if [ "$SHOT_COMPOSITOR" = labwc ]; then
-    export SHOT_LABWC=$here/../../ui/shell/data/labwc/run.sh XKB_DEFAULT_LAYOUT=us
-    export BANANUI_LABWC_OUTPUT=HEADLESS-1 BANANUI_LABWC_SCALE=${SHOT_SCALE:-2}
-    export BANANUI_LABWC_CUSTOM_MODE=480x854
-else
-    export SHOT_COMPOSITOR_CONFIG=${SHOT_COMPOSITOR_CONFIG:-$here/phoc-headless.ini}
-fi
-export SHOT_COMPOSITOR_LOG=$out-phoc.log
+export SHOT_LABWC=$here/../../ui/shell/data/labwc/run.sh XKB_DEFAULT_LAYOUT=us
+export BANANUI_LABWC_OUTPUT=HEADLESS-1 BANANUI_LABWC_SCALE=${SHOT_SCALE:-2}
+export BANANUI_LABWC_CUSTOM_MODE=480x854
+export SHOT_LOG=$out-labwc.log
 dbus-run-session -- sh -c '
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -50,8 +44,6 @@ settle() {
         kill -0 "$1" 2>/dev/null && continue
         tail -5 "$2" >&2
         echo "The session ended while starting ($2)." >&2
-        [ "$SHOT_COMPOSITOR" != labwc ] ||
-            echo "A bananui-shell from before labwc cannot run in it: install the current one, or set SHOT_COMPOSITOR=phoc." >&2
         exit 1
     done
 }
@@ -60,14 +52,9 @@ if [ "${BANANUI_MODEM_BACKEND:-}" = mm ]; then
     bananui-emu-modem-mm > "$out-modem.log" 2>&1 & modem_pid=$!
     gdbus wait --system --timeout 5 org.freedesktop.ModemManager1
 fi
-(
-    if [ "$SHOT_COMPOSITOR" = labwc ]; then
-        exec "$SHOT_LABWC"
-    fi
-    exec "$SHOT_COMPOSITOR" -C "$SHOT_COMPOSITOR_CONFIG" -E /usr/local/libexec/bananui-shell
-) > "$SHOT_COMPOSITOR_LOG" 2>&1 &
+"$SHOT_LABWC" > "$SHOT_LOG" 2>&1 &
 p=$!
-settle "$p" "$SHOT_COMPOSITOR_LOG"
+settle "$p" "$SHOT_LOG"
 export WAYLAND_DISPLAY=wayland-0
 if [ -n "${APP:-}" ]; then
 	$APP > "$out-app.log" 2>&1 &
@@ -84,5 +71,5 @@ for k in "$@"; do
 done
 cleanup
 trap - EXIT INT TERM
-tail -20 "$SHOT_COMPOSITOR_LOG"
+tail -20 "$SHOT_LOG"
 ' _ "$out" "$@"

@@ -7,7 +7,6 @@ conf.set('bindir', bindir)
 conf.set('libexecdir', libexecdir)
 conf.set('pkgdatadir', pkgdatadir)
 conf.set('version', meson.project_version())
-conf.set('compositor', get_option('compositor'))
 if get_option('superd')
   conf.set('session', join_paths(libexecdir, 'bananui-superd-session'))
 

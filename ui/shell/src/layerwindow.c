@@ -659,7 +659,7 @@ static bWindow *create_layer_window(const char *namespace,
 		g_warning("No text input method.");
 		if (prepare_text_input) goto destroy;
 	}
-	/* Phoc associates text inputs when the surface gains focus. Create this
+	/* A compositor may associate text inputs when the surface gains focus. Create this
 	 * object before mapping so that the focus event cannot overtake it. */
 	if (prepare_text_input) {
 		struct zwp_text_input_v3 *text_input =

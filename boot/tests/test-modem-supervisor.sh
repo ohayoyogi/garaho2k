@@ -6,9 +6,9 @@ here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 script=$here/../initramfs/kyf31-bananui
-sed -n '/^next_delay() {$/,/^}$/p; /^watch_session_daemon() {$/,/^}$/p; /^launch_mm() {$/,/^restore_routes() {$/p' "$script" |
-	sed -e '/^restore_routes() {$/d' -e "s|/run/bananui-shutdown|$tmp/shutdown|g" > "$tmp/functions"
-. "$here/../device-tools/kyf31-wms-routes"
+sed -n '/^next_delay() {$/,/^}$/p; /^watch_session_daemon() {$/,/^}$/p; /^launch_mm() {$/,/^if \[ "\$UI_MODEM_BACKEND" = mm \]/p' "$script" |
+	sed -e '/^if \[ "\$UI_MODEM_BACKEND" = mm/d' -e "s|/run/bananui-shutdown|$tmp/shutdown|g" > "$tmp/functions"
+. "$here/../device-tools/kyf31-mm-start"
 . "$tmp/functions"
 R=$tmp LOG=$tmp SYS=$tmp UI_SYS_DIR=/control UI_LOG_DIR=/log
 clock=0
@@ -17,8 +17,6 @@ uim_log() { echo "$clock $*"; }
 modem_ready() { [ "$clock" -ge 70 ]; }
 chroot() { :; }
 wait_uim() { test "$*" = '90 60'; }
-wms_routes() { test "$1" = save; }
-route_status() { :; }
 timeout() {
 	case "$*" in
 	*gdbus*) [ -f "$tmp/claimed" ] && echo '(true,)' ;;
