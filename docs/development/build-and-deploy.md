@@ -193,6 +193,53 @@ installer=boot/standalone/out/install-cache.sh
 "$installer" status
 ```
 
+#### プログラムも更新する場合
+
+`/usr/local` のプログラムに変更がある版では、rootfs 内のプログラムと `/cache/extlinux` を同じ版にそろえます。片方だけを更新しないでください。写真、設定、Debian のパッケージは変わりません。`/usr/local` の既存のファイルを自分で変更している場合は上書きされるため、先に控えを取ってください。
+
+以下は KYF39 を 0.2.0 に更新する例です。KYF31 では、`DEVICE=kyf39`、`programs-kyf39.tar`、`extlinux-kyf39.tar.gz` の `kyf39` を `kyf31` に読み替えてください。`kyf31_mlsh.py`（USB 経由で端末のコマンドを実行するツール）と `/data/local/kyf31/` は、KYF39 でもそのまま使用します。
+
+以前の版をビルドしたディレクトリで、更新する版のタグに切り替えてビルドし、プログラムを 1 つのファイルにまとめます。ディレクトリを残していない場合は、[一括ビルド](#一括ビルドと検証) で最初からビルドしてください。
+
+```sh
+git fetch --tags origin
+git checkout v0.2.0
+DEVICE=kyf39 ONLY="ui flashlite kernel install initramfs payload" scripts/build-all.sh
+sudo tar -C ../rootfs-trixie-armhf --numeric-owner -cf out/programs-kyf39.tar usr/local
+```
+
+起動した端末を USB で接続し、現在のプログラムを端末内に控えてから転送します。最後の 2 つのコマンドが出力するハッシュ値が同じことを確認します。異なる場合は、先に進まず転送し直してください。
+
+```sh
+mlsh="python3 tools/scripts/kyf31_mlsh.py"
+$mlsh 'df -h /data'    # 空き容量が 200 MB 以上あることを確認
+$mlsh -t 300 'tar -C /data/local/trixie -cf /data/local/kyf31/programs-old.tar usr/local && sync && echo OK'
+$mlsh --push out/programs-kyf39.tar /data/local/kyf31/programs-new.tar
+sha256sum out/programs-kyf39.tar
+$mlsh 'sha256sum /data/local/kyf31/programs-new.tar'
+```
+
+プログラムを置き換えて `OK` と表示されたら、続けて `/cache/extlinux` を更新します。更新中は端末の電源メニューを操作しないでください。両方が正常に終わり、`status` の `current` が新しいファイル名になったことを確認してから、端末のメニューで再起動します。
+
+```sh
+$mlsh -t 300 'tar -C /data/local/trixie -xpf /data/local/kyf31/programs-new.tar && sync && rm /data/local/kyf31/programs-new.tar && echo OK'
+boot/standalone/out/install-cache.sh boot/out/extlinux-kyf39.tar.gz
+boot/standalone/out/install-cache.sh status
+```
+
+元の版に戻す場合は、控えたプログラムを戻し、`/cache/extlinux` もロールバックしてから再起動します。
+
+```sh
+$mlsh -t 300 'tar -C /data/local/trixie -xpf /data/local/kyf31/programs-old.tar && sync && echo OK'
+boot/standalone/out/install-cache.sh rollback
+```
+
+更新後の動作を確認し、元の版に戻す必要がなくなったら、端末内の控えを削除して空き容量を増やせます。
+
+```sh
+$mlsh 'rm /data/local/kyf31/programs-old.tar'
+```
+
 #### 更新スクリプトの内部動作と注意事項
 
 - PC 側は端末の `/data/local/kyf31/deploy/` 配下に作業ディレクトリを作成してペイロードを転送し、端末側の `cache-update.sh` を実行します。

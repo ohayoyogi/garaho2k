@@ -2,7 +2,7 @@
 
 garaho2k は、2000 年代の日本の携帯電話（ガラケー）の操作感とコンテンツ再生を再現するソフトウェアです。京セラの折りたたみ携帯電話 KYF31 と KYF39 を対象とし、メインライン Linux カーネルと Debian 13（`trixie` `armhf`）上で動作します。
 
-現在のバージョンは 0.1.1（2027-01-01）です。開発の初期段階のため、一部の機能や手順に制限があります（詳細は [`CHANGELOG.md`](CHANGELOG.md) をご覧ください）。日常使いのスマートフォンの代替を目的としたものではありません。
+現在のバージョンは 0.2.0（2027-01-02）です。開発の初期段階のため、一部の機能や手順に制限があります（詳細は [`CHANGELOG.md`](CHANGELOG.md) をご覧ください）。日常使いのスマートフォンの代替を目的としたものではありません。
 
 > **緊急通報（110、118、119）には使用しないでください。** 生命や安全に関わる連絡には、必ず別の電話を使用してください。
 
@@ -20,12 +20,11 @@ garaho2k は、2000 年代の日本の携帯電話（ガラケー）の操作感
 
 ## 配布ファイル
 
-[0.1.1 のリリースページ](https://github.com/ohayoyogi/garaho2k/releases/tag/v0.1.1) で、次のファイルを配布しています。
+[0.2.0 のリリースページ](https://github.com/ohayoyogi/garaho2k/releases/tag/v0.2.0) で、次のファイルを配布しています。
 
-- `garaho2k-emulator_0.1.1_ubuntu24.04_amd64.deb`: Ubuntu 24.04（amd64）向けのデスクトップエミュレータです。PC 上で garaho2k の画面を表示し、アプリを動かせます。
+- `garaho2k-emulator_0.2.0_ubuntu24.04_amd64.deb`: Ubuntu 24.04（amd64）向けのデスクトップエミュレータです。PC 上で garaho2k の画面を表示し、アプリを動かせます。
   - モデムとバッテリーはシミュレーションで、実際の通話や SMS の送受信は行いません（J2ME アプリの通信は PC のネットワークを使用します）。
   - ワンセグ（テレビ）とブラウザは含まれていません。
-  - Flash Lite の再生と Flash を使った待ち受け画面は 0.1.1 には含まれておらず、次の版から使用できます。
 - `SHA256SUMS`: 上記ファイルの SHA-256 チェックサムです。
 
 携帯電話向けのビルド済みイメージは配布していません。ソースコードからビルドしてインストールしてください。
@@ -36,11 +35,16 @@ garaho2k は、2000 年代の日本の携帯電話（ガラケー）の操作感
 
 ### 配布パッケージからのインストール
 
-[0.1.1 のリリースページ](https://github.com/ohayoyogi/garaho2k/releases/tag/v0.1.1) から `garaho2k-emulator_0.1.1_ubuntu24.04_amd64.deb` と `SHA256SUMS` をダウンロードし、保存先ディレクトリで実行します。
+[0.2.0 のリリースページ](https://github.com/ohayoyogi/garaho2k/releases/tag/v0.2.0) から `garaho2k-emulator_0.2.0_ubuntu24.04_amd64.deb` と `SHA256SUMS` をダウンロードし、保存先ディレクトリで実行します。
 
 ```sh
 sha256sum -c SHA256SUMS
-sudo apt install ./garaho2k-emulator_0.1.1_ubuntu24.04_amd64.deb
+```
+
+`OK`（または `完了`）と表示されたら、インストールして起動します。それ以外の場合は、ファイルをダウンロードし直してください。
+
+```sh
+sudo apt install ./garaho2k-emulator_0.2.0_ubuntu24.04_amd64.deb
 bananui-emu
 ```
 
@@ -52,9 +56,11 @@ bananui-emu
 sudo apt install git make sudo curl python3 mmdebstrap
 ```
 
-`garaho2k` ディレクトリで以下を実行すると、`out/debs/` に `.deb` パッケージを生成してインストール・起動します（初回のみ、ビルド用と検証用の Ubuntu 環境約 2 GB を `garaho2k` と同階層に作成します）。
+次のコマンドを順に実行すると、ソースコードを取得して `out/debs/` に `.deb` パッケージを生成し、インストールして起動します（初回のみ、ビルド用と検証用の Ubuntu 環境約 2 GB を `garaho2k` と同階層に作成します）。
 
 ```sh
+git clone https://github.com/ohayoyogi/garaho2k.git
+cd garaho2k
 make emulator-deb
 sudo apt install ./out/debs/garaho2k-emulator_*_amd64.deb
 bananui-emu
@@ -76,6 +82,7 @@ sudo apt autoremove --purge garaho2k-emulator
 
 - 設定やメッセージは `~/.local/share/bananui-emu` に保存されます。
 - エミュレータ内で使うファイルは `~/.local/share/bananui-emu/data/bananui-utils/files/` にコピーします。
+- `.swf` ファイルは「データフォルダ」から開いて再生します。操作メニュー（`F1`）の「待受に設定」で、待ち受け画面にも使えます。同梱の待ち受け用 Flash は「待受の見本」にあります。
 - 画面録画（`F5`）を使う場合は `sudo apt install ffmpeg wf-recorder` を実行してください。
 
 2 ウィンドウ表示や着信・SMS のシミュレーションなど、詳しい使い方は [`emulator/README.md`](emulator/README.md) をご覧ください。
@@ -95,7 +102,7 @@ sudo apt autoremove --purge garaho2k-emulator
 ### 制限事項
 
 - データ保存先（`~/.local/share/bananui-emu`）以外のホームディレクトリ内ファイルは、エミュレータから内容の読み取り・書き換え・移動・削除ができません（権限・日時の操作および画面・音声サーバーとの通信は対象外）。
-- 動作確認はヘッドレス Wayland 環境での表示・PC キー操作・オーディオ出力までにとどまっており、GNOME や KDE などのデスクトップ環境、X11、マウスでの画面キー操作、実際の音の聞こえ方は十分に検証されていません。
+- すべての Flash Lite 作品、J2ME アプリ、EZ アプリの動作を保証するものではありません。
 - キー割り当てと待ち受け画面の初期設定は KYF31 向けです。
 
 ## 携帯電話（KYF31 / KYF39）へのインストールと復元
@@ -107,7 +114,9 @@ sudo apt autoremove --purge garaho2k-emulator
 - [復元とアンインストール手順](docs/guides/restore.md)
 - [ビルド・デプロイ・検証ガイド](docs/development/build-and-deploy.md)
 
-> インストール手順では、端末の `boot` パーティションをブートローダー lk2nd に置き換えるため、復元するまで純正 Android は起動しなくなります。Android のデータを消去する処理は含まれませんが、失敗すると端末が起動不能になったりデータを失ったりするおそれがあります。購入時のままの端末でインストールから純正 Android への復元までを一貫して行う手順はまだ通しで検証されていないため、起動不能やデータ消失が起きても問題のない端末でお試しください。
+0.1.0 または 0.1.1 をインストール済みの携帯電話を更新する手順は、「[プログラムも更新する場合](docs/development/build-and-deploy.md#プログラムも更新する場合)」をご覧ください。
+
+> インストール手順では、端末の `boot` パーティションをブートローダー lk2nd に置き換えるため、復元するまで純正 Android は起動しなくなります。Android のデータを消去する処理は含まれませんが、失敗すると端末が起動不能になったりデータを失ったりするおそれがあります。購入時のままの端末でインストールから純正 Android への復元までを一貫して行う手順はまだ検証されていないため、起動不能やデータ消失が起きても問題のない端末でお試しください。
 
 ## ビルド
 
@@ -162,7 +171,7 @@ garaho2k/
 
 ## 関連リポジトリ
 
-カーネル、ブートローダー、別リポジトリで管理しているランタイムは本リポジトリに含めず、`versions.lock` で URL とコミット SHA を固定しています。配布物のソースコードは、`v0.1.1` タグおよび `versions.lock` が参照するリポジトリ・ファイルから入手できます。
+カーネル、ブートローダー、別リポジトリで管理しているランタイムは本リポジトリに含めず、`versions.lock` で URL とコミット SHA を固定しています。配布物のソースコードは、`v0.2.0` タグおよび `versions.lock` が参照するリポジトリ・ファイルから入手できます。
 
 - [`linux-msm8909`](https://github.com/ohayoyogi/linux-msm8909): KYF31 / KYF39 向けメインライン Linux カーネル
 - [`lk2nd`](https://github.com/ohayoyogi/lk2nd): KYF31 / KYF39 向けブートローダー
