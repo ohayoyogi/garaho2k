@@ -9,8 +9,13 @@ set -eu
 G2K=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
 if [ "${1:-}" = "--trixie" ]; then
-	shift
-	exec "$G2K/tools/scripts/trixie_chroot.sh" "cd /work/garaho2k && ./scripts/build-debs.sh $*"
+	# The chroot sees the repository at /work/garaho2k, and nothing else of the host's paths.
+	out=$(cd "$G2K" && realpath -m -- "${2:-out/debs}")
+	case $out/ in
+		"$(realpath -- "$G2K")"/*) out=$(realpath -m --relative-to="$G2K" -- "$out") ;;
+		*) echo "build-debs.sh: $out is outside the repository, where the chroot cannot write" >&2; exit 2 ;;
+	esac
+	exec "$G2K/tools/scripts/trixie_chroot.sh" "cd /work/garaho2k && ./scripts/build-debs.sh '$out'"
 fi
 
 OUT=${1:-$G2K/out/debs}

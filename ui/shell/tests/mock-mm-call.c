@@ -552,6 +552,13 @@ test_modem (void)
   bsh_cellular_manager_start_power_save (cm, TRUE);
   g_assert_cmpint (read (fd, buffer, sizeof buffer), ==, 6);
   g_assert_cmpmem (buffer, 6, "sleep\n", 6);
+  /* The subscription to NameOwnerChanged goes out on the shared connection, and the names
+   * below on another one. Wait until the bus has the first before sending the second. */
+  g_autoptr(GVariant) synced = g_dbus_connection_call_sync (shared, "org.freedesktop.DBus",
+    "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetId", NULL, G_VARIANT_TYPE ("(s)"),
+    G_DBUS_CALL_FLAGS_NONE, 3000, NULL, &error);
+  g_assert_no_error (error);
+  g_assert_nonnull (synced);
   for (guint i = 0; i < 2; i++) {
     g_autoptr(GVariant) acquired = g_dbus_connection_call_sync (bus, "org.freedesktop.DBus",
       "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",

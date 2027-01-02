@@ -8,7 +8,8 @@ Rules-Requires-Root: no
 
 Package: bananui-shell
 Architecture: any
-Depends: ${misc:Depends}, ${shlibs:Depends}, labwc (>= 0.8.3-1+kyf31), wlr-randr, dbus-daemon
+Depends: ${misc:Depends}, ${shlibs:Depends}, labwc (>= 0.8.3-1+kyf31), wlr-randr, dbus-daemon, python3
+Suggests: ffmpeg, wf-recorder
 Description: keypad phone shell for the Bananui interface
  Home screen, standby, app list, status bar, soft keys and the keypad
  input method of Bananui, a user interface for Linux feature phones.
